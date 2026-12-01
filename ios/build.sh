@@ -23,6 +23,9 @@
 #   WASM_STD          horizon-wasm-std.wasm placed beside the executable
 #                     (optional legacy member, in addition to WASM_STD_DIR)
 #   WASM_STD_DIR      manifested members (default: $ROOT/ios/wasm-std)
+#   NCLR_REGISTRY_PUBLIC_KEY    trusted raw Ed25519 key (32 bytes, unpadded base64url)
+#   NCLR_REGISTRY_ROOT_URL      optional override of the static Registry root URL
+#   NCLR_REGISTRY_MIN_REVISION  optional minimum accepted signed revision on first use
 set -euxo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -94,6 +97,15 @@ nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
     -o "$APP/$APP_NAME"
 
 cp "$INFO_PLIST" "$APP/Info.plist"
+if [ -n "${NCLR_REGISTRY_PUBLIC_KEY:-}" ]; then
+    plutil -replace NCLRCommunityRegistryPublicKey -string "$NCLR_REGISTRY_PUBLIC_KEY" "$APP/Info.plist"
+fi
+if [ -n "${NCLR_REGISTRY_ROOT_URL:-}" ]; then
+    plutil -replace NCLRCommunityRegistryRootURL -string "$NCLR_REGISTRY_ROOT_URL" "$APP/Info.plist"
+fi
+if [ -n "${NCLR_REGISTRY_MIN_REVISION:-}" ]; then
+    plutil -replace NCLRCommunityMinimumRevision -integer "$NCLR_REGISTRY_MIN_REVISION" "$APP/Info.plist"
+fi
 nclr_stage_touchpad_resources "$MAIN_SOURCE" "$APP"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP/Info.plist"

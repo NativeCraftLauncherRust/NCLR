@@ -22,6 +22,7 @@ mod-points = { package = "horizon-mod-points", path = "../horizon-mod-points" }
 mod-render = { package = "horizon-mod-render", path = "../horizon-mod-render" }
 hzr-device = { path = "../hzr-device" }
 hzr-download = { path = "../hzr-download" }
+hzr-community = { path = "../hzr-community" }
 hzr-fetch = { path = "../hzr-fetch" }
 
 [target.'cfg(target_os = "ios")'.dependencies]

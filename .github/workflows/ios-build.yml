@@ -51,11 +51,22 @@ jobs:
           set -euxo pipefail
           cargo +1.100.0 build --manifest-path "$HORIZON_DIR/Cargo.toml"             --target-dir "$HORIZON_DIR/target" --profile fast -p cargo-horizon-mod
           HORIZON_DIR="$HORIZON_DIR" TOOL="$HORIZON_DIR/target/fast/cargo-horizon-mod"             bash scripts/build-wasm-smoke.sh
+      - name: Verify signed community client
+        env:
+          HORIZON_DIR: ${{ runner.temp }}/horizon
+          NCLR_COMMUNITY_TEST_HMOD: ${{ github.workspace }}/fixtures/wasm-smoke/wasm_smoke.hmod
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path "$HORIZON_DIR/Cargo.toml" --profile fast -p hzr-community --lib
+          cargo test --manifest-path "$HORIZON_DIR/Cargo.toml" --profile fast -p hzr-community --lib real_wasm_smoke_fixture -- --ignored
       # Package the manifested compatibility set and verify the final archive
       # with the production Pulley linker, API checks and a smoke package.
       - name: Package NCLR
         env:
           HORIZON_DIR: ${{ runner.temp }}/horizon
+          NCLR_REGISTRY_PUBLIC_KEY: ${{ vars.NCLR_REGISTRY_PUBLIC_KEY }}
+          NCLR_REGISTRY_ROOT_URL: ${{ vars.NCLR_REGISTRY_ROOT_URL }}
+          NCLR_REGISTRY_MIN_REVISION: ${{ vars.NCLR_REGISTRY_MIN_REVISION }}
         run: |
           set -euxo pipefail
           BUILD_NUMBER="$(TZ=Asia/Shanghai date +%Y%m%d%H%M)" \

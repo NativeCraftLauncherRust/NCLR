@@ -1,6 +1,5 @@
 #!/bin/bash
-# Clone/pin upstream Horizon and overlay the iOS port crate, its four data
-# crates, and the patch that adds them.
+# Prepare the pinned Horizon source and apply the iOS port and its overlays.
 #
 # Inputs:
 #   HORIZON_DIR  upstream checkout (default: sibling ../horizon)
@@ -24,11 +23,11 @@ apply_horizon_patch() {
     (cd "$HORIZON_DIR" && GIT_CEILING_DIRECTORIES="$(dirname "$HORIZON_DIR")" git apply "$@")
 }
 
-# The port crate plus the four crates it depends on.
+# Copy the iOS port and its companion crates into Horizon.
 rm -rf "$HORIZON_DIR/crates/horizon-ios"
 cp -R "$ROOT/port/horizon-ios" "$HORIZON_DIR/crates/horizon-ios"
 
-for crate in hzr-pack hzr-fetch hzr-device hzr-download hzr-bytecode hzr-export \
+for crate in hzr-pack hzr-fetch hzr-device hzr-download hzr-community hzr-bytecode hzr-export \
     hzr-export-behaviour hzr-export-blocks hzr-export-commands hzr-export-creative \
     hzr-export-entity hzr-export-gameplay hzr-export-items hzr-export-mob \
     hzr-export-models hzr-export-registries hzr-export-render hzr-export-shapes \
@@ -47,15 +46,14 @@ import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
-members = ["horizon-ios", "hzr-pack", "hzr-fetch", "hzr-device", "hzr-download",
+members = ["horizon-ios", "hzr-pack", "hzr-fetch", "hzr-device", "hzr-download", "hzr-community",
            "hzr-bytecode", "hzr-export", "hzr-export-behaviour", "hzr-export-blocks",
            "hzr-export-commands", "hzr-export-creative", "hzr-export-entity",
            "hzr-export-gameplay", "hzr-export-items", "hzr-export-mob",
            "hzr-export-models", "hzr-export-registries", "hzr-export-render",
            "hzr-export-shapes", "hzr-export-structure", "hzr-export-world"]
 
-# Each crate ships with a standalone `[workspace]` so it can be tested on its
-# own; inside Horizon it has to join the parent workspace instead.
+# Strip standalone workspace declarations before adding the crates to Horizon.
 for crate in members:
     manifest = root / "crates" / crate / "Cargo.toml"
     lines = manifest.read_text().splitlines()

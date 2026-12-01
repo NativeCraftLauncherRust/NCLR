@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import "NCLRSidebar.h"
 #import "NCLRTouchpad.h"
+#import "NCLRModCommunity.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMotion/CoreMotion.h>
 #import <CoreImage/CoreImage.h>
@@ -51,6 +52,7 @@ extern void horizon_ios_set_text_input_hooks(void (*begin)(void), void (*end)(vo
 static NSString *const NCLRPrepareProgressNotification = @"NCLRPrepareProgress";
 static NSString *const NCLRPrepareFinishedNotification = @"NCLRPrepareFinished";
 static NSString *const NCLRAvatarUpdatedNotification = @"NCLRAvatarUpdated";
+static NSString *const NCLRLauncherResumedNotification = @"NCLRLauncherResumed";
 
 static UIVisualEffectView *NCLRAddBlur(UIView *view, BOOL dark) {
     UIBlurEffectStyle style = dark ? UIBlurEffectStyleSystemUltraThinMaterialDark
@@ -3856,6 +3858,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     launcherWindow.userInteractionEnabled = YES;
     [launcherWindow makeKeyAndVisible];
     if (result != 0) [self showLaunchError:@"引擎未接受启动请求，请重新登录或重新启动应用。"];
+    [[NSNotificationCenter defaultCenter] postNotificationName:NCLRLauncherResumedNotification object:nil];
 }
 
 - (void)prepareProgress:(NSNotification *)note {
@@ -4053,6 +4056,24 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     [self.stack addArrangedSubview:[self headerWithTitle:@"模组"
                                                 subtitle:@"导入、启用和删除本地模组"
                                              actionTitle:@"导入模组" action:@selector(importTapped)]];
+    UIButton *community = [self button:@"浏览模组社区" action:@selector(communityTapped) primary:NO];
+    [community.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    [self.stack addArrangedSubview:community];
+
+    UILabel *revocations = [self label:@"" size:13.0 weight:UIFontWeightSemibold color:UIColor.systemOrangeColor];
+    revocations.numberOfLines = 0;
+    revocations.hidden = YES;
+    [self.stack addArrangedSubview:revocations];
+    __weak UILabel *weakRevocations = revocations;
+    NCLRCommunityRevocations(NCLRDocuments(), ^(NSArray<NSDictionary *> *items) {
+        NSMutableArray<NSString *> *lines = [NSMutableArray array];
+        for (NSDictionary *item in items) {
+            [lines addObject:[NSString stringWithFormat:@"%@ %@ 已撤销 · %@%@", item[@"name"],
+                item[@"version"], item[@"reason"], [item[@"enabled"] boolValue] ? @"。请在此页停用。" : @""]];
+        }
+        weakRevocations.text = [lines componentsJoinedByString:@"\n"];
+        weakRevocations.hidden = !lines.count;
+    });
     NSString *refusals = NCLRWasmRefusalText();
     if (refusals.length > 0) {
         UIView *warning = [self card];
@@ -4123,6 +4144,15 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
                             size:10.0 weight:UIFontWeightRegular
                            color:NCLRColor(0.50, 0.50, 0.50, 1.0)];
     [self.stack addArrangedSubview:note];
+}
+
+- (void)communityTapped {
+    __weak typeof(self) weakSelf = self;
+    UIViewController *presenter = self.view.window.rootViewController ?: self;
+    NCLRShowModCommunity(presenter, NCLRDocuments(), nil, ^{
+        [NCLRStore.shared reloadMods];
+        if (weakSelf.onDataChanged) weakSelf.onDataChanged();
+    });
 }
 
 - (void)importTapped {
@@ -7841,6 +7871,7 @@ static CIContext *NCLRTransitionCIContext(void) {
 @property (nonatomic, assign) NSUInteger transitionGeneration;
 @property (nonatomic, assign) BOOL hasDisplayedPage;
 @property (nonatomic, assign) BOOL transitionInFlight;
+- (void)reloadCurrentPage;
 @end
 
 @implementation NCLRRootController
@@ -8192,6 +8223,7 @@ static CIContext *NCLRTransitionCIContext(void) {
 
 @interface NCLRSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property (nonatomic, strong) UIWindow *window;
+@property (nonatomic, strong) NSDictionary *pendingCommunityRoute;
 @end
 
 // The first launch asks for local-network access with a Bonjour browse. A
@@ -8232,10 +8264,49 @@ static void NCLRWarmUpNetwork(void) {
     self.window.rootViewController = [[NCLRRootController alloc] init];
     self.window.windowLevel = UIWindowLevelNormal;
     [self.window makeKeyAndVisible];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(launcherResumed:)
+        name:NCLRLauncherResumedNotification object:nil];
+    [self receiveCommunityLinks:connectionOptions.URLContexts];
     dispatch_async(dispatch_get_main_queue(), ^{
+        [self tryCommunityRoute];
         NCLRWarmUpNetwork();
         [[NCLRLocalNetworkPermission shared] askOnFirstLaunch];
     });
+}
+
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)contexts {
+    [self receiveCommunityLinks:contexts];
+    [self tryCommunityRoute];
+}
+
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+    [self tryCommunityRoute];
+}
+
+- (void)launcherResumed:(NSNotification *)notification {
+    [self tryCommunityRoute];
+}
+
+- (void)receiveCommunityLinks:(NSSet<UIOpenURLContext *> *)contexts {
+    for (UIOpenURLContext *context in contexts) {
+        NSDictionary *route = NCLRCommunityLink(context.URL);
+        if (!route) continue;
+        self.pendingCommunityRoute = route;
+        break;
+    }
+}
+
+- (void)tryCommunityRoute {
+    if (!self.pendingCommunityRoute || self.window.hidden || !self.window.isKeyWindow) return;
+    NCLRRootController *root = (id)self.window.rootViewController;
+    if (![root isKindOfClass:NCLRRootController.class]) return;
+    __weak NCLRRootController *weakRoot = root;
+    if (NCLRShowModCommunity(root, NCLRDocuments(), self.pendingCommunityRoute, ^{
+        [NCLRStore.shared reloadMods];
+        if (weakRoot.page == 2) [weakRoot reloadCurrentPage];
+    })) {
+        self.pendingCommunityRoute = nil;
+    }
 }
 @end
 

@@ -3,6 +3,12 @@
 //! This first milestone only reports what was compiled and linked. The game
 //! entry point will replace it once the client library builds for iOS.
 
+// Export the signed community client to the UIKit shell.
+pub use hzr_community::{
+    nclr_community_asset_redirect, nclr_community_call, nclr_community_free, nclr_community_link,
+    nclr_community_open,
+};
+
 use mod_api::__private::game::Fields;
 use std::ffi::{CStr, CString, c_char};
 use std::path::PathBuf;

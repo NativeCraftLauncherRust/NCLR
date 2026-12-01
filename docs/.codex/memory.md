@@ -1,6 +1,6 @@
 # 实现记忆
 
-Last reviewed 2026-12-01
+Last reviewed 2026-12-02
 
 - 页面转场只捕获右侧内容区域，快照通过根视图绘制以包含背景。
 - 页面切换模糊开关的新用户默认值为关闭，已有 `NSUserDefaults` 值优先保留。
@@ -45,3 +45,10 @@ Last reviewed 2026-12-01
 - 背包分堆手势独立存放于 `pixel_inventory`，菜单鼠标已有所有者时沿用该输入。提交时校验原始物品与容器。快捷栏长按丢弃另存物品快照，滑出和 Mod 接管取消待执行动作。
 - HUD 显隐与乘船状态改变时释放已有触控动作，隐藏 HUD 后禁止快捷栏和额外按钮命中，顶部恢复按钮继续可用。
 - 2026-11-29 最终补丁在全新准备树及重复准备中还原，19 个源码文件与全部资源逐字节一致，58 张 PNG 与用户提供的原件字节一致。常规 arm64 iOS 库检查与启动器对象编译通过。完整触控测试为 90 通过、3 失败，三个失败函数及其普通按钮绘制逻辑与修改前一致，涉及旧样式断言。触控专项 83 项通过。扩展 iOS 测试目标在 `horizon-threads/src/allocation_count.rs` 的 mimalloc 引用失败，游戏资源相关测试和真机操作待验证。
+
+
+## Registry client trust
+
+- The iOS release builds use `ios/main_l1.m` with `ios/Info-launcher.plist`. Direct `ios/build.sh` defaults to `ios/Info.plist`. Keep the `nclr` registration and scene delegate usable under both.
+- The client's trusted key is configured in the bundle. The current signed cache controls rollback checks, so it belongs in Application Support. A failed Registry refresh leaves the cache available for browsing and blocks new installs.
+- A community package is installed as `<internalId>.hmod`. The existing mod switches are keyed by that internal ID, separate from the Registry project ID.

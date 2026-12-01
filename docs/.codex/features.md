@@ -1,6 +1,6 @@
 # 用户界面功能
 
-Last reviewed 2026-12-01
+Last reviewed 2026-12-02
 
 ## SwiftUI 侧边栏
 
@@ -46,3 +46,9 @@ Last reviewed 2026-12-01
 - iOS 背包与容器支持轻点、拖动搬运、长按 350ms 后水平滑动选择分堆数量，释放提交。分堆前校验原始物品和容器，取消与失焦会清理手势，沿用菜单交易入口。合成结果槽沿用游戏原有输入。
 - iOS 菜单合成鼠标由单根手指持有，跨界面投递释放，其他手指独立隔离。世界点击和长按沿用此前的攻击释放修复。
 - `patches/pixel-touch-controls.patch` 提供基岩版按键、手势与场景动作，`patches/touchpad-layout.patch` 接入独立配置、自定义按键和背景。触控专项回归使用 `cargo test -p horizon-client-render --lib touch:: --profile fast -- --skip touch::draw::tests`。游戏级联机点击回归需要 `HORIZON_TEST_RESOURCES`。
+
+
+## 模组社区
+
+- 完整启动器的模组页可打开浏览器，支持搜索、分类和兼容筛选。场景委托接收 `nclr://mods/<projectId>?version=<version>` 并展示项目，不从链接直接安装文件。
+- `port/hzr-community` 验证签名索引并核对发布文件。已验证文件通过原有 `Documents/horizon-mods` 目录交给 Horizon。模组页会显示本地撤销提醒。配置和测试见[客户端接入](../mod-community-client.md)。
