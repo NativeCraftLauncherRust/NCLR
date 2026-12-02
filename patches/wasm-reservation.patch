@@ -1,0 +1,23 @@
+diff --git a/crates/horizon-mod-wasm/src/runtime.rs b/crates/horizon-mod-wasm/src/runtime.rs
+--- a/crates/horizon-mod-wasm/src/runtime.rs
++++ b/crates/horizon-mod-wasm/src/runtime.rs
+@@ -182,6 +182,19 @@ pub(crate) fn engine_config() -> wasmtime::Config {
+     config
+         .target("pulley64")
+         .expect("wasmtime supports the pulley64 interpreter target");
++    // Wasmtime reserves 4 GiB of address space per linear memory by default, a 32 MiB
++    // guard on each side of it, and 2 GiB more when growth relocates it. iOS caps how
++    // much a process may map, so a second wasm group refuses to instantiate with
++    // `mmap failed to reserve 0x100000000 bytes: Cannot allocate memory (os error 12)`.
++    // Reserve nothing up front: the group's declared maximum (wasm-memory.patch) stays
++    // the only limit, and memory grows by relocating. Pulley bounds-checks every access
++    // anyway, so the guard regions buy nothing here.
++    #[cfg(target_os = "ios")]
++    config
++        .memory_reservation(0)
++        .memory_reservation_for_growth(0)
++        .memory_guard_size(0)
++        .guard_before_linear_memory(false);
+     without_threads(&mut config);
+     config.epoch_interruption(ENGINE_CONFIG.1);
+     config.max_wasm_stack(horizon_guest_stack::GUEST_STACK_BYTES);
