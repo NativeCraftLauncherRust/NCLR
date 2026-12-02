@@ -95,6 +95,7 @@ touch_patches=(
     touchpad-esc-art
     touchpad-chat-scene
     wasm-memory
+    wasm-reservation
 )
 removed_touch_patches=()
 restore_touch_overlay() {
