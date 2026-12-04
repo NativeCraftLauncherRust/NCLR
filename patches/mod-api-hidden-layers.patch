@@ -1,0 +1,257 @@
+diff --git a/crates/horizon-client/src/game/interface/perspective.rs b/crates/horizon-client/src/game/interface/perspective.rs
+index aa5c524..333fef9 100644
+--- a/crates/horizon-client/src/game/interface/perspective.rs
++++ b/crates/horizon-client/src/game/interface/perspective.rs
+@@ -857,26 +857,36 @@ impl Game<'_> {
+         if horizon_client::mobs::render::layers_shown(m) {
+             let chest = self.armor[1].as_ref().map(|s| &*s.item);
+             // CapeLayer: no cape on an invisible player (`isInvisible`, whoever looks).
+-            if !self.own_invisible() {
++            if !self.own_invisible() && !hidden.contains_layer(mod_api::HiddenLayer::Cape) {
+                 self.player_cape_geometry(m, chest, camera, alpha as f32, packed, out);
+             }
+-            self.player_ears_geometry(
+-                m,
+-                &self.own_profile_name(),
+-                camera,
+-                alpha as f32,
+-                packed,
+-                out,
+-            );
++            if !hidden.contains_layer(mod_api::HiddenLayer::Ears) {
++                self.player_ears_geometry(
++                    m,
++                    &self.own_profile_name(),
++                    camera,
++                    alpha as f32,
++                    packed,
++                    out,
++                );
++            }
+             let world = horizon_hooks::players::Pass::World;
+             self.own_layers_geometry(m, world, camera, alpha as f32, packed, out);
+-            self.player_elytra_geometry(m, chest, camera, alpha as f32, packed, out);
++            if !hidden.contains_layer(mod_api::HiddenLayer::Elytra) {
++                self.player_elytra_geometry(m, chest, camera, alpha as f32, packed, out);
++            }
+             self.spin_attack_geometry(m, camera, alpha as f32, packed, out);
+-            self.shoulder_parrots_geometry(m, camera, alpha as f32, packed, out);
++            if !hidden.contains_layer(mod_api::HiddenLayer::Parrot) {
++                self.shoulder_parrots_geometry(m, camera, alpha as f32, packed, out);
++            }
+             self.stuck_in_body_geometry(m, self.own_entity_id(), camera, alpha as f32, packed, out);
+-            self.held_item_geometry(m, camera, alpha, packed, true, None, out);
++            if !hidden.contains_layer(mod_api::HiddenLayer::HeldItem) {
++                self.held_item_geometry(m, camera, alpha, packed, true, None, out);
++            }
+             // CustomHeadLayer: a pumpkin, skull or other head item.
+-            self.head_item_geometry(m, camera, alpha, packed, true, out);
++            if !hidden.contains_layer(mod_api::HiddenLayer::HeadItem) {
++                self.head_item_geometry(m, camera, alpha, packed, true, out);
++            }
+             // Mods' layers (`register_entity_layers`), over vanilla's.
+             self.mod_layer_geometry(
+                 m,
+diff --git a/crates/horizon-client/src/mobs/render.rs b/crates/horizon-client/src/mobs/render.rs
+index aaf2c1e..232ebc1 100644
+--- a/crates/horizon-client/src/mobs/render.rs
++++ b/crates/horizon-client/src/mobs/render.rs
+@@ -2267,10 +2267,13 @@ fn render_visible(
+     if !shell_last {
+         draw_body(out, &mut skin);
+     }
+-    // The worn armour's layers (and their emissive overlays, full bright).
+-    for (part, uv, color, layer_overlay, glows) in extra {
+-        let light = if *glows { FULL_BRIGHT } else { light };
+-        draw(part, base, &poses, *uv, *color, light, *layer_overlay, out);
++    // The worn armour's layers (and their emissive overlays, full bright). A mod may hide the
++    // whole armour layer through `HiddenLayer::Armor`; the body parts above already respect `hidden`.
++    if !hidden.contains_layer(mod_api::HiddenLayer::Armor) {
++        for (part, uv, color, layer_overlay, glows) in extra {
++            let light = if *glows { FULL_BRIGHT } else { light };
++            draw(part, base, &poses, *uv, *color, light, *layer_overlay, out);
++        }
+     }
+     // One Poses refilled for every layer (armour draws up to seven): it keeps
+     // its maps' capacity.
+diff --git a/crates/horizon-mod-vocab/changes/hidden-extra-layers.toml b/crates/horizon-mod-vocab/changes/hidden-extra-layers.toml
+new file mode 100644
+index 0000000..17dfc42
+--- /dev/null
++++ b/crates/horizon-mod-vocab/changes/hidden-extra-layers.toml
+@@ -0,0 +1,3 @@
++ids = ["type:HiddenLayer", "fn:hide_layer", "fn:contains_layer"]
++why = "A mod can leave the vanilla extra render layers off the player model this frame: worn armour, held item, cape, head item, shoulder parrot, elytra and cosmetic ears, as a new `HiddenLayer` bit set stored alongside the hidden humanoid parts on `HiddenParts`."
++migrate = "Existing mods compile unchanged. To leave a layer out, call `event.hidden.hide_layer(HiddenLayer::Armor)` (and the other `HiddenLayer` variants); `contains_layer` reports it back. `HiddenParts` carries a new `layers` bit set in its wire layout, so a wasm mod rebuilds against this SDK, and the host and mod must stay on matching versions."
+diff --git a/crates/horizon-mod-vocab/src/client/posed_parts.rs b/crates/horizon-mod-vocab/src/client/posed_parts.rs
+index 49570b3..eb271fa 100644
+--- a/crates/horizon-mod-vocab/src/client/posed_parts.rs
++++ b/crates/horizon-mod-vocab/src/client/posed_parts.rs
+@@ -71,6 +71,42 @@ impl HumanoidPart {
+     }
+ }
+ 
++/// A non-body vanilla render layer a mod can leave out of the draw this frame: held items,
++/// worn armour, cape, head item, shoulder parrot, elytra, ears. Unlike [`HumanoidPart`] these
++/// are independent layers rather than parts of the skin model; hiding one takes no body part
++/// with it, and a hidden body part does not take the layer with it.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, horizon_mod_api_macros::Wire)]
++#[non_exhaustive]
++pub enum HiddenLayer {
++    /// Items held in either hand (`ItemInHandLayer`).
++    HeldItem,
++    /// The worn armour pieces (the `extra` armour layers).
++    Armor,
++    /// The cape (`CapeLayer`).
++    Cape,
++    /// A non-armour head item: pumpkin, skull, player head, custom block (`CustomHeadLayer`).
++    HeadItem,
++    /// Shoulder parrots (`ParrotLayer`).
++    Parrot,
++    /// The elytra / wings (`WingsLayer`).
++    Elytra,
++    /// The player's cosmetic ears (`EarsLayer`).
++    Ears,
++}
++
++impl HiddenLayer {
++    /// Every extra layer, in the order the engine draws them.
++    pub const ALL: [Self; 7] = [
++        Self::HeldItem,
++        Self::Armor,
++        Self::Cape,
++        Self::HeadItem,
++        Self::Parrot,
++        Self::Elytra,
++        Self::Ears,
++    ];
++}
++
+ /// How many parts [`HiddenParts`] holds.
+ pub const MAX_HIDDEN_PARTS: usize = 8;
+ /// The longest part name [`HiddenParts`] takes, in bytes.
+@@ -89,6 +125,7 @@ pub struct HiddenParts {
+     lens: [u8; MAX_HIDDEN_PARTS],
+     count: u8,
+     typed: u16,
++    layers: u16,
+ }
+ 
+ /// Why [`HiddenParts::hide_named`] took no name.
+@@ -107,6 +144,16 @@ impl HiddenParts {
+         self.typed |= 1 << (part as u16);
+     }
+ 
++    /// Leaves the extra layer `layer` out of the vanilla model this frame.
++    pub fn hide_layer(&mut self, layer: HiddenLayer) {
++        self.layers |= 1 << (layer as u16);
++    }
++
++    /// Whether the extra layer `layer` is hidden.
++    pub fn contains_layer(&self, layer: HiddenLayer) -> bool {
++        self.layers & (1 << (layer as u16)) != 0
++    }
++
+     /// Leaves the part named `name` out of the vanilla model this frame; hiding a name twice
+     /// keeps one.
+     pub fn hide_named(&mut self, name: &str) -> Result<(), HideError> {
+@@ -138,7 +185,7 @@ impl HiddenParts {
+ 
+     /// No part is hidden.
+     pub fn is_empty(&self) -> bool {
+-        self.count == 0 && self.typed == 0
++        self.count == 0 && self.typed == 0 && self.layers == 0
+     }
+ 
+     /// The hidden parts' names, in the order they were hidden.
+@@ -164,6 +211,7 @@ struct HiddenPartsWire {
+     lens: [u8; MAX_HIDDEN_PARTS],
+     count: u8,
+     typed: u16,
++    layers: u16,
+ }
+ impl From<&HiddenParts> for HiddenPartsWire {
+     fn from(v: &HiddenParts) -> Self {
+@@ -172,6 +220,7 @@ impl From<&HiddenParts> for HiddenPartsWire {
+             lens: v.lens,
+             count: v.count,
+             typed: v.typed,
++            layers: v.layers,
+         }
+     }
+ }
+@@ -179,8 +228,11 @@ impl TryFrom<HiddenPartsWire> for HiddenParts {
+     type Error = crate::wire::WireError;
+     fn try_from(v: HiddenPartsWire) -> Result<Self, Self::Error> {
+         use crate::wire::WireError;
+-        if usize::from(v.count) > MAX_HIDDEN_PARTS || v.typed >> 12 != 0 {
+-            return Err(WireError::Invalid("HiddenParts count or typed bits"));
++        if usize::from(v.count) > MAX_HIDDEN_PARTS
++            || v.typed >> 12 != 0
++            || v.layers >> HiddenLayer::ALL.len() as u16 != 0
++        {
++            return Err(WireError::Invalid("HiddenParts count or typed or layer bits"));
+         }
+         for i in 0..usize::from(v.count) {
+             let len = usize::from(v.lens[i]);
+@@ -194,6 +246,7 @@ impl TryFrom<HiddenPartsWire> for HiddenParts {
+             lens: v.lens,
+             count: v.count,
+             typed: v.typed,
++            layers: v.layers,
+         })
+     }
+ }
+@@ -273,6 +326,7 @@ mod tests {
+                 lens: [len; MAX_HIDDEN_PARTS],
+                 count,
+                 typed: 0,
++                layers: 0,
+             };
+             let mut w = Writer::new();
+             w.put(&raw);
+@@ -337,4 +391,34 @@ mod tests {
+         }
+         assert!(HumanoidPart::ALL.into_iter().all(|p| hidden.contains(p)));
+     }
++
++    #[test]
++    fn hidden_layers_are_a_separate_bit_set() {
++        let mut hidden = HiddenParts::default();
++        assert!(hidden.is_empty());
++        assert!(HiddenLayer::ALL.iter().all(|l| !hidden.contains_layer(*l)));
++        hidden.hide_layer(HiddenLayer::Armor);
++        assert!(hidden.contains_layer(HiddenLayer::Armor));
++        assert!(!hidden.contains_layer(HiddenLayer::Cape));
++        assert!(!hidden.is_empty());
++        for layer in HiddenLayer::ALL {
++            hidden.hide_layer(layer);
++        }
++        assert!(HiddenLayer::ALL.iter().all(|l| hidden.contains_layer(*l)));
++    }
++
++    #[test]
++    fn unknown_layer_bits_are_refused_on_the_wire() {
++        use crate::wire::{Reader, Writer};
++        let raw = HiddenPartsWire {
++            names: [[0u8; MAX_PART_NAME]; MAX_HIDDEN_PARTS],
++            lens: [0; MAX_HIDDEN_PARTS],
++            count: 0,
++            typed: 0,
++            layers: 1 << HiddenLayer::ALL.len(),
++        };
++        let mut w = Writer::new();
++        w.put(&raw);
++        assert!(Reader::new(w.bytes()).take::<HiddenParts>().is_err());
++    }
+ }
+diff --git a/crates/horizon-mod-vocab/src/exports/posed_parts.rs b/crates/horizon-mod-vocab/src/exports/posed_parts.rs
+index 4dc4e3b..271acfb 100644
+--- a/crates/horizon-mod-vocab/src/exports/posed_parts.rs
++++ b/crates/horizon-mod-vocab/src/exports/posed_parts.rs
+@@ -1,3 +1,4 @@
+ pub use client::posed_parts::{
+-    HiddenParts, HideError, HumanoidPart, MAX_HIDDEN_PARTS, MAX_PART_NAME, PosedPart, PosedParts,
++    HiddenLayer, HiddenParts, HideError, HumanoidPart, MAX_HIDDEN_PARTS, MAX_PART_NAME,
++    PosedPart, PosedParts,
+ };
