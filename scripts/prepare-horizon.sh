@@ -103,6 +103,10 @@ touch_patches=(
     ios-input-audit
     ios-controller
     ios-gamepad-touch-visibility
+    # Extra vanilla render layers a mod can hide (`HiddenLayer` bit set: armour,
+    # held item, cape, head item, parrot, elytra, ears). Shares no files with the
+    # touch patches; appended last so it sits on top of the iOS overlays.
+    mod-api-hidden-layers
 )
 removed_touch_patches=()
 restore_touch_overlay() {
