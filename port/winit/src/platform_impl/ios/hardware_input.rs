@@ -173,6 +173,16 @@ pub(crate) fn send_key(usage: u16, pressed: bool, repeat: bool, modifiers: u8) {
                     .then(|| SmolStr::new(ch.to_string()));
                 (Key::Character(SmolStr::new(ch.to_string())), text)
             }
+            // Space is a named key on the keyboard, but text fields take what
+            // the key typed through `KeyEvent::text`; without it every chat,
+            // sign and command box received no space. Other named keys (Enter,
+            // Backspace, the arrows) have no character of their own and keep
+            // driving their own handlers.
+            LogicalKey::Named(NamedKey::Space) => {
+                let text = (pressed && modifiers & (MOD_CONTROL | MOD_ALT | MOD_SUPER) == 0)
+                    .then(|| SmolStr::new(" "));
+                (Key::Named(NamedKey::Space), text)
+            }
             LogicalKey::Named(name) => (Key::Named(name), None),
         };
         events.push(EventWrapper::StaticEvent(Event::WindowEvent {
