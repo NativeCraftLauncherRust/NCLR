@@ -234,6 +234,35 @@ pub(crate) fn send_mouse_motion(dx: f64, dy: f64, x: f64, y: f64) {
     );
 }
 
+pub(crate) fn send_mouse_delta(dx: f64, dy: f64) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    app_state::handle_nonuser_event(
+        mtm,
+        EventWrapper::StaticEvent(Event::DeviceEvent {
+            device_id: DEVICE_ID,
+            event: DeviceEvent::MouseMotion { delta: (dx, dy) },
+        }),
+    );
+}
+
+pub(crate) fn send_mouse_position(x: f64, y: f64) {
+    let (Some(mtm), Some(window_id)) = (MainThreadMarker::new(), app_state::key_window_id()) else {
+        return;
+    };
+    app_state::handle_nonuser_event(
+        mtm,
+        EventWrapper::StaticEvent(Event::WindowEvent {
+            window_id,
+            event: WindowEvent::CursorMoved {
+                device_id: DEVICE_ID,
+                position: PhysicalPosition::new(x, y),
+            },
+        }),
+    );
+}
+
 /// A touch the shell's window-level forwarder took over: id, phase (0 started,
 /// 1 moved, 2 ended, 3 cancelled) and physical pixels. Used when iOS 17/18
 /// does not deliver touches to the winit view itself.

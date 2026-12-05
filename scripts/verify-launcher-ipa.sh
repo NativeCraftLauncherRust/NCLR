@@ -20,6 +20,9 @@ unzip -q "$IPA" -d "$UPLOAD"
 
 APP="$(find "$UPLOAD/Payload" -maxdepth 1 -name '*.app' -type d -print -quit)"
 test -n "$APP"
+if grep -q 'NCLRMenuCursor' "$SOURCE"; then
+    cmp "$ROOT/assets/cursor/dot.png" "$APP/NCLRMenuCursor.png"
+fi
 EXECUTABLE="$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
 test -f "$EXECUTABLE"
 xcrun lipo -verify_arch "$ARCH" "$EXECUTABLE"

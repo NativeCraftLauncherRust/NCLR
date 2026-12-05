@@ -80,6 +80,35 @@ pub extern "C" fn horizon_ios_hardware_mouse_motion(dx: f64, dy: f64, x: f64, y:
     let _ = (dx, dy, x, y);
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_hardware_mouse_delta(dx: f64, dy: f64) {
+    #[cfg(target_os = "ios")]
+    if dx.is_finite() && dy.is_finite() && (dx != 0.0 || dy != 0.0) {
+        horizon_client::entry::note_ios_keyboard_mouse_input();
+        winit::platform::ios::send_hardware_mouse_delta(dx, dy);
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = (dx, dy);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_hardware_mouse_position(x: f64, y: f64) {
+    #[cfg(target_os = "ios")]
+    if x.is_finite() && y.is_finite() {
+        winit::platform::ios::send_hardware_mouse_position(x, y);
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = (x, y);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_set_locked_mouse_cursor(locked: i32) {
+    #[cfg(target_os = "ios")]
+    horizon_client::entry::set_ios_locked_mouse_cursor(locked != 0);
+    #[cfg(not(target_os = "ios"))]
+    let _ = locked;
+}
+
 /// External mouse buttons: 0 left, 1 right, 2 middle.
 #[unsafe(no_mangle)]
 pub extern "C" fn horizon_ios_hardware_mouse_button(button: i32, pressed: i32) {

@@ -271,6 +271,16 @@ pub fn send_hardware_mouse_motion(dx: f64, dy: f64, x: f64, y: f64) {
     crate::platform_impl::hardware_input::send_mouse_motion(dx, dy, x, y);
 }
 
+/// Sends relative gameplay motion without moving the menu cursor.
+pub fn send_hardware_mouse_delta(dx: f64, dy: f64) {
+    crate::platform_impl::hardware_input::send_mouse_delta(dx, dy);
+}
+
+/// Sends a menu cursor position in physical pixels without turning the camera.
+pub fn send_hardware_mouse_position(x: f64, y: f64) {
+    crate::platform_impl::hardware_input::send_mouse_position(x, y);
+}
+
 /// Sends a touch the shell's window-level forwarder took over: id, phase
 /// (0 started, 1 moved, 2 ended, 3 cancelled) and physical pixels.
 pub fn send_touch(id: u64, phase: u8, x: f64, y: f64) {

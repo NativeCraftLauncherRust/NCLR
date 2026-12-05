@@ -16,6 +16,7 @@ pub struct ViewControllerState {
     prefers_status_bar_hidden: Cell<bool>,
     preferred_status_bar_style: Cell<UIStatusBarStyle>,
     prefers_home_indicator_auto_hidden: Cell<bool>,
+    prefers_pointer_locked: Cell<bool>,
     supported_orientations: Cell<UIInterfaceOrientationMask>,
     preferred_screen_edges_deferring_system_gestures: Cell<UIRectEdge>,
 }
@@ -53,6 +54,17 @@ declare_class!(
         #[method(prefersHomeIndicatorAutoHidden)]
         fn prefers_home_indicator_auto_hidden(&self) -> bool {
             self.ivars().prefers_home_indicator_auto_hidden.get()
+        }
+
+        #[method(prefersPointerLocked)]
+        fn prefers_pointer_locked(&self) -> bool {
+            self.ivars().prefers_pointer_locked.get()
+        }
+
+        // The launcher sets both game controllers before asking UIKit to re-query them.
+        #[method(nclrSetPointerLockWanted:)]
+        fn set_pointer_lock_wanted(&self, wanted: bool) {
+            self.ivars().prefers_pointer_locked.set(wanted);
         }
 
         #[method(supportedInterfaceOrientations)]
@@ -144,6 +156,7 @@ impl WinitViewController {
             prefers_status_bar_hidden: Cell::new(false),
             preferred_status_bar_style: Cell::new(UIStatusBarStyle::Default),
             prefers_home_indicator_auto_hidden: Cell::new(false),
+            prefers_pointer_locked: Cell::new(false),
             supported_orientations: Cell::new(UIInterfaceOrientationMask::All),
             preferred_screen_edges_deferring_system_gestures: Cell::new(UIRectEdge::empty()),
         });

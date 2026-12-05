@@ -48,6 +48,7 @@ declare_class!(
         #[method(becomeKeyWindow)]
         fn become_key_window(&self) {
             let mtm = MainThreadMarker::new().unwrap();
+            app_state::record_key_window(self);
             app_state::handle_nonuser_event(
                 mtm,
                 EventWrapper::StaticEvent(Event::WindowEvent {

@@ -1,0 +1,67 @@
+--- a/crates/horizon-client-render/src/hud.rs
++++ b/crates/horizon-client-render/src/hud.rs
+@@ -1407,6 +1407,13 @@
+             images.push(((*name).to_owned(), width, height, rgba));
+         }
+         images.extend(crate::touch::touchpad::atlas_images());
++        #[cfg(target_os = "ios")]
++        if let Some(path) = std::env::var_os("NCLR_MENU_CURSOR_PNG")
++            && let Some((w, h, rgba)) =
++                crate::touch::touchpad::uploaded_png(std::path::Path::new(&path), 256 * 256)
++        {
++            images.push(("nclr/menu_cursor".to_owned(), w, h, rgba));
++        }
+         images.sort_by(|a, b| b.2.cmp(&a.2).then(b.1.cmp(&a.1)));
+         let (width, placements, glyph_region) =
+             Self::layout_leaving_out(&mut images, &mut animated, &cit_names, MAX_ATLAS_SIZE)
+@@ -1929,6 +1936,15 @@
+             color,
+         );
+     }
++    #[cfg(target_os = "ios")]
++    pub fn draw_menu_cursor(&mut self, atlas: &HudAtlas, center: (f32, f32), pixels_per_point: f32) {
++        if let Some(r) = atlas.sprites.get("nclr/menu_cursor").copied() {
++            let scale = 18.0 * pixels_per_point / (self.scale * r.w.max(r.h) as f32);
++            let (w, h) = (r.w as f32 * scale, r.h as f32 * scale);
++            self.rect_uv(center.0 - w / 2.0, center.1 - h / 2.0, w, h, r, u32::MAX);
++        }
++    }
++
+     pub fn sprite(&mut self, atlas: &HudAtlas, name: &str, x: f32, y: f32) {
+         if let Some(r) = atlas.sprites.get(name).copied() {
+             self.rect_uv(x, y, r.w as f32, r.h as f32, r, u32::MAX);
+--- a/crates/horizon-client-render/src/touch/touchpad.rs
++++ b/crates/horizon-client-render/src/touch/touchpad.rs
+@@ -1121,7 +1121,7 @@
+     name.starts_with(UPLOAD_PREFIX)
+ }
+ 
+-fn uploaded_png(path: &Path, budget: u32) -> Option<(u32, u32, Vec<u8>)> {
++pub(crate) fn uploaded_png(path: &Path, budget: u32) -> Option<(u32, u32, Vec<u8>)> {
+     // Bound compressed input and validate dimensions before RGBA allocation.
+     let mut bytes = Vec::new();
+     std::fs::File::open(path)
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4864,20 +4864,8 @@
+         if crate::entry::ios_locked_mouse_cursor()
+             && (self.gui_takes_touch() || self.server_packs.prompt.is_some())
+         {
+-            // Sample the two concentric circles in drawable pixels.
+-            // The center is the exact cursor used by menu hit testing.
+             let pixels_per_point = self.window.as_ref().map_or(1.0, |w| w.scale_factor()) as f32;
+-            let radius = 3.0 * pixels_per_point;
+-            let (x, y) = self.cursor;
+-            for (r, color) in [(radius, rgba(0, 0, 0, 255)),
+-                               (radius - pixels_per_point, rgba(255, 255, 255, 255))] {
+-                for row in 0..(2.0 * r).ceil() as u32 {
+-                    let dy = row as f32 + 0.5 - r;
+-                    let half_width = (r * r - dy * dy).max(0.0).sqrt() / batch.scale;
+-                    batch.fill(&self.gui.atlas, x - half_width, y + (dy - 0.5) / batch.scale,
+-                               2.0 * half_width, 1.0 / batch.scale, color);
+-                }
+-            }
++            batch.draw_menu_cursor(&self.gui.atlas, self.cursor, pixels_per_point);
+         }
+         batch
+     }

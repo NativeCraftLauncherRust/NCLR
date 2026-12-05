@@ -79,6 +79,7 @@ sources = [
     root / "ios/NCLRTouchpad.m", root / "ios/NCLRTouchpad.h",
     root / "ios/NCLRResourceDownloader.m", root / "ios/NCLRResourceDownloader.h",
     root / "assets/bedrock-touch/custom_button.png",
+    root / "assets/cursor/dot.png",
     root / "ios/icons/NCLRDefaultSteve.png",
 ]
 with zipfile.ZipFile(ipa) as archive:

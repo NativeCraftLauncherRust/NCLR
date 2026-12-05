@@ -106,6 +106,8 @@ touch_patches=(
     ios-controller
     ios-gamepad-touch-visibility
     ios-yggdrasil
+    ios-locked-mouse-cursor
+    ios-mouse-cursor-style
 )
 removed_touch_patches=()
 restore_touch_overlay() {

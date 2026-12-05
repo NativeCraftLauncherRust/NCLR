@@ -118,6 +118,9 @@ fi
 
 cp "$INFO_PLIST" "$APP/Info.plist"
 nclr_stage_touchpad_resources "$MAIN_SOURCE" "$APP"
+if grep -q 'NCLRMenuCursor' "$MAIN_SOURCE"; then
+    cp -X "$ROOT/assets/cursor/dot.png" "$APP/NCLRMenuCursor.png"
+fi
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $APP_NAME" "$APP/Info.plist"

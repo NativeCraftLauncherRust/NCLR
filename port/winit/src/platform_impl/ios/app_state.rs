@@ -443,8 +443,12 @@ impl AppState {
     }
 }
 
-pub(crate) fn set_key_window(mtm: MainThreadMarker, window: &Retained<WinitUIWindow>) {
+pub(super) fn record_key_window(window: &WinitUIWindow) {
     KEY_WINDOW_ID.store(u64::from(window.id()), Ordering::SeqCst);
+}
+
+pub(crate) fn set_key_window(mtm: MainThreadMarker, window: &Retained<WinitUIWindow>) {
+    record_key_window(window);
     let mut this = AppState::get_mut(mtm);
     match this.state_mut() {
         &mut AppStateImpl::NotLaunched { ref mut queued_windows, .. } => {

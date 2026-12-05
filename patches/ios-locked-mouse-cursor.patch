@@ -1,0 +1,82 @@
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -166,6 +166,19 @@
+ #[cfg(target_os = "ios")]
+ pub fn ios_pointer_hidden() -> bool {
+     IOS_POINTER_HIDDEN.load(Ordering::SeqCst)
++}
++
++#[cfg(target_os = "ios")]
++static IOS_LOCKED_MOUSE_CURSOR: AtomicBool = AtomicBool::new(false);
++
++#[cfg(target_os = "ios")]
++pub fn set_ios_locked_mouse_cursor(locked: bool) {
++    IOS_LOCKED_MOUSE_CURSOR.store(locked, Ordering::SeqCst);
++}
++
++#[cfg(target_os = "ios")]
++pub fn ios_locked_mouse_cursor() -> bool {
++    IOS_LOCKED_MOUSE_CURSOR.load(Ordering::SeqCst)
+ }
+ 
+ /// The shell's virtual-mouse drag is active: one finger is turning the view,
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4860,6 +4860,25 @@
+         if let Some(bounds) = self.keyboard_button_rect(batch.width, batch.height) {
+             self.touch.draw_keyboard_overlay(&mut batch, &self.gui.atlas, bounds);
+         }
++        #[cfg(target_os = "ios")]
++        if crate::entry::ios_locked_mouse_cursor()
++            && (self.gui_takes_touch() || self.server_packs.prompt.is_some())
++        {
++            // Sample the two concentric circles in drawable pixels.
++            // The center is the exact cursor used by menu hit testing.
++            let pixels_per_point = self.window.as_ref().map_or(1.0, |w| w.scale_factor()) as f32;
++            let radius = 3.0 * pixels_per_point;
++            let (x, y) = self.cursor;
++            for (r, color) in [(radius, rgba(0, 0, 0, 255)),
++                               (radius - pixels_per_point, rgba(255, 255, 255, 255))] {
++                for row in 0..(2.0 * r).ceil() as u32 {
++                    let dy = row as f32 + 0.5 - r;
++                    let half_width = (r * r - dy * dy).max(0.0).sqrt() / batch.scale;
++                    batch.fill(&self.gui.atlas, x - half_width, y + (dy - 0.5) / batch.scale,
++                               2.0 * half_width, 1.0 / batch.scale, color);
++                }
++            }
++        }
+         batch
+     }
+     fn hud_layers(&mut self, size: [u32; 2]) -> HudBatch {
+@@ -10374,23 +10393,16 @@
+                             self.reset_touchpad_context(event_loop, None);
+                         }
+                         let mouse = crate::entry::ios_hardware_mouse();
+-                        if self.ios_hardware_mouse && !mouse {
+-                            self.captured = false;
++                        let mouse_look = mouse
++                            && self.keyboard_mouse
++                            && self.pending_save.is_none()
++                            && !self.gui_takes_touch()
++                            && self.server_packs.prompt.is_none();
++                        if mouse || self.ios_hardware_mouse {
++                            self.captured = mouse_look;
+                         }
+                         self.ios_hardware_mouse = mouse;
+-                        if self.ios_hardware_mouse
+-                            && self.screen == Screen::Playing
+-                            && self.title.is_none()
+-                        {
+-                            self.captured = true;
+-                        }
+-                        // The shell hides its system pointer while the game
+-                        // holds the pointer, and brings it back for menus.
+-                        crate::entry::set_ios_pointer_hidden(
+-                            self.captured
+-                                && self.screen == Screen::Playing
+-                                && self.title.is_none(),
+-                        );
++                        crate::entry::set_ios_pointer_hidden(mouse_look);
+                     }
+                     let now = Instant::now();
+                     horizon_threads::work::tick_start();
