@@ -1,0 +1,495 @@
+diff --git a/crates/horizon-client/Cargo.toml b/crates/horizon-client/Cargo.toml
+index 7b7a557..ea1e8dd 100644
+--- a/crates/horizon-client/Cargo.toml
++++ b/crates/horizon-client/Cargo.toml
+@@ -20,6 +20,7 @@ horizon-guest-stack = { path = "../horizon-guest-stack" }
+ horizon-cosmetics = { path = "../horizon-cosmetics" }
+ horizon-hooks = { path = "../horizon-hooks" }
+ horizon-mod-runtime = { path = "../horizon-mod-runtime" }
++horizon-voice = { path = "../horizon-voice" }
+ mod_api = { package = "horizon-mod-vocab", path = "../horizon-mod-vocab" }
+ horizon-engine-slots = { path = "../horizon-engine-slots" }
+ horizon-mod-api-macros = { path = "../horizon-mod-api-macros" }
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 55bd735..1245d46 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -111,6 +111,7 @@ pub mod points {
+ }
+ mod host;
+ mod native_hooks;
++mod voice;
+ use event_loop::EventLoopCtl;
+ use hand::interact_location;
+ pub(crate) use hit::Hit;
+@@ -1759,6 +1760,42 @@ struct Game<'a> {
+     attachment_indexes: attachment_index::Indexes,
+     /// Connected to a server: the world comes from the network (game/network/remote/mod.rs).
+     remote: Option<remote::Remote>,
++    /// Simple Voice Chat session (game/voice.rs): handshake, groups, audio link.
++    voice: horizon_voice::Session,
++    /// Open UDP link once the server sent a secret (game/voice).
++    voice_link: Option<horizon_voice::link::Link>,
++    voice_decoder: Option<horizon_voice::codec::Decoder>,
++    voice_encoder: Option<horizon_voice::codec::Encoder>,
++    /// Capture is running (the app owns it).
++    voice_mic_live: bool,
++    /// Samples read from the app that do not make a whole frame yet.
++    voice_mic_pending: Vec<f32>,
++    /// The server acknowledged our authenticate packet.
++    voice_authenticated: bool,
++    /// Fabric channel registration was sent for this connection.
++    voice_registered: bool,
++    /// Ticks since the secret request went out (retried until answered).
++    voice_handshake: u32,
++    /// Ticks between status-file writes.
++    voice_status_tick: u8,
++    /// Audio frames the mic path has sent.
++    voice_frames_sent: u32,
++    /// Audio packets we have received and decoded.
++    voice_sounds_received: u32,
++    /// Did the last push_voice reach the mixer (false = no audio output).
++    voice_push_ok: bool,
++    /// Highest sound sequence played per speaker, to drop duplicates and late packets.
++    voice_last_sequence: std::collections::HashMap<u128, i64>,
++    /// One Opus decoder per speaker: streams must not share predictor state.
++    voice_decoders: std::collections::HashMap<u128, horizon_voice::codec::Decoder>,
++    /// Loudest microphone sample seen (0 = capture is silent).
++    voice_mic_peak: f32,
++    /// Smoothed microphone gain (automatic gain control).
++    voice_mic_gain: f32,
++    /// Refusals from `mic::start`; three in a row stops the retries.
++    voice_mic_failures: u32,
++    /// Ticks waited since the last `mic::start` attempt.
++    voice_mic_wait: u32,
+     /// The current connection came from Realms (retained for reconnect).
+     realm_session: bool,
+     /// Replay playback (game/replay.rs), and Horizon Studio's editor on it (game/studio.rs).
+@@ -4483,6 +4520,7 @@ impl Game<'_> {
+     }
+     fn tick(&mut self) -> Result<()> {
+         self.expire_client_cracks();
++        self.tick_voice();
+         if self.agent.hold_server {
+             return Ok(());
+         }
+@@ -11065,6 +11103,25 @@ impl<'a> Game<'a> {
+             entity_initialization: Default::default(),
+             attachment_indexes: Default::default(),
+             remote: None,
++            voice: horizon_voice::Session::new(),
++            voice_link: None,
++            voice_decoder: None,
++            voice_encoder: None,
++            voice_mic_live: false,
++            voice_mic_pending: Vec::new(),
++            voice_authenticated: false,
++            voice_registered: false,
++            voice_handshake: 0,
++            voice_status_tick: 0,
++            voice_frames_sent: 0,
++            voice_sounds_received: 0,
++            voice_push_ok: false,
++            voice_last_sequence: Default::default(),
++            voice_decoders: Default::default(),
++            voice_mic_peak: 0.0,
++            voice_mic_gain: 1.0,
++            voice_mic_failures: 0,
++            voice_mic_wait: 100,
+             realm_session: false,
+             replay: Default::default(),
+             studio: Default::default(),
+diff --git a/crates/horizon-client/src/game/network/remote/mod.rs b/crates/horizon-client/src/game/network/remote/mod.rs
+index b1a918f..f016a8c 100644
+--- a/crates/horizon-client/src/game/network/remote/mod.rs
++++ b/crates/horizon-client/src/game/network/remote/mod.rs
+@@ -3238,6 +3238,10 @@ impl Game<'_> {
+             // thread, after all preceding packets (especially teleports).
+             C::Ping(p) => self.send(S::Pong(p)),
+             // The server's next generation of mod registries: all of it or the connection.
++            // Simple Voice Chat: secret handshake and group state (game/voice.rs).
++            C::CustomPayload(p) if p.channel.starts_with("voicechat:") => {
++                self.voice_payload(&p);
++            }
+             C::CustomPayload(p) if p.channel == horizon_client::datapack_net::CHANNEL => {
+                 horizon_client::datapack_net::accept_chunk(&p.data)?;
+             }
+diff --git a/crates/horizon-client/src/game/voice/.game-area b/crates/horizon-client/src/game/voice/.game-area
+new file mode 100644
+index 0000000..1efcff9
+--- /dev/null
++++ b/crates/horizon-client/src/game/voice/.game-area
+@@ -0,0 +1 @@
++Area roots are discovered; child folders belong to their module.
+diff --git a/crates/horizon-client/src/game/voice/mod.rs b/crates/horizon-client/src/game/voice/mod.rs
+new file mode 100644
+index 0000000..809156c
+--- /dev/null
++++ b/crates/horizon-client/src/game/voice/mod.rs
+@@ -0,0 +1,366 @@
++//! Simple Voice Chat client (game/voice): control-plane handshake, the UDP audio
++//! link, playback through the engine's own mixer, microphone capture, and the
++//! touch panel's group commands.
++//!
++//! The wire format, crypto, Opus and the socket live in the `horizon-voice` crate;
++//! this module only connects them to the game. The app owns the microphone and the
++//! `AVAudioSession`, so the engine never starts audio capture on its own.
++use std::net::ToSocketAddrs;
++
++use horizon_protocol::packets::configuration::CustomPayload;
++use horizon_protocol::packets::play::Serverbound;
++
++/// Mixer id this client's audio is filed under.
++const MOD_ID: &str = "nclrvoice";
++
++/// 状态文件里的构建标识，用于确认手机上跑的是哪一版。
++const BUILD: &str = "nomic";
++
++impl super::Game<'_> {
++    /// Once per tick: handshake, link, both audio directions, panel commands.
++    pub(super) fn tick_voice(&mut self) {
++        if self.remote.is_none() {
++            self.stop_voice();
++            return;
++        }
++        if !self.voice_registered {
++            // Fabric only sends custom payloads to connections that declared them
++            // (fabric-networking-api-v1:register); SVC's secret never arrives without it.
++            self.voice_send(
++                horizon_voice::register::REGISTER_CHANNEL,
++                horizon_voice::register::registration_payload(),
++            );
++            eprintln!(
++                "[voice] registered {} channels",
++                horizon_voice::register::VOICE_CHANNELS.len()
++            );
++            self.voice_registered = true;
++        }
++        // Until the server answers, ask again every second: the first request can be
++        // sent while the play connection is still coming up, and losing it would leave
++        // voice silent for the whole session.
++        if self.voice.secret().is_none() {
++            self.voice_handshake = self.voice_handshake.wrapping_add(1);
++            if self.voice_handshake == 1 || self.voice_handshake % 20 == 0 {
++                let payload = horizon_voice::control::request_secret(
++                    horizon_voice::COMPATIBILITY_VERSION,
++                );
++                eprintln!(
++                    "[voice] sending {} ({} bytes, try {})",
++                    horizon_voice::control::channel::REQUEST_SECRET,
++                    payload.len(),
++                    self.voice_handshake
++                );
++                self.send(Serverbound::CustomPayload(CustomPayload {
++                    channel: horizon_voice::control::channel::REQUEST_SECRET.to_owned(),
++                    data: payload,
++                }));
++            }
++        }
++        if self.voice_link.is_none() {
++            if let Some(secret) = self.voice.secret().cloned() {
++                self.start_voice_link(&secret);
++            }
++        }
++        self.pump_voice();
++        self.pump_mic();
++        // The panel writes a file; polling it every tick is 20 opens a second for
++        // nothing. Four times a second is imperceptible to the player.
++        if self.voice_status_tick % 5 == 0 {
++            }
++        self.voice_status_tick = self.voice_status_tick.wrapping_add(1);
++        if self.voice_status_tick % 20 == 1 {
++            self.write_status();
++        }
++    }
++
++    /// A `voicechat:*` payload from the server.
++    pub(super) fn voice_payload(&mut self, payload: &CustomPayload) {
++        eprintln!("[voice] payload {} ({} bytes)", payload.channel, payload.data.len());
++        if payload.channel == horizon_voice::control::channel::SECRET && self.voice_link.is_some()
++        {
++            // A retried request makes the server issue a new key; the old link would keep
++            // sending packets the server can no longer decrypt.
++            eprintln!("[voice] new secret, reconnecting udp");
++            self.voice_link = None;
++            self.voice_decoder = None;
++            self.voice_encoder = None;
++            self.voice_authenticated = false;
++        }
++        self.voice.on_payload(&payload.channel, &payload.data);
++    }
++
++    /// `key.voice` (B by default): microphone and incoming voice, on or off. Muting stops
++    /// capture at once so a live microphone cannot keep sending, and drops what arrives.
++    fn start_voice_link(&mut self, secret: &horizon_voice::control::SecretInfo) {
++        let host = if secret.voice_host.is_empty() {
++            self.server_address().map(str::to_owned)
++        } else {
++            Some(secret.voice_host.clone())
++        };
++        let Some(host) = host else { return };
++        // The connect screen may have stored "host:port" or a bare IPv6 literal; the
++        // voice port always comes from the server's secret, never from that address.
++        let port = secret.port as u16;
++        let (host, _server_port) = horizon_voice::endpoint::split_host_port(&host, port);
++        let Ok(mut addresses) = (host.as_str(), port).to_socket_addrs() else {
++            return;
++        };
++        let Some(address) = addresses.next() else { return };
++        let Some(key) = horizon_voice::crypto::Secret::from_bytes(&secret.key) else { return };
++        let Ok(link) = horizon_voice::link::Link::connect(address, key, secret.player) else {
++            return;
++        };
++        eprintln!("[voice] secret port={} host={host} -> udp {address}", secret.port);
++        if link.authenticate().is_err() {
++            return;
++        }
++        // The server keeps new connections in `unCheckedConnections` until the client
++        // asks with a ConnectionCheckPacket; only then does audio get forwarded.
++        let _ = link.connection_check();
++        self.voice_link = Some(link);
++        // CONTROL BUILD: no session change either.
++        // Tell the server we are not muted, like the real client does.
++        self.voice_send(horizon_voice::control::channel::UPDATE_STATE, vec![0]);
++        self.voice_decoder = horizon_voice::codec::Decoder::new().ok();
++        self.voice_encoder = horizon_voice::codec::Encoder::new().ok();
++    }
++
++    fn stop_voice(&mut self) {
++        if self.voice_mic_live {
++            horizon_voice::mic::stop();
++            self.voice_mic_live = false;
++        }
++        horizon_voice::mic::audio_session(false);
++        self.voice.reset();
++        self.voice_link = None;
++        self.voice_decoder = None;
++        self.voice_encoder = None;
++        self.voice_authenticated = false;
++        self.voice_registered = false;
++        self.voice_handshake = 0;
++        self.voice_mic_pending.clear();
++        self.voice_mic_wait = 100;
++        self.voice_mic_failures = 0;
++    }
++
++    fn pump_voice(&mut self) {
++        // A burst must not decode for a whole frame: three packets is 60 ms of audio and
++        // the rest waits in the socket for the next tick.
++        for _ in 0..3 {
++            let event = match self.voice_link.as_mut() {
++                Some(link) => link.recv(),
++                None => None,
++            };
++            let Some(event) = event else { break };
++            match event {
++                horizon_voice::link::Event::Sound(sound) => self.play_voice(sound),
++                horizon_voice::link::Event::Authenticated => {
++                    eprintln!("[voice] authenticated");
++                    self.voice_authenticated = true;
++                }
++                horizon_voice::link::Event::KeepAlive => {
++                    if let Some(link) = self.voice_link.as_ref() {
++                        let _ = link.keep_alive();
++                    }
++                }
++                horizon_voice::link::Event::ConnectionCheck => {
++                    if let Some(link) = self.voice_link.as_ref() {
++                        let _ = link.connection_check_ack();
++                    }
++                }
++            }
++        }
++    }
++
++    /// Real-time voice needs 50 frames a second (20 ms each) while the game ticks 20 times,
++    /// so each tick drains up to four frames; reading one would send 40% of the audio.
++    fn pump_mic(&mut self) {
++        if self.voice_link.is_none() {
++            return;
++        }
++        // Local test only: a 440 Hz tone instead of a microphone.
++        if std::env::var_os("NCLR_VOICE_TEST_TONE").is_some() {
++            let mut pcm = [0.0f32; horizon_voice::codec::FRAME];
++            for (index, sample) in pcm.iter_mut().enumerate() {
++                let seconds = index as f32 / horizon_voice::codec::RATE as f32;
++                *sample = 0.2 * (2.0 * std::f32::consts::PI * 440.0 * seconds).sin();
++            }
++            self.send_voice_frame(&pcm);
++            return;
++        }
++        // `mic::start` builds an AVAudioEngine and reconfigures the session, which is far
++        // too heavy to retry every tick: a permission or route failure would create twenty
++        // engines a second and stall the whole app. Try once, then every five seconds, and
++        // stop after three refusals until the player toggles voice again.
++        // CONTROL BUILD: the microphone is never opened (no capture, no PlayAndRecord).
++        if true {
++            return;
++        }
++        if !self.voice_mic_live {
++            const RETRY_TICKS: u32 = 100;
++            const MAX_FAILURES: u32 = 3;
++            if self.voice_mic_failures >= MAX_FAILURES {
++                return;
++            }
++            self.voice_mic_wait = self.voice_mic_wait.wrapping_add(1);
++            if self.voice_mic_wait < RETRY_TICKS {
++                return;
++            }
++            self.voice_mic_wait = 0;
++            if !horizon_voice::mic::start(horizon_voice::codec::RATE) {
++                self.voice_mic_failures = self.voice_mic_failures.wrapping_add(1);
++                return;
++            }
++            self.voice_mic_live = true;
++            self.voice_mic_failures = 0;
++        }
++        while self.voice_mic_pending.len() < horizon_voice::codec::FRAME {
++            let need = horizon_voice::codec::FRAME - self.voice_mic_pending.len();
++            let mut scratch = [0.0f32; horizon_voice::codec::FRAME];
++            let Some(frames) = horizon_voice::mic::read(&mut scratch[..need]) else { break };
++            self.voice_mic_pending.extend_from_slice(&scratch[..frames]);
++            if frames < need {
++                break;
++            }
++        }
++        // A second of backlog means the tick loop fell behind; keeping it would add
++        // latency for the whole session, so drop the oldest audio instead.
++        let backlog = horizon_voice::codec::FRAME * 17;
++        if self.voice_mic_pending.len() > backlog {
++            let excess = self.voice_mic_pending.len() - backlog;
++            self.voice_mic_pending.drain(..excess);
++        }
++        // 20 ms frames; four per tick keeps up with real time on a 20 tps loop.
++        for _ in 0..4 {
++            if self.voice_mic_pending.len() < horizon_voice::codec::FRAME {
++                return;
++            }
++            let frame: Vec<f32> =
++                self.voice_mic_pending.drain(..horizon_voice::codec::FRAME).collect();
++            self.send_voice_frame(&frame);
++        }
++    }
++
++    /// Encodes one frame and queues it on the link; counts it and tracks the mic peak.
++    ///
++    /// A phone microphone is quiet, and Opus spends its bits on whatever level it is
++    /// given, so the listener hears hiss around a faint voice. Lift each frame towards
++    /// `AGC_TARGET` with a smoothed gain: instant gain changes pump audibly.
++    fn send_voice_frame(&mut self, frame: &[f32]) {
++        const AGC_TARGET: f32 = 0.5;
++        const AGC_MAX: f32 = 8.0;
++        const AGC_FLOOR: f32 = 0.004;
++
++        let peak = frame.iter().fold(0.0f32, |most, sample| most.max(sample.abs()));
++        if peak > self.voice_mic_peak {
++            self.voice_mic_peak = peak;
++        }
++        // Silence costs as much to encode as speech, and a muted microphone is silent for
++        // most of a session. Skip those frames: the listener hears the same nothing, and
++        // the encoder (a pure-Rust port at complexity 9) stops eating the game's frame.
++        // A silent frame keeps the previous gain instead of slamming it to maximum.
++        if peak > AGC_FLOOR {
++            let wanted = (AGC_TARGET / peak).clamp(1.0, AGC_MAX);
++            self.voice_mic_gain += (wanted - self.voice_mic_gain) * 0.3;
++        }
++        let gain = self.voice_mic_gain.clamp(1.0, AGC_MAX);
++        let amplified;
++        let samples: &[f32] = if gain > 1.02 {
++            amplified = frame
++                .iter()
++                .map(|sample| (sample * gain).clamp(-1.0, 1.0))
++                .collect::<Vec<f32>>();
++            &amplified
++        } else {
++            frame
++        };
++        if peak * gain > self.voice_mic_peak {
++            self.voice_mic_peak = peak * gain;
++        }
++
++        let (Some(link), Some(encoder)) = (self.voice_link.as_mut(), self.voice_encoder.as_mut())
++        else {
++            return;
++        };
++        let Ok(packet) = encoder.encode(samples) else { return };
++        if link.send_mic(&packet, false).is_ok() {
++            self.voice_frames_sent = self.voice_frames_sent.wrapping_add(1);
++        }
++    }
++
++    fn play_voice(&mut self, sound: horizon_voice::packet::Sound) {
++        self.voice_sounds_received = self.voice_sounds_received.wrapping_add(1);
++
++        // Every speaker is a separate Opus stream: one decoder shared between them feeds
++        // unrelated packets into the same predictor state, which is heard as a buzz.
++        if let Some(last) = self.voice_last_sequence.get(&sound.sender).copied() {
++            if sound.sequence <= last {
++                return;
++            }
++        }
++        let sample_rate = horizon_voice::codec::RATE as u32;
++        if !self.voice_decoders.contains_key(&sound.sender) {
++            let Ok(decoder) = horizon_voice::codec::Decoder::new() else { return };
++            self.voice_decoders.insert(sound.sender, decoder);
++        }
++        let Some(decoder) = self.voice_decoders.get_mut(&sound.sender) else { return };
++        let Ok(pcm) = decoder.decode(&sound.data) else { return };
++        let pcm = pcm.to_vec();
++        self.voice_last_sequence.insert(sound.sender, sound.sequence);
++
++        // SVC's Opus output sits well below full scale on a phone speaker; lift it and
++        // soft-clip instead of letting the mixer's limiter flatten the whole frame.
++        const GAIN: f32 = 4.0;
++        let samples: Vec<f32> = pcm
++            .iter()
++            .map(|sample| (sample * GAIN).clamp(-1.0, 1.0))
++            .collect();
++
++        // Group audio is not attenuated; a nearby speaker's audio is placed `distance`
++        // away. SVC's `distance` field is the maximum range, not the actual distance, so
++        // both play centred at full volume until the sender's entity is resolvable.
++        self.voice_push_ok = self.audio.push_voice(
++            MOD_ID,
++            sound.sender,
++            &samples,
++            sample_rate,
++            None,
++        );
++    }
++
++    /// The touch panel writes `Documents/config/nclrvoice-cmd.txt`; take it once.
++    fn voice_send(&mut self, channel: &str, data: Vec<u8>) {
++        self.send(Serverbound::CustomPayload(CustomPayload {
++            channel: channel.to_owned(),
++            data,
++        }));
++    }
++
++    /// The panel lists what the server offers; write it when it changes.
++    fn write_status(&mut self) {
++        let Some(home) = std::env::var_os("HORIZON_HOME") else { return };
++        let directory = std::path::PathBuf::from(home).join("config");
++        let _ = std::fs::create_dir_all(&directory);
++        let secret = self.voice.secret();
++        let text = format!(
++            "build={}\nlink={}\nauthenticated={}\nmic={}\ngroup={}\nudp_port={}\nrange={}\ngroups={}\nframes_sent={}\nsounds={}\npush_ok={}\nmic_peak={:.3}\n",
++            BUILD,
++            if self.voice_link.is_some() { "up" } else { "down" },
++            self.voice_authenticated,
++            self.voice_mic_live,
++            self.voice
++                .group()
++                .map(|id| format!("{id:032x}"))
++                .unwrap_or_else(|| "none".to_owned()),
++            secret.map(|secret| secret.port).unwrap_or(0),
++            secret.map(|secret| secret.distance).unwrap_or(0.0),
++            self.voice.groups().len(),
++            self.voice_frames_sent,
++            self.voice_sounds_received,
++            self.voice_push_ok,
++            self.voice_mic_peak,
++        );
++        let _ = std::fs::write(directory.join("nclrvoice-status.txt"), text);
++    }
++}

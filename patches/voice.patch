@@ -123,10 +123,10 @@ index 0000000..1efcff9
 +Area roots are discovered; child folders belong to their module.
 diff --git a/crates/horizon-client/src/game/voice/mod.rs b/crates/horizon-client/src/game/voice/mod.rs
 new file mode 100644
-index 0000000..998390d
+index 0000000..809156c
 --- /dev/null
 +++ b/crates/horizon-client/src/game/voice/mod.rs
-@@ -0,0 +1,364 @@
+@@ -0,0 +1,366 @@
 +//! Simple Voice Chat client (game/voice): control-plane handshake, the UDP audio
 +//! link, playback through the engine's own mixer, microphone capture, and the
 +//! touch panel's group commands.
@@ -143,7 +143,7 @@ index 0000000..998390d
 +const MOD_ID: &str = "nclrvoice";
 +
 +/// 状态文件里的构建标识，用于确认手机上跑的是哪一版。
-+const BUILD: &str = "svc23";
++const BUILD: &str = "nomic";
 +
 +impl super::Game<'_> {
 +    /// Once per tick: handshake, link, both audio directions, panel commands.
@@ -248,9 +248,7 @@ index 0000000..998390d
 +        // asks with a ConnectionCheckPacket; only then does audio get forwarded.
 +        let _ = link.connection_check();
 +        self.voice_link = Some(link);
-+        // Shows the on-screen microphone and puts the session into voice mode once; the
-+        // microphone itself still starts lazily in `pump_mic`.
-+        horizon_voice::mic::audio_session(true);
++        // CONTROL BUILD: no session change either.
 +        // Tell the server we are not muted, like the real client does.
 +        self.voice_send(horizon_voice::control::channel::UPDATE_STATE, vec![0]);
 +        self.voice_decoder = horizon_voice::codec::Decoder::new().ok();
@@ -324,6 +322,10 @@ index 0000000..998390d
 +        // too heavy to retry every tick: a permission or route failure would create twenty
 +        // engines a second and stall the whole app. Try once, then every five seconds, and
 +        // stop after three refusals until the player toggles voice again.
++        // CONTROL BUILD: the microphone is never opened (no capture, no PlayAndRecord).
++        if true {
++            return;
++        }
 +        if !self.voice_mic_live {
 +            const RETRY_TICKS: u32 = 100;
 +            const MAX_FAILURES: u32 = 3;
