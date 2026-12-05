@@ -57,13 +57,9 @@ final class NCLRSidebarController: UIViewController {
         state.selectedPage = page
     }
 
-    @objc(updateAccountWithName:detail:avatarURL:)
-    func updateAccount(name: String, detail: String, avatarURL: String?) {
-        let url = avatarURL.flatMap(URL.init(string:))
-        let account = NCLRSidebarAccount(
-            name: name, detail: detail,
-            avatarURL: url?.scheme?.lowercased() == "https" ? url : nil
-        )
+    @objc(updateAccountWithName:detail:avatarImage:)
+    func updateAccount(name: String, detail: String, avatarImage: UIImage?) {
+        let account = NCLRSidebarAccount(name: name, detail: detail, avatarImage: avatarImage)
         if state.account != account {
             state.account = account
         }
@@ -81,7 +77,7 @@ private struct NCLRSidebarPalette {
 private struct NCLRSidebarAccount: Equatable {
     var name = "未登录"
     var detail = "Microsoft 账号"
-    var avatarURL: URL?
+    var avatarImage: UIImage?
 }
 
 private final class NCLRSidebarState: ObservableObject {
@@ -111,6 +107,7 @@ private struct NCLRSidebarView: View {
         (title: "模组", symbol: "shippingbox.fill"),
         (title: "光影", symbol: "sun.max.fill"),
         (title: "资源包", symbol: "square.grid.2x2.fill"),
+        (title: "下载", symbol: "arrow.down.circle.fill"),
         (title: "触控", symbol: "pointer.arrow.ipad"),
         (title: "设置", symbol: "gearshape.fill")
     ]
@@ -245,14 +242,16 @@ private struct NCLRSidebarView: View {
             selectionHandler(accountPage)
         } label: {
             HStack(spacing: 10) {
-                AsyncImage(url: state.account.avatarURL) { image in
-                    image.resizable().interpolation(.none).scaledToFit()
-                } placeholder: {
-                    Text("N")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(palette.accent)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(palette.accent.opacity(0.16), ignoresSafeAreaEdges: [])
+                Group {
+                    if let image = state.account.avatarImage {
+                        Image(uiImage: image).resizable().interpolation(.none).scaledToFit()
+                    } else {
+                        Text(state.account.name == "未登录" ? "N" : String(state.account.name.prefix(1)))
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(palette.accent)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(palette.accent.opacity(0.16), ignoresSafeAreaEdges: [])
+                    }
                 }
                 .frame(width: 32, height: 32)
                 .clipped()

@@ -97,6 +97,23 @@ if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
     xcrun nm -m -U "$APP/$APP_NAME" > "$OUT/launcher-symbols.txt"
     grep -Fq 'downloadSourceChanged:' "$OUT/launcher-symbols.txt"
     grep -Fq -- '-[NCLRResourceDownloader fetchResource:' "$OUT/launcher-symbols.txt"
+    if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRDownloadCenter[.]h[>"]' "$MAIN_SOURCE"; then
+        grep -Fq '_OBJC_CLASS_$_NCLRDownloadCenterController' "$OUT/launcher-symbols.txt"
+        grep -Fq 'NCLRCommunityValidateResourceArchive' "$OUT/launcher-symbols.txt"
+        grep -Fq 'nclr_community_validate_archive' "$OUT/launcher-symbols.txt"
+    fi
+    if grep -Fq 'NCLRCommunityRequest' "$MAIN_SOURCE"; then
+        grep -Fq -- '-[NCLRAccountController handleWardrobeAction:values:]' "$OUT/launcher-symbols.txt"
+        grep -Fq -- '-[NCLRAccountController createOfflineAccount]' "$OUT/launcher-symbols.txt"
+        grep -Fq -- '-[NCLRAccountController showSettingsForAccount:' "$OUT/launcher-symbols.txt"
+        grep -Fq 'NCLRAccountWardrobeController' "$OUT/launcher-symbols.txt"
+        grep -Fq 'NCLRAccountSheetController' "$OUT/launcher-symbols.txt"
+        cp "$ROOT/ios/icons/NCLRDefaultSteve.png" "$APP/NCLRDefaultSteve.png"
+        grep -Fq -- '-[NCLRAccountController authenticateCommunity:' "$OUT/launcher-symbols.txt"
+        LC_ALL=C strings -a "$APP/$APP_NAME" > "$OUT/launcher-strings.txt"
+        grep -Fq 'account-settings.json' "$OUT/launcher-strings.txt"
+        grep -Fq '/sessionserver/session/minecraft/join' "$OUT/launcher-strings.txt"
+    fi
 fi
 
 cp "$INFO_PLIST" "$APP/Info.plist"

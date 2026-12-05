@@ -12,7 +12,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setSelectedPage:(NSInteger)page animated:(BOOL)animated;
 - (void)updateAccountWithName:(NSString *)name
                        detail:(NSString *)detail
-                    avatarURL:(nullable NSString *)avatarURL;
+                    avatarImage:(nullable UIImage *)avatarImage;
 @end
 
 NS_ASSUME_NONNULL_END

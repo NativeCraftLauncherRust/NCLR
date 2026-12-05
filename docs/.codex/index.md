@@ -1,9 +1,9 @@
 # NCLR 项目上下文
 
-Last reviewed 2026-11-30
+Last reviewed 2026-12-05
 
-- [features.md](features.md) 记录 SwiftUI 侧边栏、页面转场、动效开关与触控控制器。
-- [memory.md](memory.md) 记录本次实现的稳定性和构建约束。
+- [features.md](features.md) 记录 SwiftUI 侧边栏、原生资源下载中心、页面转场、动效开关与触控控制器。
+- [memory.md](memory.md) 记录实现稳定性、后台下载恢复和构建约束。
 
 ## 构建入口
 
@@ -12,6 +12,7 @@ Last reviewed 2026-11-30
 - 独立旧版启动器使用 `ios/main_launcher_only.m`，由 `ios/build-launcher.sh` 构建。
 - 发布前运行 `scripts/check-launcher-source.sh`，产物生成后运行 `scripts/verify-launcher-ipa.sh`。
 - `scripts/prepare-horizon.sh` 在基础 iOS 补丁之上按依赖顺序应用触控补丁，包含 touchpad 疾跑触发模式、菜单 Esc 双态图与视角灵敏度。触控专项测试使用 `cargo test -p horizon-client-render --lib touch:: --profile fast -- --skip touch::draw::tests`。
+- 社区模组客户端位于 `port/hzr-community`，由 `scripts/prepare-horizon.sh` 复制进干净 Horizon 树；新增或调整源码 overlay 时同步检查 prepare 顺序及逆序验证清单。
 - 打包使用应用了当前触控补丁的 `libhorizon_ios.a`，让游戏端读取启动器写入的布局。
 
 ## WASM 标准库

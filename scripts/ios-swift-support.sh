@@ -52,12 +52,18 @@ nclr_compile_ios_sources() {
 
     if nclr_uses_swift_sidebar "$source"; then
         # Library compilation supplies @objc symbols alongside Objective-C main.
-        # Objective-C consumes the hand-written NCLRSidebar.h.
+        local swift_sources=("$ROOT/ios/NCLRSidebar.swift")
+        if grep -Fq '#import "NCLRAccountSheets.h"' "$source"; then
+            swift_sources+=("$ROOT/ios/NCLRAccountSheets.swift")
+        fi
+        if grep -Fq '#import "NCLRDownloadCenter.h"' "$source"; then
+            swift_sources+=("$ROOT/ios/NCLRDownloadCenter.swift")
+        fi
         xcrun --sdk "$SDK_NAME" swiftc \
             -sdk "$SDK" -target "$IOS_TARGET" \
             -swift-version 5 -parse-as-library -module-name NCLRSidebar \
-            -O -whole-module-optimization -emit-object \
-            "$ROOT/ios/NCLRSidebar.swift" -o "$objects/NCLRSidebar.o"
+            -O -whole-module-optimization -import-objc-header "$ROOT/ios/NCLRResourceCenter-Bridging.h" -emit-object \
+            "${swift_sources[@]}" -o "$objects/NCLRSidebar.o"
         IOS_OBJECTS+=("$objects/NCLRSidebar.o")
         # The Swift driver supplies SDK overlays and runtime compatibility libs.
         IOS_LINKER=(xcrun --sdk "$SDK_NAME" swiftc -sdk "$SDK" -target "$IOS_TARGET")
@@ -69,6 +75,14 @@ nclr_compile_ios_sources() {
             -fobjc-arc -O2 -I "$ROOT/ios" \
             -c "$ROOT/ios/NCLRResourceDownloader.m" -o "$objects/NCLRResourceDownloader.o"
         IOS_OBJECTS+=("$objects/NCLRResourceDownloader.o")
+    fi
+
+    if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRModCommunity[.]h[>"]' "$source"; then
+        xcrun --sdk "$SDK_NAME" clang \
+            -target "$IOS_TARGET" -isysroot "$SDK" \
+            -fobjc-arc -O2 -I "$ROOT/ios" \
+            -c "$ROOT/ios/NCLRModCommunity.m" -o "$objects/NCLRModCommunity.o"
+        IOS_OBJECTS+=("$objects/NCLRModCommunity.o")
     fi
 
     if nclr_uses_touchpad_layout "$source"; then

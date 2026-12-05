@@ -1,0 +1,129 @@
+diff --git a/crates/horizon-client-render/src/auth.rs b/crates/horizon-client-render/src/auth.rs
+--- a/crates/horizon-client-render/src/auth.rs
++++ b/crates/horizon-client-render/src/auth.rs
+@@ -20,6 +20,7 @@
+     pub uuid: u128,
+     pub xuid: Option<String>,
+     access_token: String,
++    yggdrasil_api: Option<String>,
+ }
+ impl std::fmt::Debug for AuthSession {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+@@ -47,6 +48,7 @@
+             uuid,
+             xuid: None,
+             access_token: access_token.to_owned(),
++            yggdrasil_api: None,
+         }
+     }
+ 
+@@ -68,14 +70,27 @@
+         let access_token = field("access_token")
+             .filter(|t| !t.is_empty())
+             .ok_or("the session has no access token")?;
+-        if field("user_type").is_some_and(|t| t != "msa") {
+-            return Err("the session is not a Microsoft account session".into());
+-        }
++        let yggdrasil_api = match field("user_type") {
++            None | Some("msa") => None,
++            Some("yggdrasil") => {
++                let api = field("yggdrasil_api")
++                    .filter(|api| !api.chars().any(|c: char| c.is_whitespace() || c.is_control()))
++                    .filter(|api| !api.contains(['?', '#', '\\']))
++                    .filter(|api| api.strip_prefix("https://").is_some_and(|tail| {
++                        let host = tail.split('/').next().unwrap_or("");
++                        !host.is_empty() && !host.contains('@')
++                    }))
++                    .ok_or("the session has no valid HTTPS Yggdrasil API")?;
++                Some(api.trim_end_matches('/').to_owned())
++            }
++            _ => return Err("unsupported account session".into()),
++        };
+         Ok(Self {
+             name: name.to_owned(),
+             uuid,
+             xuid: field("xuid").map(str::to_owned),
+             access_token: access_token.to_owned(),
++            yggdrasil_api,
+         })
+     }
+     /// Read the session file the launcher wrote and delete it at once. It
+@@ -130,6 +145,12 @@
+     let _ = CURRENT.set(Arc::new(session));
+ }
+ pub fn current() -> Option<Arc<AuthSession>> {
++    game_account().filter(|session| session.yggdrasil_api.is_none())
++}
++
++/// The selected game identity can also use a community session. Microsoft
++/// services (Realms, chat keys, social and cosmetics) use `current()`.
++pub fn game_account() -> Option<Arc<AuthSession>> {
+     CURRENT.get().cloned()
+ }
+ 
+@@ -306,10 +327,18 @@
+ }
+ 
+ fn join_server_once(session: &AuthSession, server_hash: &str) -> Result<(), JoinError> {
+-    let doc = discovery()?;
+-    let url = endpoint(&doc, "session", "join").ok_or(JoinError::Unavailable)?;
+-    match agent()
+-        .post(&url)
++    let url = if let Some(api) = &session.yggdrasil_api {
++        format!("{api}/sessionserver/session/minecraft/join")
++    } else {
++        let doc = discovery()?;
++        endpoint(&doc, "session", "join").ok_or(JoinError::Unavailable)?
++    };
++    let client = if session.yggdrasil_api.is_some() {
++        ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).redirects(0).build()
++    } else {
++        agent()
++    };
++    match client.post(&url)
+         .set("Content-Type", "application/json; charset=utf-8")
+         .send_string(&join_request(session, server_hash))
+     {
+@@ -476,6 +505,9 @@
+ 
+ /// Prepare keys for this player, independently of the other local accounts.
+ pub fn prepare_chat_keys_for(session: Arc<AuthSession>, now: bool) {
++    if session.yggdrasil_api.is_some() {
++        return;
++    }
+     let uuid = session.uuid;
+     let mut accounts = CHAT_KEYS.lock().unwrap();
+     let keys = accounts.entry(uuid).or_default();
+diff --git a/crates/horizon-client/src/game/network/remote/mod.rs b/crates/horizon-client/src/game/network/remote/mod.rs
+--- a/crates/horizon-client/src/game/network/remote/mod.rs
++++ b/crates/horizon-client/src/game/network/remote/mod.rs
+@@ -2083,7 +2083,7 @@
+     pub(super) fn auth(&self) -> Option<std::sync::Arc<horizon_client::auth::AuthSession>> {
+         match self.options.split_guest {
+             true => self.split_auth.clone(),
+-            false => horizon_client::auth::current(),
++            false => horizon_client::auth::game_account(),
+         }
+     }
+     /// Connected to a server in online mode (its Login): each player needs its own account.
+diff --git a/crates/horizon-client/src/game/world/integrated.rs b/crates/horizon-client/src/game/world/integrated.rs
+--- a/crates/horizon-client/src/game/world/integrated.rs
++++ b/crates/horizon-client/src/game/world/integrated.rs
+@@ -473,7 +473,7 @@
+         horizon_client::command::vanilla::set_horizon_commands(
+             self.options.pregen || self.settings.extras.pregen,
+         );
+-        let auth = horizon_client::auth::current();
++        let auth = horizon_client::auth::game_account();
+         let player = auth
+             .as_ref()
+             .map_or_else(|| self.options.player_name(), |a| a.name.clone());
+@@ -499,7 +499,7 @@
+             create: create.cloned(),
+             owner,
+             player: player.clone(),
+-            owner_profile: auth.as_ref().map(|a| {
++            owner_profile: horizon_client::auth::current().map(|a| {
+                 let id = a.uuid;
+                 Arc::new(OwnerProfile::new(move || {
+                     horizon_client::skins::fetch_own_properties(id)

@@ -67,9 +67,19 @@ def git(*args):
 digest = hashlib.sha256(ipa.read_bytes()).hexdigest()
 sources = [
     source, root / "ios/NCLRSidebar.swift", root / "ios/NCLRSidebar.h",
+    root / "ios/NCLRDownloadCenter.swift", root / "ios/NCLRDownloadCenter.h",
+    root / "ios/NCLRModCommunity.m", root / "ios/NCLRModCommunity.h",
+    root / "ios/NCLRResourceCenter-Bridging.h",
+    root / "ios/NCLRResourceDownloader.m", root / "ios/NCLRResourceDownloader.h",
+    root / "ios/Info-launcher.plist", root / "ios/NCLRG.icon/icon.json",
+    root / "port/horizon-ios/Cargo.toml", root / "port/horizon-ios/src/lib.rs",
+    root / "port/hzr-community/Cargo.toml", root / "port/hzr-community/src/lib.rs",
+    root / "port/hzr-community/src/registry.rs", root / "port/hzr-community/src/package.rs",
+    root / "ios/NCLRAccountSheets.swift", root / "ios/NCLRAccountSheets.h",
     root / "ios/NCLRTouchpad.m", root / "ios/NCLRTouchpad.h",
     root / "ios/NCLRResourceDownloader.m", root / "ios/NCLRResourceDownloader.h",
     root / "assets/bedrock-touch/custom_button.png",
+    root / "ios/icons/NCLRDefaultSteve.png",
 ]
 with zipfile.ZipFile(ipa) as archive:
     names = [name for name in archive.namelist() if name.startswith("Payload/") and name.endswith(".app/nclr-build.json")]

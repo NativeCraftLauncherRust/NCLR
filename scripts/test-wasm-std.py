@@ -11,6 +11,13 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
+SOURCE_CRATE_OVERLAYS = (
+    "hzr-pack", "hzr-fetch", "hzr-device", "hzr-download", "hzr-community", "hzr-bytecode",
+    "hzr-export", "hzr-export-behaviour", "hzr-export-blocks", "hzr-export-commands",
+    "hzr-export-creative", "hzr-export-entity", "hzr-export-gameplay", "hzr-export-items",
+    "hzr-export-mob", "hzr-export-models", "hzr-export-registries", "hzr-export-render",
+    "hzr-export-shapes", "hzr-export-structure", "hzr-export-world",
+)
 
 
 def run(command, success=True, contains=(), env=None):
@@ -134,23 +141,36 @@ def check_preparation():
         horizon = Path(temporary) / 'horizon'
         env = {**os.environ, 'HORIZON_DIR': str(horizon)}
         run(['bash', 'scripts/prepare-horizon.sh'], env=env)
-        paths = ['src/lib.rs', 'src/runtime.rs', 'Cargo.toml',
-                 'src/standard_library.rs', 'src/bin/nclr-wasm-verify.rs']
-        crate = horizon / 'crates/horizon-mod-wasm'
-        before = {path: (crate / path).read_bytes() for path in paths}
+        paths = [horizon / 'crates/horizon-mod-wasm' / path
+                 for path in ('src/lib.rs', 'src/runtime.rs', 'Cargo.toml',
+                              'src/standard_library.rs', 'src/bin/nclr-wasm-verify.rs')]
+        paths += [horizon / path for path in (
+            'crates/horizon-client-render/src/auth.rs',
+            'crates/horizon-client/src/game/network/remote/mod.rs',
+            'crates/horizon-client/src/game/world/integrated.rs',
+        )]
+        before = {path: path.read_bytes() for path in paths}
         run(['bash', 'scripts/prepare-horizon.sh'], env=env)
-        assert before == {path: (crate / path).read_bytes() for path in paths}
+        assert before == {path: path.read_bytes() for path in paths}
         env['GIT_CEILING_DIRECTORIES'] = str(horizon.parent)
-        for patch in ('wasm-reservation', 'ios-gamepad-touch-visibility', 'ios-controller', 'ios-input-audit', 'ios-title-touch', 'ios-frame-generation', 'wasm-memory', 'touchpad-sneak', 'touchpad-attack-indicator', 'touchpad-chat-scene',
-                      'touchpad-esc-art', 'touchpad-sprint', 'touchpad-sensitivity',
-                      'touchpad-input-mode', 'touchpad-scene-opacity', 'touchpad-menu',
-                      'touchpad-opacity', 'touchpad-hardware-mode', 'touchpad-layout',
+        for patch in ('ios-yggdrasil', 'ios-gamepad-touch-visibility', 'ios-controller', 'ios-input-audit',
+                      'ios-title-touch', 'ios-frame-generation', 'wasm-reservation', 'wasm-memory',
+                      'touchpad-sneak', 'touchpad-attack-indicator', 'touchpad-chat-scene', 'touchpad-esc-art',
+                      'touchpad-sprint', 'touchpad-sensitivity', 'touchpad-input-mode', 'touchpad-scene-opacity',
+                      'touchpad-menu', 'touchpad-opacity', 'touchpad-hardware-mode', 'touchpad-layout',
                       'pixel-touch-controls', 'mod-api-touch-input', 'ios-all'):
             command = ['git', '-C', horizon, 'apply', '--reverse']
             patch_path = ROOT / f'patches/{patch}.patch'
             run(command + ['--check', patch_path], env=env)
             run(command + [patch_path], env=env)
-        print('PASS fresh vendor tree applies the overlays and repeated preparation preserves loader bytes')
+        # Source overlays are copied before patches are applied. Remove them in
+        # the exact reverse of the preparation sequence for the disposable fixture.
+        shutil.rmtree(horizon / 'third_party/winit')
+        for crate in reversed(SOURCE_CRATE_OVERLAYS):
+            shutil.rmtree(horizon / 'crates' / crate)
+        shutil.rmtree(horizon / 'crates/horizon-ios')
+        assert not (horizon / 'crates/hzr-community').exists()
+        print('PASS fresh vendor tree applies and reverses source and patch overlays; repeated preparation preserves loader and authentication sources')
 
 
 def check_ipa(ipa, temporary):

@@ -12,6 +12,12 @@
 	<string>dev.zrxmaxlnx.nclr</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+    <key>NCLRCommunityRegistryPublicKey</key>
+    <string>gjKwH-bAsVsl-Yfq3OIoUStIHS3dhGpwvX7hBH2GJ9A</string>
+    <key>NCLRCommunityRegistryRootURL</key>
+    <string>https://nclauncher.top/api/v1/registry/root.json</string>
+    <key>NCLRCommunityMinimumRevision</key>
+    <integer>6</integer>
 	<key>CFBundleName</key>
 	<string>NCLR</string>
 	<key>CFBundlePackageType</key>

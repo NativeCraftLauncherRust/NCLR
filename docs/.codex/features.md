@@ -1,6 +1,6 @@
 # 用户界面功能
 
-Last reviewed 2026-12-01
+Last reviewed 2026-12-05
 
 ## SwiftUI 侧边栏
 
@@ -10,6 +10,15 @@ Last reviewed 2026-12-01
 - 品牌与账号背景使用同一主题底色，在内容边缘以 32pt 的透明渐变连续淡出。首尾导航滚动目标包含 32pt 占位，默认及返回主页时避开渐变。减少透明度开启时使用实色背景。
 - 导航和账号点击通过回调交给 `ios/main_l1.m` 的 `showPage:`，账号名称和头像由原有认证状态更新。
 - 选中背景通过 SwiftUI 行锚点定位单个 Core Animation 图层，使用刚度 280、阻尼 26 的位置与尺寸弹簧动画，时长由弹簧稳定时间决定，并请求屏幕支持的 60–120Hz 范围，响应系统减少动态效果设置。导航按需滚动到可见区域。
+
+## 内置资源下载中心
+
+- `ios/NCLRDownloadCenter.swift` 提供模组、光影与资源包浏览、搜索、筛选、详情、版本选择、更新检查和下载任务 UI。侧边栏「下载」位于「资源包」下方；本地模组、光影和资源包页面可直接跳转到对应分类。
+- NCLR 模组通过 `ios/NCLRModCommunity.m` 桥接 `port/hzr-community`：社区签名目录使用 App 内置 Ed25519 信任锚，Rust 核心负责目录、文件哈希、版本、依赖、撤销和安装校验；安装继续调用 Horizon 现有模组包解析、依赖和写入逻辑。
+- 光影和资源包通过 Modrinth API 按 `shader` 与 `resourcepack` 类型浏览和下载。直接使用平台文件 URL，根据 API 提供的 SHA-1、SHA-256 或 SHA-512 校验；ZIP 导入前检查路径、符号链接、条目数量及展开体积。
+- `NSURLSession` 后台下载任务持久化进度、任务状态和断点数据。App 重启后可恢复排队、校验及安装工作；资源导入按项目和版本记录来源关联，更新仅由用户发起。
+- `scripts/check-launcher-source.sh --compile` 编译 Swift 与 Objective-C 桥接；`scripts/verify-launcher-ipa.sh` 检查下载中心和社区安装符号。`scripts/test-resource-downloads.sh` 回归现有官方资源下载器。
+- 2026-12-05 使用生产 Registry 的 revision 12 与内置公钥完成真实签名快照验收；社区 Rust 单元测试 10 项通过。后台恢复、iOS 设备操作和游戏内资源启用仍需真机验收。
 
 ## iOS 启动器页面转场
 
@@ -47,3 +56,13 @@ Last reviewed 2026-12-01
 - iOS 背包与容器支持轻点、拖动搬运、长按 350ms 后水平滑动选择分堆数量，释放提交。分堆前校验原始物品和容器，取消与失焦会清理手势，沿用菜单交易入口。合成结果槽沿用游戏原有输入。
 - iOS 菜单合成鼠标由单根手指持有，跨界面投递释放，其他手指独立隔离。世界点击和长按沿用此前的攻击释放修复。
 - `patches/pixel-touch-controls.patch` 提供基岩版按键、手势与场景动作，`patches/touchpad-layout.patch` 接入独立配置、自定义按键和背景。触控专项回归使用 `cargo test -p horizon-client-render --lib touch:: --profile fast -- --skip touch::draw::tests`。游戏级联机点击回归需要 `HORIZON_TEST_RESOURCES`。
+
+## 角色管理
+
+- 「添加账号」和「添加第一个账号」使用系统菜单，提供 Microsoft 正版、第三方 Yggdrasil 和离线三种方式。角色网格按可用宽度排列，卡片展示头像、3D 预览和使用状态，设置按钮叠放在预览右下角。左下角头像同步选中的账号和皮肤。
+- 登录和账号设置使用系统 sheet，标题、返回、关闭和确认由系统导航栏管理。iOS 16 及以上使用 `NavigationStack`，iOS 15 使用单列 `NavigationView`。表单、角色选择和移除确认分别使用原生 `Form`、`List` 和 `Alert`。
+- 角色管理页面、卡片、表单和预览沿用游戏大厅的画布与卡片颜色。主要确认操作使用主题强调色，普通操作使用项目正文色，移除操作使用系统破坏性操作样式。
+- 角色管理允许横竖屏。窄窗口在角色管理内收起侧栏并提供返回入口，离开角色管理后使用启动器的横屏规则。
+- 启动器首次打开会生成 `Documents/account-settings.json`，可通过 iOS「文件 → 我的 iPhone／iPad → NCLR」访问。默认值是 `{"必须使用正版账户": true}`。调试时将 JSON 布尔值改为 `false`，再回到账号页或重启启动器。缺失或无效的设置使用默认规则。
+- 默认规则要求有有效的 Microsoft 正版会话，才能添加或切换离线及第三方账号，也会在启动游戏前检查。第三方支持 HTTPS Yggdrasil API 地址及多角色选择。访问令牌保存在 Keychain，联机握手使用该账号自己的认证服务。
+- 创建离线账号时可导入 64×64 或 64×32 PNG。登录表单和设置浮窗的内容使用 SwiftUI。创建时可以选择手臂模型和设置披风。未选择皮肤时自动显示史蒂夫，头像与角色使用像素采样。账号详情可换皮肤、调整手臂模型、设置披风和恢复默认。游戏大厅预览与引擎启动使用同一皮肤。默认皮肤为用户提供的原始 PNG，打包时保留原始字节。

@@ -1,6 +1,6 @@
 # 实现记忆
 
-Last reviewed 2026-12-03
+Last reviewed 2026-12-05
 
 - 页面转场只捕获右侧内容区域，快照通过根视图绘制以包含背景。
 - 页面切换模糊开关的新用户默认值为关闭，已有 `NSUserDefaults` 值优先保留。
@@ -20,6 +20,10 @@ Last reviewed 2026-12-03
 - `ios/NCLRResourceDownloader.m` 用每轮独立的前台会话处理版本信息、JAR、资源索引和对象。以 Mojang HTTPS 元数据建立校验链，BMCLAPI 只提供可验证的文件。缓存中的 26.3 版本信息用官方 SHA-1 复核，六小时内直接复用，刷新失败可使用上次已校验的版本信息。
 - 传输停滞会取消当前请求并有界重试。镜像临时失败时冷却并逐文件回退，按下载主机处理 HTTP 429/503 的等待时间。资源对象继续处理其余文件，再用最多 4 路补下载。验证成功后原子写入缓存，断开或取消后复用已写好的文件。下载回归入口是 `bash scripts/test-resource-downloads.sh`。
 - `scripts/build-launcher.sh` 会在 `dist/` 生成同名 manifest，记录提交、工作区状态、入口和 SHA-256。
+- 下载中心使用独立的 `nclr-download-center/tasks.json` 和 `installed.json`。后台下载委托与校验/安装恢复分开处理；资源替换只回滚本次实际提升的新文件，避免错误路径删除已安装版本。
+- Modrinth 更新判断必须以安装版本的发布时间为基准，只将发布时间较新的可用版本列为更新；项目版本 ID 不在 API 返回列表或缺少可解析发布时间时，不推断存在更新。
+- `scripts/ios-swift-support.sh` 按入口的导入编译 `NCLRModCommunity.m`，并与下载中心 Swift 文件一起链接；修改新桥接文件时同步检查对象编译及最终 IPA 符号。
+- 社区 Registry 生产信任锚当前为 `ios/Info-launcher.plist` 中的 Ed25519 公钥和最低 revision。真实快照验收可设置 `NCLR_COMMUNITY_TEST_INDEX` 指向包含 `root.json`、`catalog.json` 与 `revocations.json` 的目录，运行 `cargo test -p hzr-community --lib live_registry_snapshot_verifies_with_the_launcher_trust_anchor -- --ignored`。
 
 - WASM 标准库资源由 `ios/wasm-std/manifest.json` 定义，完整构建入口默认强制校验并打包整个兼容集合。`WASM_STD` 继续支持附加旧单文件。
 - `scripts/verify-wasm-ipa.py` 校验最终 IPA 的完整清单、成员哈希与构建身份，再通过生产加载器的 Pulley64 后端检查 `fixtures/wasm-smoke` 测试包的链接、API 和初始化。通过后才发布正式 IPA 文件名，CI 同时上传身份 manifest。

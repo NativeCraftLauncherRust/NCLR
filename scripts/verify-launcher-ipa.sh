@@ -99,6 +99,14 @@ if nclr_uses_swift_sidebar "$SOURCE"; then
     printf 'SwiftUI sidebar and Swift runtime check passed\n'
 fi
 
+if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRDownloadCenter[.]h[>"]' "$SOURCE"; then
+    grep -Fq '_OBJC_CLASS_$_NCLRDownloadCenterController' "$UPLOAD/symbols.txt"
+    grep -Fq 'NCLRCommunityValidateResourceArchive' "$UPLOAD/symbols.txt"
+    grep -Fq 'nclr_community_validate_archive' "$UPLOAD/symbols.txt"
+    LC_ALL=C strings -a "$EXECUTABLE" > "$UPLOAD/strings.txt"
+    grep -Fq 'dev.zrxmaxlnx.nclr.resource-downloads' "$UPLOAD/strings.txt"
+fi
+
 SHA256="$(shasum -a 256 "$IPA" | awk '{print $1}')"
 printf 'ipa: %s\n' "$IPA"
 printf 'source: %s\n' "$SOURCE"

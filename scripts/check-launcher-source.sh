@@ -30,6 +30,20 @@ if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
     grep -Eq '@objc\(NCLRSidebarController\)' "$ROOT/ios/NCLRSidebar.swift"
 fi
 
+if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRDownloadCenter[.]h[>"]' "$MAIN_SOURCE"; then
+    test -s "$ROOT/ios/NCLRDownloadCenter.swift"
+    test -s "$ROOT/ios/NCLRDownloadCenter.h"
+    test -s "$ROOT/ios/NCLRResourceCenter-Bridging.h"
+    grep -Eq '@objc\(NCLRDownloadCenterController\)' "$ROOT/ios/NCLRDownloadCenter.swift"
+    grep -Fq 'arrow.down.circle.fill' "$ROOT/ios/NCLRSidebar.swift"
+    grep -Fq 'NCLRCommunityValidateResourceArchive' "$ROOT/ios/NCLRDownloadCenter.swift"
+fi
+
+if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRModCommunity[.]h[>"]' "$MAIN_SOURCE"; then
+    test -s "$ROOT/ios/NCLRModCommunity.h"
+    test -s "$ROOT/ios/NCLRModCommunity.m"
+fi
+
 if nclr_uses_touchpad_layout "$MAIN_SOURCE"; then
     test -s "$ROOT/ios/NCLRTouchpad.m"
     test -s "$ROOT/ios/NCLRTouchpad.h"
@@ -47,6 +61,14 @@ if [ "$COMPILE" = 1 ]; then
     if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
         xcrun nm -U "$OBJECT_DIR/NCLRSidebar.o" > "$OBJECT_DIR/swift-symbols.txt"
         grep -Eq '[[:space:]]_OBJC_CLASS_\$_NCLRSidebarController$' "$OBJECT_DIR/swift-symbols.txt"
+        if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRDownloadCenter[.]h[>"]' "$MAIN_SOURCE"; then
+            grep -Eq '[[:space:]]_OBJC_CLASS_\$_NCLRDownloadCenterController$' "$OBJECT_DIR/swift-symbols.txt"
+        fi
+    fi
+    if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRModCommunity[.]h[>"]' "$MAIN_SOURCE"; then
+        xcrun nm -U "$OBJECT_DIR/NCLRModCommunity.o" > "$OBJECT_DIR/community-symbols.txt"
+        grep -Fq 'NCLRCommunityCoreRequest' "$OBJECT_DIR/community-symbols.txt"
+        grep -Fq 'NCLRCommunityValidateResourceArchive' "$OBJECT_DIR/community-symbols.txt"
     fi
     printf 'UI object compilation passed: %s\n' "$IOS_TARGET"
 fi

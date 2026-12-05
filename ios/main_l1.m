@@ -1,7 +1,11 @@
 #import <UIKit/UIKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "NCLRSidebar.h"
+#import "NCLRAccountSheets.h"
 #import "NCLRTouchpad.h"
 #import "NCLRResourceDownloader.h"
+#import "NCLRDownloadCenter.h"
+#import "NCLRModCommunity.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMotion/CoreMotion.h>
 #import <CoreImage/CoreImage.h>
@@ -73,50 +77,6 @@ static UIVisualEffectView *NCLRAddBlur(UIView *view, BOOL dark) {
     return blur;
 }
 
-static char NCLRAvatarRequestKey;
-
-static void NCLRLoadRemoteAvatar(NSString *url, UIImageView *imageView, UILabel *fallback) {
-    if (!imageView) return;
-    NSString *previous = objc_getAssociatedObject(imageView, &NCLRAvatarRequestKey);
-    if ([previous isEqualToString:url]) return;
-    objc_setAssociatedObject(imageView, &NCLRAvatarRequestKey, url, OBJC_ASSOCIATION_COPY_NONATOMIC);
-    imageView.image = nil;
-    imageView.hidden = NO;
-    fallback.hidden = NO;
-    NSURL *address = url.length ? [NSURL URLWithString:url] : nil;
-    if (![address.scheme.lowercaseString isEqualToString:@"https"]) return;
-
-    static NSCache<NSString *, UIImage *> *cache;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        cache = [NSCache new];
-        cache.countLimit = 32;
-    });
-    __weak UIImageView *weakImageView = imageView;
-    __weak UILabel *weakFallback = fallback;
-    void (^display)(UIImage *) = ^(UIImage *image) {
-        UIImageView *target = weakImageView;
-        if (!target || ![objc_getAssociatedObject(target, &NCLRAvatarRequestKey) isEqualToString:url]) return;
-        target.image = image;
-        target.hidden = NO;
-        weakFallback.hidden = NO;
-        if (!image) objc_setAssociatedObject(target, &NCLRAvatarRequestKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
-    };
-    UIImage *cached = [cache objectForKey:url];
-    if (cached) {
-        display(cached);
-        return;
-    }
-    NSURLRequest *request = [NSURLRequest requestWithURL:address
-        cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:12];
-    [[NSURLSession.sharedSession dataTaskWithRequest:request
-        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            UIImage *image = !error && [(NSHTTPURLResponse *)response statusCode] == 200 && data.length > 0
-                ? [UIImage imageWithData:data] : nil;
-            if (image) [cache setObject:image forKey:url];
-            dispatch_async(dispatch_get_main_queue(), ^{ display(image); });
-        }] resume];
-}
 @interface NCLRResourcePreparer : NSObject
 + (instancetype)shared;
 - (void)prepareWithProgress:(void (^)(NSString *line))progress
@@ -154,21 +114,32 @@ static NSString *const kNCLRClientKey = @"NCLRMicrosoftClientID";
 static NSString *const kNCLRDefaultClientID = @"da723f82-1e03-48ef-b3ae-313b2e4c34ca";
 static NSString *const kNCLRAccountNameKey = @"NCLRAccountName";
 static NSString *const kNCLRAccountUUIDKey = @"NCLRAccountUUID";
+static const NSInteger NCLRDownloadPage = 5;
+static const NSInteger NCLRAccountPage = 8;
 
-static NSString *NCLRAvatarURLForName(NSString *name) {
+static BOOL NCLRIsValidPlayerName(NSString *name) {
     NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:
         @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"] invertedSet];
-    if (name.length == 0 || name.length > 16 || [name rangeOfCharacterFromSet:invalid].location != NSNotFound) return nil;
-    return [NSString stringWithFormat:@"https://minotar.net/helm/%@/128", name];
+    return name.length > 0 && name.length <= 16 && [name rangeOfCharacterFromSet:invalid].location == NSNotFound;
 }
 
 static NSString *NCLRString(id value);
 static NSString *NCLRDocuments(void);
 
-/// Offline accounts live beside the game as one JSON file each in
-/// `Documents/account`. The launcher reads them on start so a profile can be
-/// dropped in without signing in. Java's `UUID.nameUUIDFromBytes` (MD5,
-/// version 3) over `OfflinePlayer:<name>` is the id the game expects.
+static BOOL NCLRRequiresMicrosoftAccount(void) {
+    NSString *path = [NCLRDocuments() stringByAppendingPathComponent:@"account-settings.json"];
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data && ![NSFileManager.defaultManager fileExistsAtPath:path]) {
+        [@"{\n  \"必须使用正版账户\": true\n}\n" writeToFile:path atomically:YES
+                                            encoding:NSUTF8StringEncoding error:nil];
+        return YES;
+    }
+    id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    id value = [json isKindOfClass:NSDictionary.class] ? json[@"必须使用正版账户"] : nil;
+    return value != (__bridge id)kCFBooleanFalse;
+}
+
+/// Offline accounts live beside the game as one JSON file each in Documents/account.
 static NSString *NCLROfflineDirectory(void) {
     return [NCLRDocuments() stringByAppendingPathComponent:@"account"];
 }
@@ -184,6 +155,11 @@ static NSString *NCLROfflineUUID(NSString *name) {
         [hex appendFormat:@"%02x", digest[index]];
     }
     return hex;
+}
+
+static NSString *NCLROfflineSkinPath(NSDictionary *profile) {
+    NSString *skin = NCLRString(profile[@"skin"]);
+    return skin.length ? skin : [NSBundle.mainBundle pathForResource:@"NCLRDefaultSteve" ofType:@"png"];
 }
 
 static NSString *NCLROfflinePath(NSString *directory, id value) {
@@ -207,19 +183,21 @@ static NSArray<NSDictionary *> *NCLROfflineProfiles(void) {
         if (![json isKindOfClass:NSDictionary.class]) continue;
         NSString *player = [NCLRString(json[@"name"])
             stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-        if (NCLRAvatarURLForName(player) == nil) continue;
+        if (!NCLRIsValidPlayerName(player)) continue;
         NSString *uuid = [[NCLRString(json[@"uuid"]) stringByReplacingOccurrencesOfString:@"-" withString:@""] lowercaseString];
         if (uuid.length != 32 || [uuid rangeOfCharacterFromSet:hexSet].location != NSNotFound) {
             uuid = NCLROfflineUUID(player);
         }
+        id active = json[@"active"];
+        id slim = json[@"slim"];
         [profiles addObject:@{
             @"name": player,
             @"uuid": uuid,
             @"file": name,
-            @"active": @([json[@"active"] boolValue]),
+            @"active": @([active respondsToSelector:@selector(boolValue)] && [active boolValue]),
             @"skin": NCLROfflinePath(directory, json[@"skin"]) ?: @"",
             @"cape": NCLROfflinePath(directory, json[@"cape"]) ?: @"",
-            @"slim": @([json[@"slim"] boolValue]),
+            @"slim": @([slim respondsToSelector:@selector(boolValue)] && [slim boolValue]),
         }];
     }
     return profiles;
@@ -528,11 +506,11 @@ static void NCLRCreateDirectory(NSString *path) {
                                                     error:nil];
 }
 
-static NSString *NCLRKeychainRead(void) {
+static NSString *NCLRReadAccountSecret(NSString *account) {
     NSDictionary *query = @{
         (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService : kNCLRService,
-        (__bridge id)kSecAttrAccount : kNCLRAccount,
+        (__bridge id)kSecAttrAccount : account,
         (__bridge id)kSecReturnData : @YES,
         (__bridge id)kSecMatchLimit : (__bridge id)kSecMatchLimitOne,
     };
@@ -545,15 +523,15 @@ static NSString *NCLRKeychainRead(void) {
     return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
 }
 
-static void NCLRKeychainWrite(NSString *value) {
+static BOOL NCLRWriteAccountSecret(NSString *account, NSString *value) {
     NSDictionary *query = @{
         (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService : kNCLRService,
-        (__bridge id)kSecAttrAccount : kNCLRAccount,
+        (__bridge id)kSecAttrAccount : account,
     };
     if (value.length == 0) {
-        SecItemDelete((__bridge CFDictionaryRef)query);
-        return;
+        OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
+        return status == errSecSuccess || status == errSecItemNotFound;
     }
     NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
     NSDictionary *update = @{(__bridge id)kSecValueData : data};
@@ -564,8 +542,9 @@ static void NCLRKeychainWrite(NSString *value) {
         add[(__bridge id)kSecValueData] = data;
         add[(__bridge id)kSecAttrAccessible] =
             (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
-        SecItemAdd((__bridge CFDictionaryRef)add, NULL);
+        status = SecItemAdd((__bridge CFDictionaryRef)add, NULL);
     }
+    return status == errSecSuccess;
 }
 
 #pragma mark - Models
@@ -3225,7 +3204,9 @@ static BOOL NCLRSkinIsSlim(NSDictionary *skin) {
 }
 
 static BOOL NCLRSkinPngIsValid(NSData *data) {
-    UIImage *image = data ? [UIImage imageWithData:data] : nil;
+    const unsigned char signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
+    if (data.length < sizeof(signature) || memcmp(data.bytes, signature, sizeof(signature)) != 0) return NO;
+    UIImage *image = [UIImage imageWithData:data];
     CGImageRef cg = image.CGImage;
     if (!cg) return NO;
     size_t width = CGImageGetWidth(cg);
@@ -3233,16 +3214,41 @@ static BOOL NCLRSkinPngIsValid(NSData *data) {
     return width == 64 && (height == 64 || height == 32);
 }
 
+static NSDictionary *NCLRWriteImportedSkin(NSData *data, NSString *name, BOOL slim) {
+    NSString *file = [NSString stringWithFormat:@"skin-%@.png", NSUUID.UUID.UUIDString.lowercaseString];
+    NSDictionary *skin = @{@"id": file, @"file": file, @"name": name ?: @"皮肤",
+                           @"variant": slim ? @"slim" : @"classic"};
+    return [data writeToFile:NCLRSkinPath(skin) atomically:YES] ? skin : nil;
+}
+
+static void NCLRRegisterImportedSkin(NSDictionary *skin, BOOL selectInLibrary) {
+    NSMutableDictionary *index = NCLRSkinIndex();
+    [index[@"skins"] insertObject:skin atIndex:0];
+    if (selectInLibrary) index[@"active"] = skin[@"id"];
+    NCLRSaveSkinIndex(index);
+}
+
 static UIImage *NCLRSkinHeadImage(UIImage *skin) {
-    CGImageRef cg = skin.CGImage;
-    if (!cg) return nil;
-    CGFloat unit = CGImageGetWidth(cg) / 64.0;
-    CGRect rect = CGRectMake(8.0 * unit, 8.0 * unit, 8.0 * unit, 8.0 * unit);
-    CGImageRef head = CGImageCreateWithImageInRect(cg, rect);
-    if (!head) return nil;
-    UIImage *image = [UIImage imageWithCGImage:head];
-    CGImageRelease(head);
-    return image;
+    CGImageRef atlas = skin.CGImage;
+    if (!atlas) return nil;
+    CGFloat unit = CGImageGetWidth(atlas) / 64.0;
+    CGImageRef face = CGImageCreateWithImageInRect(atlas, CGRectMake(8 * unit, 8 * unit, 8 * unit, 8 * unit));
+    if (!face) return nil;
+    UIImage *base = [UIImage imageWithCGImage:face];
+    CGImageRelease(face);
+    CGImageRef overlay = CGImageCreateWithImageInRect(atlas, CGRectMake(40 * unit, 8 * unit, 8 * unit, 8 * unit));
+    if (!overlay) return base;
+    UIImage *hat = [UIImage imageWithCGImage:overlay];
+    CGImageRelease(overlay);
+    CGSize size = base.size;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = 1;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGContextSetInterpolationQuality(context.CGContext, kCGInterpolationNone);
+        [base drawAtPoint:CGPointZero];
+        [hat drawAtPoint:CGPointZero];
+    }];
 }
 
 static void NCLRSetActiveSkin(NSString *identifier) {
@@ -3266,18 +3272,25 @@ static BOOL NCLRUpdateSkinVariant(NSString *identifier, BOOL slim) {
     return NO;
 }
 
-static BOOL NCLRApplySkinToOfflineProfile(NSDictionary *skin) {
-    NSDictionary *profile = NCLRActiveOfflineProfile();
+static NSString *NCLRStoredOfflineTexturePath(NSString *path) {
+    NSString *library = [[NCLRDocuments() stringByAppendingPathComponent:@"skins"] stringByAppendingString:@"/"];
+    NSString *normalized = path.stringByStandardizingPath;
+    return [normalized hasPrefix:library]
+        ? [@"../skins/" stringByAppendingString:normalized.lastPathComponent] : path ?: @"";
+}
+
+static BOOL NCLRSaveOfflineProfile(NSDictionary *profile, NSString *skinPath, BOOL slim) {
     NSString *file = NCLRString(profile[@"file"]);
     if (file.length == 0) return NO;
     NSString *path = [NCLROfflineDirectory() stringByAppendingPathComponent:file];
     NSData *data = [NSData dataWithContentsOfFile:path];
     id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    NSMutableDictionary *account = [json isKindOfClass:NSDictionary.class]
-        ? [json mutableCopy] : [NSMutableDictionary dictionary];
-    account[@"skin"] = NCLRSkinPath(skin) ?: @"";
-    account[@"slim"] = @(NCLRSkinIsSlim(skin));
-    NSData *out = [NSJSONSerialization dataWithJSONObject:account options:0 error:nil];
+    NSMutableDictionary *account = [json isKindOfClass:NSDictionary.class] ? [json mutableCopy]
+        : [@{@"name": profile[@"name"], @"uuid": profile[@"uuid"]} mutableCopy];
+    account[@"skin"] = NCLRStoredOfflineTexturePath(skinPath);
+    if (profile[@"cape"]) account[@"cape"] = NCLRStoredOfflineTexturePath(NCLRString(profile[@"cape"]));
+    account[@"slim"] = @(skinPath.length && slim);
+    NSData *out = [NSJSONSerialization dataWithJSONObject:account options:NSJSONWritingPrettyPrinted error:nil];
     return out && [out writeToFile:path atomically:YES];
 }
 
@@ -3333,6 +3346,41 @@ static void NCLRFetchTexture(NSDictionary *entry, void (^completion)(UIImage *))
     }] resume];
 }
 
+static NSString *const NCLRSelectedAccountKey = @"NCLRSelectedAccount";
+static NSString *const NCLRAccountsKey = @"NCLRSavedOnlineAccounts";
+static NSString *const NCLRMicrosoftRequiredMessage = @"请先登录拥有 Minecraft: Java Edition 的 Microsoft 账号。";
+
+static NSString *NCLRAccountID(NSString *type, NSString *identifier) {
+    return [NSString stringWithFormat:@"%@:%@", type, identifier];
+}
+
+static NSDictionary *NCLRSavedOnlineAccounts(void) {
+    return [NSUserDefaults.standardUserDefaults dictionaryForKey:NCLRAccountsKey] ?: @{};
+}
+
+static void NCLRSetOnlineAccount(NSString *identifier, NSDictionary *profile) {
+    NSMutableDictionary *accounts = [NCLRSavedOnlineAccounts() mutableCopy];
+    accounts[identifier] = profile;
+    [NSUserDefaults.standardUserDefaults setObject:accounts forKey:NCLRAccountsKey];
+}
+
+static NSString *NCLRCanonicalUUID(id value) {
+    NSString *uuid = [[NCLRString(value) stringByReplacingOccurrencesOfString:@"-" withString:@""] lowercaseString];
+    NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet];
+    return uuid.length == 32 && [uuid rangeOfCharacterFromSet:invalid].location == NSNotFound ? uuid : nil;
+}
+
+static NSDictionary *NCLRTypedOfflineAccount(NSDictionary *profile) {
+    if (!profile) return nil;
+    NSMutableDictionary *account = [profile mutableCopy];
+    account[@"type"] = @"offline";
+    account[@"key"] = NCLRAccountID(@"offline", profile[@"file"]);
+    return account;
+}
+
+static void NCLRCommunityRequest(NSString *api, NSString *action, NSDictionary *body,
+                                  void (^completion)(NSInteger, NSDictionary *));
+
 typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *error);
 
 @interface NCLRAuth : NSObject <ASWebAuthenticationPresentationContextProviding>
@@ -3343,18 +3391,23 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
 - (void)startWithClientId:(NSString *)clientId
                 presenter:(UIViewController *)presenter
                completion:(NCLRAuthCompletion)completion;
-- (void)logout;
+- (void)loadMicrosoftAccount:(NSDictionary *)account;
+- (BOOL)removeAccount:(NSDictionary *)account;
+- (NSArray<NSDictionary *> *)accounts;
+- (NSDictionary *)selectedAccount;
+- (BOOL)hasMicrosoftSession;
+- (BOOL)canUseAlternativeAccounts;
+- (void)selectAccount:(NSDictionary *)account;
 - (void)fetchProfileWithToken:(NSString *)token completion:(NCLRAuthCompletion)completion;
 - (void)refreshAppearance:(void (^)(NSDictionary *profile))completion;
 - (void)uploadSkinData:(NSData *)png
                variant:(NSString *)variant
+                 token:(NSString *)token
             completion:(void (^)(NSString *error))completion;
 @property (nonatomic, copy) NSString *token;
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, assign) BOOL developerPremium;
-@property (nonatomic, copy) NSString *avatarURL;
 @property (nonatomic, copy) NSString *uuid;
-@property (nonatomic, copy) NSDictionary *offlineProfile;
 @property (nonatomic, strong) ASWebAuthenticationSession *session;
 @property (nonatomic, weak) UIViewController *presenter;
 @property (nonatomic, strong) SFSafariViewController *authSafari;
@@ -3378,45 +3431,97 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _token = NCLRKeychainRead();
-        _name = [[NSUserDefaults standardUserDefaults] stringForKey:kNCLRAccountNameKey];
-        if (_token.length > 0) {
-            _uuid = [[NSUserDefaults standardUserDefaults] stringForKey:kNCLRAccountUUIDKey];
-            _avatarURL = NCLRAvatarURLForName(_name);
-        }
-        NSString *accountDirectory = NCLROfflineDirectory();
-        [[NSFileManager defaultManager] createDirectoryAtPath:accountDirectory
-                                  withIntermediateDirectories:YES
-                                                   attributes:nil
-                                                        error:nil];
-        NSString *readme = [accountDirectory stringByAppendingPathComponent:@"README.txt"];
-        [NSFileManager.defaultManager removeItemAtPath:readme error:nil];
-        if (_token.length == 0) {
-            NSDictionary *profile = NCLRActiveOfflineProfile();
-            if (profile) {
-                _offlineProfile = profile;
-                _name = profile[@"name"];
-                _uuid = profile[@"uuid"];
+        _token = NCLRReadAccountSecret(kNCLRAccount);
+        _name = [NSUserDefaults.standardUserDefaults stringForKey:kNCLRAccountNameKey];
+        _uuid = NCLRCanonicalUUID([NSUserDefaults.standardUserDefaults stringForKey:kNCLRAccountUUIDKey]);
+        if (_token.length && _uuid && NCLRIsValidPlayerName(_name)) {
+            NSString *key = NCLRAccountID(@"msa", _uuid);
+            if (!NCLRReadAccountSecret(key)) NCLRWriteAccountSecret(key, _token);
+            if (!NCLRSavedOnlineAccounts()[key]) {
+                NCLRSetOnlineAccount(key, @{@"key": key, @"type": @"msa", @"uuid": _uuid, @"name": _name});
             }
         }
+        [NSFileManager.defaultManager createDirectoryAtPath:NCLROfflineDirectory()
+                                 withIntermediateDirectories:YES attributes:nil error:nil];
+        (void)NCLRRequiresMicrosoftAccount();
+        [NSFileManager.defaultManager removeItemAtPath:
+            [NCLRDocuments() stringByAppendingPathComponent:@".nclr-session.json"] error:nil];
         _developerPremium = NO;
     }
     return self;
 }
 
-- (void)logout {
-    self.token = nil;
-    self.name = nil;
-    self.uuid = nil;
-    self.avatarURL = nil;
-    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kNCLRAccountUUIDKey];
-    NCLRKeychainWrite(nil);
-    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kNCLRAccountNameKey];
-    [NSFileManager.defaultManager removeItemAtPath:
-        [NCLRDocuments() stringByAppendingPathComponent:@".nclr-appearance.json"] error:nil];
-    unsetenv("HORIZON_SESSION_FILE");
-    [NSFileManager.defaultManager removeItemAtPath:
-        [NCLRDocuments() stringByAppendingPathComponent:@".nclr-session.json"] error:nil];
+- (NSArray<NSDictionary *> *)accounts {
+    NSArray *online = [NCLRSavedOnlineAccounts().allValues sortedArrayUsingComparator:
+        ^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        NSComparisonResult kind = [a[@"type"] compare:b[@"type"]];
+        return kind == NSOrderedSame ? [a[@"name"] localizedStandardCompare:b[@"name"]] : kind;
+    }];
+    NSMutableArray *accounts = [online mutableCopy];
+    for (NSDictionary *profile in NCLROfflineProfiles()) {
+        [accounts addObject:NCLRTypedOfflineAccount(profile)];
+    }
+    return accounts;
+}
+
+- (NSDictionary *)selectedAccount {
+    NSString *selected = [NSUserDefaults.standardUserDefaults stringForKey:NCLRSelectedAccountKey];
+    for (NSDictionary *profile in self.accounts) {
+        if ([profile[@"key"] isEqual:selected]) return profile;
+    }
+    NSDictionary *microsoft = self.uuid ? NCLRSavedOnlineAccounts()[NCLRAccountID(@"msa", self.uuid)] : nil;
+    return microsoft ?: NCLRTypedOfflineAccount(NCLRActiveOfflineProfile()) ?: self.accounts.firstObject;
+}
+
+- (BOOL)hasMicrosoftSession {
+    for (NSDictionary *profile in NCLRSavedOnlineAccounts().allValues) {
+        if (![profile[@"type"] isEqual:@"msa"]) continue;
+        NSString *token = NCLRReadAccountSecret(profile[@"key"]);
+        if (token.length && !NCLRTokenExpired(token)) return YES;
+    }
+    return NO;
+}
+
+- (BOOL)canUseAlternativeAccounts {
+    return !NCLRRequiresMicrosoftAccount() || self.hasMicrosoftSession;
+}
+
+- (void)loadMicrosoftAccount:(NSDictionary *)account {
+    self.token = account ? NCLRReadAccountSecret(account[@"key"]) : nil;
+    self.uuid = account[@"uuid"];
+    self.name = account[@"name"];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setObject:self.uuid forKey:kNCLRAccountUUIDKey];
+    [defaults setObject:self.name forKey:kNCLRAccountNameKey];
+    NCLRWriteAccountSecret(kNCLRAccount, self.token);
+}
+
+- (void)selectAccount:(NSDictionary *)account {
+    if ([account[@"type"] isEqual:@"msa"]) [self loadMicrosoftAccount:account];
+    [NSUserDefaults.standardUserDefaults setObject:account[@"key"] forKey:NCLRSelectedAccountKey];
+    [[NSNotificationCenter defaultCenter] postNotificationName:NCLRAvatarUpdatedNotification object:self];
+}
+
+- (BOOL)removeAccount:(NSDictionary *)account {
+    NSString *key = account[@"key"];
+    if ([account[@"type"] isEqual:@"offline"]) {
+        NSString *path = [NCLROfflineDirectory() stringByAppendingPathComponent:account[@"file"]];
+        NSError *error = nil;
+        if (![NSFileManager.defaultManager removeItemAtPath:path error:&error] &&
+            !([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileNoSuchFileError)) return NO;
+    } else {
+        if (!NCLRWriteAccountSecret(key, nil)) return NO;
+        NCLRSetOnlineAccount(key, nil);
+        if ([account[@"type"] isEqual:@"msa"] && [self.uuid isEqual:account[@"uuid"]]) {
+            [self loadMicrosoftAccount:nil];
+        }
+    }
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if ([[defaults stringForKey:NCLRSelectedAccountKey] isEqual:key]) {
+        [defaults removeObjectForKey:NCLRSelectedAccountKey];
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:NCLRAvatarUpdatedNotification object:self];
+    return YES;
 }
 
 - (void)fail:(NSString *)message presenter:(UIViewController *)presenter completion:(NCLRAuthCompletion)completion {
@@ -3523,9 +3628,13 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
         initWithURL:components.URL
         callbackURLScheme:@"nclr"
         completionHandler:^(NSURL *callbackURL, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{ weakSelf.session = nil; });
             if (error != nil || callbackURL == nil) {
+                BOOL cancelled = callbackURL == nil && (!error ||
+                    ([error.domain isEqual:ASWebAuthenticationSessionErrorDomain] &&
+                     error.code == ASWebAuthenticationSessionErrorCodeCanceledLogin));
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    completion(nil, nil, error.localizedDescription ?: @"登录已取消");
+                    completion(nil, nil, cancelled ? nil : error.localizedDescription);
                 });
                 return;
             }
@@ -3757,12 +3866,13 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
 
 - (void)uploadSkinData:(NSData *)png
                variant:(NSString *)variant
+                 token:(NSString *)token
             completion:(void (^)(NSString *))completion {
     if (png.length == 0) {
         completion(@"皮肤文件为空");
         return;
     }
-    if (self.token.length == 0) {
+    if (token.length == 0 || NCLRTokenExpired(token)) {
         completion(@"请先登录 Microsoft 正版账号");
         return;
     }
@@ -3771,7 +3881,7 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
         [NSURL URLWithString:@"https://api.minecraftservices.com/minecraft/profile/skins"]];
     request.HTTPMethod = @"POST";
     request.timeoutInterval = 25.0;
-    [request setValue:[@"Bearer " stringByAppendingString:self.token] forHTTPHeaderField:@"Authorization"];
+    [request setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
     [request setValue:[@"multipart/form-data; boundary=" stringByAppendingString:boundary]
    forHTTPHeaderField:@"Content-Type"];
     request.HTTPBody = NCLRSkinMultipartBody(boundary, variant ?: @"classic", png);
@@ -3812,22 +3922,24 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
             NSString *uuid = [profile isKindOfClass:NSDictionary.class] ? NCLRString(profile[@"id"]) : nil;
             dispatch_async(dispatch_get_main_queue(), ^{
                 NCLRAuth *auth = weakSelf;
-                if (error || status != 200 || !NCLRAvatarURLForName(name) || uuid.length != 32) {
+                if (error || status != 200 || !NCLRIsValidPlayerName(name) || uuid.length != 32) {
                     [auth.authSafari dismissViewControllerAnimated:YES completion:nil];
                     auth.authSafari = nil;
                     completion(nil, nil, error.localizedDescription ?: @"无法读取 Minecraft 正版玩家资料");
                     return;
                 }
+                NSString *canonicalUUID = NCLRCanonicalUUID(uuid);
+                NSString *key = canonicalUUID ? NCLRAccountID(@"msa", canonicalUUID) : nil;
+                if (!key || !NCLRWriteAccountSecret(key, token)) {
+                    [auth.authSafari dismissViewControllerAnimated:YES completion:nil];
+                    auth.authSafari = nil;
+                    completion(nil, nil, @"无法保存 Microsoft 登录凭据。");
+                    return;
+                }
+                NSDictionary *account = @{@"key": key, @"type": @"msa", @"uuid": canonicalUUID, @"name": name};
                 NCLRSaveAppearance(profile);
-                auth.token = token;
-                auth.name = name;
-                auth.uuid = uuid;
-                auth.avatarURL = NCLRAvatarURLForName(name);
-                NCLRKeychainWrite(token);
-                NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-                [defaults setObject:name forKey:kNCLRAccountNameKey];
-                [defaults setObject:uuid forKey:kNCLRAccountUUIDKey];
-                [[NSNotificationCenter defaultCenter] postNotificationName:NCLRAvatarUpdatedNotification object:auth];
+                NCLRSetOnlineAccount(key, account);
+                [auth loadMicrosoftAccount:account];
                 [weakSelf.authSafari dismissViewControllerAnimated:YES completion:nil];
                 weakSelf.authSafari = nil;
                 [auth reportProgress:1.0 status:@"登录完成"];
@@ -3845,6 +3957,8 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
 @property (nonatomic, strong) NSLayoutConstraint *stackLeading;
 @property (nonatomic, strong) NSLayoutConstraint *stackTrailing;
 @property (nonatomic, copy) void (^onDataChanged)(void);
+@property (nonatomic, copy) void (^onOpenAccount)(void);
+@property (nonatomic, copy) void (^onOpenDownload)(NSInteger category);
 - (void)setupPage;
 - (UILabel *)label:(NSString *)text size:(CGFloat)size weight:(UIFontWeight)weight color:(UIColor *)color;
 - (UIView *)card;
@@ -3854,6 +3968,12 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
                    subtitle:(NSString *)subtitle
                 actionTitle:(NSString *)actionTitle
                      action:(SEL)action;
+- (UIView *)headerWithTitle:(NSString *)title
+                   subtitle:(NSString *)subtitle
+                actionTitle:(NSString *)actionTitle
+                     action:(SEL)action
+        secondaryActionTitle:(NSString *)secondaryActionTitle
+            secondaryAction:(SEL)secondaryAction;
 - (UIView *)rowWithTitle:(NSString *)title detail:(NSString *)detail;
 @end
 
@@ -3948,6 +4068,16 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
                    subtitle:(NSString *)subtitle
                 actionTitle:(NSString *)actionTitle
                      action:(SEL)action {
+    return [self headerWithTitle:title subtitle:subtitle actionTitle:actionTitle action:action
+             secondaryActionTitle:nil secondaryAction:nil];
+}
+
+- (UIView *)headerWithTitle:(NSString *)title
+                   subtitle:(NSString *)subtitle
+                actionTitle:(NSString *)actionTitle
+                     action:(SEL)action
+        secondaryActionTitle:(NSString *)secondaryActionTitle
+            secondaryAction:(SEL)secondaryAction {
     UIView *header = [[UIView alloc] init];
     header.translatesAutoresizingMaskIntoConstraints = NO;
     UILabel *titleLabel = [self label:title size:28.0 weight:UIFontWeightBold
@@ -3963,15 +4093,28 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
         [subtitleLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:4.0],
         [subtitleLabel.bottomAnchor constraintEqualToAnchor:header.bottomAnchor],
     ]];
-    if (actionTitle.length > 0) {
-        UIButton *button = [self button:actionTitle action:action primary:NO];
-        [header addSubview:button];
+    if (actionTitle.length > 0 || secondaryActionTitle.length > 0) {
+        NSMutableArray<UIView *> *buttons = [NSMutableArray array];
+        if (actionTitle.length > 0) {
+            [buttons addObject:[self button:actionTitle action:action primary:NO]];
+        }
+        if (secondaryActionTitle.length > 0) {
+            [buttons addObject:[self button:secondaryActionTitle action:secondaryAction primary:NO]];
+        }
+        UIStackView *buttonStack = [[UIStackView alloc] initWithArrangedSubviews:buttons];
+        buttonStack.axis = UILayoutConstraintAxisHorizontal;
+        buttonStack.alignment = UIStackViewAlignmentCenter;
+        buttonStack.spacing = 8.0;
+        buttonStack.translatesAutoresizingMaskIntoConstraints = NO;
+        [header addSubview:buttonStack];
+        for (UIView *button in buttons) {
+            [button.widthAnchor constraintGreaterThanOrEqualToConstant:78.0].active = YES;
+        }
         [NSLayoutConstraint activateConstraints:@[
-            [button.trailingAnchor constraintEqualToAnchor:header.trailingAnchor],
-            [button.centerYAnchor constraintEqualToAnchor:titleLabel.centerYAnchor],
-            [button.widthAnchor constraintGreaterThanOrEqualToConstant:100.0],
+            [buttonStack.trailingAnchor constraintEqualToAnchor:header.trailingAnchor],
+            [buttonStack.centerYAnchor constraintEqualToAnchor:titleLabel.centerYAnchor],
         ]];
-        [titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:button.leadingAnchor constant:-12.0].active = YES;
+        [titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:buttonStack.leadingAnchor constant:-12.0].active = YES;
     } else {
         [titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:header.trailingAnchor].active = YES;
     }
@@ -4021,6 +4164,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         material.lightingModelName = SCNLightingModelConstant;
         material.diffuse.magnificationFilter = SCNFilterModeNearest;
         material.diffuse.minificationFilter = SCNFilterModeNearest;
+        material.diffuse.mipFilter = SCNFilterModeNone;
         material.diffuse.contents = fallback;
         CGImageRef image = atlas.CGImage;
         if (image) {
@@ -4049,7 +4193,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     self.scene = [SCNScene scene];
     self.backgroundColor = UIColor.clearColor;
     self.opaque = NO;
-    self.antialiasingMode = SCNAntialiasingModeMultisampling2X;
+    self.antialiasingMode = SCNAntialiasingModeNone;
     self.preferredFramesPerSecond = 30;
     self.accessibilityLabel = @"玩家模型，可拖动旋转";
     self.isAccessibilityElement = YES;
@@ -4135,6 +4279,8 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 @property (nonatomic, strong) UIButton *cancelLaunchDownload;
 @property (nonatomic, strong) UIProgressView *launchProgress;
 @property (nonatomic) BOOL checkingAccount;
+@property (nonatomic, copy) NSString *validatedCommunityToken;
+@property (nonatomic, strong) NSDate *communityValidationTime;
 @end
 
 @implementation NCLRHomeController
@@ -4218,7 +4364,8 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     stage.translatesAutoresizingMaskIntoConstraints = NO;
     [stagePanel addSubview:stage];
     NCLRAuth *auth = NCLRAuth.shared;
-    UILabel *player = [self label:auth.name ?: @"访客" size:13 weight:UIFontWeightSemibold
+    NSDictionary *account = auth.selectedAccount;
+    UILabel *player = [self label:account[@"name"] ?: @"访客" size:13 weight:UIFontWeightSemibold
                              color:NCLRColor(0.94,0.94,0.94,1)];
     player.textAlignment = NSTextAlignmentCenter;
     [stagePanel addSubview:player];
@@ -4247,15 +4394,24 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         [player.trailingAnchor constraintEqualToAnchor:stagePanel.trailingAnchor constant:-8],
         [player.bottomAnchor constraintEqualToAnchor:stagePanel.bottomAnchor constant:-10],
     ]];
-    NSDictionary *cached = NCLRReadAppearance(auth.uuid);
-    if (cached) [self loadStage:stage appearance:cached];
-    __weak typeof(self) weakSelf = self;
-    __weak NCLRPlayerStage *weakStage = stage;
-    [auth refreshAppearance:^(NSDictionary *appearance) {
-        if (![appearance isEqualToDictionary:cached] && weakStage) {
-            [weakSelf loadStage:weakStage appearance:appearance];
-        }
-    }];
+    if ([account[@"type"] isEqual:@"msa"]) {
+        NSDictionary *cached = NCLRReadAppearance(account[@"uuid"]);
+        if (cached) [self loadStage:stage appearance:cached];
+        __weak typeof(self) weakSelf = self;
+        __weak NCLRPlayerStage *weakStage = stage;
+        [auth refreshAppearance:^(NSDictionary *appearance) {
+            if (![appearance isEqualToDictionary:cached] && weakStage) {
+                [weakSelf loadStage:weakStage appearance:appearance];
+            }
+        }];
+    } else if ([account[@"type"] isEqual:@"offline"]) {
+        NSString *skinPath = NCLROfflineSkinPath(account);
+        NSString *capePath = NCLRString(account[@"cape"]);
+        UIImage *skin = skinPath.length ? [UIImage imageWithContentsOfFile:skinPath] : nil;
+        UIImage *cape = capePath.length ? [UIImage imageWithContentsOfFile:capePath] : nil;
+        BOOL slim = [NCLRString(account[@"skin"]) length] && [account[@"slim"] boolValue];
+        [stage showSkin:skin cape:cape slim:slim];
+    }
     [self.stack addArrangedSubview:hero];
 
     UIStackView *stats = [[UIStackView alloc] init];
@@ -4263,10 +4419,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     stats.spacing = 10.0;
     stats.distribution = UIStackViewDistributionFillEqually;
     NSArray *statTitles = @[@"版本", @"模组", @"账号"];
-    BOOL premium = NCLRAuth.shared.token.length > 0;
-    NSString *accountText = premium
-        ? (NCLRAuth.shared.name ?: @"正版用户")
-        : @"未登录";
+    NSString *accountText = NCLRAuth.shared.selectedAccount[@"name"] ?: @"未登录";
     NSArray *statValues = @[
         [NSString stringWithFormat:@"%lu", (unsigned long)store.versions.count],
         [NSString stringWithFormat:@"%lu", (unsigned long)store.mods.count],
@@ -4361,6 +4514,15 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     [self updateLaunchControlsAnimated:YES];
 }
 
+- (void)showAccountRequired:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"检查账号" message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"前往账号" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { if (self.onOpenAccount) self.onOpenAccount(); }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)showLaunchError:(NSString *)message {
     self.prepareStatusLabel.text = message;
     [self updateLaunchControlsAnimated:YES];
@@ -4404,36 +4566,21 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 - (void)launchTapped {
     if (NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
     NCLRAuth *auth = NCLRAuth.shared;
-    NSDictionary *offlineProfile = nil;
-    if (auth.token.length == 0 || NCLRTokenExpired(auth.token)) {
-        if (auth.token.length > 0) {
-            [auth logout];
-            [[NSNotificationCenter defaultCenter] postNotificationName:NCLRAvatarUpdatedNotification object:auth];
-        }
-        offlineProfile = NCLRActiveOfflineProfile();
-        if (offlineProfile == nil) {
-            [self showLaunchError:@"请在账号页登录 Microsoft 正版账号后启动游戏。"];
-            return;
-        }
-        auth.offlineProfile = offlineProfile;
-        auth.name = offlineProfile[@"name"];
-        auth.uuid = offlineProfile[@"uuid"];
-        auth.avatarURL = nil;
-    } else {
-        auth.offlineProfile = nil;
+    NSDictionary *account = auth.selectedAccount;
+    NSString *type = account[@"type"];
+    BOOL microsoft = [type isEqual:@"msa"];
+    if (!account) {
+        [self showAccountRequired:@"请先添加并选择一个游戏账号。"];
+        return;
     }
-    if (offlineProfile == nil && (auth.uuid.length == 0 || !NCLRAvatarURLForName(auth.name))) {
-        self.checkingAccount = YES;
-        [self updateLaunchControlsAnimated:YES];
-        [auth fetchProfileWithToken:auth.token completion:^(NSString *token, NSString *name, NSString *error) {
-            self.checkingAccount = NO;
-            if (!self.viewIfLoaded.window) return;
-            if (error) {
-                [self showLaunchError:@"无法确认玩家资料。请检查网络，或退出账号后重新登录。"];
-                return;
-            }
-            [self launchTapped];
-        }];
+    if (!microsoft && !auth.canUseAlternativeAccounts) {
+        [self showAccountRequired:NCLRMicrosoftRequiredMessage];
+        return;
+    }
+    NSDictionary *offlineProfile = [type isEqual:@"offline"] ? account : nil;
+    NSString *token = offlineProfile ? nil : NCLRReadAccountSecret(account[@"key"]);
+    if (!offlineProfile && (!token.length || NCLRTokenExpired(token))) {
+        [self showAccountRequired:@"当前账号的登录已过期，请重新登录。"];
         return;
     }
 
@@ -4445,6 +4592,30 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
             [self prepareResources];
             return;
         }
+    }
+
+    if ([type isEqual:@"yggdrasil"] &&
+        (![self.validatedCommunityToken isEqual:token] || -self.communityValidationTime.timeIntervalSinceNow > 30)) {
+        self.checkingAccount = YES;
+        [self updateLaunchControlsAnimated:YES];
+        NCLRCommunityRequest(account[@"api"], @"validate", @{@"accessToken": token},
+            ^(NSInteger status, NSDictionary *response) {
+            self.checkingAccount = NO;
+            [self updateLaunchControlsAnimated:YES];
+            if (!self.viewIfLoaded.window || ![auth.selectedAccount[@"key"] isEqual:account[@"key"]] ||
+                ![NCLRReadAccountSecret(account[@"key"]) isEqual:token]) return;
+            if (status == 401 || status == 403) {
+                NCLRWriteAccountSecret(account[@"key"], nil);
+                [self showAccountRequired:@"第三方登录已失效，请重新登录。"];
+            } else if (status != 204) {
+                [self showLaunchError:@"无法验证第三方会话，请检查网络或稍后重试。"];
+            } else {
+                self.validatedCommunityToken = token;
+                self.communityValidationTime = NSDate.date;
+                [self launchTapped];
+            }
+        });
+        return;
     }
 
     NSString *touchController = NCLRActiveTouchController();
@@ -4464,7 +4635,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     NCLRCreateDirectory(game);
     // The engine reads the wasm memory limit from horizon-mods.txt when it loads mods.
     NCLRWriteWasmMemoryCap(NCLRWasmMemoryMib());
-    NSString *sessionPath = [game stringByAppendingPathComponent:@".nclr-session.json"];
+    NSString *sessionPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"nclr-session.json"];
     setenv("HORIZON_HOME", game.UTF8String, 1);
     setenv("HORIZON_IOS_TOUCH_CONTROLLER", touchController.UTF8String, 1);
     unsetenv("HORIZON_OFFLINE_SKIN");
@@ -4476,31 +4647,33 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         unsetenv("HORIZON_SESSION_FILE");
         [files removeItemAtPath:sessionPath error:nil];
         setenv("HORIZON_PLAYER_NAME", [(NSString *)offlineProfile[@"name"] UTF8String], 1);
-        NSString *skinPath = NCLRString(offlineProfile[@"skin"]);
+        NSString *skinPath = NCLROfflineSkinPath(offlineProfile);
         if (skinPath.length > 0 && [files fileExistsAtPath:skinPath]) {
             setenv("HORIZON_OFFLINE_SKIN", skinPath.UTF8String, 1);
             setenv("HORIZON_OFFLINE_SKIN_MODEL",
-                   [offlineProfile[@"slim"] boolValue] ? "slim" : "classic", 1);
+                   [NCLRString(offlineProfile[@"skin"]) length] && [offlineProfile[@"slim"] boolValue] ? "slim" : "classic", 1);
         }
         NSString *capePath = NCLRString(offlineProfile[@"cape"]);
         if (capePath.length > 0 && [files fileExistsAtPath:capePath]) {
             setenv("HORIZON_OFFLINE_CAPE", capePath.UTF8String, 1);
         }
     } else {
-        NSData *sessionData = [NSJSONSerialization dataWithJSONObject:@{
-            @"name": auth.name, @"uuid": auth.uuid, @"access_token": auth.token, @"user_type": @"msa"
-        } options:0 error:nil];
+        NSMutableDictionary *session = [@{
+            @"name": account[@"name"], @"uuid": account[@"uuid"], @"access_token": token, @"user_type": type
+        } mutableCopy];
+        if (!microsoft) session[@"yggdrasil_api"] = account[@"api"];
+        NSData *sessionData = [NSJSONSerialization dataWithJSONObject:session options:0 error:nil];
         if (![sessionData writeToFile:sessionPath options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil] ||
             ![files setAttributes:@{NSFilePosixPermissions: @0600} ofItemAtPath:sessionPath error:nil]) {
             [files removeItemAtPath:sessionPath error:nil];
-            [self showLaunchError:@"无法建立正版游戏会话，请检查设备可用空间。"];
+            [self showLaunchError:@"无法建立游戏会话，请检查设备可用空间。"];
             return;
         }
         setenv("HORIZON_SESSION_FILE", sessionPath.UTF8String, 1);
         unsetenv("HORIZON_PLAYER_NAME");
-        NSDictionary *appearance = NCLRReadAppearance(auth.uuid);
-        NSString *skinPath = NCLRTextureCache(auth.uuid, @"skin.png");
-        NSString *capePath = NCLRTextureCache(auth.uuid, @"cape.png");
+        NSDictionary *appearance = microsoft ? NCLRReadAppearance(account[@"uuid"]) : nil;
+        NSString *skinPath = microsoft ? NCLRTextureCache(account[@"uuid"], @"skin.png") : nil;
+        NSString *capePath = microsoft ? NCLRTextureCache(account[@"uuid"], @"cape.png") : nil;
         NSDictionary *skin = NCLRActiveTexture(appearance, @"skins");
         if (skin && skinPath && [files fileExistsAtPath:skinPath]) {
             setenv("HORIZON_OFFLINE_SKIN", skinPath.UTF8String, 1);
@@ -4777,7 +4950,9 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     [self setupPage];
     [self.stack addArrangedSubview:[self headerWithTitle:@"模组"
                                                 subtitle:@"导入、启用和删除本地模组"
-                                             actionTitle:@"导入模组" action:@selector(importTapped)]];
+                                             actionTitle:@"导入模组" action:@selector(importTapped)
+                                  secondaryActionTitle:@"下载"
+                                      secondaryAction:@selector(downloadTapped)]];
     NSString *refusals = NCLRWasmRefusalText();
     if (refusals.length > 0) {
         UIView *warning = [self card];
@@ -4858,6 +5033,10 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     [self presentViewController:picker animated:YES completion:nil];
 }
 
+- (void)downloadTapped {
+    if (self.onOpenDownload) self.onOpenDownload(0);
+}
+
 - (void)documentPicker:(UIDocumentPickerViewController *)controller
     didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSString *error = nil;
@@ -4887,6 +5066,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 @property (nonatomic, copy) NSString *emptyText;
 @property (nonatomic, copy) NSString *noteText;
 @property (nonatomic, copy) NSArray<NSString *> *extensions;
+@property (nonatomic, assign) NSInteger downloadCategory;
 @end
 
 @implementation NCLRPackController
@@ -4911,7 +5091,9 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     [self setupPage];
     [self.stack addArrangedSubview:[self headerWithTitle:self.pageTitle ?: @"文件"
                                                 subtitle:self.pageSubtitle ?: @"导入本地文件"
-                                             actionTitle:@"导入" action:@selector(importTapped)]];
+                                             actionTitle:@"导入" action:@selector(importTapped)
+                                  secondaryActionTitle:@"下载"
+                                      secondaryAction:@selector(downloadTapped)]];
     NSArray<NSString *> *files = [[NSFileManager defaultManager]
         contentsOfDirectoryAtPath:self.directoryPath error:nil];
     NSMutableArray<NSString *> *shown = [NSMutableArray array];
@@ -4983,6 +5165,10 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     [self presentViewController:picker animated:YES completion:nil];
 }
 
+- (void)downloadTapped {
+    if (self.onOpenDownload) self.onOpenDownload(self.downloadCategory);
+}
+
 - (void)documentPicker:(UIDocumentPickerViewController *)controller
     didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *url = urls.firstObject;
@@ -5017,219 +5203,678 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 }
 @end
 
-@interface NCLRAccountController : NCLRPageController <UIDocumentPickerDelegate>
+@interface NCLRCommunitySessionDelegate : NSObject <NSURLSessionTaskDelegate>
+@end
+
+@implementation NCLRCommunitySessionDelegate
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
+              completionHandler:(void (^)(NSURLRequest *))completionHandler {
+    completionHandler(nil);
+}
+@end
+
+static NSString *NCLRCommunityAPI(NSString *input) {
+    NSURLComponents *parts = [NSURLComponents componentsWithString:
+        [input stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]];
+    if (![parts.scheme.lowercaseString isEqual:@"https"] || !parts.host.length ||
+        parts.user || parts.password || parts.query || parts.fragment ||
+        [parts.percentEncodedPath containsString:@"%5C"] || [parts.path containsString:@"\\"]) return nil;
+    parts.scheme = @"https";
+    parts.host = parts.host.lowercaseString;
+    if ([parts.port isEqual:@443]) parts.port = nil;
+    NSString *api = parts.URL.absoluteString;
+    while ([api hasSuffix:@"/"]) api = [api substringToIndex:api.length - 1];
+    return api;
+}
+
+static void NCLRCommunityRequest(NSString *api, NSString *action, NSDictionary *body,
+                                  void (^completion)(NSInteger, NSDictionary *)) {
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/authserver/%@", api, action]];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.HTTPMethod = @"POST";
+    request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    config.timeoutIntervalForRequest = 20;
+    config.timeoutIntervalForResource = 30;
+    config.URLCredentialStorage = nil;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:config
+        delegate:[[NCLRCommunitySessionDelegate alloc] init] delegateQueue:nil];
+    [[session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger status = error ? 0 : [(NSHTTPURLResponse *)response statusCode];
+        id result = status == 200 && data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(status, [result isKindOfClass:NSDictionary.class] ? result : nil);
+        });
+    }] resume];
+    [session finishTasksAndInvalidate];
+}
+
+static NSString *NCLRAccountKind(NSDictionary *account) {
+    if ([account[@"type"] isEqual:@"msa"]) return @"Microsoft 正版";
+    if ([account[@"type"] isEqual:@"offline"]) return @"离线 · 本机";
+    NSString *host = [NSURL URLWithString:account[@"api"]].host;
+    return host.length ? [@"第三方 · " stringByAppendingString:host] : @"第三方";
+}
+
+static NSURL *NCLRPreviewTextureURL(id value, BOOL microsoft) {
+    NSString *source = NCLRString(value);
+    NSURLComponents *parts = source.length ? [NSURLComponents componentsWithString:source] : nil;
+    if (!parts.host.length || parts.user || parts.password) return nil;
+    if (microsoft) {
+        if (![parts.host.lowercaseString isEqual:@"textures.minecraft.net"] ||
+            ![parts.path hasPrefix:@"/texture/"] || parts.port) return nil;
+        parts.scheme = @"https";
+    }
+    return [parts.scheme.lowercaseString isEqual:@"https"] ? parts.URL : nil;
+}
+
+static NSCache<NSString *, NSDictionary *> *NCLRAccountPreviewCache(void) {
+    static NSCache *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSCache new]; cache.countLimit = 24; });
+    return cache;
+}
+
+typedef void (^NCLRAccountPreview)(UIImage *skin, UIImage *cape, BOOL slim);
+
+static void NCLRDownloadPreviewPNG(NSURL *url, void (^completion)(UIImage *)) {
+    if (!url) { completion(nil); return; }
+    NSURLRequest *request = [NSURLRequest requestWithURL:url
+        cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:10];
+    [[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:
+        ^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger status = [(NSHTTPURLResponse *)response statusCode];
+        UIImage *image = !error && status == 200 && data.length <= 2 * 1024 * 1024 &&
+            [response.URL.scheme.lowercaseString isEqual:@"https"] ? [UIImage imageWithData:data] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(image); });
+    }] resume];
+}
+
+static void NCLRLoadAccountPreview(NSDictionary *account, NCLRAccountPreview display) {
+    if (!account) { display(nil, nil, NO); return; }
+    UIImage *steve = [UIImage imageWithContentsOfFile:NCLROfflineSkinPath(nil) ?: @""];
+    if ([account[@"type"] isEqual:@"offline"]) {
+        NSString *path = NCLROfflineSkinPath(account);
+        UIImage *skin = [UIImage imageWithContentsOfFile:path ?: @""];
+        UIImage *cape = [UIImage imageWithContentsOfFile:NCLRString(account[@"cape"]) ?: @""];
+        display(skin ?: steve, cape, [NCLRString(account[@"skin"]) length] && [account[@"slim"] boolValue]);
+        return;
+    }
+    NSString *key = account[@"key"];
+    BOOL microsoft = [account[@"type"] isEqual:@"msa"];
+    NSString *uuid = account[@"uuid"];
+    UIImage *local = microsoft ? [UIImage imageWithContentsOfFile:NCLRTextureCache(uuid, @"skin.png") ?: @""] : nil;
+    UIImage *localCape = local ? [UIImage imageWithContentsOfFile:NCLRTextureCache(uuid, @"cape.png") ?: @""] : nil;
+    NSDictionary *skinInfo = local ? NCLRActiveTexture(NCLRReadAppearance(uuid), @"skins") : nil;
+    if (local && skinInfo) {
+        display(local, localCape, [skinInfo[@"variant"] isEqual:@"slim"]);
+        return;
+    }
+    NSDictionary *preview = [NCLRAccountPreviewCache() objectForKey:key];
+    if (preview) {
+        display(preview[@"skin"], preview[@"cape"], [preview[@"slim"] boolValue]);
+        return;
+    }
+    display(local ?: steve, localCape, NO);
+    NSString *base = microsoft ? @"https://sessionserver.mojang.com" : NCLRCommunityAPI(account[@"api"]);
+    if (!base.length || !NCLRCanonicalUUID(uuid)) return;
+    NSString *route = microsoft ? @"/session/minecraft/profile/" : @"/sessionserver/session/minecraft/profile/";
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@%@%@", base, route, uuid]];
+    NSURLRequest *request = [NSURLRequest requestWithURL:url
+        cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:10];
+
+    // The sidebar and the wardrobe can request the same profile on the same run loop.
+    static NSMutableDictionary<NSString *, NSMutableArray *> *inFlight;
+    if (!inFlight) inFlight = [NSMutableDictionary new];
+    if (inFlight[key]) { [inFlight[key] addObject:[display copy]]; return; }
+    inFlight[key] = [NSMutableArray arrayWithObject:[display copy]];
+    void (^finish)(UIImage *, UIImage *, BOOL) = ^(UIImage *skin, UIImage *cape, BOOL slim) {
+        NSArray *listeners = [inFlight[key] copy];
+        [inFlight removeObjectForKey:key];
+        if (!skin) return;
+        NSMutableDictionary *value = [@{@"skin": skin, @"slim": @(slim)} mutableCopy];
+        value[@"cape"] = cape;
+        [NCLRAccountPreviewCache() setObject:value forKey:key];
+        for (NCLRAccountPreview listener in listeners) listener(skin, cape, slim);
+    };
+    [[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:
+        ^(NSData *data, NSURLResponse *response, NSError *error) {
+        id profile = !error && [(NSHTTPURLResponse *)response statusCode] == 200 && data.length && data.length <= 256 * 1024
+            ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        id properties = [profile isKindOfClass:NSDictionary.class] ? profile[@"properties"] : nil;
+        NSDictionary *textures = nil;
+        if ([properties isKindOfClass:NSArray.class]) {
+            for (id entry in properties) {
+                if (![entry isKindOfClass:NSDictionary.class] || ![entry[@"name"] isEqual:@"textures"]) continue;
+                NSString *encoded = NCLRString(entry[@"value"]);
+                NSData *decoded = encoded.length ? [[NSData alloc] initWithBase64EncodedString:encoded options:0] : nil;
+                id payload = decoded ? [NSJSONSerialization JSONObjectWithData:decoded options:0 error:nil] : nil;
+                id map = [payload isKindOfClass:NSDictionary.class] ? payload[@"textures"] : nil;
+                if ([map isKindOfClass:NSDictionary.class]) textures = map;
+                break;
+            }
+        }
+        id skin = [textures[@"SKIN"] isKindOfClass:NSDictionary.class] ? textures[@"SKIN"] : nil;
+        id cape = [textures[@"CAPE"] isKindOfClass:NSDictionary.class] ? textures[@"CAPE"] : nil;
+        id metadata = [skin[@"metadata"] isKindOfClass:NSDictionary.class] ? skin[@"metadata"] : nil;
+        BOOL slim = [metadata[@"model"] isEqual:@"slim"];
+        NSURL *skinURL = NCLRPreviewTextureURL(skin[@"url"], microsoft);
+        NSURL *capeURL = NCLRPreviewTextureURL(cape[@"url"], microsoft);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!skinURL) { finish(nil, nil, NO); return; }
+            dispatch_group_t downloads = dispatch_group_create();
+            __block UIImage *skinImage = nil, *capeImage = nil;
+            dispatch_group_enter(downloads);
+            NCLRDownloadPreviewPNG(skinURL, ^(UIImage *image) { skinImage = image; dispatch_group_leave(downloads); });
+            dispatch_group_enter(downloads);
+            NCLRDownloadPreviewPNG(capeURL, ^(UIImage *image) { capeImage = image; dispatch_group_leave(downloads); });
+            dispatch_group_notify(downloads, dispatch_get_main_queue(), ^{ finish(skinImage, capeImage, slim); });
+        });
+    }] resume];
+}
+
+@interface NCLRAccountWardrobePreview : NCLRPlayerStage
+@end
+
+@implementation NCLRAccountWardrobePreview
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    self.playing = NO;
+}
+@end
+
+static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
+    return [[NCLRAccountPalette alloc] initWithCanvas:NCLRCanvas() surface:NCLRSurface()
+        accent:NCLRAccent() foreground:NCLRSidebarSelectedForeground() secondary:NCLRSidebarUnselectedForeground()];
+}
+
+@interface NCLRAccountController : NCLRPageController <UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
+@property (nonatomic, copy) NSDictionary *detailAccount;
+@property (nonatomic, strong) NCLRAccountWardrobeController *wardrobe;
+@property (nonatomic, copy) dispatch_block_t onReturnToLauncher;
+@property (nonatomic, strong) NCLRAccountSheetController *nativeAccountSheet;
+@property (nonatomic, copy) NSString *revealAccountKey;
+@property (nonatomic, copy) void (^skinPicked)(NSData *, NSString *);
+@property (nonatomic, copy) NSString *sheetPage;
+@property (nonatomic, strong) NSData *draftSkin;
+@property (nonatomic, strong) NSData *draftCape;
+@property (nonatomic, copy) NSString *draftSkinName;
+@property (nonatomic, copy) NSString *draftCapeName;
+@property (nonatomic) BOOL draftSlim;
+@property (nonatomic, copy) void (^premiumContinuation)(void);
+@property (nonatomic, copy) NSArray<NSDictionary *> *availableRoles;
+@property (nonatomic, copy) NSString *roleToken;
+@property (nonatomic, copy) NSString *roleClientToken;
+@property (nonatomic, copy) NSString *roleAPI;
+- (void)loginMicrosoftThen:(void (^)(void))next;
+- (void)showCommunityLogin:(NSString *)api;
+- (void)createOfflineAccount;
+- (void)showSettingsForAccount:(NSDictionary *)profile;
 @end
 
 @implementation NCLRAccountController
 - (void)viewDidLoad {
     [super viewDidLoad];
-    [self setupPage];
-    [self.stack addArrangedSubview:[self headerWithTitle:@"账号" subtitle:@"Microsoft / Minecraft 正版账号"
-                                             actionTitle:nil action:nil]];
-    NCLRAuth *auth = NCLRAuth.shared;
-    BOOL premium = auth.token.length > 0;
-    UIView *account = [self card];
-    NSString *avatarText = premium ? [(auth.name ?: @"正") substringToIndex:1] : @"N";
-    UILabel *avatar = [self label:avatarText
-                             size:24.0 weight:UIFontWeightBold
-                            color:NCLRColor(0.95, 0.95, 0.95, 1.0)];
-    avatar.textAlignment = NSTextAlignmentCenter;
-    avatar.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.06];
-    avatar.layer.cornerRadius = 0.0;
-    avatar.layer.masksToBounds = NO;
-    avatar.translatesAutoresizingMaskIntoConstraints = NO;
-    UIImageView *avatarImage = [[UIImageView alloc] init];
-    avatarImage.translatesAutoresizingMaskIntoConstraints = NO;
-    avatarImage.contentMode = UIViewContentModeScaleAspectFit;
-    avatarImage.layer.cornerRadius = 0.0;
-    avatarImage.layer.masksToBounds = NO;
-    avatarImage.hidden = NO;
-    [account addSubview:avatarImage];
-    NCLRLoadRemoteAvatar(auth.avatarURL, avatarImage, avatar);
-    NSString *nameText = premium ? (auth.name ?: @"正版用户") : @"未登录";
-    UILabel *name = [self label:nameText
-                            size:20.0 weight:UIFontWeightSemibold
-                           color:NCLRColor(1.0, 1.0, 1.0, 1.0)];
-    NSString *detailText = auth.token.length > 0
-        ? @"Minecraft Services token 已保存在 Keychain"
-        : @"未登录。登录后才能准备资源并启动游戏。";
-    UILabel *detail = [self label:detailText
-                             size:11.0 weight:UIFontWeightRegular
-                            color:NCLRColor(0.58, 0.58, 0.58, 1.0)];
-    NSString *loginText = auth.token.length > 0 ? @"退出登录" : @"登录正式账号";
-    UIButton *login = [self button:loginText
-                            action:@selector(loginTapped) primary:auth.token.length == 0];
-    [account addSubview:avatar];
-    [account addSubview:avatarImage];
-    [account addSubview:name];
-    [account addSubview:detail];
-    [account addSubview:login];
+    __weak typeof(self) weakSelf = self;
+    self.wardrobe = [[NCLRAccountWardrobeController alloc] initWithPalette:NCLRLauncherAccountPalette()
+        actionHandler:^(NSString *action, NSDictionary *values) {
+        [weakSelf handleWardrobeAction:action values:values];
+    }];
+    [self addChildViewController:self.wardrobe];
+    UIView *wardrobeView = self.wardrobe.view;
+    wardrobeView.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:wardrobeView];
     [NSLayoutConstraint activateConstraints:@[
-        [avatar.leadingAnchor constraintEqualToAnchor:account.leadingAnchor constant:16.0],
-        [avatar.topAnchor constraintEqualToAnchor:account.topAnchor constant:16.0],
-        [avatar.widthAnchor constraintEqualToConstant:46.0],
-        [avatar.heightAnchor constraintEqualToConstant:46.0],
-        [avatarImage.leadingAnchor constraintEqualToAnchor:avatar.leadingAnchor],
-        [avatarImage.topAnchor constraintEqualToAnchor:avatar.topAnchor],
-        [avatarImage.widthAnchor constraintEqualToAnchor:avatar.widthAnchor],
-        [avatarImage.heightAnchor constraintEqualToAnchor:avatar.heightAnchor],
-        [name.leadingAnchor constraintEqualToAnchor:avatar.trailingAnchor constant:12.0],
-        [name.topAnchor constraintEqualToAnchor:avatar.topAnchor constant:1.0],
-        [name.trailingAnchor constraintEqualToAnchor:account.trailingAnchor constant:-16.0],
-        [detail.leadingAnchor constraintEqualToAnchor:name.leadingAnchor],
-        [detail.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:4.0],
-        [detail.trailingAnchor constraintEqualToAnchor:account.trailingAnchor constant:-16.0],
-        [login.leadingAnchor constraintEqualToAnchor:account.leadingAnchor constant:16.0],
-        [login.trailingAnchor constraintEqualToAnchor:account.trailingAnchor constant:-16.0],
-        [login.topAnchor constraintEqualToAnchor:avatar.bottomAnchor constant:14.0],
-        [login.bottomAnchor constraintEqualToAnchor:account.bottomAnchor constant:-16.0],
+        [wardrobeView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [wardrobeView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [wardrobeView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [wardrobeView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
     ]];
-    [self.stack addArrangedSubview:account];
-    [self.stack addArrangedSubview:[self skinCard]];
+    [self.wardrobe didMoveToParentViewController:self];
+    self.revealAccountKey = NCLRAuth.shared.selectedAccount[@"key"];
+    [self renderAccounts];
 }
 
-- (UIView *)skinCard {
-    NCLRAuth *auth = NCLRAuth.shared;
-    BOOL premium = auth.token.length > 0;
-    NSDictionary *offline = auth.offlineProfile ?: NCLRActiveOfflineProfile();
-    BOOL available = premium || offline != nil;
-    NSDictionary *skin = NCLRActiveSkin();
-    UIView *card = [self card];
-
-    UILabel *title = [self eyebrow:@"皮肤"];
-    NSString *detailText = premium
-        ? @"导入或选择皮肤后同步到 Microsoft 账号，其他玩家看到的就是它。"
-        : (available ? @"离线账号：皮肤只保存在本机，其他玩家看不到。"
-                     : @"登录正版账号或添加离线账号后才能设置皮肤。");
-    UILabel *detail = [self label:detailText size:11.0 weight:UIFontWeightRegular
-                            color:NCLRColor(0.62, 0.62, 0.64, 1.0)];
-    detail.numberOfLines = 0;
-
-    UIImageView *preview = [[UIImageView alloc] init];
-    preview.translatesAutoresizingMaskIntoConstraints = NO;
-    preview.backgroundColor = NCLRColor(0.12, 0.12, 0.13, 1.0);
-    preview.layer.cornerRadius = 10.0;
-    preview.clipsToBounds = YES;
-    preview.contentMode = UIViewContentModeScaleAspectFit;
-    UIImage *activeImage = skin ? [UIImage imageWithContentsOfFile:NCLRSkinPath(skin)] : nil;
-    preview.image = activeImage ? NCLRSkinHeadImage(activeImage) : nil;
-
-    UILabel *name = [self label:(skin ? (NCLRString(skin[@"name"]) ?: @"已导入皮肤")
-                                     : @"还没有导入皮肤")
-                            size:15.0 weight:UIFontWeightSemibold
-                           color:NCLRColor(0.95, 0.95, 0.95, 1.0)];
-    name.lineBreakMode = NSLineBreakByTruncatingTail;
-    UILabel *model = [self label:(skin ? (NCLRSkinIsSlim(skin) ? @"细手臂（slim）" : @"经典（classic）")
-                                     : @"经典（classic）")
-                           size:11.0 weight:UIFontWeightRegular
-                          color:NCLRColor(0.62, 0.62, 0.64, 1.0)];
-    UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[name, model]];
-    texts.axis = UILayoutConstraintAxisVertical;
-    texts.spacing = 4.0;
-    UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[preview, texts]];
-    top.axis = UILayoutConstraintAxisHorizontal;
-    top.spacing = 12.0;
-    top.alignment = UIStackViewAlignmentCenter;
-
-    UISegmentedControl *variant = [[UISegmentedControl alloc] initWithItems:@[@"经典", @"细手臂"]];
-    variant.selectedSegmentIndex = NCLRSkinIsSlim(skin) ? 1 : 0;
-    variant.enabled = skin != nil;
-    [variant addTarget:self action:@selector(skinVariantChanged:)
-      forControlEvents:UIControlEventValueChanged];
-
-    UIButton *import = [self button:@"导入皮肤（64×64 或 64×32 PNG）"
-                             action:@selector(importSkinTapped) primary:YES];
-    import.enabled = available;
-    UIButton *apply = [self button:premium ? @"同步到 Microsoft 账号" : @"保存到本机账号"
-                            action:@selector(applySkinTapped) primary:NO];
-    apply.enabled = available && skin != nil;
-
-    UIStackView *thumbs = [[UIStackView alloc] init];
-    thumbs.axis = UILayoutConstraintAxisHorizontal;
-    thumbs.spacing = 8.0;
-    thumbs.alignment = UIStackViewAlignmentCenter;
-    for (NSDictionary *entry in NCLRSkins()) {
-        UIImage *image = [UIImage imageWithContentsOfFile:NCLRSkinPath(entry) ?: @""];
-        UIButton *thumb = [UIButton buttonWithType:UIButtonTypeCustom];
-        thumb.translatesAutoresizingMaskIntoConstraints = NO;
-        thumb.backgroundColor = NCLRColor(0.12, 0.12, 0.13, 1.0);
-        thumb.layer.cornerRadius = 8.0;
-        thumb.clipsToBounds = YES;
-        [thumb setImage:NCLRSkinHeadImage(image) forState:UIControlStateNormal];
-        thumb.imageView.contentMode = UIViewContentModeScaleAspectFit;
-        thumb.accessibilityIdentifier = NCLRString(entry[@"id"]);
-        if ([entry[@"id"] isEqual:skin[@"id"]]) {
-            UIColor *accent = NCLRAccent();
-            thumb.layer.borderWidth = 2.0;
-            thumb.layer.borderColor = accent.CGColor;
+- (void)handleWardrobeAction:(NSString *)action values:(NSDictionary *)values {
+    if (self.nativeAccountSheet) return;
+    __weak typeof(self) weakSelf = self;
+    if ([action isEqual:@"returnToLauncher"]) {
+        if (self.onReturnToLauncher) self.onReturnToLauncher();
+    } else if ([action isEqual:@"microsoft"]) {
+        [self showMicrosoftLogin];
+    } else if ([action isEqual:@"community"]) {
+        [self requireMicrosoftThen:^{ [weakSelf showCommunityLogin:nil]; }];
+    } else if ([action isEqual:@"offline"]) {
+        [self requireMicrosoftThen:^{ [weakSelf createOfflineAccount]; }];
+    } else if ([action isEqual:@"settings"] || [action isEqual:@"use"]) {
+        for (NSDictionary *profile in NCLRAuth.shared.accounts) {
+            if (![profile[@"key"] isEqual:values[@"key"]]) continue;
+            if ([action isEqual:@"settings"]) [self showSettingsForAccount:profile];
+            else [self useAccount:profile];
+            break;
         }
-        [thumb addTarget:self action:@selector(skinThumbTapped:)
-        forControlEvents:UIControlEventTouchUpInside];
-        [thumb.widthAnchor constraintEqualToConstant:46.0].active = YES;
-        [thumb.heightAnchor constraintEqualToConstant:46.0].active = YES;
-        [thumbs addArrangedSubview:thumb];
     }
-    UIScrollView *scroller = [[UIScrollView alloc] init];
-    scroller.translatesAutoresizingMaskIntoConstraints = NO;
-    scroller.showsHorizontalScrollIndicator = NO;
-    [scroller addSubview:thumbs];
-    thumbs.translatesAutoresizingMaskIntoConstraints = NO;
-    [NSLayoutConstraint activateConstraints:@[
-        [thumbs.leadingAnchor constraintEqualToAnchor:scroller.contentLayoutGuide.leadingAnchor],
-        [thumbs.trailingAnchor constraintEqualToAnchor:scroller.contentLayoutGuide.trailingAnchor],
-        [thumbs.topAnchor constraintEqualToAnchor:scroller.contentLayoutGuide.topAnchor],
-        [thumbs.bottomAnchor constraintEqualToAnchor:scroller.contentLayoutGuide.bottomAnchor],
-        [thumbs.heightAnchor constraintEqualToAnchor:scroller.frameLayoutGuide.heightAnchor],
-        [scroller.heightAnchor constraintEqualToConstant:48.0],
-    ]];
-    scroller.hidden = NCLRSkins().count == 0;
-
-    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:
-        @[title, detail, top, variant, import, apply, scroller]];
-    content.axis = UILayoutConstraintAxisVertical;
-    content.spacing = 10.0;
-    content.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:content];
-    [NSLayoutConstraint activateConstraints:@[
-        [preview.widthAnchor constraintEqualToConstant:56.0],
-        [preview.heightAnchor constraintEqualToConstant:56.0],
-        [content.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
-        [content.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
-        [content.topAnchor constraintEqualToAnchor:card.topAnchor constant:14.0],
-        [content.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-14.0],
-    ]];
-    return card;
 }
 
-- (void)skinThumbTapped:(UIButton *)sender {
-    NSString *identifier = sender.accessibilityIdentifier;
-    if (identifier.length == 0) return;
-    NCLRSetActiveSkin(identifier);
-    [self applyActiveSkin];
+- (void)renderAccounts {
+    NCLRAuth *auth = NCLRAuth.shared;
+    NSArray<NSDictionary *> *accounts = auth.accounts;
+    NSDictionary *selected = auth.selectedAccount;
+    BOOL alternatives = auth.canUseAlternativeAccounts;
+    NSMutableArray<NSDictionary *> *entries = [NSMutableArray arrayWithCapacity:accounts.count];
+    for (NSDictionary *profile in accounts) {
+        BOOL offline = [profile[@"type"] isEqual:@"offline"];
+        BOOL microsoft = [profile[@"type"] isEqual:@"msa"];
+        NSString *token = offline ? nil : NCLRReadAccountSecret(profile[@"key"]);
+        BOOL active = [selected[@"key"] isEqual:profile[@"key"]];
+        BOOL locked = !microsoft && !alternatives;
+        BOOL expired = !offline && (!token.length || NCLRTokenExpired(token));
+        NSString *status = locked ? @"需正版" : expired ? @"重新登录" : active ? @"使用中" : @"使用";
+        NCLRAccountWardrobePreview *preview = [[NCLRAccountWardrobePreview alloc] initWithFrame:CGRectZero];
+        preview.userInteractionEnabled = NO;
+        preview.isAccessibilityElement = NO;
+        [entries addObject:@{@"key": profile[@"key"], @"name": profile[@"name"], @"kind": NCLRAccountKind(profile),
+            @"status": status, @"inUse": @(active && !locked && !expired), @"preview": preview}];
+    }
+    [self.wardrobe showAccounts:entries revealKey:self.revealAccountKey];
+    self.revealAccountKey = nil;
+    __weak NCLRAccountWardrobeController *wardrobe = self.wardrobe;
+    [accounts enumerateObjectsUsingBlock:^(NSDictionary *profile, NSUInteger index, BOOL *stop) {
+        NSString *key = profile[@"key"];
+        __weak NCLRPlayerStage *preview = entries[index][@"preview"];
+        NCLRLoadAccountPreview(profile, ^(UIImage *skin, UIImage *cape, BOOL slim) {
+            NCLRPlayerStage *stage = preview;
+            if (!stage) return;
+            [stage showSkin:skin cape:cape slim:slim];
+            UIImage *avatar = NCLRSkinHeadImage(skin);
+            if (avatar) [wardrobe showAvatar:avatar forAccountKey:key preview:stage];
+        });
+    }];
 }
 
-- (void)skinVariantChanged:(UISegmentedControl *)sender {
-    NSDictionary *skin = NCLRActiveSkin();
-    NSString *identifier = NCLRString(skin[@"id"]);
-    if (identifier.length == 0) return;
-    NCLRUpdateSkinVariant(identifier, sender.selectedSegmentIndex == 1);
-    [self applyActiveSkin];
+- (void)clearPendingRoles {
+    self.availableRoles = nil;
+    self.roleToken = nil;
+    self.roleClientToken = nil;
+    self.roleAPI = nil;
 }
 
-- (void)importSkinTapped {
+- (void)clearAccountFlow {
+    self.detailAccount = nil;
+    self.skinPicked = nil;
+    self.premiumContinuation = nil;
+    self.sheetPage = nil;
+    self.draftSkin = nil;
+    self.draftCape = nil;
+    self.draftSkinName = nil;
+    self.draftCapeName = nil;
+    self.draftSlim = NO;
+    [self clearPendingRoles];
+    self.nativeAccountSheet = nil;
+}
+
+- (void)closeAccountFlow {
+    NCLRAccountSheetController *sheet = self.nativeAccountSheet;
+    if (!sheet || sheet.isModalInPresentation || sheet.isBeingDismissed) return;
+    [sheet.view endEditing:YES];
+    __weak typeof(self) weakSelf = self;
+    [sheet dismissViewControllerAnimated:YES completion:^{
+        if (weakSelf.nativeAccountSheet == sheet) [weakSelf clearAccountFlow];
+    }];
+}
+
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    if (presentationController.presentedViewController == self.nativeAccountSheet) [self clearAccountFlow];
+}
+
+- (void)showSheet:(NSString *)page values:(NSDictionary *)values {
+    NCLRAccountSheetController *sheet = self.nativeAccountSheet;
+    BOOL shouldPresent = sheet == nil;
+    if (shouldPresent) {
+        __weak typeof(self) weakSelf = self;
+        sheet = [[NCLRAccountSheetController alloc] initWithPalette:NCLRLauncherAccountPalette()
+            actionHandler:^(NSString *action, NSDictionary *payload) {
+            [weakSelf handleSheetAction:action values:payload];
+        }];
+        sheet.modalPresentationStyle = UIModalPresentationPageSheet;
+        sheet.presentationController.delegate = self;
+        self.nativeAccountSheet = sheet;
+    }
+    if ([self.sheetPage isEqual:@"roles"] && ![page isEqual:@"roles"]) [self clearPendingRoles];
+    self.sheetPage = page;
+    [sheet showPage:page values:values];
+    if (shouldPresent) [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)showAccountMessage:(NSString *)message {
+    [self.nativeAccountSheet showMessage:message error:YES];
+}
+
+- (void)requireMicrosoftThen:(void (^)(void))next {
+    if (NCLRAuth.shared.canUseAlternativeAccounts) { next(); return; }
+    self.premiumContinuation = next;
+    [self showSheet:@"required" values:@{@"detail": NCLRMicrosoftRequiredMessage}];
+}
+
+- (void)showMicrosoftLogin {
+    [self showSheet:@"microsoft" values:@{}];
+}
+
+- (void)showCommunityLogin:(NSString *)api {
+    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"NCLRLastCommunityAPI"];
+    [self showSheet:@"community" values:@{@"api": api ?: saved ?: @""}];
+}
+
+- (void)createOfflineAccount {
+    self.draftSkin = nil;
+    self.draftCape = nil;
+    self.draftSkinName = nil;
+    self.draftCapeName = nil;
+    self.draftSlim = NO;
+    [self renderOfflineDraft];
+}
+
+- (void)renderOfflineDraft {
+    UIImage *skin = self.draftSkin ? [UIImage imageWithData:self.draftSkin] : nil;
+    [self showSheet:@"offline" values:@{
+        @"skin": self.draftSkinName ?: @"史蒂夫",
+        @"cape": self.draftCapeName ?: @"无", @"hasSkin": @(self.draftSkin != nil), @"hasCape": @(self.draftCape != nil),
+        @"slim": @(self.draftSlim), @"canEditModel": @(self.draftSkin && CGImageGetHeight(skin.CGImage) == 64),
+    }];
+}
+
+- (void)showSettingsForAccount:(NSDictionary *)profile {
+    if (self.nativeAccountSheet) return;
+    self.detailAccount = profile;
+    [self renderSettings];
+}
+
+- (void)renderSettings {
+    NSDictionary *profile = self.detailAccount;
+    if (!profile) return;
+    NSString *type = profile[@"type"];
+    BOOL offline = [type isEqual:@"offline"];
+    BOOL premium = [type isEqual:@"msa"];
+    NSString *token = premium ? NCLRReadAccountSecret(profile[@"key"]) : nil;
+    BOOL available = offline ? NCLRAuth.shared.canUseAlternativeAccounts : token.length && !NCLRTokenExpired(token);
+    NSString *custom = NCLRString(profile[@"skin"]);
+    NSDictionary *chosen = offline ? NCLRSkinWithId(custom.lastPathComponent) : NCLRActiveSkin();
+    BOOL slim = offline ? custom.length && [profile[@"slim"] boolValue] : NCLRSkinIsSlim(chosen);
+    NSString *skinName = offline && !custom.length ? @"史蒂夫" : NCLRString(chosen[@"name"]) ?: @"当前皮肤";
+    NSString *cape = NCLRString(profile[@"cape"]);
+    NSString *path = offline ? custom : NCLRSkinPath(chosen);
+    UIImage *chosenTexture = path.length ? [UIImage imageWithContentsOfFile:path] : nil;
+    BOOL modern = chosenTexture && CGImageGetHeight(chosenTexture.CGImage) == 64;
+    [self showSheet:@"settings" values:@{
+        @"title": profile[@"name"], @"detail": NCLRAccountKind(profile),
+        @"skin": skinName, @"cape": cape.length ? @"已应用披风" : @"无",
+        @"editableSkin": @(offline || premium), @"canEdit": @(available), @"canEditModel": @(available && modern),
+        @"offline": @(offline), @"hasSkin": @(custom.length > 0), @"hasCape": @(cape.length > 0),
+        @"slim": @(slim),
+    }];
+}
+
+- (void)handleSheetAction:(NSString *)action values:(NSDictionary *)values {
+    __weak typeof(self) weakSelf = self;
+    if (self.nativeAccountSheet.isModalInPresentation || self.nativeAccountSheet.isBeingDismissed) return;
+    if ([action isEqual:@"close"]) [self closeAccountFlow];
+    else if ([action isEqual:@"returned"]) {
+        if ([self.sheetPage isEqual:@"roles"]) [self clearPendingRoles];
+        self.premiumContinuation = nil;
+        self.sheetPage = NCLRString(values[@"page"]);
+        if ([self.sheetPage isEqual:@"settings"]) [self renderSettings];
+    } else if ([action isEqual:@"microsoftStart"]) {
+        [self loginMicrosoftThen:self.premiumContinuation];
+    } else if ([action isEqual:@"create"]) {
+        NSString *player = [NCLRString(values[@"player"]) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!NCLRIsValidPlayerName(player)) {
+            [self showAccountMessage:@"玩家名可使用 1–16 个字母、数字或下划线。"];
+            return;
+        }
+        [self requireMicrosoftThen:^{
+            if ([weakSelf.sheetPage isEqual:@"required"]) [weakSelf renderOfflineDraft];
+            [weakSelf createOfflinePlayer:player skinData:weakSelf.draftSkin filename:weakSelf.draftSkinName
+                                      slim:weakSelf.draftSlim capeData:weakSelf.draftCape];
+        }];
+    } else if ([action isEqual:@"communityStart"]) {
+        NSString *api = NCLRCommunityAPI(NCLRString(values[@"api"]));
+        NSString *name = [NCLRString(values[@"user"]) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSString *password = NCLRString(values[@"password"]);
+        if (!api) { [self showAccountMessage:@"请填写有效的 HTTPS 认证地址。"]; return; }
+        if (!name.length || !password.length) { [self showAccountMessage:@"请填写该服务的账号和密码。"]; return; }
+        [self requireMicrosoftThen:^{
+            if ([weakSelf.sheetPage isEqual:@"required"]) [weakSelf showCommunityLogin:api];
+            [weakSelf authenticateCommunity:api username:name password:password];
+        }];
+    } else if ([action isEqual:@"role"]) {
+        NSUInteger index = [values[@"index"] unsignedIntegerValue];
+        if (index < self.availableRoles.count) {
+            [self bindCommunityPlayer:self.availableRoles[index] api:self.roleAPI
+                                token:self.roleToken clientToken:self.roleClientToken];
+        }
+    } else if ([action isEqual:@"relogin"]) [self reloginDetail];
+    else if ([action isEqual:@"removeConfirmed"]) {
+        if ([NCLRAuth.shared removeAccount:self.detailAccount]) { [self closeAccountFlow]; [self renderAccounts]; }
+        else [self showAccountMessage:@"无法移除此账号，请稍后重试。"];
+    } else {
+        [self editSheetTexture:action values:values];
+    }
+}
+
+- (void)editSheetTexture:(NSString *)action values:(NSDictionary *)values {
+    BOOL draft = [self.sheetPage isEqual:@"offline"];
+    BOOL cape = [action isEqual:@"pickCape"] || [action isEqual:@"clearCape"];
+    __weak typeof(self) weakSelf = self;
+    if ([action isEqual:@"pickSkin"] || [action isEqual:@"pickCape"]) {
+        [self pickAccountTexture:^(NSData *data, NSString *name) {
+            BOOL valid = NCLRSkinPngIsValid(data);
+            NSUInteger height = valid ? CGImageGetHeight([UIImage imageWithData:data].CGImage) : 0;
+            if (!valid || (cape && height != 32)) {
+                [weakSelf showAccountMessage:cape ? @"披风须为 64×32 的 PNG。" : @"皮肤须为 64×64 或 64×32 的 PNG。"];
+                return;
+            }
+            [weakSelf.nativeAccountSheet showMessage:nil error:NO];
+            if (!draft) {
+                if (cape) [weakSelf saveDetailCape:data]; else [weakSelf saveDetailSkin:data name:name];
+            } else {
+                if (cape) {
+                    weakSelf.draftCape = data;
+                    weakSelf.draftCapeName = name;
+                } else {
+                    weakSelf.draftSkin = data;
+                    weakSelf.draftSkinName = name;
+                    if (height == 32) weakSelf.draftSlim = NO;
+                }
+                [weakSelf renderOfflineDraft];
+            }
+        }];
+    } else if ([action isEqual:@"clearSkin"] || [action isEqual:@"clearCape"]) {
+        if (!draft) {
+            if (cape) [self saveDetailCape:nil]; else [self updateOfflineSkinPath:nil slim:NO];
+        } else {
+            if (cape) { self.draftCape = nil; self.draftCapeName = nil; }
+            else { self.draftSkin = nil; self.draftSkinName = nil; self.draftSlim = NO; }
+            [self renderOfflineDraft];
+        }
+    } else if ([action isEqual:@"model"]) {
+        BOOL slim = [values[@"slim"] boolValue];
+        if (draft) {
+            self.draftSlim = slim;
+            [self renderOfflineDraft];
+        } else if ([self.detailAccount[@"type"] isEqual:@"offline"]) {
+            [self updateOfflineSkinPath:self.detailAccount[@"skin"] slim:slim];
+        } else {
+            NSString *identifier = NCLRActiveSkin()[@"id"];
+            if (identifier.length && NCLRUpdateSkinVariant(identifier, slim)) [self applyActiveSkin];
+        }
+    }
+}
+
+- (void)createOfflinePlayer:(NSString *)name skinData:(NSData *)data filename:(NSString *)filename
+                        slim:(BOOL)slim capeData:(NSData *)capeData {
+    NSDictionary *skin = data ? NCLRWriteImportedSkin(data, filename, slim) : nil;
+    NSDictionary *cape = capeData ? NCLRWriteImportedSkin(capeData, @"披风", NO) : nil;
+    if ((data && !skin) || (capeData && !cape) || ![self saveOfflineAccount:name skin:skin cape:NCLRSkinPath(cape)]) {
+        if (skin) [NSFileManager.defaultManager removeItemAtPath:NCLRSkinPath(skin) error:nil];
+        if (cape) [NSFileManager.defaultManager removeItemAtPath:NCLRSkinPath(cape) error:nil];
+        [self showAccountMessage:@"无法保存离线账号或材质，请重试。"];
+    }
+}
+
+- (BOOL)saveOfflineAccount:(NSString *)name skin:(NSDictionary *)skin cape:(NSString *)cape {
+    NSMutableDictionary *profile = nil;
+    for (NSDictionary *entry in NCLROfflineProfiles()) {
+        if ([entry[@"name"] isEqual:name]) {
+            profile = [entry mutableCopy];
+            break;
+        }
+    }
+    if (!profile) {
+        profile = [@{@"name": name, @"uuid": NCLROfflineUUID(name),
+                     @"file": [NSString stringWithFormat:@"nclr-%@.json", NSUUID.UUID.UUIDString.lowercaseString]} mutableCopy];
+    }
+    profile[@"cape"] = cape ?: @"";
+    if (!NCLRSaveOfflineProfile(profile, NCLRSkinPath(skin), NCLRSkinIsSlim(skin))) return NO;
+    if (skin) NCLRRegisterImportedSkin(skin, NO);
+    [self activateAccount:NCLRTypedOfflineAccount(profile)];
+    return YES;
+}
+
+- (void)activateAccount:(NSDictionary *)profile {
+    [NCLRAuth.shared selectAccount:profile];
+    self.revealAccountKey = profile[@"key"];
+    [self renderAccounts];
+    [self closeAccountFlow];
+}
+
+- (void)useAccount:(NSDictionary *)profile {
+    if ([profile[@"type"] isEqual:@"msa"]) {
+        NSString *token = NCLRReadAccountSecret(profile[@"key"]);
+        if (!token.length || NCLRTokenExpired(token)) [self showMicrosoftLogin];
+        else [self activateAccount:profile];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    [self requireMicrosoftThen:^{
+        NSString *token = NCLRReadAccountSecret(profile[@"key"]);
+        if ([profile[@"type"] isEqual:@"yggdrasil"] && (!token.length || NCLRTokenExpired(token))) {
+            [weakSelf showCommunityLogin:profile[@"api"]];
+        } else {
+            [weakSelf activateAccount:profile];
+        }
+    }];
+}
+
+- (void)reloginDetail {
+    if ([self.detailAccount[@"type"] isEqual:@"msa"]) {
+        [self showMicrosoftLogin];
+    } else {
+        NSString *api = self.detailAccount[@"api"];
+        __weak typeof(self) weakSelf = self;
+        [self requireMicrosoftThen:^{ [weakSelf showCommunityLogin:api]; }];
+    }
+}
+
+- (void)authenticateCommunity:(NSString *)api username:(NSString *)username password:(NSString *)password {
+    [self showLoginProgress:@"正在登录第三方服务…"];
+    NSString *clientToken = NSUUID.UUID.UUIDString.lowercaseString;
+    NCLRCommunityRequest(api, @"authenticate", @{
+        @"username": username, @"password": password, @"clientToken": clientToken,
+        @"agent": @{@"name": @"Minecraft", @"version": @1},
+    }, ^(NSInteger status, NSDictionary *result) {
+        [self hideLoginProgress];
+        NSString *token = NCLRString(result[@"accessToken"]);
+        if (status != 200 || !token.length) {
+            [self showAccountMessage:status == 401 || status == 403 ? @"第三方服务拒绝了登录，请检查账号和密码。"
+                                                                      : @"第三方服务未能完成登录，请检查地址和网络。"];
+            return;
+        }
+        NSDictionary *profile = [result[@"selectedProfile"] isKindOfClass:NSDictionary.class] ? result[@"selectedProfile"] : nil;
+        if (profile) {
+            [self saveCommunityAccount:api player:profile token:token];
+            return;
+        }
+        NSArray *players = [result[@"availableProfiles"] isKindOfClass:NSArray.class] ? result[@"availableProfiles"] : @[];
+        NSString *issuedClient = NCLRString(result[@"clientToken"]) ?: clientToken;
+        NSMutableArray *roles = [NSMutableArray array];
+        NSMutableArray *titles = [NSMutableArray array];
+        for (id candidate in players) {
+            if (![candidate isKindOfClass:NSDictionary.class]) continue;
+            NSString *name = NCLRString(candidate[@"name"]);
+            NSString *uuid = NCLRCanonicalUUID(candidate[@"id"]);
+            if (!NCLRIsValidPlayerName(name) || !uuid) continue;
+            [roles addObject:@{@"name": name, @"id": uuid}];
+            [titles addObject:name];
+        }
+        if (!roles.count) {
+            [self showAccountMessage:@"这个第三方账号还没有可用的 Minecraft 角色。"];
+            return;
+        }
+        self.availableRoles = roles;
+        self.roleAPI = api;
+        self.roleToken = token;
+        self.roleClientToken = issuedClient;
+        [self showSheet:@"roles" values:@{@"roles": titles}];
+    });
+}
+
+- (void)bindCommunityPlayer:(NSDictionary *)profile api:(NSString *)api token:(NSString *)token clientToken:(NSString *)clientToken {
+    if (!NCLRAuth.shared.canUseAlternativeAccounts) {
+        [self showCommunityLogin:api];
+        return;
+    }
+    [self showLoginProgress:@"正在绑定游戏角色…"];
+    NCLRCommunityRequest(api, @"refresh", @{@"accessToken": token, @"clientToken": clientToken,
+        @"selectedProfile": profile}, ^(NSInteger status, NSDictionary *result) {
+        [self hideLoginProgress];
+        NSDictionary *selected = [result[@"selectedProfile"] isKindOfClass:NSDictionary.class] ? result[@"selectedProfile"] : nil;
+        NSString *fresh = NCLRString(result[@"accessToken"]);
+        if (status != 200 || !fresh.length || ![NCLRCanonicalUUID(selected[@"id"]) isEqual:profile[@"id"]]) {
+            [self showAccountMessage:@"第三方服务无法绑定所选角色，请重新登录。"];
+            return;
+        }
+        [self saveCommunityAccount:api player:selected token:fresh];
+    });
+}
+
+- (void)saveCommunityAccount:(NSString *)api player:(NSDictionary *)player token:(NSString *)token {
+    if (!NCLRAuth.shared.canUseAlternativeAccounts) {
+        [self showCommunityLogin:api];
+        return;
+    }
+    NSString *name = NCLRString(player[@"name"]);
+    NSString *uuid = NCLRCanonicalUUID(player[@"id"]);
+    if (!NCLRIsValidPlayerName(name) || !uuid) {
+        [self showAccountMessage:@"第三方服务返回的角色资料无效。"];
+        return;
+    }
+    NSString *key = NCLRAccountID(@"yggdrasil", [NSString stringWithFormat:@"%@|%@", api, uuid]);
+    if (!NCLRWriteAccountSecret(key, token)) {
+        [self showAccountMessage:@"无法保存第三方登录凭据。"];
+        return;
+    }
+    NSDictionary *account = @{@"key": key, @"type": @"yggdrasil", @"name": name, @"uuid": uuid, @"api": api};
+    NCLRSetOnlineAccount(key, account);
+    [NSUserDefaults.standardUserDefaults setObject:api forKey:@"NCLRLastCommunityAPI"];
+    [self activateAccount:account];
+}
+
+- (void)pickAccountTexture:(void (^)(NSData *, NSString *))completion {
+    UIViewController *presenter = self.nativeAccountSheet;
+    if (!presenter || presenter.presentedViewController) return;
+    self.skinPicked = completion;
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-        initWithDocumentTypes:@[@"public.png"] inMode:UIDocumentPickerModeImport];
+        initForOpeningContentTypes:@[UTTypePNG] asCopy:YES];
     picker.delegate = self;
     picker.allowsMultipleSelection = NO;
-    [self presentViewController:picker animated:YES completion:nil];
-}
-
-- (void)applySkinTapped {
-    [self applyActiveSkin];
+    [presenter presentViewController:picker animated:YES completion:nil];
 }
 
 - (void)applyActiveSkin {
-    NCLRAuth *auth = NCLRAuth.shared;
+    NSDictionary *account = self.detailAccount;
+    __weak NCLRAccountSheetController *settingsSheet = self.nativeAccountSheet;
     NSDictionary *skin = NCLRActiveSkin();
     NSString *path = NCLRSkinPath(skin);
     NSData *png = path ? [NSData dataWithContentsOfFile:path] : nil;
@@ -5237,184 +5882,156 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         [self showSkinMessage:@"先导入一个皮肤再应用。"];
         return;
     }
-    if (auth.token.length > 0) {
-        [auth uploadSkinData:png variant:(NCLRSkinIsSlim(skin) ? @"slim" : @"classic")
-                  completion:^(NSString *error) {
-            if (error.length > 0) {
-                [self showSkinMessage:error];
-                return;
-            }
-            NCLRCacheSkinForPremium(auth.uuid, skin);
-            [self showSkinMessage:@"已同步到 Microsoft 账号。"];
-        }];
+    [NCLRAuth.shared uploadSkinData:png variant:(NCLRSkinIsSlim(skin) ? @"slim" : @"classic")
+                            token:NCLRReadAccountSecret(account[@"key"]) completion:^(NSString *error) {
+        BOOL showingSettings = settingsSheet && settingsSheet == self.nativeAccountSheet &&
+            [self.sheetPage isEqual:@"settings"] && [self.detailAccount[@"key"] isEqual:account[@"key"]];
+        if (error.length > 0) {
+            if (showingSettings) [self showSkinMessage:error];
+            return;
+        }
+        NCLRCacheSkinForPremium(account[@"uuid"], skin);
+        [NCLRAccountPreviewCache() removeObjectForKey:account[@"key"]];
+        [[NSNotificationCenter defaultCenter] postNotificationName:NCLRAvatarUpdatedNotification object:self];
+        [self renderAccounts];
+        if (showingSettings) {
+            [self renderSettings];
+            [settingsSheet showMessage:@"已同步到 Microsoft 账号。" error:NO];
+        }
+    }];
+}
+
+- (void)resetOfflineSkin {
+    [self updateOfflineSkinPath:nil slim:NO];
+}
+
+- (BOOL)updateOfflineSkinPath:(NSString *)path slim:(BOOL)slim {
+    if (!NCLRAuth.shared.canUseAlternativeAccounts) {
+        [self showSkinMessage:NCLRMicrosoftRequiredMessage];
+        return NO;
+    }
+    if (!NCLRSaveOfflineProfile(self.detailAccount, path, slim)) {
+        [self showSkinMessage:@"无法保存离线账号的皮肤。"];
+        return NO;
+    }
+    NSMutableDictionary *updated = [self.detailAccount mutableCopy];
+    updated[@"skin"] = path ?: @"";
+    updated[@"slim"] = @(slim);
+    self.detailAccount = updated;
+    [[NSNotificationCenter defaultCenter] postNotificationName:NCLRAvatarUpdatedNotification object:self];
+    [self renderAccounts];
+    [self renderSettings];
+    return YES;
+}
+
+- (void)saveDetailCape:(NSData *)data {
+    if (data && (!NCLRSkinPngIsValid(data) || CGImageGetHeight([UIImage imageWithData:data].CGImage) != 32)) {
+        [self showSkinMessage:@"披风须为 64×32 的 PNG。"];
         return;
     }
-    if (NCLRApplySkinToOfflineProfile(skin)) {
-        [self showSkinMessage:@"已保存到本机账号。"];
-    } else {
-        [self showSkinMessage:@"没有可用的离线账号，无法保存皮肤。"];
+    if (!NCLRAuth.shared.canUseAlternativeAccounts) {
+        [self showSkinMessage:NCLRMicrosoftRequiredMessage];
+        return;
     }
+    NSDictionary *texture = data ? NCLRWriteImportedSkin(data, @"披风", NO) : nil;
+    NSString *path = NCLRSkinPath(texture);
+    NSMutableDictionary *profile = [self.detailAccount mutableCopy];
+    profile[@"cape"] = path ?: @"";
+    if ((data && !path) || !NCLRSaveOfflineProfile(profile, profile[@"skin"], [profile[@"slim"] boolValue])) {
+        if (path) [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+        [self showSkinMessage:@"无法保存披风。"];
+        return;
+    }
+    self.detailAccount = profile;
+    [self renderAccounts];
+    [self renderSettings];
 }
 
 - (void)showSkinMessage:(NSString *)message {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"皮肤"
-                                                                   message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *action) {
-        if (self.onDataChanged) self.onDataChanged();
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [self showAccountMessage:message];
 }
 
-- (void)documentPicker:(UIDocumentPickerViewController *)controller
-    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    (void)controller;
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    self.skinPicked = nil;
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    void (^completion)(NSData *, NSString *) = self.skinPicked;
+    self.skinPicked = nil;
     NSURL *url = urls.firstObject;
-    if (url == nil) return;
+    if (!completion || !url) return;
     BOOL scoped = [url startAccessingSecurityScopedResource];
     NSData *data = [NSData dataWithContentsOfURL:url];
     if (scoped) [url stopAccessingSecurityScopedResource];
+    completion(data, url.lastPathComponent.stringByDeletingPathExtension);
+}
+
+- (void)saveDetailSkin:(NSData *)data name:(NSString *)name {
     if (!NCLRSkinPngIsValid(data)) {
-        [self showSkinMessage:@"皮肤必须是 64×64 或 64×32 的 PNG。"];
+        [self showSkinMessage:@"皮肤须为 64×64 或 64×32 的 PNG。"];
         return;
     }
-    NSString *file = [NSString stringWithFormat:@"skin-%@.png",
-                      NSUUID.UUID.UUIDString.lowercaseString];
-    NSString *path = [NCLRSkinsDirectory() stringByAppendingPathComponent:file];
-    if (![data writeToFile:path atomically:YES]) {
+    BOOL offline = [self.detailAccount[@"type"] isEqual:@"offline"];
+    BOOL previousSlim = offline ? [self.detailAccount[@"slim"] boolValue] : NCLRSkinIsSlim(NCLRActiveSkin());
+    BOOL slim = previousSlim && CGImageGetHeight([UIImage imageWithData:data].CGImage) == 64;
+    NSDictionary *skin = NCLRWriteImportedSkin(data, name, slim);
+    if (!skin) {
         [self showSkinMessage:@"无法保存皮肤文件。"];
         return;
     }
-    NSMutableDictionary *index = NCLRSkinIndex();
-    NSMutableArray *skins = index[@"skins"];
-    NSDictionary *current = NCLRActiveSkin();
-    [skins insertObject:@{
-        @"id": file,
-        @"file": file,
-        @"name": [url.lastPathComponent stringByDeletingPathExtension] ?: @"皮肤",
-        @"variant": NCLRSkinIsSlim(current) ? @"slim" : @"classic",
-    } atIndex:0];
-    index[@"skins"] = skins;
-    index[@"active"] = file;
-    NCLRSaveSkinIndex(index);
-    [self applyActiveSkin];
+    if (offline && ![self updateOfflineSkinPath:NCLRSkinPath(skin) slim:slim]) {
+        [NSFileManager.defaultManager removeItemAtPath:NCLRSkinPath(skin) error:nil];
+        return;
+    }
+    NCLRRegisterImportedSkin(skin, !offline);
+    if (offline) [self renderSettings];
+    else [self applyActiveSkin];
 }
 
-- (void)configClientId {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Azure Client ID"
-                                                                   message:@"填入你自己的 Azure Application (client) ID。"
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.placeholder = @"00000000-0000-0000-0000-000000000000";
-        field.text = NCLRStore.shared.clientId;
-        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    }];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *action) {
-            NCLRStore *store = NCLRStore.shared;
-            store.clientId = [alert.textFields.firstObject.text
-                stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
-            [store save];
-            if (self.onDataChanged) self.onDataChanged();
-        }]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
-- (void)showLoginProgress {
-    if ([self.view viewWithTag:0x4C4F47]) return;
-    UIView *mask = [[UIView alloc] init];
-    mask.tag = 0x4C4F47;
-    mask.translatesAutoresizingMaskIntoConstraints = NO;
-    mask.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
-    UIView *card = [[UIView alloc] init];
-    card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = NCLRColor(0.10, 0.10, 0.11, 0.98);
-    card.layer.cornerRadius = 16.0;
-    UILabel *title = [self label:@"登录 Microsoft 账号" size:16
-                           weight:UIFontWeightSemibold color:UIColor.whiteColor];
-    UILabel *status = [self label:@"正在打开 Microsoft 登录页…" size:12
-                            weight:UIFontWeightMedium color:NCLRColor(0.70, 0.70, 0.72, 1)];
-    status.tag = 0x535441;
-    UIProgressView *bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-    bar.tag = 0x505247;
-    bar.progress = 0.06;
-    bar.progressTintColor = NCLRAccent();
-    bar.trackTintColor = NCLRColor(0.24, 0.24, 0.26, 1);
-    bar.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:title];
-    [card addSubview:status];
-    [card addSubview:bar];
-    [mask addSubview:card];
-    [self.view addSubview:mask];
-    [NSLayoutConstraint activateConstraints:@[
-        [mask.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [mask.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [mask.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-        [mask.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [card.centerXAnchor constraintEqualToAnchor:mask.centerXAnchor],
-        [card.centerYAnchor constraintEqualToAnchor:mask.centerYAnchor],
-        [card.widthAnchor constraintEqualToConstant:300],
-        [title.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:20],
-        [title.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-20],
-        [title.topAnchor constraintEqualToAnchor:card.topAnchor constant:20],
-        [status.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
-        [status.trailingAnchor constraintEqualToAnchor:title.trailingAnchor],
-        [status.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:8],
-        [bar.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
-        [bar.trailingAnchor constraintEqualToAnchor:title.trailingAnchor],
-        [bar.topAnchor constraintEqualToAnchor:status.bottomAnchor constant:16],
-        [bar.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-22],
-    ]];
-    mask.alpha = 0.0;
-    [UIView animateWithDuration:0.18 animations:^{ mask.alpha = 1.0; }];
+- (void)showLoginProgress:(NSString *)statusText {
+    [self.nativeAccountSheet.view endEditing:YES];
+    [self.nativeAccountSheet showMessage:nil error:NO];
+    self.nativeAccountSheet.modalInPresentation = YES;
+    [self.nativeAccountSheet showProgress:0.06 status:statusText];
 }
 
 - (void)updateLoginProgress:(CGFloat)fraction status:(NSString *)status {
-    UIView *mask = [self.view viewWithTag:0x4C4F47];
-    if (!mask) return;
-    UIProgressView *bar = (UIProgressView *)[mask viewWithTag:0x505247];
-    UILabel *label = (UILabel *)[mask viewWithTag:0x535441];
-    if (status.length > 0) label.text = status;
-    [bar setProgress:MAX(0.02, MIN(1.0, fraction)) animated:YES];
+    [self.nativeAccountSheet showProgress:MAX(0.02, MIN(1, fraction)) status:status];
 }
 
 - (void)hideLoginProgress {
-    UIView *mask = [self.view viewWithTag:0x4C4F47];
-    if (!mask) return;
-    [UIView animateWithDuration:0.18 animations:^{ mask.alpha = 0.0; }
-                     completion:^(BOOL finished) { [mask removeFromSuperview]; }];
+    [self.nativeAccountSheet showProgress:0 status:nil];
+    self.nativeAccountSheet.modalInPresentation = NO;
 }
 
-- (void)loginTapped {
-    if (NCLRAuth.shared.token.length > 0) {
-        [NCLRAuth.shared logout];
-        if (self.onDataChanged) self.onDataChanged();
-        return;
-    }
-    if (NCLRStore.shared.clientId.length == 0) {
-        NCLRStore.shared.clientId = kNCLRDefaultClientID;
-    }
+- (void)loginMicrosoftThen:(void (^)(void))next {
+    NCLRAuth *auth = NCLRAuth.shared;
+    NSDictionary *previous = auth.selectedAccount;
+    if (NCLRStore.shared.clientId.length == 0) NCLRStore.shared.clientId = kNCLRDefaultClientID;
     __weak typeof(self) weakSelf = self;
-    [self showLoginProgress];
-    NCLRAuth.shared.progressHandler = ^(CGFloat fraction, NSString *status) {
+    [self showLoginProgress:@"正在打开 Microsoft 登录页…"];
+    auth.progressHandler = ^(CGFloat fraction, NSString *status) {
         [weakSelf updateLoginProgress:fraction status:status];
     };
-    [NCLRAuth.shared startWithBrowserClientId:NCLRStore.shared.clientId
-                             presenter:self
-                            completion:^(NSString *token, NSString *name, NSString *error) {
-        NCLRAuth.shared.progressHandler = nil;
+    [auth startWithBrowserClientId:NCLRStore.shared.clientId presenter:self.nativeAccountSheet ?: self
+        completion:^(NSString *token, NSString *name, NSString *error) {
+        auth.progressHandler = nil;
         [weakSelf hideLoginProgress];
-        if (error) {
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"登录失败"
-                                                                           message:error
-                                                                    preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-            [weakSelf presentViewController:alert animated:YES completion:nil];
+        if (error.length) {
+            [weakSelf showAccountMessage:error];
             return;
         }
-        if (weakSelf.onDataChanged) weakSelf.onDataChanged();
+        if (!token.length) return;
+        NSDictionary *account = auth.uuid ? NCLRSavedOnlineAccounts()[NCLRAccountID(@"msa", auth.uuid)] : nil;
+        if (!account) return;
+        if (next) {
+            weakSelf.premiumContinuation = nil;
+            if (previous) [auth selectAccount:previous];
+            [weakSelf renderAccounts];
+            next();
+        } else {
+            [weakSelf activateAccount:account];
+        }
     }];
 }
 @end
@@ -8468,7 +9085,9 @@ static CIContext *NCLRTransitionCIContext(void) {
 
 @interface NCLRRootController : UIViewController
 @property (nonatomic, strong) UIView *sidebar;
+@property (nonatomic, strong) NSLayoutConstraint *sidebarWidth;
 @property (nonatomic, strong) NCLRSidebarController *sidebarController;
+@property (nonatomic) NSUInteger accountAvatarRevision;
 @property (nonatomic, strong) UIView *content;
 @property (nonatomic, assign) NSInteger page;
 @property (nonatomic, assign) NSInteger initialPage;
@@ -8478,12 +9097,19 @@ static CIContext *NCLRTransitionCIContext(void) {
 @property (nonatomic, assign) NSUInteger transitionGeneration;
 @property (nonatomic, assign) BOOL hasDisplayedPage;
 @property (nonatomic, assign) BOOL transitionInFlight;
+@property (nonatomic, assign) NSInteger pendingDownloadCategory;
+@property (nonatomic, copy) NSDictionary *pendingDownloadRoute;
+- (void)showDownloadCenterForCategory:(NSInteger)category route:(nullable NSDictionary *)route;
 @end
 
 @implementation NCLRRootController
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = NCLRCanvas();
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(resourcesDidChange:)
+                                               name:@"NCLRResourcesDidChange"
+                                             object:nil];
 
     self.sidebar = [[UIView alloc] init];
     self.sidebar.translatesAutoresizingMaskIntoConstraints = NO;
@@ -8494,11 +9120,12 @@ static CIContext *NCLRTransitionCIContext(void) {
     self.content = [[UIView alloc] init];
     self.content.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.content];
+    self.sidebarWidth = [self.sidebar.widthAnchor constraintEqualToConstant:228.0];
     [NSLayoutConstraint activateConstraints:@[
         [self.sidebar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.sidebar.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [self.sidebar.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [self.sidebar.widthAnchor constraintEqualToConstant:228.0],
+        self.sidebarWidth,
         [self.content.leadingAnchor constraintEqualToAnchor:self.sidebar.trailingAnchor],
         [self.content.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [self.content.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
@@ -8548,6 +9175,12 @@ static CIContext *NCLRTransitionCIContext(void) {
     [self showPage:self.initialPage];
 }
 
+- (void)resourcesDidChange:(NSNotification *)notification {
+    (void)notification;
+    [NCLRStore.shared reloadMods];
+    if (self.page >= 2 && self.page <= 4) [self reloadCurrentPage];
+}
+
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self.pageTransitionCoordinator cancel];
@@ -8562,7 +9195,36 @@ static CIContext *NCLRTransitionCIContext(void) {
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    [self updateAccountSidebar];
     [self.pageTransitionCoordinator updateSnapshotFrame];
+}
+
+- (void)updateAccountSidebar {
+    BOOL compactAccount = self.page == NCLRAccountPage && CGRectGetWidth(self.view.bounds) < 480;
+    self.sidebar.hidden = compactAccount;
+    CGFloat width = compactAccount ? 0.0 : 228.0;
+    if (self.sidebarWidth.constant != width) self.sidebarWidth.constant = width;
+    if ([self.currentPageController isKindOfClass:NCLRAccountController.class]) {
+        NCLRAccountController *account = (NCLRAccountController *)self.currentPageController;
+        [account.wardrobe setShowsReturnToLauncher:compactAccount];
+    }
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return self.page == NCLRAccountPage ? UIInterfaceOrientationMaskAllButUpsideDown : UIInterfaceOrientationMaskLandscape;
+}
+
+- (void)updateOrientationsAfterLeavingAccount:(BOOL)leaving {
+    if (@available(iOS 16.0, *)) {
+        [self setNeedsUpdateOfSupportedInterfaceOrientations];
+        if (leaving) {
+            UIWindowSceneGeometryPreferencesIOS *preferences = [[UIWindowSceneGeometryPreferencesIOS alloc]
+                initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscape];
+            [self.view.window.windowScene requestGeometryUpdateWithPreferences:preferences errorHandler:nil];
+        }
+    } else {
+        [UIViewController attemptRotationToDeviceOrientation];
+    }
 }
 
 - (void)viewWillTransitionToSize:(CGSize)size
@@ -8596,6 +9258,12 @@ static CIContext *NCLRTransitionCIContext(void) {
         return;
     }
     [self transitionToPage:page forceReload:NO];
+}
+
+- (void)showDownloadCenterForCategory:(NSInteger)category route:(NSDictionary *)route {
+    self.pendingDownloadCategory = category;
+    self.pendingDownloadRoute = route;
+    [self showPage:NCLRDownloadPage];
 }
 
 - (void)reloadCurrentPage {
@@ -8645,6 +9313,7 @@ static CIContext *NCLRTransitionCIContext(void) {
             NCLRPackController *c = [[NCLRPackController alloc] init];
             c.pageTitle = @"光影包";
             c.pageSubtitle = @"导入和管理本地光影包";
+            c.downloadCategory = 1;
             c.directoryName = @"shaderpacks";
             c.emptyText = @"还没有光影包。点击右上角导入 .zip / .hshader，或直接放入 shaderpacks 文件夹。";
             c.extensions = @[@"zip", @"hshader"];
@@ -8656,6 +9325,7 @@ static CIContext *NCLRTransitionCIContext(void) {
             NCLRPackController *c = [[NCLRPackController alloc] init];
             c.pageTitle = @"资源包";
             c.pageSubtitle = @"导入和管理本地资源包";
+            c.downloadCategory = 2;
             c.directoryName = @"resourcepacks";
             c.emptyText = @"还没有资源包。点击右上角导入 .zip，或直接放入 resourcepacks 文件夹。";
             c.extensions = @[@"zip"];
@@ -8663,9 +9333,21 @@ static CIContext *NCLRTransitionCIContext(void) {
             controller = c;
             break;
         }
-        case 5: controller = [[NCLRTouchPageController alloc] init]; break;
-        case 6: controller = [[NCLRSettingsController alloc] init]; break;
-        case 7: controller = [[NCLRAccountController alloc] init]; break;
+        case NCLRDownloadPage: {
+            NSString *gameVersion = NCLRStore.shared.selected.gameVersion ?: @"26.3";
+            NCLRDownloadCenterController *download = [[NCLRDownloadCenterController alloc]
+                initWithGameHome:NCLRDocuments()
+                      gameVersion:gameVersion
+                  initialCategory:self.pendingDownloadCategory
+                             route:self.pendingDownloadRoute];
+            controller = download;
+            self.pendingDownloadCategory = 0;
+            self.pendingDownloadRoute = nil;
+            break;
+        }
+        case 6: controller = [[NCLRTouchPageController alloc] init]; break;
+        case 7: controller = [[NCLRSettingsController alloc] init]; break;
+        case NCLRAccountPage: controller = [[NCLRAccountController alloc] init]; break;
         default: controller = [[NCLRHomeController alloc] init]; break;
     }
     return controller;
@@ -8702,6 +9384,16 @@ static CIContext *NCLRTransitionCIContext(void) {
         ((NCLRPageController *)controller).onDataChanged = ^{
             [weakSelf reloadCurrentPage];
         };
+        ((NCLRPageController *)controller).onOpenAccount = ^{ [weakSelf showPage:NCLRAccountPage]; };
+        ((NCLRPageController *)controller).onOpenDownload = ^(NSInteger category) {
+            [weakSelf showDownloadCenterForCategory:category route:nil];
+        };
+    }
+    if (page == NCLRAccountPage) {
+        NCLRAccountController *account = (NCLRAccountController *)controller;
+        NSInteger returnPage = previousPage == NCLRAccountPage ? 0 : previousPage;
+        __weak typeof(self) weakSelf = self;
+        account.onReturnToLauncher = ^{ [weakSelf showPage:returnPage]; };
     }
     [self addChildViewController:controller];
     controller.view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -8717,6 +9409,10 @@ static CIContext *NCLRTransitionCIContext(void) {
     self.outgoingPageController = oldController;
     self.currentPageController = controller;
     self.hasDisplayedPage = YES;
+    [self updateAccountSidebar];
+    if ((previousPage == NCLRAccountPage) != (page == NCLRAccountPage)) {
+        [self updateOrientationsAfterLeavingAccount:page != NCLRAccountPage];
+    }
     if (!animated) {
         controller.view.alpha = 1.0;
         controller.view.transform = CGAffineTransformIdentity;
@@ -8782,12 +9478,15 @@ static CIContext *NCLRTransitionCIContext(void) {
 }
 
 - (void)refreshAccount {
-    NCLRAuth *auth = NCLRAuth.shared;
-    BOOL premium = auth.token.length > 0;
-    NSString *name = premium ? (auth.name.length ? auth.name : @"正版用户") : @"未登录";
-    [self.sidebarController updateAccountWithName:name
-                                          detail:@"Microsoft 账号"
-                                       avatarURL:auth.avatarURL];
+    NSDictionary *account = NCLRAuth.shared.selectedAccount;
+    NSString *name = account[@"name"] ?: @"未登录";
+    NSString *detail = account ? NCLRAccountKind(account) : @"添加账号";
+    NSUInteger revision = ++self.accountAvatarRevision;
+    __weak typeof(self) weakSelf = self;
+    NCLRLoadAccountPreview(account, ^(UIImage *skin, UIImage *cape, BOOL slim) {
+        if (weakSelf.accountAvatarRevision != revision) return;
+        [weakSelf.sidebarController updateAccountWithName:name detail:detail avatarImage:NCLRSkinHeadImage(skin)];
+    });
 }
 @end
 
@@ -8854,6 +9553,20 @@ static void NCLRWarmUpNetwork(void) {
 }
 
 @implementation NCLRSceneDelegate
+- (void)openCommunityURL:(NSURL *)url {
+    NSDictionary *route = NCLRCommunityLink(url);
+    if (!route) return;
+    UIViewController *root = self.window.rootViewController;
+    if ([root isKindOfClass:NCLRRootController.class]) {
+        [(NCLRRootController *)root showDownloadCenterForCategory:0 route:route];
+    }
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientationsForWindowScene:(UIWindowScene *)windowScene API_AVAILABLE(ios(27.0)) {
+    UIViewController *root = self.window.rootViewController;
+    return [root isKindOfClass:NCLRRootController.class] ? root.supportedInterfaceOrientations : UIInterfaceOrientationMaskLandscape;
+}
+
 - (void)scene:(UIScene *)scene
     willConnectToSession:(UISceneSession *)session
                  options:(UISceneConnectionOptions *)connectionOptions {
@@ -8869,11 +9582,20 @@ static void NCLRWarmUpNetwork(void) {
     self.window.rootViewController = [[NCLRRootController alloc] init];
     self.window.windowLevel = UIWindowLevelNormal;
     [self.window makeKeyAndVisible];
+    for (UIOpenURLContext *context in connectionOptions.URLContexts) {
+        [self openCommunityURL:context.URL];
+    }
     [[NCLRHardwareInput shared] start];
     dispatch_async(dispatch_get_main_queue(), ^{
         NCLRWarmUpNetwork();
         [[NCLRLocalNetworkPermission shared] askOnFirstLaunch];
     });
+}
+
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
+    for (UIOpenURLContext *context in URLContexts) {
+        [self openCommunityURL:context.URL];
+    }
 }
 
 // Returning from the background leaves the session deactivated on some
@@ -9022,6 +9744,11 @@ static void NCLRTextInputEndHook(void) {
 }
 
 @implementation NCLRAppDelegate
+- (UIInterfaceOrientationMask)application:(UIApplication *)application supportedInterfaceOrientationsForWindow:(UIWindow *)window {
+    UIViewController *root = window.rootViewController;
+    return [root isKindOfClass:NCLRRootController.class] ? root.supportedInterfaceOrientations : UIInterfaceOrientationMaskLandscape;
+}
+
 - (BOOL)application:(UIApplication *)application
     didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
     NCLRInstallCrashHandlers();
@@ -9051,6 +9778,17 @@ static void NCLRTextInputEndHook(void) {
 
 - (void)applicationDidEnterBackground:(UIApplication *)application {
     [[NCLRTextInput shared] end];
+}
+
+- (void)application:(UIApplication *)application
+    handleEventsForBackgroundURLSession:(NSString *)identifier
+                      completionHandler:(void (^)(void))completionHandler {
+    if ([identifier isEqualToString:@"dev.zrxmaxlnx.nclr.resource-downloads"]) {
+        [NCLRDownloadCenterController handleBackgroundSessionEvents:identifier
+                                                  completionHandler:completionHandler];
+    } else {
+        completionHandler();
+    }
 }
 
 - (void)audioSessionInterrupted:(NSNotification *)note {
