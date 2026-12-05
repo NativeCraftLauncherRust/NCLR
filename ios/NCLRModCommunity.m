@@ -177,13 +177,15 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
                                                                inDomains:NSUserDomainMask].firstObject;
         if (!directory) return @{@"error": @"无法访问应用的私有存储。"};
         self.support = [directory URLByAppendingPathComponent:@"nclr-mod-community" isDirectory:YES];
+        BOOL hasWasmStandardLibrary =
+            [NSBundle.mainBundle URLForResource:@"horizon-wasm-std" withExtension:@"wasm"] != nil ||
+            [NSFileManager.defaultManager fileExistsAtPath:[NSBundle.mainBundle.bundlePath
+                stringByAppendingPathComponent:@"horizon-wasm-std/manifest.json"]];
         NSMutableDictionary *config = [@{
             @"publicKey": key, @"support": self.support.path, @"gameHome": self.home,
             @"platform": self.platform,
             @"nclrVersion": CommunityString(bundle[@"CFBundleShortVersionString"]) ?: @"",
-            @"wasmStandardLibrary": @([NSBundle.mainBundle URLForResource:@"horizon-wasm-std" withExtension:@"wasm"] != nil ||
-                [NSFileManager.defaultManager fileExistsAtPath:[NSBundle.mainBundle.bundlePath
-                    stringByAppendingPathComponent:@"horizon-wasm-std/manifest.json"]]),
+            @"wasmStandardLibrary": [NSNumber numberWithBool:hasWasmStandardLibrary],
         } mutableCopy];
         NSString *root = CommunityString(bundle[@"NCLRCommunityRegistryRootURL"]);
         if (root.length) config[@"rootUrl"] = root;
