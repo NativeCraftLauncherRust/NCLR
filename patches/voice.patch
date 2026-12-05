@@ -1,3 +1,31 @@
+diff --git a/crates/horizon-client-input/src/actions.rs b/crates/horizon-client-input/src/actions.rs
+index ea178ce..3fe5123 100644
+--- a/crates/horizon-client-input/src/actions.rs
++++ b/crates/horizon-client-input/src/actions.rs
+@@ -95,7 +95,8 @@ actions! {
+     DebugNetworkCharts, "key.debug.networkCharts", None;
+     DebugLightmapTexture, "key.debug.lightmapTexture", None;
+     DebugImprovedTransparency, "key.debug.improvedTransparency", None;
+-    Emote, "key.emote", Some(KeyCode::KeyB);
++    Emote, "key.emote", Some(KeyCode::KeyV);
++    Voice, "key.voice", Some(KeyCode::KeyB);
+     HotbarPrevious, "pad.hotbarPrevious", None;
+     HotbarNext, "pad.hotbarNext", None;
+     Radial, "pad.radial", None;
+diff --git a/crates/horizon-client-input/src/keybinds.rs b/crates/horizon-client-input/src/keybinds.rs
+index b08731f..cb16356 100644
+--- a/crates/horizon-client-input/src/keybinds.rs
++++ b/crates/horizon-client-input/src/keybinds.rs
+@@ -79,7 +79,8 @@ pub const MAPPINGS: &[(&str, &str, &str)] = &[
+ /// (`MAPPINGS` is what the options parity harness compares with the pinned client).
+ pub const HORIZON_MAPPINGS: &[(&str, &str, &str)] = &[
+     // The emote wheel (docs/cosmetics.md), on a key vanilla leaves free.
+-    ("key.emote", "key.keyboard.b", "multiplayer"),
++    ("key.emote", "key.keyboard.v", "multiplayer"),
++    ("key.voice", "key.keyboard.b", "multiplayer"),
+ ];
+ /// Every mapping the game binds: vanilla's in `Options.keyMappings` order, then Horizon's.
+ pub fn all_mappings() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
 diff --git a/crates/horizon-client/Cargo.toml b/crates/horizon-client/Cargo.toml
 index 7b7a557..ea1e8dd 100644
 --- a/crates/horizon-client/Cargo.toml
@@ -11,7 +39,7 @@ index 7b7a557..ea1e8dd 100644
  horizon-engine-slots = { path = "../horizon-engine-slots" }
  horizon-mod-api-macros = { path = "../horizon-mod-api-macros" }
 diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
-index 55bd735..1245d46 100644
+index 55bd735..5022f77 100644
 --- a/crates/horizon-client/src/game.rs
 +++ b/crates/horizon-client/src/game.rs
 @@ -111,6 +111,7 @@ pub mod points {
@@ -22,7 +50,7 @@ index 55bd735..1245d46 100644
  use event_loop::EventLoopCtl;
  use hand::interact_location;
  pub(crate) use hit::Hit;
-@@ -1759,6 +1760,42 @@ struct Game<'a> {
+@@ -1759,6 +1760,44 @@ struct Game<'a> {
      attachment_indexes: attachment_index::Indexes,
      /// Connected to a server: the world comes from the network (game/network/remote/mod.rs).
      remote: Option<remote::Remote>,
@@ -56,6 +84,8 @@ index 55bd735..1245d46 100644
 +    voice_decoders: std::collections::HashMap<u128, horizon_voice::codec::Decoder>,
 +    /// Loudest microphone sample seen (0 = capture is silent).
 +    voice_mic_peak: f32,
++    /// Whether microphone audio is sent. Muting keeps capture alive.
++    voice_transmit: bool,
 +    /// Smoothed microphone gain (automatic gain control).
 +    voice_mic_gain: f32,
 +    /// Refusals from `mic::start`; three in a row stops the retries.
@@ -65,7 +95,7 @@ index 55bd735..1245d46 100644
      /// The current connection came from Realms (retained for reconnect).
      realm_session: bool,
      /// Replay playback (game/replay.rs), and Horizon Studio's editor on it (game/studio.rs).
-@@ -4483,6 +4520,7 @@ impl Game<'_> {
+@@ -4483,6 +4522,7 @@ impl Game<'_> {
      }
      fn tick(&mut self) -> Result<()> {
          self.expire_client_cracks();
@@ -73,7 +103,7 @@ index 55bd735..1245d46 100644
          if self.agent.hold_server {
              return Ok(());
          }
-@@ -11065,6 +11103,25 @@ impl<'a> Game<'a> {
+@@ -11065,6 +11105,26 @@ impl<'a> Game<'a> {
              entity_initialization: Default::default(),
              attachment_indexes: Default::default(),
              remote: None,
@@ -93,12 +123,109 @@ index 55bd735..1245d46 100644
 +            voice_last_sequence: Default::default(),
 +            voice_decoders: Default::default(),
 +            voice_mic_peak: 0.0,
++            voice_transmit: true,
 +            voice_mic_gain: 1.0,
 +            voice_mic_failures: 0,
 +            voice_mic_wait: 100,
              realm_session: false,
              replay: Default::default(),
              studio: Default::default(),
+diff --git a/crates/horizon-client/src/game/interface/extras.rs b/crates/horizon-client/src/game/interface/extras.rs
+index 12c09ac..0d57dce 100644
+--- a/crates/horizon-client/src/game/interface/extras.rs
++++ b/crates/horizon-client/src/game/interface/extras.rs
+@@ -197,6 +197,8 @@ impl Game<'_> {
+         let visible = |corner| !(self.debug && corner == Corner::TopLeft);
+         let mut corners = Corners::new(batch.width, batch.height, self.effect_rows_height());
+         let atlas = &self.gui.atlas;
++        // Drawn before anything takes `&mut self`: `atlas` borrows it.
++        super::voice_hud::draw(batch, atlas, self.voice_transmit, self.voice_mic_live);
+         if let Some((map_corner, map_size, view)) = map
+             && visible(map_corner)
+             && !self.extras.minimap.image.is_empty()
+diff --git a/crates/horizon-client/src/game/interface/play_keys.rs b/crates/horizon-client/src/game/interface/play_keys.rs
+index a2fc208..bcb36e5 100644
+--- a/crates/horizon-client/src/game/interface/play_keys.rs
++++ b/crates/horizon-client/src/game/interface/play_keys.rs
+@@ -168,10 +168,12 @@ impl Game<'_> {
+             }
+             KeyCode::KeyL if self.screen == Screen::Advancements => self.close_advancements(),
+             // key.emote (Horizon's): the emote wheel, a tap again closes it.
+-            KeyCode::KeyB if self.screen == Screen::Playing && super::cosmetics::enabled() => {
++            KeyCode::KeyV if self.screen == Screen::Playing && super::cosmetics::enabled() => {
+                 self.open_emote_wheel();
+             }
+-            KeyCode::KeyB if self.screen == Screen::EmoteWheel => self.close_emote_wheel(None),
++            KeyCode::KeyV if self.screen == Screen::EmoteWheel => self.close_emote_wheel(None),
++            // key.voice: the game's own microphone, on or off. Capture itself stays alive.
++            KeyCode::KeyB if self.screen == Screen::Playing => self.toggle_voice(),
+             KeyCode::Digit1
+             | KeyCode::Digit2
+             | KeyCode::Digit3
+diff --git a/crates/horizon-client/src/game/interface/voice_hud.rs b/crates/horizon-client/src/game/interface/voice_hud.rs
+new file mode 100644
+index 0000000..d5d22a2
+--- /dev/null
++++ b/crates/horizon-client/src/game/interface/voice_hud.rs
+@@ -0,0 +1,58 @@
++//! The voice indicator: a small plate in the bottom left with a microphone, drawn by the
++//! engine itself rather than an overlay. It only reports state; the key that changes it is
++//! `key.voice` (B by default).
++use horizon_client_render::hud::{HudAtlas, HudBatch};
++
++/// Side of the plate, in GUI pixels.
++const SIZE: f32 = 20.0;
++/// Distance from the screen's bottom left corner.
++const MARGIN: f32 = 6.0;
++
++const PLATE: u32 = 0x9000_0000;
++const PLATE_OFF: u32 = 0xB000_0000;
++const INK: u32 = 0xFFE8_EEF2;
++const INK_OFF: u32 = 0xFFFF_6B6B;
++
++/// Draws the microphone. `transmitting` is the player's own voice being sent; `mic_live`
++/// says whether capture runs at all (a dead microphone draws dimmed).
++pub(super) fn draw(batch: &mut HudBatch, atlas: &HudAtlas, transmitting: bool, mic_live: bool) {
++    let x = MARGIN;
++    let y = batch.height - MARGIN - SIZE;
++    batch.fill(atlas, x, y, SIZE, SIZE, if transmitting { PLATE } else { PLATE_OFF });
++
++    let ink = if transmitting { INK } else { INK_OFF };
++    if !mic_live {
++        // Capture is not running: a faint box only, so the player can tell the difference
++        // between "muted" and "the microphone never started".
++        let faint = 0x40E8_EEF2u32;
++        batch.fill(atlas, x + 8.0, y + 3.0, 4.0, 8.0, faint);
++        batch.fill(atlas, x + 9.0, y + 12.0, 2.0, 3.0, faint);
++        batch.fill(atlas, x + 6.0, y + 15.0, 8.0, 1.0, faint);
++        return;
++    }
++
++    // Capsule: two stacked fills read as a rounded microphone head at this size.
++    batch.fill(atlas, x + 8.0, y + 5.0, 4.0, 6.0, ink);
++    batch.fill(atlas, x + 9.0, y + 3.0, 2.0, 2.0, ink);
++    batch.fill(atlas, x + 9.0, y + 11.0, 2.0, 3.0, ink); // stem
++    batch.fill(atlas, x + 6.0, y + 14.0, 8.0, 1.0, ink); // base
++
++    if !transmitting {
++        // A slash across the plate: the usual "microphone off" read.
++        let (x0, y0, x1, y1) = (x + 3.0, y + 3.0, x + 17.0, y + 17.0);
++        let (dx, dy) = (x1 - x0, y1 - y0);
++        let len = (dx * dx + dy * dy).sqrt();
++        let (ux, uy) = (dx / len, dy / len);
++        let (nx, ny) = (-uy * 0.75, ux * 0.75);
++        batch.quad(
++            [
++                [x0 + nx, y0 + ny],
++                [x1 + nx, y1 + ny],
++                [x1 - nx, y1 - ny],
++                [x0 - nx, y0 - ny],
++            ],
++            [[0.5, 0.5]; 4],
++            INK_OFF,
++        );
++    }
++}
 diff --git a/crates/horizon-client/src/game/network/remote/mod.rs b/crates/horizon-client/src/game/network/remote/mod.rs
 index b1a918f..f016a8c 100644
 --- a/crates/horizon-client/src/game/network/remote/mod.rs
@@ -123,10 +250,10 @@ index 0000000..1efcff9
 +Area roots are discovered; child folders belong to their module.
 diff --git a/crates/horizon-client/src/game/voice/mod.rs b/crates/horizon-client/src/game/voice/mod.rs
 new file mode 100644
-index 0000000..998390d
+index 0000000..95d104a
 --- /dev/null
 +++ b/crates/horizon-client/src/game/voice/mod.rs
-@@ -0,0 +1,364 @@
+@@ -0,0 +1,380 @@
 +//! Simple Voice Chat client (game/voice): control-plane handshake, the UDP audio
 +//! link, playback through the engine's own mixer, microphone capture, and the
 +//! touch panel's group commands.
@@ -143,7 +270,7 @@ index 0000000..998390d
 +const MOD_ID: &str = "nclrvoice";
 +
 +/// 状态文件里的构建标识，用于确认手机上跑的是哪一版。
-+const BUILD: &str = "svc23";
++const BUILD: &str = "svc24";
 +
 +impl super::Game<'_> {
 +    /// Once per tick: handshake, link, both audio directions, panel commands.
@@ -221,6 +348,16 @@ index 0000000..998390d
 +
 +    /// `key.voice` (B by default): microphone and incoming voice, on or off. Muting stops
 +    /// capture at once so a live microphone cannot keep sending, and drops what arrives.
++    /// `key.voice` (B): stops sending the microphone. Capture keeps running on purpose,
++    /// so the system's microphone indicator stays lit and no engine is torn down.
++    pub(super) fn toggle_voice(&mut self) {
++        self.voice_transmit = !self.voice_transmit;
++        if !self.voice_transmit {
++            self.voice_mic_pending.clear();
++        }
++        self.write_status();
++    }
++
 +    fn start_voice_link(&mut self, secret: &horizon_voice::control::SecretInfo) {
 +        let host = if secret.voice_host.is_empty() {
 +            self.server_address().map(str::to_owned)
@@ -358,6 +495,11 @@ index 0000000..998390d
 +            let excess = self.voice_mic_pending.len() - backlog;
 +            self.voice_mic_pending.drain(..excess);
 +        }
++        if !self.voice_transmit {
++            // Muted: keep draining so unmuting does not replay stale audio.
++            self.voice_mic_pending.clear();
++            return;
++        }
 +        // 20 ms frames; four per tick keeps up with real time on a 20 tps loop.
 +        for _ in 0..4 {
 +            if self.voice_mic_pending.len() < horizon_voice::codec::FRAME {
@@ -471,8 +613,9 @@ index 0000000..998390d
 +        let _ = std::fs::create_dir_all(&directory);
 +        let secret = self.voice.secret();
 +        let text = format!(
-+            "build={}\nlink={}\nauthenticated={}\nmic={}\ngroup={}\nudp_port={}\nrange={}\ngroups={}\nframes_sent={}\nsounds={}\npush_ok={}\nmic_peak={:.3}\n",
++            "build={}\nvoice_on={}\nlink={}\nauthenticated={}\nmic={}\ngroup={}\nudp_port={}\nrange={}\ngroups={}\nframes_sent={}\nsounds={}\npush_ok={}\nmic_peak={:.3}\n",
 +            BUILD,
++            self.voice_transmit,
 +            if self.voice_link.is_some() { "up" } else { "down" },
 +            self.voice_authenticated,
 +            self.voice_mic_live,
