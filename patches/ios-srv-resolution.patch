@@ -181,7 +181,7 @@
 +    revents: i16,
 +}
 +
-+#[cfg_attr(target_os = "ios", link(name = "dns_sd"))]
++#[cfg_attr(target_os = "ios", link(name = "System"))]
 +unsafe extern "C" {
 +    fn DNSServiceQueryRecord(
 +        service: *mut Service,
