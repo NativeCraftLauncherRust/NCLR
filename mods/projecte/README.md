@@ -8,6 +8,8 @@ Implemented on the 6-patch API only:
 
 - EMC table loaded from upstream `pe_custom_conversions/*.json`, including tag
   rules resolved at lookup time, tooltip line, and a built-in fallback table.
+  The same values ship as `assets/projecte/emc/*.json` so remote clients show
+  the full table in tooltips without a new sync payload.
 - Player knowledge attachment: balance and learned ids, saved across death and
   synced to the owning client.
 - Transmutation table: 27-slot block/menu, slot rules, and server-side learning,

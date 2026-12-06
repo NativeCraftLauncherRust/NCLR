@@ -20,7 +20,7 @@
 //! data packs, so a client cannot read them and a client's copy arrives through the attachment
 //! sync instead.
 
-use mod_api::{Host, PackType, ServerHost};
+use mod_api::{ClientHost, Host, PackType, ServerHost};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
@@ -130,28 +130,69 @@ fn builtin() -> EmcTable {
 /// Read the value files and replace the table. Called once per world open on the server; a file
 /// that is missing or malformed leaves what the files before it and the built-in table gave.
 pub fn load(host: &mut dyn ServerHost) {
+    if let Some(table) = load_from(host, PackType::ServerData, FILES) {
+        let (items, tags) = table.len();
+        log::info!("projecte: priced {items} items and {tags} tags");
+        if let Ok(mut slot) = table_slot().write() {
+            *slot = table;
+        }
+    }
+    let _ = loaded_flag().set(true);
+}
+
+fn client_table_slot() -> &'static RwLock<EmcTable> {
+    static TABLE: OnceLock<RwLock<EmcTable>> = OnceLock::new();
+    TABLE.get_or_init(|| RwLock::new(builtin()))
+}
+
+fn client_loaded_flag() -> &'static OnceLock<bool> {
+    static LOADED: OnceLock<bool> = OnceLock::new();
+    &LOADED
+}
+
+/// A remote client cannot read the server's data stack. The same values are
+/// shipped as mod assets, so tooltips still show the full table; a server's
+/// custom `pe_custom_conversions` override still wins on the server side.
+pub fn load_client(host: &dyn ClientHost) {
+    if client_loaded_flag().set(true).is_err() {
+        return;
+    }
+    let paths: Vec<String> = FILES
+        .iter()
+        .map(|path| path.replace("pe_custom_conversions/", "emc/"))
+        .collect();
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    if let Some(table) = load_from(host, PackType::ClientResources, &paths)
+        && let Ok(mut slot) = client_table_slot().write()
+    {
+        *slot = table;
+    }
+}
+
+fn load_from(
+    host: &dyn Host,
+    pack: PackType,
+    paths: &[&str],
+) -> Option<EmcTable> {
     let mut table = builtin();
-    for path in FILES {
-        let Some(bytes) = read(host, path) else {
+    let mut read_any = false;
+    for path in paths {
+        let Some(bytes) = read(host, pack, path) else {
             continue;
         };
+        read_any = true;
         match serde_json::from_slice::<Value>(&bytes) {
             Ok(json) => merge(&mut table, &json),
             Err(error) => log::warn!("projecte: {path} is not JSON: {error}"),
         }
     }
-    let (items, tags) = table.len();
-    log::info!("projecte: priced {items} items and {tags} tags");
-    if let Ok(mut slot) = table_slot().write() {
-        *slot = table;
-    }
-    let _ = loaded_flag().set(true);
+    read_any.then_some(table)
 }
 
-/// `path`'s bytes from the server data stack.
-fn read(host: &mut dyn ServerHost, path: &str) -> Option<Vec<u8>> {
+/// `path`'s bytes from `pack`.
+fn read(host: &dyn Host, pack: PackType, path: &str) -> Option<Vec<u8>> {
     let identifier = mod_api::Identifier::parse(path).ok()?;
-    host.resource(PackType::ServerData, &identifier)
+    host.resource(pack, &identifier)
 }
 
 /// Fold one value file into `table`. `values.before` and `values.after` are read in that order;
@@ -199,6 +240,19 @@ fn merge_entry(table: &mut EmcTable, entry: &Value) {
 pub fn value_of(host: &dyn Host, item: &str) -> Option<u64> {
     let table = table_slot().read().ok()?;
     table.value_of(host, item)
+}
+
+/// What a client's tooltip shows: its own shipped table once loaded, else the
+/// built-in table. A singleplayer client shares the server process, where the
+/// server table is already authoritative.
+pub fn client_value_of(host: &dyn Host, item: &str) -> Option<u64> {
+    if !client_loaded_flag().get().copied().unwrap_or(false) {
+        return value_of(host, item);
+    }
+    client_table_slot()
+        .read()
+        .ok()?
+        .value_of(host, item)
 }
 
 /// Replace the table from a JSON document without a server host: the tests' entry point, and what

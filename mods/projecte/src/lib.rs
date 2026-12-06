@@ -31,7 +31,7 @@ pub fn emc_line(value: u64) -> String {
     format!("EMC: {value}")
 }
 
-pub use emc::{value_of, EmcTable, MAX_EMC};
+pub use emc::{client_value_of, value_of, EmcTable, MAX_EMC};
 
 /// The mod's hooks.
 #[derive(Default)]
@@ -78,8 +78,9 @@ impl Hooks for ProjectE {
     /// Client-side, so it reads the built-in table: a client's full table
     /// arrives with the attachment sync in slice 2.
     fn item_tooltip(&self, host: &dyn ClientHost, event: &mut ItemTooltipEvent<'_>) {
+        emc::load_client(host);
         let item = event.stack.item().id(host);
-        let Some(value) = value_of(host, &item) else {
+        let Some(value) = client_value_of(host, &item) else {
             return;
         };
         event
