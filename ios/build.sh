@@ -122,6 +122,10 @@ if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
         grep -Fq 'NCLRCommunityValidateResourceArchive' "$OUT/launcher-symbols.txt"
         grep -Fq 'nclr_community_validate_archive' "$OUT/launcher-symbols.txt"
     fi
+    if grep -Fq 'NCLRLocalModInfo(' "$MAIN_SOURCE"; then
+        grep -Fq '_horizon_ios_local_mod_info' "$OUT/launcher-symbols.txt"
+        grep -Fq '_horizon_ios_mod_target_versions' "$OUT/launcher-symbols.txt"
+    fi
     if grep -Fq 'NCLRCommunityRequest' "$MAIN_SOURCE"; then
         grep -Fq -- '-[NCLRAccountController handleWardrobeAction:values:]' "$OUT/launcher-symbols.txt"
         grep -Fq -- '-[NCLRAccountController createOfflineAccount]' "$OUT/launcher-symbols.txt"

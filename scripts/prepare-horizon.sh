@@ -113,6 +113,7 @@ touch_patches=(
     touchpad-button-modes
     ios-gameplay-controls-and-recipes
     ios-compact-recipe-book
+    ios-mod-version-compatibility
 )
 removed_touch_patches=()
 restore_touch_overlay() {

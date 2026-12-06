@@ -150,7 +150,7 @@ impl Client {
         Ok(())
     }
 
-    fn compatible(&self, release: &Release) -> bool {
+    fn versions_match(&self, release: &Release) -> bool {
         release.api_version == manifest::API
             && (release.game_versions.is_empty()
                 || release
@@ -164,11 +164,14 @@ impl Client {
                         .iter()
                         .any(|version| version == current)
                 }))
-            && (release.platforms.is_empty()
-                || release.platforms.iter().any(|platform| {
-                    platform == &self.settings.platform
-                        || self.settings.platform == "ipados" && platform == "ios"
-                }))
+    }
+
+    fn supports_device(&self, release: &Release) -> bool {
+        (release.platforms.is_empty()
+            || release.platforms.iter().any(|platform| {
+                platform == &self.settings.platform
+                    || self.settings.platform == "ipados" && platform == "ios"
+            }))
             && release
                 .wasm
                 .as_ref()
@@ -187,7 +190,7 @@ impl Client {
         project: &'a Project,
     ) -> impl Iterator<Item = &'a Release> {
         project.versions.iter().filter(move |release| {
-            self.compatible(release)
+            self.supports_device(release)
                 && release.available
                 && !release.revoked
                 && snapshot.revocation(&project.id, &release.version).is_none()
@@ -209,7 +212,8 @@ impl Client {
         json!({
             "id": project.id, "name": project.name, "summary": project.summary,
             "installed": installed.map(|item| item.manifest.version.as_str()),
-            "compatible": self.available(snapshot, project).next().is_some(), "update": update,
+            "compatible": self.available(snapshot, project).any(|release| self.versions_match(release)),
+            "update": update,
         })
     }
 
@@ -272,7 +276,7 @@ impl Client {
                         project.category.as_deref() == Some(category)
                             || project.categories.iter().any(|id| id == category)
                     })
-                    && (!compatible_only || self.available(snapshot, project).next().is_some())
+                    && (!compatible_only || self.available(snapshot, project).any(|release| self.versions_match(release)))
                     && (query.is_empty()
                         || [
                             project.id.as_str(),
@@ -324,7 +328,9 @@ impl Client {
             json!({
                 "version": release.version, "channel": release.channel, "sha256": release.file.sha256,
                 "size": release.file.size, "publishedAt": release.published_at,
-                "compatible": self.compatible(release),
+                "compatible": self.supports_device(release) && self.versions_match(release),
+                "versionMismatch": !self.versions_match(release),
+                "supportedDevice": self.supports_device(release),
                 "available": project.available()
                     && release.available
                     && revoked.is_none()
@@ -365,8 +371,11 @@ impl Client {
         if let Some(record) = snapshot.revocation(id, version) {
             return Err(format!("This release was revoked. {}", record.reason));
         }
-        if !release.available || release.revoked || !self.compatible(release) {
-            return Err("This release is revoked or incompatible with this launcher.".into());
+        if !release.available || release.revoked {
+            return Err("This release is unavailable or revoked.".into());
+        }
+        if !self.supports_device(release) {
+            return Err("This release is incompatible with this platform or WASM runtime.".into());
         }
         if release.file.sha256 != sha256 {
             return Err("The signed file changed. Review the release before trying again.".into());
@@ -464,8 +473,23 @@ impl Client {
                 Ok(json!({}))
             }
             Command::Inventory => {
-                self.inventory = Some(Inventory::scan(&self.settings.game_home)?);
-                Ok(json!({}))
+                let inventory = Inventory::scan(&self.settings.game_home)?;
+                let version_mismatches: Vec<_> = inventory.items.iter().filter_map(|item| {
+                    let manifest = &item.manifest;
+                    let mismatch = manifest.api != manifest::API
+                        || self.snapshot.as_ref().is_some_and(|snapshot| {
+                            snapshot.projects.iter().any(|project| {
+                                project.internal_id == manifest.id
+                                    && project.release(&manifest.version).is_some_and(|release| {
+                                        !self.versions_match(release)
+                                    })
+                            })
+                        });
+                    if mismatch { item.path.file_name()?.to_str() } else { None }
+                }).collect();
+                let result = json!({"versionMismatches": version_mismatches});
+                self.inventory = Some(inventory);
+                Ok(result)
             }
             Command::View {
                 query,
@@ -623,6 +647,11 @@ pub unsafe extern "C" fn nclr_community_validate_archive(path: *const c_char) ->
         Ok(()) => json!({"value": {}}),
         Err(error) => json!({"error": error}),
     })
+}
+
+/// Reads local package metadata without requiring a community connection.
+pub fn local_mod_manifest(path: &Path) -> Option<manifest::Manifest> {
+    package::read_manifest(path)
 }
 
 /// # Safety

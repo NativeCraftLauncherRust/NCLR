@@ -8,6 +8,8 @@ extern char *nclr_community_link(const char *url);
 extern bool nclr_community_asset_redirect(const char *start, const char *target);
 extern char *nclr_community_validate_archive(const char *path);
 extern void nclr_community_free(char *result);
+extern char *horizon_ios_local_mod_info(const char *path);
+extern char *horizon_ios_mod_target_versions(void);
 
 typedef void (^NCLRCommunityResult)(NSDictionary *, NSString *);
 typedef void (^NCLRCommunityTransferResult)(NSData *, NSString *);
@@ -340,6 +342,14 @@ void NCLRCommunityRefreshCatalog(NSString *home, NCLRCommunityCompletion complet
     [[NCLRCommunityService forHome:home] refresh:completion];
 }
 
+NSDictionary *NCLRLocalModInfo(NSString *path) {
+    return CommunityResult(horizon_ios_local_mod_info(path.fileSystemRepresentation));
+}
+
+NSDictionary *NCLRModTargetVersions(void) {
+    return CommunityResult(horizon_ios_mod_target_versions()) ?: @{};
+}
+
 BOOL NCLRCommunityValidateResourceArchive(NSString *path, NSString **error) {
     if (path.length == 0) {
         if (error) *error = @"Resource archive path is empty.";
@@ -431,7 +441,7 @@ static UITableViewCell *CommunityCell(NSString *title, NSString *detail, BOOL ac
 }
 
 - (BOOL)canInstall:(NSDictionary *)version {
-    return !self.installing && [version[@"available"] boolValue] && [version[@"compatible"] boolValue] &&
+    return !self.installing && [version[@"available"] boolValue] && [version[@"supportedDevice"] boolValue] &&
         ![version[@"version"] isEqual:CommunityString(self.project[@"installed"])];
 }
 
@@ -455,7 +465,7 @@ static UITableViewCell *CommunityCell(NSString *title, NSString *detail, BOOL ac
     NSString *state = nil;
     NSString *revocation = CommunityString(version[@"revocation"]);
     if (![version[@"available"] boolValue]) state = revocation ? [@"已撤销 · " stringByAppendingString:revocation] : @"已下架";
-    else if (![version[@"compatible"] boolValue]) state = @"与当前启动器不兼容";
+    else if (![version[@"supportedDevice"] boolValue]) state = @"此设备无法安装";
     else if ([number isEqual:CommunityString(self.project[@"installed"])]) state = @"已安装";
     else state = @"可安装";
     NSString *requirements = [NSString stringWithFormat:@"Minecraft %@ · API %@ · %@",
@@ -465,6 +475,7 @@ static UITableViewCell *CommunityCell(NSString *title, NSString *detail, BOOL ac
         [NSString stringWithFormat:@"%@ · %@ · %@", version[@"channel"], size, state],
         requirements, version[@"publishedAt"],
     ]];
+    if ([version[@"versionMismatch"] boolValue]) [detail addObject:@"版本不一致，可能不兼容"];
     if ([version[@"changelog"] length]) [detail addObject:version[@"changelog"]];
     return CommunityCell(number, [detail componentsJoinedByString:@"\n"], [self canInstall:version]);
 }
@@ -538,7 +549,6 @@ static UITableViewCell *CommunityCell(NSString *title, NSString *detail, BOOL ac
 @property (nonatomic, strong) NSArray<NSDictionary *> *items;
 @property (nonatomic, copy) NSString *category;
 @property (nonatomic, copy) NSString *status;
-@property (nonatomic, assign) BOOL compatibleOnly;
 @property (nonatomic, assign) BOOL updating;
 @property (nonatomic, assign) NSUInteger page;
 @property (nonatomic, assign) NSUInteger querySerial;
@@ -576,11 +586,6 @@ static UITableViewCell *CommunityCell(NSString *title, NSString *detail, BOOL ac
 
 - (void)updateFilterMenu {
     __weak typeof(self) weakSelf = self;
-    UIAction *compatible = [UIAction actionWithTitle:@"仅显示兼容版本" image:nil identifier:nil handler:^(__unused UIAction *action) {
-        weakSelf.compatibleOnly = !weakSelf.compatibleOnly;
-        [weakSelf loadPage:0];
-    }];
-    compatible.state = self.compatibleOnly ? UIMenuElementStateOn : UIMenuElementStateOff;
     UIAction *all = [UIAction actionWithTitle:@"全部分类" image:nil identifier:nil handler:^(__unused UIAction *action) {
         weakSelf.category = nil;
         [weakSelf loadPage:0];
@@ -601,7 +606,7 @@ static UITableViewCell *CommunityCell(NSString *title, NSString *detail, BOOL ac
         [weakSelf refreshRegistry];
     }];
     UIMenu *menu = [UIMenu menuWithTitle:@"模组社区" children:@[
-        compatible, [UIMenu menuWithTitle:@"分类" children:categories], refresh,
+        [UIMenu menuWithTitle:@"分类" children:categories], refresh,
     ]];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"筛选" menu:menu];
 }
@@ -626,7 +631,7 @@ static UITableViewCell *CommunityCell(NSString *title, NSString *detail, BOOL ac
     NSUInteger serial = ++self.querySerial;
     [self.service send:@{
         @"op": @"view", @"query": self.navigationItem.searchController.searchBar.text ?: @"",
-        @"category": self.category ?: (id)NSNull.null, @"compatibleOnly": @(self.compatibleOnly), @"page": @(page),
+        @"category": self.category ?: (id)NSNull.null, @"compatibleOnly": @NO, @"page": @(page),
     } completion:^(NSDictionary *value, NSString *error) {
         if (serial != self.querySerial) return;
         self.catalog = value;
@@ -689,7 +694,6 @@ static UITableViewCell *CommunityCell(NSString *title, NSString *detail, BOOL ac
     NSString *details = project[@"summary"];
     if (installed) details = [details stringByAppendingFormat:@"\n已安装 %@%@", installed,
         update ? [NSString stringWithFormat:@" · 更新至 %@", update] : @""];
-    else if (![project[@"compatible"] boolValue]) details = [details stringByAppendingString:@"\n当前启动器暂无兼容版本"];
     return CommunityCell(project[@"name"], details, YES);
 }
 

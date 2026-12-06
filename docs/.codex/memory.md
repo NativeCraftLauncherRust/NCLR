@@ -1,6 +1,6 @@
 # 实现记忆
 
-Last reviewed 2026-12-06
+Last reviewed 2026-12-07
 
 - 页面转场只捕获右侧内容区域，快照通过根视图绘制以包含背景。
 - 页面切换模糊开关的新用户默认值为关闭，已有 `NSUserDefaults` 值优先保留。
@@ -24,6 +24,7 @@ Last reviewed 2026-12-06
 - Modrinth 更新判断必须以安装版本的发布时间为基准，只将发布时间较新的可用版本列为更新；项目版本 ID 不在 API 返回列表或缺少可解析发布时间时，不推断存在更新。
 - `scripts/ios-swift-support.sh` 按入口的导入编译 `NCLRModCommunity.m`，并与下载中心 Swift 文件一起链接；修改新桥接文件时同步检查对象编译及最终 IPA 符号。
 - 社区 Registry 生产信任锚当前为 `ios/Info-launcher.plist` 中的 Ed25519 公钥和最低 revision。真实快照验收可设置 `NCLR_COMMUNITY_TEST_INDEX` 指向包含 `root.json`、`catalog.json` 与 `revocations.json` 的目录，运行 `cargo test -p hzr-community --lib live_registry_snapshot_verifies_with_the_launcher_trust_anchor -- --ignored`。
+- `patches/ios-mod-version-compatibility.patch` 将 Horizon 清单的 API 版本和 iOS WASM 布局指纹作为兼容信息。WASM 仍需链接、导出类型匹配并成功初始化。启动器通过清单 ID 和 WASM 哈希定位运行时布局差异，并通过签名目录中的发行记录检查 NCLR 和 Minecraft 版本。
 
 - WASM 标准库资源由 `ios/wasm-std/manifest.json` 定义，完整构建入口默认强制校验并打包整个兼容集合。`WASM_STD` 继续支持附加旧单文件。
 - `scripts/verify-wasm-ipa.py` 校验最终 IPA 的完整清单、成员哈希与构建身份，再通过生产加载器的 Pulley64 后端检查 `fixtures/wasm-smoke` 测试包的链接、API 和初始化。通过后才发布正式 IPA 文件名，CI 同时上传身份 manifest。

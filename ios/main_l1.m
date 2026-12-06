@@ -590,15 +590,6 @@ static BOOL NCLRWriteAccountSecret(NSString *account, NSString *value) {
 @end
 
 
-static NSString *NCLRModIdentifier(NSString *path) {
-    // `.hmod` manifests are deflated; the launcher cannot inflate them without
-    // linking zlib into the app target. Horizon's packer names every archive
-    // `<id>.hmod`, so the file stem is the manifest id.
-    (void)path;
-    return nil;
-}
-
-
 @interface NCLRDisplayCadence : NSObject
 - (void)displayTick:(CADisplayLink *)link;
 @end
@@ -3026,6 +3017,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 @property (nonatomic, copy) NSString *path;
 @property (nonatomic, assign) unsigned long long size;
 @property (nonatomic, assign) BOOL enabled;
+@property (nonatomic, assign) BOOL versionMismatch;
 @property (nonatomic, copy) NSString *identifier;
 @end
 
@@ -3871,7 +3863,9 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size) {
         mod.name = file;
         mod.path = path;
         mod.size = [attributes[NSFileSize] unsignedLongLongValue];
-        mod.identifier = NCLRModIdentifier(path) ?: file.stringByDeletingPathExtension;
+        NSDictionary *info = NCLRLocalModInfo(path);
+        mod.identifier = NCLRString(info[@"id"]) ?: file.stringByDeletingPathExtension;
+        mod.versionMismatch = [info[@"versionMismatch"] boolValue];
         NSNumber *gameSwitch = switches[mod.identifier];
         mod.enabled = gameSwitch != nil ? gameSwitch.boolValue : [enabled[file] boolValue];
         [self.mods addObject:mod];
@@ -5851,6 +5845,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     }
 
     NCLRStore *store = NCLRStore.shared;
+    [store reloadMods];
     if (store.mods.count == 0) {
         UIView *card = [self card];
         UILabel *empty = [self label:@"还没有模组。点击右上角导入 .hmod 文件；Java .jar 不会被 Horizon 加载。"
@@ -5865,6 +5860,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         ]];
         [self.stack addArrangedSubview:card];
     }
+    NSMutableDictionary<NSString *, UILabel *> *versionWarnings = [NSMutableDictionary dictionary];
     for (NCLRMod *mod in store.mods) {
         UIView *card = [self card];
         UILabel *name = [self label:mod.name size:14.0 weight:UIFontWeightSemibold
@@ -5872,25 +5868,38 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         UILabel *detail = [self label:[NSString stringWithFormat:@"horizon-mods/%@ · %llu KB", mod.name, mod.size / 1024]
                                  size:10.0 weight:UIFontWeightRegular
                                 color:NCLRColor(0.62, 0.62, 0.62, 1.0)];
+        UILabel *warning = [self label:@"版本不一致，可能不兼容" size:11.0
+                               weight:UIFontWeightMedium color:UIColor.systemOrangeColor];
+        warning.numberOfLines = 0;
+        warning.hidden = !mod.versionMismatch;
+        versionWarnings[mod.name] = warning;
+        UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[name, detail, warning]];
+        text.axis = UILayoutConstraintAxisVertical;
+        text.spacing = 3.0;
+        text.translatesAutoresizingMaskIntoConstraints = NO;
         UISwitch *toggle = [[UISwitch alloc] init];
         toggle.translatesAutoresizingMaskIntoConstraints = NO;
         toggle.on = mod.enabled;
         toggle.tag = [store.mods indexOfObject:mod];
         [toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
-        [card addSubview:name];
-        [card addSubview:detail];
+        [card addSubview:text];
         [card addSubview:toggle];
         [NSLayoutConstraint activateConstraints:@[
-            [name.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
-            [name.topAnchor constraintEqualToAnchor:card.topAnchor constant:12.0],
-            [name.trailingAnchor constraintLessThanOrEqualToAnchor:toggle.leadingAnchor constant:-12.0],
-            [detail.leadingAnchor constraintEqualToAnchor:name.leadingAnchor],
-            [detail.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:3.0],
-            [detail.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-12.0],
+            [text.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
+            [text.topAnchor constraintEqualToAnchor:card.topAnchor constant:12.0],
+            [text.trailingAnchor constraintLessThanOrEqualToAnchor:toggle.leadingAnchor constant:-12.0],
+            [text.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-12.0],
             [toggle.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
             [toggle.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
         ]];
         [self.stack addArrangedSubview:card];
+    }
+    if (versionWarnings.count) {
+        NCLRCommunityCoreRequest(NCLRDocuments(), @{@"op": @"inventory"}, ^(NSDictionary *result, __unused NSString *error) {
+            for (NSString *file in result[@"versionMismatches"]) {
+                versionWarnings[file].hidden = NO;
+            }
+        });
     }
     UILabel *note = [self label:@"导入目录：Documents/horizon-mods。列表显示已导入文件名；实际加载由游戏端完成。"
                             size:10.0 weight:UIFontWeightRegular
