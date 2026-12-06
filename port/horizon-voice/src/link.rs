@@ -120,6 +120,17 @@ impl Link {
 mod tests {
     use super::*;
 
+    // UDP delivery is asynchronous even over loopback on macOS. Production recv
+    // must stay nonblocking; only tests wait for a packet they just sent.
+    fn receive_event(link: &mut Link) -> Option<Event> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        loop {
+            if let Some(event) = link.recv() { return Some(event); }
+            if std::time::Instant::now() >= deadline { return None; }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn server() -> (UdpSocket, SocketAddr) {
         let socket = UdpSocket::bind("127.0.0.1:0").expect("bind");
         let addr = socket.local_addr().expect("addr");
@@ -206,10 +217,10 @@ mod tests {
         assert_eq!(&plaintext[17..33], &[0x42; 16]);
 
         send_from_server(&server, from, &secret, &[6]);
-        assert_eq!(link.recv(), Some(Event::Authenticated));
+        assert_eq!(receive_event(&mut link), Some(Event::Authenticated));
 
         send_from_server(&server, from, &secret, &sound_payload(PacketKind::PlayerSound, Some(7.5)));
-        match link.recv() {
+        match receive_event(&mut link) {
             Some(Event::Sound(sound)) => {
                 assert_eq!(sound.sequence, 9);
                 assert_eq!(sound.distance, Some(7.5));
@@ -229,7 +240,7 @@ mod tests {
         let (_, from) = server.recv_from(&mut buffer).expect("auth arrives");
 
         send_from_server(&server, from, &secret, &sound_payload(PacketKind::GroupSound, None));
-        match link.recv() {
+        match receive_event(&mut link) {
             Some(Event::Sound(sound)) => {
                 assert!(sound.is_group());
                 assert_eq!(sound.distance, None);
@@ -250,7 +261,7 @@ mod tests {
         assert_eq!(plaintext, vec![8]);
 
         send_from_server(&server, from, &secret, &[9]);
-        assert_eq!(link.recv(), Some(Event::ConnectionCheck));
+        assert_eq!(receive_event(&mut link), Some(Event::ConnectionCheck));
         link.connection_check_ack().expect("ack");
         let (read, _) = server.recv_from(&mut buffer).expect("ack arrives");
         let plaintext = secret.decrypt(&envelope::parse(&buffer[..read]).expect("parse").body).expect("decrypt");
