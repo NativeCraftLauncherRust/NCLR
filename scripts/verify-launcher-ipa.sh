@@ -109,6 +109,10 @@ if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRDownloadCenter[
     LC_ALL=C strings -a "$EXECUTABLE" > "$UPLOAD/strings.txt"
     grep -Fq 'dev.zrxmaxlnx.nclr.resource-downloads' "$UPLOAD/strings.txt"
 fi
+if grep -Fq 'NCLRLocalModInfo(' "$SOURCE"; then
+    grep -Fq '_horizon_ios_local_mod_info' "$UPLOAD/symbols.txt"
+    grep -Fq '_horizon_ios_mod_target_versions' "$UPLOAD/symbols.txt"
+fi
 
 SHA256="$(shasum -a 256 "$IPA" | awk '{print $1}')"
 printf 'ipa: %s\n' "$IPA"

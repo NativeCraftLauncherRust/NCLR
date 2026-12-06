@@ -77,7 +77,7 @@ impl Inventory {
     }
 }
 
-fn read_manifest(path: &Path) -> Option<Manifest> {
+pub fn read_manifest(path: &Path) -> Option<Manifest> {
     let metadata = path.symlink_metadata().ok()?;
     let text = if metadata.is_dir() {
         let manifest = path.join(MANIFEST);

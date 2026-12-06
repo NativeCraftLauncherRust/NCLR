@@ -262,7 +262,10 @@ private enum NCLRResourceParsing {
         let sha256 = string(file["sha256"])
         let hashValid = sha256.map { $0.count == 64 && $0.allSatisfy(\.isHexDigit) } ?? false
         let fileSize = (file["size"] as? NSNumber)?.int64Value ?? 0
-        let available = string(raw["status"]) != "revoked"
+        let supportsDevice = platforms.isEmpty || platforms.contains("ios")
+            || (UIDevice.current.userInterfaceIdiom == .pad && platforms.contains("ipados"))
+        let available = (string(raw["status"]) ?? "published") == "published"
+            && supportsDevice && string(raw["side"]) != "server"
             && fileURL != nil && hashValid && fileSize > 0
         let compatibilityKnown = !game.isEmpty && !nclr.isEmpty && !platforms.isEmpty
         let dependencies = objects(raw["dependencies"]).compactMap {
@@ -346,9 +349,7 @@ private final class NCLRCommunityProvider: NCLRResourceProvider {
     func search(kind: NCLRResourceKind, query: String, category: String?,
                 gameVersion: String?, sort: NCLRResourceSort, page: Int) async throws -> NCLRResourcePage {
         var components = URLComponents(url: NCLRResourceParsing.communityURL("projects")!, resolvingAgainstBaseURL: false)!
-        var items = [URLQueryItem(name: "platform", value: UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"),
-                     URLQueryItem(name: "api", value: "0.2"),
-                     URLQueryItem(name: "page", value: String(page + 1)),
+        var items = [URLQueryItem(name: "page", value: String(page + 1)),
                      URLQueryItem(name: "limit", value: "24"),
                      URLQueryItem(name: "sort", value: sort == .updated ? "updated" : "downloads")]
         if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -386,25 +387,13 @@ private final class NCLRCommunityProvider: NCLRResourceProvider {
         return cachedFilters
     }
 
-    func details(for resource: NCLRResource, gameVersion: String?) async throws -> NCLRResourceDetails {
+    func details(for resource: NCLRResource, gameVersion _: String?) async throws -> NCLRResourceDetails {
         guard let slug = NCLRResourceParsing.pathSegment(resource.slug) else { throw NCLRAPIError.invalidURL }
-        var versionsURL = URLComponents(url: NCLRResourceParsing.communityURL("projects/\(slug)/versions")!, resolvingAgainstBaseURL: false)!
-        versionsURL.queryItems = [
-            URLQueryItem(name: "platform", value: UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"),
-            URLQueryItem(name: "api", value: "0.2"),
-            URLQueryItem(name: "page", value: "1"),
-            URLQueryItem(name: "limit", value: "50")
-        ]
-        if let gameVersion { versionsURL.queryItems?.append(URLQueryItem(name: "game", value: gameVersion)) }
-        guard let versionsAddress = versionsURL.url else { throw NCLRAPIError.invalidURL }
         async let projectResponse = NCLRHTTPClient.get(NCLRResourceParsing.communityURL("projects/\(slug)")!, source: .community)
-        async let versionsResponse = NCLRHTTPClient.get(versionsAddress, source: .community)
-        let (rawProject, rawVersions) = try await (projectResponse, versionsResponse)
+        async let versionsResponse = versions(for: slug)
+        let (rawProject, versions) = try await (projectResponse, versionsResponse)
         guard let projectBody = rawProject as? [String: Any],
-              let project = NCLRResourceParsing.object(projectBody["project"]),
-              let versionBody = rawVersions as? [String: Any] else { throw NCLRAPIError.invalidResponse }
-        let versions = NCLRResourceParsing.objects(versionBody["items"])
-            .compactMap { NCLRResourceParsing.communityVersion($0, kind: .mods) }
+              let project = NCLRResourceParsing.object(projectBody["project"]) else { throw NCLRAPIError.invalidResponse }
         let screenshots = (project["screenshots"] as? [Any] ?? []).compactMap { value -> URL? in
             NCLRResourceParsing.url(value) ?? NCLRResourceParsing.communityMediaURL(value)
         }
@@ -434,6 +423,23 @@ private final class NCLRCommunityProvider: NCLRResourceProvider {
             description: NCLRResourceParsing.string(project["description"]) ?? detailsResource.summary,
             license: license, gallery: screenshots, versions: versions,
             dependencies: dependencies, sourceName: "NCLR 模组社区")
+    }
+
+    private func versions(for slug: String) async throws -> [NCLRResourceVersion] {
+        let endpoint = NCLRResourceParsing.communityURL("projects/\(slug)/versions")!
+        var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
+        var versions: [NCLRResourceVersion] = []
+        var page = 1
+        while true {
+            components.queryItems = [URLQueryItem(name: "page", value: String(page)),
+                                     URLQueryItem(name: "limit", value: "50")]
+            let raw = try await NCLRHTTPClient.get(components.url!, source: .community)
+            guard let body = raw as? [String: Any] else { throw NCLRAPIError.invalidResponse }
+            let items = NCLRResourceParsing.objects(body["items"])
+            versions += items.compactMap { NCLRResourceParsing.communityVersion($0, kind: .mods) }
+            if items.isEmpty || (body["hasMore"] as? Bool) != true { return versions }
+            page += 1
+        }
     }
 }
 
@@ -1840,9 +1846,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
                 var components = URLComponents(url: NCLRResourceParsing.communityURL("updates")!,
                                                resolvingAgainstBaseURL: false)!
                 components.queryItems = [
-                    URLQueryItem(name: "platform", value: UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"),
-                    URLQueryItem(name: "api", value: "0.2"),
-                    URLQueryItem(name: "game", value: gameVersion)
+                    URLQueryItem(name: "platform", value: UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios")
                 ]
                 let body: [String: Any] = ["installed": communityItems.map {
                     ["project": $0.projectSlug, "version": $0.version]
@@ -2439,8 +2443,14 @@ private struct NCLRResourceDetailView: View {
                 if let date = version.publishedAt { Text(localizedDate(date)) }
             }
             .font(.caption).foregroundStyle(.secondary)
-            Text(compatibilityDescription(version, kind: resource.kind, currentGame: model.gameVersion))
-                .font(.caption).foregroundStyle(.secondary)
+            if resource.kind == .mods {
+                if let warning = modVersionWarning(version) {
+                    Text(warning).font(.caption).foregroundStyle(.orange)
+                }
+            } else {
+                Text(compatibilityDescription(version, currentGame: model.gameVersion))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if !version.gameVersions.isEmpty {
                 Text("游戏版本：\(version.gameVersions.joined(separator: ", "))")
                     .font(.caption).foregroundStyle(.secondary)
@@ -2460,7 +2470,9 @@ private struct NCLRResourceDetailView: View {
 
     private func confirmationText(_ version: NCLRResourceVersion) -> String {
         var lines = ["\(version.version) · \(byteCount(version.fileSize))"]
-        lines.append(compatibilityDescription(version, kind: resource.kind, currentGame: model.gameVersion))
+        if resource.kind != .mods {
+            lines.append(compatibilityDescription(version, currentGame: model.gameVersion))
+        }
         if !version.dependencies.isEmpty { lines.append("依赖：\(version.dependencies.joined(separator: ", "))") }
         if resource.kind == .mods, let installed = model.association(for: resource) {
             lines.append("将由现有安装器更新 \(installed.version)，并在写入前重新检查签名和撤销状态。")
@@ -2516,7 +2528,9 @@ private struct NCLRVersionPickerView: View {
             Button("取消", role: .cancel) { confirmationVersion = nil }
         } message: {
             if let version = confirmationVersion {
-                Text("\(resource.name) · \(version.version)\n\(byteCount(version.fileSize))\n\(compatibilityDescription(version, kind: resource.kind, currentGame: model.gameVersion))")
+                let summary = "\(resource.name) · \(version.version)\n\(byteCount(version.fileSize))"
+                Text(resource.kind == .mods ? summary
+                     : "\(summary)\n\(compatibilityDescription(version, currentGame: model.gameVersion))")
             }
         }
     }
@@ -2524,8 +2538,6 @@ private struct NCLRVersionPickerView: View {
     private func versionRow(_ version: NCLRResourceVersion) -> some View {
         let isPreferred = model.preferredVersionID(for: resource) == version.id
         let sizeText = byteCount(version.fileSize)
-        let compatibility = compatibilityDescription(version, kind: resource.kind,
-                                                       currentGame: model.gameVersion)
         return Button {
             confirmationVersion = version
             showingConfirmation = true
@@ -2540,7 +2552,14 @@ private struct NCLRVersionPickerView: View {
                 }
                 Text("\(version.version) · \(sizeText)")
                     .font(.subheadline).foregroundStyle(.secondary)
-                Text(compatibility).font(.caption).foregroundStyle(.secondary)
+                if resource.kind == .mods {
+                    if let warning = modVersionWarning(version) {
+                        Text(warning).font(.caption).foregroundStyle(.orange)
+                    }
+                } else {
+                    Text(compatibilityDescription(version, currentGame: model.gameVersion))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             .padding(.vertical, 4)
             .contentShape(Rectangle())
@@ -2586,13 +2605,23 @@ private func safeAttributedString(_ markdown: String) -> AttributedString {
     return value
 }
 
-private func compatibilityDescription(_ version: NCLRResourceVersion,
-                                      kind: NCLRResourceKind,
-                                      currentGame: String) -> String {
+private let modTargetVersions = NCLRModTargetVersions()
+
+private func modVersionWarning(_ version: NCLRResourceVersion) -> String? {
+    let nclr = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+    let game = modTargetVersions["game"] as? String
+    let api = modTargetVersions["api"] as? String
+    let apiMismatch = api.map { current in
+        version.apiVersion.map { $0 != current } ?? false
+    } ?? false
+    let gameMismatch = game.map { !version.gameVersions.isEmpty && !version.gameVersions.contains($0) } ?? false
+    let nclrMismatch = nclr.map { !version.nclrVersions.isEmpty && !version.nclrVersions.contains($0) } ?? false
+    return apiMismatch || gameMismatch || nclrMismatch ? "版本不一致，可能不兼容" : nil
+}
+
+private func compatibilityDescription(_ version: NCLRResourceVersion, currentGame: String) -> String {
     if version.gameVersions.isEmpty {
-        return kind == .mods
-            ? "兼容性未知；安装器仍会按当前 Horizon API、平台和依赖规则检查。"
-            : "Minecraft 兼容性未知；NCLR/Horizon 兼容性未验证。"
+        return "Minecraft 兼容性未知；NCLR/Horizon 兼容性未验证。"
     }
     if version.gameVersions.contains(currentGame) {
         return "来源声明支持 Minecraft \(currentGame)；NCLR/Horizon 兼容性仍以实际运行结果为准。"

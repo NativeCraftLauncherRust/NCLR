@@ -130,7 +130,7 @@ fn project(manifest: &str, bytes: &[u8]) -> Value {
         "authors":["Test author"], "category":"utility", "tags":["touch"],
         "versions":[{
             "version":manifest.version, "channel":"stable", "publishedAt":"2026-12-02T00:00:00Z",
-            "gameVersions":["26.3"], "nclrVersions":[], "apiVersion":"0.2", "platforms":["ios"],
+            "gameVersions":["26.3"], "nclrVersions":[], "apiVersion":manifest.api, "platforms":["ios"],
             "wasm":wasm, "capabilities":manifest.capabilities, "dependencies":[], "conflicts":[],
             "changelog":"Test publication",
             "available":true, "revoked":false,
@@ -343,6 +343,33 @@ fn installation_requires_fresh_selection_and_hash_and_recognizes_revocation() {
             .contains("revoked")
     );
     assert_eq!(fs::read(&dest).unwrap(), bytes);
+}
+
+#[test]
+fn installs_releases_with_different_target_versions_and_flags_local_rows() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = settings(&temp);
+    let stage = config.support.join("staging/example.part");
+    let mut client = Client::open(config).unwrap();
+    let old_api = CONTENT.replace("api='0.2'", "api='0.1'");
+    let bytes = package::test_archive(&old_api);
+    let mut entry = project(&old_api, &bytes);
+    entry["versions"][0]["gameVersions"] = json!(["1.21.1"]);
+    entry["versions"][0]["nclrVersions"] = json!(["99.0.0"]);
+    client.accept(snapshot(1, vec![entry], vec![])).unwrap();
+    fs::write(&stage, &bytes).unwrap();
+    client.execute(Command::Inventory).unwrap();
+    let detail = client.project("touch-controls").unwrap();
+    assert_eq!(detail["versions"][0]["versionMismatch"], true);
+    assert_eq!(detail["versions"][0]["supportedDevice"], true);
+    assert_eq!(detail["versions"][0]["available"], true);
+    client.execute(install_command("plan", &bytes, &stage, None)).unwrap();
+    client.execute(install_command("verifyDownload", &bytes, &stage, None)).unwrap();
+    client.execute(install_command("install", &bytes, &stage, None)).unwrap();
+    assert_eq!(
+        client.execute(Command::Inventory).unwrap()["versionMismatches"],
+        json!(["touch_controller.hmod"])
+    );
 }
 
 #[test]

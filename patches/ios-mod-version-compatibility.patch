@@ -1,0 +1,319 @@
+diff --git a/crates/horizon-client/src/game/modding/mods/mod.rs b/crates/horizon-client/src/game/modding/mods/mod.rs
+index 19537de..fa12377 100644
+--- a/crates/horizon-client/src/game/modding/mods/mod.rs
++++ b/crates/horizon-client/src/game/modding/mods/mod.rs
+@@ -1585,7 +1585,11 @@ impl Game<'_> {
+                 Installed {
+                     id: m.id.clone(),
+                     title: format!("{} {}", m.name, m.version),
+-                    description: m.description.clone(),
++                    description: if m.api != horizon_mod_package::manifest::API {
++                        format!("Version mismatch. This mod may be incompatible.\n{}", m.description)
++                    } else {
++                        m.description.clone()
++                    },
+                     problem: refused.map(|why| format!("Not loaded: {why}")),
+                     dev: self.mods.dev.contains(path),
+                     native: None,
+diff --git a/crates/horizon-client/src/mod_registry.rs b/crates/horizon-client/src/mod_registry.rs
+index 3aa7daf..55fa96a 100644
+--- a/crates/horizon-client/src/mod_registry.rs
++++ b/crates/horizon-client/src/mod_registry.rs
+@@ -96,12 +96,19 @@ fn fetch_text(at: &str) -> Result<String, String> {
+     Ok(text)
+ }
+ 
+-/// The version of content mod `p` this game installs: the newest for this
+-/// Minecraft version that wasn't taken down and has no code.
++/// The newest published content version this game offers. iOS also offers versions
++/// that target another Minecraft release.
+ pub fn installable<'a>(index: &Index, p: &'a Project) -> Option<&'a Version> {
+     if p.kind != Kind::Mod {
+         return None;
+     }
++    if cfg!(target_os = "ios") {
++        return p.versions.iter().find(|version| {
++            version.capabilities.known() == [horizon_mod_package::Capability::Registries]
++                && version.capabilities.unknown().is_empty()
++                && index.revoked(&p.id, &version.file.sha256).is_none()
++        });
++    }
+     index
+         .installable(p, GAME)
+         .filter(|v| v.capabilities.known() == [horizon_mod_package::Capability::Registries])
+@@ -120,7 +127,11 @@ pub fn listings(index: &Index, home: &Path) -> Vec<Listing> {
+             Some(Listing {
+                 id: p.id.clone(),
+                 name: p.name.clone(),
+-                summary: p.summary.clone(),
++                summary: if v.game != GAME || v.api != horizon_mod_package::manifest::API {
++                    format!("{}\nVersion mismatch. This mod may be incompatible.", p.summary)
++                } else {
++                    p.summary.clone()
++                },
+                 description: p.description.clone(),
+                 authors: p.authors.clone(),
+                 license: p.license.clone(),
+diff --git a/crates/horizon-client/src/mod_registry/tests.rs b/crates/horizon-client/src/mod_registry/tests.rs
+index 1a3f022..12678e6 100644
+--- a/crates/horizon-client/src/mod_registry/tests.rs
++++ b/crates/horizon-client/src/mod_registry/tests.rs
+@@ -72,7 +72,12 @@ fn the_browser_lists_only_content_mods_for_this_game() {
+     let home = scratch("list");
+     let listed = listings(&index, &home);
+     let ids: Vec<&str> = listed.iter().map(|l| l.id.as_str()).collect();
+-    assert_eq!(ids, ["ruby"], "no native mod, no mod for another version");
++    if cfg!(target_os = "ios") {
++        assert_eq!(ids, ["ruby", "old"]);
++        assert!(listed[1].summary.contains("Version mismatch."));
++    } else {
++        assert_eq!(ids, ["ruby"]);
++    }
+     assert_eq!(listed[0].version, "1.0");
+     assert_eq!(listed[0].page, "https://playhorizon.dev/mods/ruby");
+     assert_eq!(listed[0].installed, None);
+diff --git a/crates/horizon-mod-package/src/manifest.rs b/crates/horizon-mod-package/src/manifest.rs
+index 79d0e52..821db13 100644
+--- a/crates/horizon-mod-package/src/manifest.rs
++++ b/crates/horizon-mod-package/src/manifest.rs
+@@ -27,7 +27,7 @@ pub const MANIFEST: &str = "horizon-mod.toml";
+ pub const WASM: &str = "mod.wasm";
+ /// The largest uses table ([`USES_FILE`]) a package may carry: what the surface crate reads.
+ pub const MAX_USES: u64 = mod_surface::uses::MAX_USES_BYTES as u64;
+-/// The content manifest API this build loads.
++/// The content manifest API this build targets.
+ pub const API: &str = "0.2";
+ /// Namespaces no mod may claim: vanilla's, the convention tags' (mods add
+ /// to those, docs/modding/src/how-to/content-mods.md) and the game's own.
+@@ -68,7 +68,7 @@ pub struct Manifest {
+     /// Where to report problems, the Mods screen's Issues button.
+     #[serde(default)]
+     pub issues: Option<String>,
+-    /// The content API line: `0.2`.
++    /// The content API the mod was written for.
+     pub api: String,
+     #[serde(default)]
+     pub side: Side,
+@@ -592,11 +592,8 @@ impl Manifest {
+                 ));
+             }
+         }
+-        if m.api != API {
+-            return Err(format!(
+-                "unsupported content API {}; this Horizon reads {API}",
+-                m.api
+-            ));
++        if m.api.trim().is_empty() {
++            return Err(format!("{MANIFEST}: api is empty"));
+         }
+         let property_bytes: usize = m
+             .properties
+@@ -1407,17 +1404,14 @@ capabilities = ["registries"]
+ "#;
+ 
+     #[test]
+-    fn refuses_bad_ids_and_retired_manifests() {
++    fn accepts_different_api_versions_and_validates_manifest_shape() {
+         let bad_id = EXAMPLE.replace("ruby", "Ruby!");
+         assert!(Manifest::parse(&bad_id).unwrap_err().contains("is not"));
+-        for api in ["0.1", "0.3", "0.4"] {
++        for api in ["0.1", "0.3", "999.0"] {
+             let text = EXAMPLE.replace("api = \"0.2\"", &format!("api = \"{api}\""));
+-            assert!(
+-                Manifest::parse(&text)
+-                    .unwrap_err()
+-                    .contains("unsupported content API")
+-            );
++            assert_eq!(Manifest::parse(&text).unwrap().api, api);
+         }
++        assert!(Manifest::parse(&EXAMPLE.replace("api = \"0.2\"", "api = \"\"")).is_err());
+         for caps in ["[]", "[\"hud\"]", "[\"registries\", \"registries\"]"] {
+             let text = EXAMPLE.replace("[\"registries\"]", caps);
+             assert!(Manifest::parse(&text).is_err());
+diff --git a/crates/horizon-mod-wasm/src/lib.rs b/crates/horizon-mod-wasm/src/lib.rs
+index 7d54ed9..e189bfb 100644
+--- a/crates/horizon-mod-wasm/src/lib.rs
++++ b/crates/horizon-mod-wasm/src/lib.rs
+@@ -432,6 +432,17 @@ pub fn refused() -> &'static [(String, Refusal)] {
+         .map_or(&[], Vec::as_slice)
+ }
+ 
++/// Whether this exact guest reported a different layout on its last startup.
++pub fn layout_mismatch(id: &str, sha512: &str) -> bool {
++    MODULES.get().is_some_and(|modules| {
++        modules.iter().any(|(manifest, module)| {
++            module.layout_mismatch
++                && manifest.id == id
++                && manifest.wasm.as_ref().is_some_and(|wasm| wasm.sha512() == sha512)
++        })
++    })
++}
++
+ /// The current startup refusal or live trap/limit status, for a Mods-page entry.
+ pub fn refusal(id: &str) -> Option<Refusal> {
+     refused()
+diff --git a/crates/horizon-mod-wasm/src/runtime.rs b/crates/horizon-mod-wasm/src/runtime.rs
+index 3148a4f..7a381c5 100644
+--- a/crates/horizon-mod-wasm/src/runtime.rs
++++ b/crates/horizon-mod-wasm/src/runtime.rs
+@@ -435,6 +435,7 @@ impl Drop for FrameScope {
+ #[derive(Clone)]
+ pub struct WasmMod {
+     id: Arc<str>,
++    pub(crate) layout_mismatch: bool,
+     running: Arc<Running>,
+     input: TypedFunc<u32, u32>,
+     hook: TypedFunc<u32, u64>,
+@@ -450,6 +451,7 @@ pub struct WasmMod {
+ #[derive(Clone)]
+ pub(crate) struct WeakWasmMod {
+     id: Arc<str>,
++    layout_mismatch: bool,
+     running: Weak<Running>,
+     input: TypedFunc<u32, u32>,
+     hook: TypedFunc<u32, u64>,
+@@ -623,6 +625,7 @@ impl WeakWasmMod {
+         };
+         Some(WasmMod {
+             id: self.id.clone(),
++            layout_mismatch: self.layout_mismatch,
+             running,
+             input: self.input.clone(),
+             hook: self.hook.clone(),
+@@ -870,6 +873,7 @@ impl WasmMod {
+     pub(crate) fn downgrade(&self) -> WeakWasmMod {
+         WeakWasmMod {
+             id: self.id.clone(),
++            layout_mismatch: self.layout_mismatch,
+             running: Arc::downgrade(&self.running),
+             input: self.input.clone(),
+             hook: self.hook.clone(),
+@@ -906,6 +910,22 @@ impl WasmMod {
+         memory_mib: u32,
+         members: &[Member<'_>],
+         cache: Option<&crate::module_cache::ModuleCache>,
++    ) -> Result<Vec<Self>, Refusal> {
++        Self::instantiate_with_layout_policy(
++            engine,
++            memory_mib,
++            members,
++            cache,
++            cfg!(target_os = "ios"),
++        )
++    }
++
++    fn instantiate_with_layout_policy(
++        engine: &Engine,
++        memory_mib: u32,
++        members: &[Member<'_>],
++        cache: Option<&crate::module_cache::ModuleCache>,
++        allow_mismatch: bool,
+     ) -> Result<Vec<Self>, Refusal> {
+         horizon_guest_stack::check_current().map_err(|error| Refusal::Runtime(error.into()))?;
+         std::sync::LazyLock::force(&EXPORT_NAMES);
+@@ -955,7 +975,8 @@ impl WasmMod {
+                 .map_err(load)?
+                 .call(&mut group.store, ())
+                 .map_err(load)?;
+-            if layout != *mod_api::wire::LAYOUT {
++            let mut layout_mismatch = layout != *mod_api::wire::LAYOUT;
++            if layout_mismatch && !allow_mismatch {
+                 if layout == mod_api::wire_core_layout() {
+                     return Err(Refusal::Runtime("prepared can_equip ABI layout mismatch: guest carries the old unprepared layout; rebuild the wasm mod".into()));
+                 }
+@@ -973,7 +994,9 @@ impl WasmMod {
+                     .map_err(load)?
+                     .call(&mut group.store, ())
+                     .map_err(load)?;
+-                if built != mod_points::POINT_LAYOUT {
++                let points_mismatch = built != mod_points::POINT_LAYOUT;
++                layout_mismatch |= points_mismatch;
++                if points_mismatch && !allow_mismatch {
+                     return Err(Refusal::PointLayout {
+                         built,
+                         game: mod_points::POINT_LAYOUT,
+@@ -994,7 +1017,13 @@ impl WasmMod {
+                     }
+                 }
+             }
+-            exports.push((name, input, hook, Arc::new(prepared_entries)));
++            exports.push((
++                name,
++                input,
++                hook,
++                Arc::new(prepared_entries),
++                layout_mismatch,
++            ));
+         }
+         let lending = group.store.data().lending.clone();
+         let running = Arc::new(Running {
+@@ -1012,8 +1041,9 @@ impl WasmMod {
+             .group = Arc::as_ptr(&running) as usize;
+         Ok(exports
+             .into_iter()
+-            .map(|(name, input, hook, prepared_entries)| Self {
++            .map(|(name, input, hook, prepared_entries, layout_mismatch)| Self {
+                 id: name.into(),
++                layout_mismatch,
+                 running: running.clone(),
+                 input,
+                 hook,
+diff --git a/crates/horizon-mod-wasm/src/runtime_tests.rs b/crates/horizon-mod-wasm/src/runtime_tests.rs
+index 826151b..3679f1a 100644
+--- a/crates/horizon-mod-wasm/src/runtime_tests.rs
++++ b/crates/horizon-mod-wasm/src/runtime_tests.rs
+@@ -760,18 +760,18 @@ fn layout_mismatch_is_a_mods_page_refusal() {
+     crate::test_stack::on_guest_stack(|| {
+         let engine = engine().unwrap();
+         let bytes = guest(*mod_api::wire::LAYOUT ^ 1, "i64.const 0");
+-        let refusal = WasmMod::instantiate(
+-            &engine,
+-            DEFAULT_GROUP_MEMORY_MIB,
+-            &[Member {
+-                name: "test",
+-                module: &bytes,
+-            }],
+-            None,
++        let members = [Member { name: "test", module: &bytes }];
++        let refusal = WasmMod::instantiate_with_layout_policy(
++            &engine, DEFAULT_GROUP_MEMORY_MIB, &members, None, false,
+         )
+         .err()
+         .unwrap();
+         assert!(matches!(refusal, Refusal::Layout { .. }));
++        let modules = WasmMod::instantiate_with_layout_policy(
++            &engine, DEFAULT_GROUP_MEMORY_MIB, &members, None, true,
++        )
++        .unwrap();
++        assert!(modules[0].layout_mismatch);
+         assert_eq!(
+             refusal.to_string(),
+             "built for another version of the mod API (including the prepared can_equip ABI)"
+@@ -791,18 +791,19 @@ fn point_record_layout_mismatch_is_refused() {
+             mod_points::POINT_LAYOUT ^ 1
+         ))
+         .unwrap();
+-        let refusal = WasmMod::instantiate(
+-            &engine().unwrap(),
+-            DEFAULT_GROUP_MEMORY_MIB,
+-            &[Member {
+-                name: "points",
+-                module: &bytes,
+-            }],
+-            None,
++        let engine = engine().unwrap();
++        let members = [Member { name: "points", module: &bytes }];
++        let refusal = WasmMod::instantiate_with_layout_policy(
++            &engine, DEFAULT_GROUP_MEMORY_MIB, &members, None, false,
+         )
+         .err()
+         .unwrap();
+         assert!(matches!(refusal, Refusal::PointLayout { .. }));
++        let modules = WasmMod::instantiate_with_layout_policy(
++            &engine, DEFAULT_GROUP_MEMORY_MIB, &members, None, true,
++        )
++        .unwrap();
++        assert!(modules[0].layout_mismatch);
+     })
+ }
+ 
