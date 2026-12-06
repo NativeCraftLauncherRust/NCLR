@@ -20,6 +20,12 @@ jobs:
           xcodebuild -version
           xcodebuild -version | grep -E '^Xcode 27(\.|$)'
           xcrun --sdk iphoneos --show-sdk-version
+      - name: Verify iOS system DNS linkage
+        run: |
+          set -euxo pipefail
+          probe="$RUNNER_TEMP/nclr-dnssd-link.c"
+          printf '%s\n' '#include <dns_sd.h>' 'int main(void) { DNSServiceRef ref = 0; DNSServiceQueryRecord(&ref, 0, 0, "_minecraft._tcp.example.org.", 33, 1, 0, 0); DNSServiceRefSockFD(ref); DNSServiceProcessResult(ref); DNSServiceRefDeallocate(ref); return 0; }' > "$probe"
+          xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" "$probe" -lSystem -o "$RUNNER_TEMP/nclr-dnssd-link"
       - name: Validate Icon Composer assets
         run: |
           set -euxo pipefail

@@ -1,0 +1,306 @@
+--- a/crates/horizon-protocol/src/resolver.rs
++++ b/crates/horizon-protocol/src/resolver.rs
+@@ -180,6 +180,35 @@
+     }
+ 
+     #[test]
++    fn nat_srv_target_keeps_both_address_families_and_the_redirected_port() {
++        let resolved = resolve_with(
++            "mc.nclauncher.top",
++            25565,
++            |name| {
++                assert_eq!(name, "_minecraft._tcp.mc.nclauncher.top.");
++                Some(("xm.rainplay.cn.".into(), 18182))
++            },
++            |host, port| {
++                assert_eq!((host, port), ("xm.rainplay.cn.", 18182));
++                Ok(vec![
++                    "43.248.188.207:18182".parse().unwrap(),
++                    "[2001:db8::1]:18182".parse().unwrap(),
++                ])
++            },
++        )
++        .unwrap();
++        assert_eq!(resolved.host, "xm.rainplay.cn.");
++        assert_eq!(resolved.port, 18182);
++        assert_eq!(resolved.addresses.len(), 2);
++        assert!(
++            resolved
++                .addresses
++                .iter()
++                .all(|address| address.port() == 18182)
++        );
++    }
++
++    #[test]
+     #[ignore = "daily"]
+     fn literal_address_can_connect_without_dns() {
+         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+--- a/crates/horizon-protocol/src/resolver/dns.rs
++++ b/crates/horizon-protocol/src/resolver/dns.rs
+@@ -8,16 +8,29 @@
+     time::Duration,
+ };
+ 
++#[cfg(target_os = "ios")]
++mod apple;
++
+ const TYPE_SRV: u16 = 33;
++/// Allow a cold iOS system-resolver query time to finish (one total query budget).
++#[cfg(target_os = "ios")]
++pub(super) const SERVER_TIMEOUT: Duration = Duration::from_secs(5);
+ /// JNDI's `com.sun.jndi.dns.timeout.initial`, per name server.
++#[cfg(not(target_os = "ios"))]
+ pub(super) const SERVER_TIMEOUT: Duration = Duration::from_secs(1);
+ 
+ /// JNDI reads them from resolv.conf on Unix and from the network adapters on
+ /// Windows, where it leaves out the scoped IPv6 ones.
+-#[cfg(unix)]
++#[cfg(all(unix, not(target_os = "ios")))]
+ pub(super) fn system_name_servers() -> Vec<SocketAddr> {
+     std::fs::read_to_string("/etc/resolv.conf")
+         .map_or_else(|_| Vec::new(), |conf| name_servers(&conf))
++}
++
++// iOS queries the system daemon directly; it does not need raw name-server addresses.
++#[cfg(target_os = "ios")]
++pub(super) fn system_name_servers() -> Vec<SocketAddr> {
++    Vec::new()
+ }
+ 
+ #[cfg(windows)]
+@@ -50,7 +63,7 @@
+ }
+ 
+ /// `nameserver` lines of resolv.conf, in order.
+-#[cfg(any(unix, test))]
++#[cfg(any(all(unix, not(target_os = "ios")), test))]
+ fn name_servers(conf: &str) -> Vec<SocketAddr> {
+     conf.lines()
+         .filter_map(|line| line.strip_prefix("nameserver"))
+@@ -73,6 +86,17 @@
+     servers: &[SocketAddr],
+     timeout: Duration,
+ ) -> Option<(String, u16)> {
++    #[cfg(target_os = "ios")]
++    {
++        let _ = servers;
++        return apple::query_srv(name, timeout);
++    }
++    #[cfg(not(target_os = "ios"))]
++    query_srv_wire(name, servers, timeout)
++}
++
++#[cfg_attr(target_os = "ios", allow(dead_code))]
++fn query_srv_wire(name: &str, servers: &[SocketAddr], timeout: Duration) -> Option<(String, u16)> {
+     let mut id = [0; 2];
+     getrandom::fill(&mut id).ok()?;
+     let id = u16::from_be_bytes(id);
+@@ -210,9 +234,41 @@
+     None
+ }
+ 
++// DNS-SD delivers standalone, uncompressed SRV RDATA. Keep the existing first-record
++// policy; priority/weight selection is a separate compatibility change.
++#[cfg(any(target_os = "ios", test))]
++fn system_srv_record(bytes: &[u8]) -> Option<(String, u16)> {
++    if bytes.len() < 7 {
++        return None;
++    }
++    let port = u16::from_be_bytes([bytes[4], bytes[5]]);
++    let (target, end) = read_name(bytes, 6)?;
++    if end != bytes.len() || target == "." || port == 0 {
++        return None;
++    }
++    Some((target, port))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    #[test]
++    fn system_srv_rdata_keeps_the_target_and_nat_port() {
++        // priority 0, weight 5, port 18182, xm.rainplay.cn.
++        let mut bytes = vec![0, 0, 0, 5, 0x47, 0x06];
++        bytes.extend_from_slice(b"\x02xm\x08rainplay\x02cn\x00");
++        assert_eq!(
++            system_srv_record(&bytes),
++            Some(("xm.rainplay.cn.".into(), 18182))
++        );
++        for end in 0..bytes.len() {
++            assert!(system_srv_record(&bytes[..end]).is_none());
++        }
++        assert!(system_srv_record(&[0, 0, 0, 0, 0, 1, 0]).is_none()); // unavailable service
++        bytes.push(0);
++        assert!(system_srv_record(&bytes).is_none());
++    }
+ 
+     const NAME: &str = "_minecraft._tcp.play.example.org.";
+ 
+@@ -351,7 +407,7 @@
+                 .unwrap();
+             stream.write_all(&full).unwrap();
+         });
+-        let srv = query_srv(NAME, &servers, Duration::from_millis(200));
++        let srv = query_srv_wire(NAME, &servers, Duration::from_millis(200));
+         server.join().unwrap();
+         assert_eq!(srv, Some(("backend.example.org.".into(), 25570)));
+     }
+--- /dev/null
++++ b/crates/horizon-protocol/src/resolver/dns/apple.rs
+@@ -0,0 +1,154 @@
++//! Use iOS's system resolver (including VPN and per-interface DNS), not resolv.conf.
++// DNS-SD is a C API. Keep this exception confined to the audited platform wrapper;
++// the rest of horizon-protocol retains its crate-level deny(unsafe_code).
++#![allow(unsafe_code)]
++use std::{
++    ffi::{CString, c_char, c_void},
++    time::{Duration, Instant},
++};
++
++type Service = *mut c_void;
++type Callback = unsafe extern "C" fn(
++    Service,
++    u32,
++    u32,
++    i32,
++    *const c_char,
++    u16,
++    u16,
++    u16,
++    *const c_void,
++    u32,
++    *mut c_void,
++);
++
++#[repr(C)]
++struct PollFd {
++    fd: i32,
++    events: i16,
++    revents: i16,
++}
++
++#[cfg_attr(target_os = "ios", link(name = "System"))]
++unsafe extern "C" {
++    fn DNSServiceQueryRecord(
++        service: *mut Service,
++        flags: u32,
++        interface: u32,
++        name: *const c_char,
++        kind: u16,
++        class: u16,
++        callback: Callback,
++        context: *mut c_void,
++    ) -> i32;
++    fn DNSServiceRefSockFD(service: Service) -> i32;
++    fn DNSServiceProcessResult(service: Service) -> i32;
++    fn DNSServiceRefDeallocate(service: Service);
++}
++
++unsafe extern "C" {
++    // Darwin's nfds_t is unsigned int.
++    fn poll(fds: *mut PollFd, count: u32, timeout: i32) -> i32;
++}
++
++struct Query(Service);
++impl Drop for Query {
++    fn drop(&mut self) {
++        // SAFETY: this owns the successful query and callbacks run only synchronously below.
++        unsafe { DNSServiceRefDeallocate(self.0) };
++    }
++}
++
++#[derive(Default)]
++struct Answer {
++    done: bool,
++    record: Option<(String, u16)>,
++}
++
++unsafe extern "C" fn answered(
++    _service: Service,
++    flags: u32,
++    _interface: u32,
++    error: i32,
++    _name: *const c_char,
++    kind: u16,
++    class: u16,
++    len: u16,
++    data: *const c_void,
++    _ttl: u32,
++    context: *mut c_void,
++) {
++    // SAFETY: context points to Answer until the query is deallocated, on this thread.
++    let answer = unsafe { &mut *context.cast::<Answer>() };
++    if answer.done {
++        return;
++    }
++    if error != 0 {
++        log::debug!("Minecraft SRV: system DNS returned {error}");
++        answer.done = true;
++    } else if flags & 2 != 0 && kind == 33 && class == 1 && !data.is_null() {
++        // SAFETY: DNS-SD supplies len initialized bytes valid for this callback.
++        let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), len.into()) };
++        answer.record = super::system_srv_record(bytes);
++        answer.done = true;
++    }
++}
++
++pub(super) fn query_srv(name: &str, timeout: Duration) -> Option<(String, u16)> {
++    let name = CString::new(name).ok()?;
++    let mut answer = Answer::default();
++    let mut service = std::ptr::null_mut();
++    // SAFETY: C strings and context outlive the query. No dispatch queue is installed;
++    // callbacks execute only inside DNSServiceProcessResult on this thread.
++    let error = unsafe {
++        DNSServiceQueryRecord(
++            &mut service,
++            0,
++            0,
++            name.as_ptr(),
++            33,
++            1,
++            answered,
++            (&mut answer as *mut Answer).cast(),
++        )
++    };
++    if error != 0 {
++        log::debug!("Minecraft SRV: cannot start system DNS query: {error}");
++        return None;
++    }
++    let query = Query(service);
++    // SAFETY: query owns a live DNSServiceRef.
++    let fd = unsafe { DNSServiceRefSockFD(query.0) };
++    if fd < 0 {
++        return None;
++    }
++    let deadline = Instant::now() + timeout;
++    while !answer.done {
++        let remaining = deadline.saturating_duration_since(Instant::now());
++        if remaining.is_zero() {
++            log::debug!("Minecraft SRV: system DNS query timed out");
++            break;
++        }
++        let mut event = PollFd {
++            fd,
++            events: 1,
++            revents: 0,
++        }; // POLLIN
++        let millis = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
++        // SAFETY: one valid pollfd; DNS-SD retains ownership of its descriptor.
++        let ready = unsafe { poll(&mut event, 1, millis) };
++        if ready < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
++            continue;
++        }
++        if ready <= 0 || event.revents & 1 == 0 {
++            break;
++        }
++        // SAFETY: poll reported readable; callbacks use the still-live answer above.
++        if unsafe { DNSServiceProcessResult(query.0) } != 0 {
++            break;
++        }
++    }
++    drop(query);
++    log::debug!("Minecraft SRV: {:?} => {:?}", name, answer.record);
++    answer.record
++}
