@@ -97,6 +97,26 @@ if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
     xcrun nm -m -U "$APP/$APP_NAME" > "$OUT/launcher-symbols.txt"
     grep -Fq 'downloadSourceChanged:' "$OUT/launcher-symbols.txt"
     grep -Fq -- '-[NCLRResourceDownloader fetchResource:' "$OUT/launcher-symbols.txt"
+    if grep -Fq 'consumePhoneMouseTouchEvent:' "$MAIN_SOURCE"; then
+        grep -Fq -- '-[NCLRHardwareInput consumePhoneMouseTouchEvent:]' "$OUT/launcher-symbols.txt"
+        grep -Fq -- '-[NCLRHardwareInput beginPhoneMouseCapture]' "$OUT/launcher-symbols.txt"
+        grep -Fq '_horizon_ios_touch' "$OUT/launcher-symbols.txt"
+        grep -Fq '_horizon_ios_hardware_mouse_position' "$OUT/launcher-symbols.txt"
+    fi
+    if grep -Fq 'rawMouseDiagnostics' "$MAIN_SOURCE"; then
+        grep -Fq -- '-[NCLRHardwareInput startMouseObservation]' "$OUT/launcher-symbols.txt"
+        grep -Fq -- '-[NCLRHardwareInput mouseDiagnostics]' "$OUT/launcher-symbols.txt"
+    fi
+    if grep -Fq '@interface NCLRModernPhoneInputPolicy' "$MAIN_SOURCE"; then
+        grep -Fq -- '-[NCLRModernPhoneInputPolicy updateGameView:overlayView:hidden:]' "$OUT/launcher-symbols.txt"
+        grep -Fq -- '-[NCLRModernPhoneInputPolicy pointerInteraction:styleForRegion:]' "$OUT/launcher-symbols.txt"
+        strings "$APP/$APP_NAME" > "$OUT/modern-phone-pointer-strings.txt"
+        grep -Fxq 'hiddenPointerStyle' "$OUT/modern-phone-pointer-strings.txt"
+    fi
+    if grep -Fq 'NCLR_MENU_CURSOR_SIZE_POINTS' "$MAIN_SOURCE"; then
+        strings "$STATIC_LIB" > "$OUT/menu-cursor-engine-strings.txt"
+        grep -Fq 'NCLR_MENU_CURSOR_SIZE_POINTS' "$OUT/menu-cursor-engine-strings.txt"
+    fi
     if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRDownloadCenter[.]h[>"]' "$MAIN_SOURCE"; then
         grep -Fq '_OBJC_CLASS_$_NCLRDownloadCenterController' "$OUT/launcher-symbols.txt"
         grep -Fq 'NCLRCommunityValidateResourceArchive' "$OUT/launcher-symbols.txt"

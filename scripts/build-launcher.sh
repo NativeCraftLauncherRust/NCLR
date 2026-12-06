@@ -80,6 +80,7 @@ sources = [
     root / "ios/NCLRResourceDownloader.m", root / "ios/NCLRResourceDownloader.h",
     root / "assets/bedrock-touch/custom_button.png",
     root / "assets/cursor/dot.png",
+    root / "patches/ios-mouse-cursor-size.patch",
     root / "ios/icons/NCLRDefaultSteve.png",
 ]
 with zipfile.ZipFile(ipa) as archive:

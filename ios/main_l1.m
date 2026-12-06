@@ -50,6 +50,7 @@ extern void horizon_ios_set_virtual_mouse(int active);
 
 static BOOL NCLRPointerLockWanted = NO;
 static BOOL NCLRHardwareGameActive = NO;
+static NSUInteger NCLRLegacyUIKitDispatchDepth = 0;
 
 @protocol NCLRGamePointerLock
 - (void)nclrSetPointerLockWanted:(BOOL)wanted;
@@ -805,6 +806,10 @@ typedef NS_ENUM(NSInteger, NCLRMouseCursorStyle) {
     NCLRMouseCursorCustom,
 };
 static NCLRMouseCursorStyle NCLRMouseCursorStyleValue = NCLRMouseCursorDot;
+
+static NSArray<NSNumber *> *NCLRMouseCursorStyleOrder(void) {
+    return @[@(NCLRMouseCursorSystem), @(NCLRMouseCursorDot), @(NCLRMouseCursorCustom)];
+}
 /// L54's virtual-mouse drag mode: a one-finger drag outside the touch
 /// controls turns the view through the mouse path while the on-screen
 /// controls stay alive. Enabled from the saved preference or the
@@ -832,16 +837,103 @@ static void NCLRRestoreVisibleKeyWindow(void) {
     }
 }
 
-/// winit's view can render without ever receiving a touch on some iOS 17/18
-/// devices (the surface is there, nothing responds). The window-level forwarder
-/// is installed there by default; `disable-touch-bridge.txt` turns it off and
-/// `force-touch-bridge.txt` turns it on for any version, without a rebuild.
+typedef NS_ENUM(NSInteger, NCLRInputRoute) {
+    NCLRInputRouteLegacyPhone,
+    NCLRInputRouteModernPhone,
+    NCLRInputRoutePad,
+    NCLRInputRouteDefault,
+};
+
+static NCLRInputRoute NCLRInputRouteForDevice(UIUserInterfaceIdiom idiom, NSOperatingSystemVersion version) {
+    if (idiom == UIUserInterfaceIdiomPad) return NCLRInputRoutePad;
+    if (idiom != UIUserInterfaceIdiomPhone) return NCLRInputRouteDefault;
+    if (version.majorVersion <= 18) return NCLRInputRouteLegacyPhone;
+    if (version.majorVersion >= 26) return NCLRInputRouteModernPhone;
+    return NCLRInputRouteDefault;
+}
+
+static NCLRInputRoute NCLRCurrentInputRoute(void) {
+    static NCLRInputRoute route;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
+        route = NCLRInputRouteForDevice(UIDevice.currentDevice.userInterfaceIdiom, version);
+        NCLRLog(@"input: keyboard/mouse route=%ld iOS=%ld.%ld.%ld", (long)route,
+                (long)version.majorVersion, (long)version.minorVersion, (long)version.patchVersion);
+    });
+    return route;
+}
+
+static BOOL NCLRUsesPhoneMouseCapture(void) {
+    return NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone;
+}
+
+// Modern iPhone input shares the UIKit/GCMouse transport with iPad, while
+// pointer visibility and lock policy are owned by this iPhone-only adapter.
+@interface NCLRModernPhoneInputPolicy : NSObject <UIPointerInteractionDelegate>
+@property (nonatomic, strong) UIPointerInteraction *gamePointer;
+@property (nonatomic, strong) UIPointerInteraction *overlayPointer;
+@property (nonatomic) BOOL pointerHidden;
+- (BOOL)wantsPointerLockForMouseLook:(BOOL)mouseLook;
+- (void)updateGameView:(UIView *)gameView overlayView:(UIView *)overlayView hidden:(BOOL)hidden;
+@end
+
+@implementation NCLRModernPhoneInputPolicy
+- (BOOL)wantsPointerLockForMouseLook:(BOOL)mouseLook {
+    return mouseLook || NCLRMouseCursorStyleValue != NCLRMouseCursorSystem;
+}
+
+- (void)updateGameView:(UIView *)gameView overlayView:(UIView *)overlayView hidden:(BOOL)hidden {
+    BOOL changed = self.pointerHidden != hidden;
+    self.pointerHidden = hidden;
+    if (self.gamePointer.view != gameView) {
+        [self.gamePointer.view removeInteraction:self.gamePointer];
+        self.gamePointer = nil;
+        if (gameView) {
+            self.gamePointer = [[UIPointerInteraction alloc] initWithDelegate:self];
+            [gameView addInteraction:self.gamePointer];
+        }
+        changed = YES;
+    }
+    if (self.overlayPointer.view != overlayView) {
+        [self.overlayPointer.view removeInteraction:self.overlayPointer];
+        self.overlayPointer = nil;
+        if (overlayView) {
+            self.overlayPointer = [[UIPointerInteraction alloc] initWithDelegate:self];
+            [overlayView addInteraction:self.overlayPointer];
+        }
+        changed = YES;
+    }
+    if (changed) {
+        [self.gamePointer invalidate];
+        [self.overlayPointer invalidate];
+        NCLRLog(@"input: modern iPhone system pointer hidden=%d", hidden);
+    }
+}
+
+- (UIPointerRegion *)pointerInteraction:(UIPointerInteraction *)interaction
+                      regionForRequest:(UIPointerRegionRequest *)request
+                         defaultRegion:(UIPointerRegion *)defaultRegion {
+    (void)request;
+    (void)defaultRegion;
+    if (!self.pointerHidden || !interaction.view) return nil;
+    return [UIPointerRegion regionWithRect:interaction.view.bounds identifier:nil];
+}
+
+- (UIPointerStyle *)pointerInteraction:(UIPointerInteraction *)interaction styleForRegion:(UIPointerRegion *)region {
+    (void)interaction;
+    (void)region;
+    return self.pointerHidden ? [UIPointerStyle hiddenPointerStyle] : nil;
+}
+@end
+
+/// The transparent touch bridge can be disabled or forced with a flag in Documents.
 static BOOL NCLRNeedsTouchBridge(void) {
     static BOOL enabled;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSInteger major = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
-        enabled = major >= 16;
+        enabled = NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone || major >= 16;
         if (NCLRFlagFile(@"disable-touch-bridge.txt")) {
             enabled = NO;
         }
@@ -861,11 +953,31 @@ static BOOL NCLRNeedsTouchBridge(void) {
 }
 @end
 
+static void NCLRLogLegacyTouchEvent(UIEvent *event, UIWindow *overlay, UIWindow *gameWindow, NSString *stage) {
+    NSUInteger overlayTouches = overlay ? [event touchesForWindow:overlay].count : 0;
+    for (UITouch *touch in event.allTouches) {
+        if (touch.phase != UITouchPhaseBegan) continue;
+        UIWindow *window = touch.window;
+        CGPoint point = overlay ? [touch locationInView:overlay] : CGPointZero;
+        NCLRLog(@"touch diag: %@ t=%.6f type=%ld window=%@ overlayMatch=%d gameMatch=%d view=%@ overlayPresent=%d overlayHidden=%d overlayHitBounds=%d overlayTouches=%lu",
+                stage, touch.timestamp, (long)touch.type, NSStringFromClass(window.class) ?: @"none",
+                overlay && window == overlay, gameWindow && window == gameWindow,
+                NSStringFromClass(touch.view.class) ?: @"none", overlay != nil, overlay.hidden,
+                overlay && CGRectContainsPoint(overlay.bounds, point), (unsigned long)overlayTouches);
+    }
+}
+
 /// The overlay is the touch target. Its view receives each finger directly
 /// and forwards it to the game without waiting for a gesture recognizer.
 @interface NCLRTouchForwarder : UIView
 @property (nonatomic, weak) UIView *gameView;
 @property (nonatomic, strong) NSMutableSet<NSNumber *> *activeTouches;
+@property (nonatomic, copy) NSSet<UITouch *> *preDispatchedTouches;
+@property (nonatomic, strong) UITouch *mouseContact;
+@property (nonatomic, strong) NSHashTable<UITouch *> *mouseContacts;
+@property (nonatomic, assign) BOOL loggedLegacyTouch;
+- (void)logLegacyTouchResult:(NSString *)result touch:(UITouch *)touch phase:(NSInteger)phase;
+- (void)dispatchLegacyTouchEvent:(UIEvent *)event;
 - (void)cancelActiveTouches;
 @end
 
@@ -880,18 +992,44 @@ static BOOL NCLRNeedsTouchBridge(void) {
     return self;
 }
 
+- (void)logLegacyTouchResult:(NSString *)result touch:(UITouch *)touch phase:(NSInteger)phase {
+    if (phase != 0 || NCLRCurrentInputRoute() != NCLRInputRouteLegacyPhone || !NCLRHardwareGameActive) return;
+    static NSUInteger directLogs, otherLogs;
+    NSUInteger *count = touch.type == UITouchTypeDirect ? &directLogs : &otherLogs;
+    if (*count >= 24) return;
+    *count += 1;
+    NCLRLog(@"touch diag: bridge %@ t=%.6f type=%ld", result, touch.timestamp, (long)touch.type);
+}
+
 - (void)forwardTouches:(NSSet<UITouch *> *)touches phase:(NSInteger)phase {
     UIView *view = self.gameView;
-    if (!view) return;
+    if (!view) {
+        for (UITouch *touch in touches) [self logLegacyTouchResult:@"no game view" touch:touch phase:phase];
+        return;
+    }
     UIScreen *screen = view.window.screen ?: UIScreen.mainScreen;
     CGFloat scale = screen.scale > 0.0 ? screen.scale : 1.0;
     for (UITouch *touch in touches) {
         // Indirect pointer clicks are handled by the hardware mouse path.
-        if (touch.type != UITouchTypeDirect && touch.type != UITouchTypePencil) continue;
+        if (touch.type != UITouchTypeDirect && touch.type != UITouchTypePencil) {
+            [self logLegacyTouchResult:@"indirect contact" touch:touch phase:phase];
+            continue;
+        }
+        if (touch == self.mouseContact || [self.mouseContacts containsObject:touch]) {
+            [self logLegacyTouchResult:@"mouse contact" touch:touch phase:phase];
+            continue;
+        }
+        if ([self.preDispatchedTouches containsObject:touch]) {
+            [self logLegacyTouchResult:@"already dispatched" touch:touch phase:phase];
+            continue;
+        }
         NSNumber *key = @(0x8000000000000000ULL | (uint64_t)(uintptr_t)touch);
         BOOL active = [self.activeTouches containsObject:key];
         if (phase == 0) {
-            if (active) continue;
+            if (active) {
+                [self logLegacyTouchResult:@"already active" touch:touch phase:phase];
+                continue;
+            }
             [self.activeTouches addObject:key];
         } else {
             if (!active) continue;
@@ -899,7 +1037,35 @@ static BOOL NCLRNeedsTouchBridge(void) {
         }
         CGPoint point = [touch locationInView:view];
         horizon_ios_touch(key.unsignedLongLongValue, phase, point.x * scale, point.y * scale);
+        [self logLegacyTouchResult:@"sent to Rust" touch:touch phase:phase];
     }
+}
+
+- (void)dispatchLegacyTouchEvent:(UIEvent *)event {
+    UIWindow *overlay = self.window;
+    if (!overlay || overlay.hidden || event.type != UIEventTypeTouches) return;
+    NSSet<UITouch *> *touches = [event touchesForWindow:overlay];
+    if (touches.count == 0) return;
+    UIWindow *gameWindow = self.gameView.window;
+    if (gameWindow && !gameWindow.isKeyWindow) [gameWindow makeKeyWindow];
+    for (UITouch *touch in touches) {
+        switch (touch.phase) {
+            case UITouchPhaseBegan:
+                [self forwardTouches:[NSSet setWithObject:touch] phase:0];
+                if (!self.loggedLegacyTouch && touch.type == UITouchTypeDirect) {
+                    self.loggedLegacyTouch = YES;
+                    NCLRLog(@"input: forwarded iPhone legacy overlay touch (key=%d)", gameWindow.isKeyWindow);
+                }
+                break;
+            case UITouchPhaseMoved: [self forwardTouches:[NSSet setWithObject:touch] phase:1]; break;
+            case UITouchPhaseEnded: [self forwardTouches:[NSSet setWithObject:touch] phase:2]; break;
+            case UITouchPhaseCancelled: [self forwardTouches:[NSSet setWithObject:touch] phase:3]; break;
+            default: break;
+        }
+    }
+    // UIKit still dispatches the event. The overlay responders skip only the
+    // contacts already forwarded for this dispatch.
+    self.preDispatchedTouches = touches;
 }
 
 - (void)cancelActiveTouches {
@@ -968,9 +1134,25 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 - (CGFloat)pixelScaleForView:(UIView *)view;
 @end
 
-@interface NCLRHardwareInput : NSObject
+@interface NCLRHardwareInput : NSObject {
+@protected
+    BOOL _leftDown;
+    BOOL _rightDown;
+    BOOL _middleDown;
+    BOOL _leftLockout;
+    BOOL _rightLockout;
+    BOOL _middleLockout;
+}
+@property (nonatomic, strong) NCLRModernPhoneInputPolicy *modernPhoneInput;
 @property (nonatomic, strong) GCKeyboard *keyboard;
 @property (nonatomic, strong) GCMouse *mouse;
+@property (nonatomic, strong) GCMouse *notifiedMouse;
+@property (nonatomic, weak) GCMouse *disconnectedMouse;
+@property (nonatomic, copy) NSArray *mouseObservers;
+@property (nonatomic) NSUInteger rawMouseMoves;
+@property (nonatomic) NSUInteger rawMouseButtons;
+@property (nonatomic) NSUInteger rawMouseScrolls;
+@property (nonatomic) NSUInteger gameMouseMoves;
 @property (nonatomic, strong) GCController *gamepad;
 @property (nonatomic, strong) NSMutableSet<NSNumber *> *keysDown;
 @property (nonatomic, assign) BOOL capsLock;
@@ -980,6 +1162,18 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 @property (nonatomic, assign) NSInteger mouseMissTicks;
 @property (nonatomic, assign) BOOL cursorReady;
 @property (nonatomic, assign) CGPoint cursor;
+@property (nonatomic, assign) BOOL phoneMouseCaptured;
+@property (nonatomic, assign) BOOL loggedSuppressedPhoneTouch;
+@property (nonatomic, assign) BOOL loggedPhoneMouseButton;
+@property (nonatomic, assign) BOOL loggedPhoneGameClick;
+@property (nonatomic) CFTimeInterval lastPhoneMouseButton;
+@property (nonatomic) CFTimeInterval phoneMouseResumeAt;
+@property (nonatomic, strong) NSHashTable<UITouch *> *phoneMouseContacts;
+@property (nonatomic, strong) NSHashTable<UITouch *> *phoneFingerContacts;
+@property (nonatomic, strong) UITouch *phoneUIKitButtonContact;
+@property (nonatomic) UIEventButtonMask phoneUIKitButtons;
+@property (nonatomic) UIEventButtonMask phoneRawButtonsSeen;
+@property (nonatomic, weak) UIWindow *cursorWindow;
 @property (nonatomic, weak) UIWindow *gamePointerWindow;
 @property (nonatomic, weak) UIViewController<NCLRGamePointerLock> *pointerLockController;
 @property (nonatomic, assign) BOOL mouseLook;
@@ -1003,10 +1197,18 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 /// itself receives no touches.
 @property (nonatomic, strong) UIWindow *touchOverlayWindow;
 + (instancetype)shared;
+- (void)startMouseObservation;
+- (void)refreshMouseDevice;
+- (NSString *)mouseDiagnostics;
 - (void)start;
 - (void)stop;
 - (void)applyMotionDX:(float)deltaX dy:(float)deltaY;
+- (void)handleHardwareMouseButton:(int)button pressed:(BOOL)pressed;
 - (void)handlePointerEvent:(UIEvent *)event;
+- (BOOL)consumePhoneMouseTouchEvent:(UIEvent *)event;
+- (void)beginPhoneMouseCapture;
+- (void)endPhoneMouseCapture;
+- (BOOL)phoneUIKitButtonIsDown:(int)button;
 - (BOOL)usesHardwareButtons;
 - (void)publishMenuCursorInView:(UIView *)view;
 - (void)setButton:(int)button down:(BOOL)down;
@@ -1023,11 +1225,23 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 - (UIWindow *)keyWindowForPointer;
 @end
 
+// iPhone <=18 uses the input behavior shipped in build 202612060447.
+// Its event, lifecycle, coordinate and button methods are isolated here.
+@interface NCLRLegacyPhoneInput : NCLRHardwareInput
+@property (nonatomic) BOOL legacyMenuUsesRelativeMotion;
+@property (nonatomic) BOOL legacyMenuReceivedHover;
+@property (nonatomic) UIEventButtonMask directMouseButtons;
+@end
+
 @implementation NCLRHardwareInput
 + (instancetype)shared {
     static NCLRHardwareInput *input;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ input = [[NCLRHardwareInput alloc] init]; });
+    dispatch_once(&once, ^{
+        Class inputClass = NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone
+            ? NCLRLegacyPhoneInput.class : NCLRHardwareInput.class;
+        input = [[inputClass alloc] init];
+    });
     return input;
 }
 
@@ -1035,22 +1249,91 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     self = [super init];
     if (self) {
         _keysDown = [NSMutableSet set];
+        _phoneMouseContacts = [NSHashTable weakObjectsHashTable];
+        _phoneFingerContacts = [NSHashTable weakObjectsHashTable];
+        if (NCLRCurrentInputRoute() == NCLRInputRouteModernPhone) {
+            _modernPhoneInput = [NCLRModernPhoneInputPolicy new];
+        }
     }
     return self;
 }
 
+- (void)startMouseObservation {
+    if (self.mouseObservers) return;
+    NSMutableArray *observers = [NSMutableArray array];
+    __weak typeof(self) weakSelf = self;
+    for (NSNotificationName name in @[GCMouseDidConnectNotification, GCMouseDidBecomeCurrentNotification,
+                                      GCMouseDidDisconnectNotification, UIApplicationDidBecomeActiveNotification]) {
+        id token = [NSNotificationCenter.defaultCenter addObserverForName:name object:nil
+            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            NCLRHardwareInput *input = weakSelf;
+            GCMouse *device = [note.object isKindOfClass:GCMouse.class] ? note.object : nil;
+            if (device && [note.name isEqualToString:GCMouseDidDisconnectNotification]) {
+                input.disconnectedMouse = device;
+                if (input.notifiedMouse == device) input.notifiedMouse = nil;
+                if (input.mouse == device) [input detachMouse];
+            } else if (device) {
+                input.notifiedMouse = device;
+                if (input.disconnectedMouse == device) input.disconnectedMouse = nil;
+            }
+            if (input.running) [input refreshDevices];
+            else [input refreshMouseDevice];
+        }];
+        [observers addObject:token];
+    }
+    self.mouseObservers = observers;
+    [self refreshMouseDevice];
+}
+
+- (void)refreshMouseDevice {
+    GCMouse *mouse = GCMouse.current;
+    if (mouse == self.disconnectedMouse) mouse = nil;
+    if (!mouse) mouse = self.notifiedMouse;
+    if (!mouse) {
+        for (GCMouse *listed in GCMouse.mice) {
+            if (listed != self.disconnectedMouse) {
+                mouse = listed;
+                break;
+            }
+        }
+    }
+    self.mouseMissTicks = mouse ? 0 : self.mouseMissTicks + 1;
+    GCMouse *wanted = mouse ?: (self.mouseMissTicks >= 3 ? nil : self.mouse);
+    if (wanted == self.mouse && (!wanted.mouseInput || wanted.mouseInput.mouseMovedHandler)) return;
+    [self detachMouse];
+    self.mouse = wanted;
+    [self attachMouse:wanted];
+    NCLRLog(@"input: mouse bound=%d profile=%d notification=%d", wanted != nil, wanted.mouseInput != nil,
+            wanted != nil && wanted == self.notifiedMouse);
+}
+
+- (NSString *)mouseDiagnostics {
+    NSString *status = self.mouse.mouseInput.mouseMovedHandler ? @"已绑定" :
+        (self.mouse ? @"已发现，等待输入接口" : @"未发现设备");
+    NSString *routes[] = {@"iPhone 旧版", @"iPhone UIKit", @"iPadOS", @"默认"};
+    return [NSString stringWithFormat:@"输入路径 %@\nGameController %@ · 辅助触控 %@\n原始回调 · 移动 %lu · 按键 %lu · 滚轮 %lu\n送入游戏 · 移动 %lu",
+            routes[NCLRCurrentInputRoute()], status, UIAccessibilityIsAssistiveTouchRunning() ? @"开" : @"关",
+            (unsigned long)self.rawMouseMoves, (unsigned long)self.rawMouseButtons,
+            (unsigned long)self.rawMouseScrolls, (unsigned long)self.gameMouseMoves];
+}
+
 - (void)start {
     if (self.running) return;
+    [self startMouseObservation];
     self.running = YES;
+    self.gameMouseMoves = 0;
+    self.loggedPhoneGameClick = NO;
+    self.lastPhoneMouseButton = 0;
+    self.phoneMouseResumeAt = 0;
+    self.cursorWindow = nil;
+    self.cursorReady = NO;
+    [self.phoneMouseContacts removeAllObjects];
+    [self.phoneFingerContacts removeAllObjects];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(devicesChanged:)
                    name:GCKeyboardDidConnectNotification object:nil];
     [center addObserver:self selector:@selector(devicesChanged:)
                    name:GCKeyboardDidDisconnectNotification object:nil];
-    [center addObserver:self selector:@selector(devicesChanged:)
-                   name:GCMouseDidConnectNotification object:nil];
-    [center addObserver:self selector:@selector(devicesChanged:)
-                   name:GCMouseDidDisconnectNotification object:nil];
     [center addObserver:self selector:@selector(devicesChanged:)
                    name:GCControllerDidConnectNotification object:nil];
     [center addObserver:self selector:@selector(devicesChanged:)
@@ -1104,7 +1387,6 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     [self removeTouchBridge];
     [NCLRVirtualMouse.shared stop];
     [self detachKeyboard:YES];
-    [self detachMouse];
     self.gamepad.extendedGamepad.valueChangedHandler = nil;
     self.gamepad = nil;
     horizon_ios_set_gamepad_attached(0);
@@ -1118,6 +1400,7 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 - (void)devicesChanged:(NSNotification *)note {
     if ([note.name isEqualToString:UIApplicationWillResignActiveNotification] ||
         [note.name isEqualToString:UIApplicationDidEnterBackgroundNotification]) {
+        [self.modernPhoneInput updateGameView:nil overlayView:nil hidden:NO];
         // Leaving the app is another place a release never arrives; the game
         // must not keep mining behind the launcher.
         [self.touchForwarder cancelActiveTouches];
@@ -1147,29 +1430,18 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     // own timer is delayed by a long frame or a screen transition.
     [NCLRVirtualMouse.shared attach];
     GCKeyboard *keyboard = GCKeyboard.coalescedKeyboard;
-    GCMouse *mouse = GCMouse.current;
-    if (!mouse) {
-        mouse = GCMouse.mice.firstObject;
-    }
     self.keyboardMissTicks = keyboard ? 0 : self.keyboardMissTicks + 1;
-    self.mouseMissTicks = mouse ? 0 : self.mouseMissTicks + 1;
     // A Bluetooth device can briefly drop off GameController while it rekeys.
     // Keep the last device and its handlers for a few watchdog ticks so a
     // transient miss does not flap the touch controls or the mouse capture.
     GCKeyboard *wantedKeyboard = keyboard ?: (self.keyboardMissTicks >= 3 ? nil : self.keyboard);
-    GCMouse *wantedMouse = mouse ?: (self.mouseMissTicks >= 3 ? nil : self.mouse);
     if (wantedKeyboard != self.keyboard ||
         (wantedKeyboard && wantedKeyboard.keyboardInput.keyChangedHandler == nil)) {
         [self detachKeyboard:YES];
         self.keyboard = wantedKeyboard;
         [self attachKeyboard:wantedKeyboard];
     }
-    if (wantedMouse != self.mouse ||
-        (wantedMouse && wantedMouse.mouseInput.mouseMovedHandler == nil)) {
-        [self detachMouse];
-        self.mouse = wantedMouse;
-        [self attachMouse:wantedMouse];
-    }
+    [self refreshMouseDevice];
     GCController *pad = GCController.current;
     if (!pad.extendedGamepad) {
         pad = nil;
@@ -1274,18 +1546,22 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     // cancelled the launcher's taps.
     if (![NSStringFromClass(window.class) containsString:@"Winit"]) return;
     UIView *game = window.rootViewController.view;
-    if (!game) return;
-    if (self.touchForwarderWindow == window && self.touchForwarder.gameView == game) return;
+    UIWindowScene *scene = window.windowScene;
+    if (!game || !scene) return;
+    if (self.touchForwarderWindow == window && self.touchForwarder.gameView == game) {
+        return;
+    }
 
     // Some iOS versions never deliver fingers to the winit window. Receive
     // them in a plain UIKit window and convert to the game view's coordinates.
     [self removeTouchBridge];
-    UIWindow *overlay = [[NCLRTouchOverlayWindow alloc] initWithWindowScene:window.windowScene];
+    UIWindow *overlay = [[NCLRTouchOverlayWindow alloc] initWithWindowScene:scene];
     overlay.windowLevel = UIWindowLevelNormal + 1;
     overlay.backgroundColor = UIColor.clearColor;
     UIViewController *root = [NCLRTouchOverlayController new];
     NCLRTouchForwarder *forwarder = [[NCLRTouchForwarder alloc] initWithFrame:window.bounds];
     forwarder.gameView = game;
+    forwarder.mouseContacts = self.phoneMouseContacts;
     root.view = forwarder;
     overlay.rootViewController = root;
     self.touchOverlayWindow = overlay;
@@ -1343,26 +1619,45 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     UIWindow *gameWindow = focused ? window : nil;
     BOOL active = focused && self.mouse != nil && !self.imeActive;
     BOOL mouseLook = active && horizon_ios_pointer_hidden() != 0;
-    BOOL desired = active && (NCLRMouseCursorStyleValue != NCLRMouseCursorSystem || mouseLook);
-    BOOL held = active && scene.pointerLockState.isLocked;
     BOOL windowChanged = gameWindow != self.gamePointerWindow;
+    if (!active || windowChanged) [self endPhoneMouseCapture];
+    BOOL phone = NCLRUsesPhoneMouseCapture();
+    // Legacy iPhone uses a software cursor. Modern iPhone has its own policy
+    // on the same UIKit transport used by iPad.
+    BOOL desired = !phone && active && (NCLRMouseCursorStyleValue != NCLRMouseCursorSystem || mouseLook);
+    if (self.modernPhoneInput) {
+        desired = active && [self.modernPhoneInput wantsPointerLockForMouseLook:mouseLook];
+    }
+    BOOL held = !phone && active && scene.pointerLockState.isLocked;
+    // The transparent touch window can own the visible pointer even while
+    // the game requests a lock. Hide it on both hit-test surfaces in look mode.
+    BOOL hideModernPointer = active && (mouseLook || (held && NCLRMouseCursorStyleValue != NCLRMouseCursorSystem));
     BOOL requestChanged = windowChanged || desired != self.lockDesired;
-    if (!requestChanged && held == self.lockHeld && mouseLook == self.mouseLook
-        && active == self.mouseInputActive) return;
+    BOOL inputChanged = windowChanged || mouseLook != self.mouseLook || active != self.mouseInputActive;
+    BOOL heldChanged = held != self.lockHeld;
 
     self.gamePointerWindow = gameWindow;
     self.lockDesired = desired;
     self.lockHeld = held;
     self.mouseLook = mouseLook;
     self.mouseInputActive = active;
-    if (windowChanged) self.cursorReady = NO;
-    [self releaseAllButtons];
-    if (held && !mouseLook) {
+    if (gameWindow && gameWindow != self.cursorWindow) {
+        self.cursorWindow = gameWindow;
+        self.cursorReady = NO;
+    }
+    UIView *overlayView = active && !self.touchOverlayWindow.hidden ? self.touchForwarder : nil;
+    [self.modernPhoneInput updateGameView:active ? gameWindow.rootViewController.view : nil
+                            overlayView:overlayView hidden:hideModernPointer];
+    if (!requestChanged && !heldChanged && !inputChanged) return;
+    if (inputChanged || !phone) [self releaseAllButtons];
+    BOOL gameCursor = phone ? self.phoneMouseCaptured : held;
+    if (gameCursor && !mouseLook) {
         [self publishMenuCursorInView:gameWindow.rootViewController.view];
     }
-    horizon_ios_set_locked_mouse_cursor(held ? 1 : 0);
+    horizon_ios_set_locked_mouse_cursor(gameCursor ? 1 : 0);
     if (requestChanged) [self requestPointerLock];
-    NCLRLog(@"pointer: request=%d locked=%d look=%d", desired, held, mouseLook);
+    NCLRLog(@"pointer: capture=%d request=%d locked=%d look=%d gameCursor=%d",
+            self.phoneMouseCaptured, desired, held, mouseLook, gameCursor);
 }
 
 - (void)requestPointerLock {
@@ -1381,7 +1676,13 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 }
 
 - (BOOL)usesHardwareButtons {
-    return self.mouseInputActive && (self.lockHeld || self.mouseLook);
+    if (!self.mouseInputActive) return NO;
+    return NCLRUsesPhoneMouseCapture() ? self.phoneMouseCaptured : (self.lockHeld || self.mouseLook);
+}
+
+- (BOOL)phoneUIKitButtonIsDown:(int)button {
+    UIEventButtonMask mask = UIEventButtonMaskForButtonNumber(button + 1);
+    return (self.phoneUIKitButtons & mask) && !(self.phoneRawButtonsSeen & mask);
 }
 
 - (void)reconcileButtons {
@@ -1402,11 +1703,11 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
         if (!mouse.mouseInput.middleButton.isPressed) self.middleLockout = NO;
         return;
     }
-    [self reconcileButton:0 pressed:mouse.mouseInput.leftButton.isPressed
+    [self reconcileButton:0 pressed:mouse.mouseInput.leftButton.isPressed || [self phoneUIKitButtonIsDown:0]
                   lockout:&_leftLockout];
-    [self reconcileButton:1 pressed:mouse.mouseInput.rightButton.isPressed
+    [self reconcileButton:1 pressed:mouse.mouseInput.rightButton.isPressed || [self phoneUIKitButtonIsDown:1]
                   lockout:&_rightLockout];
-    [self reconcileButton:2 pressed:mouse.mouseInput.middleButton.isPressed
+    [self reconcileButton:2 pressed:mouse.mouseInput.middleButton.isPressed || [self phoneUIKitButtonIsDown:2]
                   lockout:&_middleLockout];
 }
 
@@ -1425,11 +1726,14 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 /// The pointer path is about to change: release every button now, and keep the
 /// physically-held ones suppressed until they are released for real.
 - (void)releaseAllButtons {
+    self.phoneUIKitButtons = 0;
+    self.phoneUIKitButtonContact = nil;
     GCMouse *mouse = self.mouse;
     if (mouse) {
-        self.leftLockout = mouse.mouseInput.leftButton.isPressed;
-        self.rightLockout = mouse.mouseInput.rightButton.isPressed;
-        self.middleLockout = mouse.mouseInput.middleButton.isPressed;
+        BOOL phone = NCLRUsesPhoneMouseCapture();
+        self.leftLockout = mouse.mouseInput.leftButton.isPressed && (!phone || self.leftDown || self.leftLockout);
+        self.rightLockout = mouse.mouseInput.rightButton.isPressed && (!phone || self.rightDown || self.rightLockout);
+        self.middleLockout = mouse.mouseInput.middleButton.isPressed && (!phone || self.middleDown || self.middleLockout);
     }
     [self setButton:0 down:NO];
     [self setButton:1 down:NO];
@@ -1447,8 +1751,17 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     }
     if (*slot == down) return;
     *slot = down;
-    if (NCLRHardwareGameActive) horizon_ios_hardware_mouse_button(button, down ? 1 : 0);
-    if (!down && self.lockDesired && !self.lockHeld) {
+    if (NCLRHardwareGameActive) {
+        if (self.phoneMouseCaptured && !self.mouseLook) {
+            [self publishMenuCursorInView:self.gamePointerWindow.rootViewController.view];
+            if (down && !self.loggedPhoneGameClick) {
+                self.loggedPhoneGameClick = YES;
+                NCLRLog(@"input: iPhone menu click button=%d at %.1f,%.1f", button, self.cursor.x, self.cursor.y);
+            }
+        }
+        horizon_ios_hardware_mouse_button(button, down ? 1 : 0);
+    }
+    if (!NCLRUsesPhoneMouseCapture() && !down && self.lockDesired && !self.lockHeld) {
         // A click is the user gesture iPadOS wants before it grants back a lock
         // it dropped, and the field rule is to ask on the release: asking on
         // the press flips the pointer path in the middle of the click and
@@ -1516,55 +1829,63 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     self.capsLock = NO;
 }
 
+- (void)handleHardwareMouseButton:(int)button pressed:(BOOL)pressed {
+    NCLRRunOnMain(^{
+        self.rawMouseButtons++;
+        if (!self.running) return;
+        [self refreshPointerLock];
+        if (NCLRUsesPhoneMouseCapture()) {
+            self.lastPhoneMouseButton = CACurrentMediaTime();
+            self.phoneRawButtonsSeen |= UIEventButtonMaskForButtonNumber(button + 1);
+        }
+        if (pressed && NCLRUsesPhoneMouseCapture() && !self.loggedPhoneMouseButton) {
+            self.loggedPhoneMouseButton = YES;
+            NCLRLog(@"input: GameController reported iPhone mouse button %d", button);
+        }
+        if (pressed) [self beginPhoneMouseCapture];
+        BOOL *lockout = button == 0 ? &self->_leftLockout : button == 1 ? &self->_rightLockout : &self->_middleLockout;
+        if ([self usesHardwareButtons]) {
+            [self reconcileButton:button pressed:pressed lockout:lockout];
+        } else if (!pressed) {
+            *lockout = NO;
+        }
+    });
+}
+
 - (void)attachMouse:(GCMouse *)mouse {
     if (!mouse) return;
     mouse.handlerQueue = dispatch_get_main_queue();
+    __weak GCMouse *boundMouse = mouse;
     mouse.mouseInput.mouseMovedHandler = ^(GCMouseInput *input, float deltaX, float deltaY) {
         (void)input;
         // GameController calls this on the main queue at the mouse's report
         // rate. Passing each report straight on lets the game's own accumulator
         // feed one turn per frame; batching here added a queue hop and made the
         // view move in steps.
-        [NCLRHardwareInput.shared applyMotionDX:deltaX dy:deltaY];
+        NCLRHardwareInput *bridge = NCLRHardwareInput.shared;
+        if (!boundMouse || bridge.mouse != boundMouse) return;
+        if (bridge.rawMouseMoves++ == 0) {
+            NCLRLog(@"input: first raw GCMouse motion dx=%.2f dy=%.2f", deltaX, deltaY);
+        }
+        if (bridge.running) [bridge applyMotionDX:deltaX dy:deltaY];
     };
     mouse.mouseInput.leftButton.pressedChangedHandler =
         ^(GCControllerButtonInput *button, float value, BOOL pressed) {
         (void)button; (void)value;
-        NCLRRunOnMain(^{
-            NCLRHardwareInput *input = NCLRHardwareInput.shared;
-            [input refreshPointerLock];
-            if ([input usesHardwareButtons]) {
-                [input reconcileButton:0 pressed:pressed lockout:&input->_leftLockout];
-            } else if (!pressed) {
-                input.leftLockout = NO;
-            }
-        });
+        NCLRHardwareInput *bridge = NCLRHardwareInput.shared;
+        if (boundMouse && bridge.mouse == boundMouse) [bridge handleHardwareMouseButton:0 pressed:pressed];
     };
     mouse.mouseInput.rightButton.pressedChangedHandler =
         ^(GCControllerButtonInput *button, float value, BOOL pressed) {
         (void)button; (void)value;
-        NCLRRunOnMain(^{
-            NCLRHardwareInput *input = NCLRHardwareInput.shared;
-            [input refreshPointerLock];
-            if ([input usesHardwareButtons]) {
-                [input reconcileButton:1 pressed:pressed lockout:&input->_rightLockout];
-            } else if (!pressed) {
-                input.rightLockout = NO;
-            }
-        });
+        NCLRHardwareInput *bridge = NCLRHardwareInput.shared;
+        if (boundMouse && bridge.mouse == boundMouse) [bridge handleHardwareMouseButton:1 pressed:pressed];
     };
     mouse.mouseInput.middleButton.pressedChangedHandler =
         ^(GCControllerButtonInput *button, float value, BOOL pressed) {
         (void)button; (void)value;
-        NCLRRunOnMain(^{
-            NCLRHardwareInput *input = NCLRHardwareInput.shared;
-            [input refreshPointerLock];
-            if ([input usesHardwareButtons]) {
-                [input reconcileButton:2 pressed:pressed lockout:&input->_middleLockout];
-            } else if (!pressed) {
-                input.middleLockout = NO;
-            }
-        });
+        NCLRHardwareInput *bridge = NCLRHardwareInput.shared;
+        if (boundMouse && bridge.mouse == boundMouse) [bridge handleHardwareMouseButton:2 pressed:pressed];
     };
     // The scroll wheel arrives as raw axes: vertical motion rides the first
     // axis with the sign flipped, horizontal motion the second. The game reads
@@ -1577,12 +1898,16 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
         if (horizontal == 0.0f && vertical == 0.0f) return;
         NCLRRunOnMain(^{
             NCLRHardwareInput *input = NCLRHardwareInput.shared;
+            if (!boundMouse || input.mouse != boundMouse) return;
+            input.rawMouseScrolls++;
             if (input.mouseInputActive && input.gamePointerWindow.isKeyWindow) {
+                [input beginPhoneMouseCapture];
+                if (NCLRUsesPhoneMouseCapture() && !input.phoneMouseCaptured) return;
                 horizon_ios_hardware_mouse_scroll(horizontal, vertical);
             }
         });
     };
-    self.cursorReady = NO;
+    if (!NCLRUsesPhoneMouseCapture()) self.cursorReady = NO;
     [self reconcileButtons];
 }
 
@@ -1602,7 +1927,13 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     self.leftLockout = NO;
     self.rightLockout = NO;
     self.middleLockout = NO;
-    self.cursorReady = NO;
+    if (!NCLRUsesPhoneMouseCapture()) self.cursorReady = NO;
+    self.loggedPhoneMouseButton = NO;
+    self.phoneRawButtonsSeen = 0;
+    self.phoneUIKitButtons = 0;
+    self.phoneUIKitButtonContact = nil;
+    self.lastPhoneMouseButton = 0;
+    [self endPhoneMouseCapture];
 }
 
 - (void)publishMenuCursorInView:(UIView *)view {
@@ -1623,24 +1954,136 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 - (void)applyMotionDX:(float)deltaX dy:(float)deltaY {
     if (!self.mouse || !isfinite(deltaX) || !isfinite(deltaY) ||
         (deltaX == 0 && deltaY == 0)) return;
-    if ((horizon_ios_pointer_hidden() != 0) != self.mouseLook && !self.imeActive) {
+    if (!self.imeActive && (!self.mouseInputActive || (horizon_ios_pointer_hidden() != 0) != self.mouseLook)) {
         [self refreshPointerLock];
     }
     if (!self.mouseInputActive || !self.gamePointerWindow.isKeyWindow) return;
+    BOOL resumedPhoneMouse = NCLRUsesPhoneMouseCapture() && !self.phoneMouseCaptured;
+    [self beginPhoneMouseCapture];
+    if (NCLRUsesPhoneMouseCapture() && !self.phoneMouseCaptured) return;
+    if (!self.mouseLook && !self.phoneMouseCaptured && !self.lockHeld) return;
+    if (self.gameMouseMoves++ == 0) {
+        NCLRLog(@"input: first GCMouse motion sent to game (look=%d locked=%d)", self.mouseLook, self.lockHeld);
+    }
     if (self.mouseLook) {
         double dx = NCLRMouseSwapAxes ? deltaY : deltaX;
         double dy = -(NCLRMouseSwapAxes ? deltaX : deltaY);
         if (NCLRMouseInvertX) dx = -dx;
         if (NCLRMouseInvertY) dy = -dy;
         horizon_ios_hardware_mouse_delta(dx * NCLRMouseSensitivity, dy * NCLRMouseSensitivity);
-    } else if (self.lockHeld) {
+    } else {
+        // An absolute position alone does not notify Horizon that real mouse
+        // input resumed after a finger put the engine back in touch mode.
+        if (resumedPhoneMouse) horizon_ios_hardware_mouse_delta(deltaX, -(double)deltaY);
+        UIView *view = self.gamePointerWindow.rootViewController.view;
+        if (!self.cursorReady) [self publishMenuCursorInView:view];
         self.cursor = CGPointMake(self.cursor.x + deltaX, self.cursor.y - deltaY);
-        [self publishMenuCursorInView:self.gamePointerWindow.rootViewController.view];
+        [self publishMenuCursorInView:view];
     }
+}
+
+- (void)beginPhoneMouseCapture {
+    if (!NCLRUsesPhoneMouseCapture() || self.phoneMouseCaptured || !self.mouseInputActive) return;
+    if (self.phoneFingerContacts.count || CACurrentMediaTime() < self.phoneMouseResumeAt) return;
+    self.phoneMouseCaptured = YES;
+    [self.touchForwarder cancelActiveTouches];
+    [NCLRVirtualMouse.shared stop];
+    horizon_ios_set_locked_mouse_cursor(1);
+    if (!self.mouseLook) [self publishMenuCursorInView:self.gamePointerWindow.rootViewController.view];
+    NCLRLog(@"input: iPhone game mouse captured from GameController");
+}
+
+- (void)endPhoneMouseCapture {
+    if (!self.phoneMouseCaptured) return;
+    self.phoneMouseCaptured = NO;
+    self.loggedSuppressedPhoneTouch = NO;
+    horizon_ios_set_locked_mouse_cursor(0);
+    NCLRLog(@"input: iPhone game mouse released");
+}
+
+- (BOOL)consumePhoneMouseTouchEvent:(UIEvent *)event {
+    if (!NCLRUsesPhoneMouseCapture() || !self.mouse || event.type != UIEventTypeTouches) return NO;
+    [self refreshPointerLock];
+    if (!self.mouseInputActive || event.allTouches.count == 0) return NO;
+
+    CFTimeInterval now = CACurrentMediaTime();
+    GCMouseInput *mouse = self.mouse.mouseInput;
+    BOOL physicalButton = mouse.leftButton.isPressed || mouse.rightButton.isPressed || mouse.middleButton.isPressed;
+    BOOL recentButton = self.lastPhoneMouseButton > 0 && now - self.lastPhoneMouseButton < 0.06;
+    BOOL onlyMouseContacts = YES;
+    BOOL fingerBegan = NO;
+    BOOL buttonChanged = NO;
+    for (UITouch *touch in event.allTouches) {
+        UIWindow *window = touch.window ?: touch.view.window;
+        if (!window || (window != self.gamePointerWindow && window != self.touchOverlayWindow)) {
+            onlyMouseContacts = NO;
+            continue;
+        }
+        BOOL ended = touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled;
+        BOOL belongsToMouse = [self.phoneMouseContacts containsObject:touch];
+        if (touch.phase == UITouchPhaseBegan) {
+            BOOL pointer = touch.type == UITouchTypeIndirectPointer ||
+                (touch.type == UITouchTypeDirect && event.buttonMask != 0 && event.allTouches.count == 1);
+            BOOL duplicateTap = touch.type == UITouchTypeDirect && event.allTouches.count == 1 &&
+                (physicalButton || recentButton || self.phoneUIKitButtons != 0);
+            belongsToMouse = pointer || duplicateTap;
+            if (belongsToMouse) {
+                [self.phoneMouseContacts addObject:touch];
+                if (pointer && !self.phoneUIKitButtonContact) {
+                    self.phoneUIKitButtonContact = touch;
+                    self.phoneUIKitButtons = event.buttonMask ?: UIEventButtonMaskPrimary;
+                    buttonChanged = YES;
+                }
+            } else if (touch.type == UITouchTypeDirect || touch.type == UITouchTypePencil) {
+                [self.phoneFingerContacts addObject:touch];
+                fingerBegan = YES;
+            }
+        }
+        if (ended) {
+            if (touch == self.phoneUIKitButtonContact) {
+                self.phoneUIKitButtonContact = nil;
+                self.phoneUIKitButtons = 0;
+                buttonChanged = YES;
+            }
+            if ([self.phoneFingerContacts containsObject:touch]) {
+                [self.phoneFingerContacts removeObject:touch];
+                self.phoneMouseResumeAt = now + 0.20;
+            }
+        }
+        if (!belongsToMouse) onlyMouseContacts = NO;
+    }
+    if (fingerBegan) {
+        self.phoneMouseResumeAt = now + 0.20;
+        if (self.phoneMouseCaptured) {
+            [self releaseAllButtons];
+            [self endPhoneMouseCapture];
+            NCLRLog(@"input: iPhone returned to touch input");
+        }
+    } else if (buttonChanged || (onlyMouseContacts && physicalButton)) {
+        [self beginPhoneMouseCapture];
+        [self reconcileButtons];
+    }
+    if (onlyMouseContacts && !self.loggedSuppressedPhoneTouch) {
+        self.loggedSuppressedPhoneTouch = YES;
+        NCLRLog(@"input: filtered a UIKit mouse contact from the game touch stream");
+    }
+    return onlyMouseContacts;
 }
 
 - (void)handlePointerEvent:(UIEvent *)event {
     if (!self.mouse || (event.type != UIEventTypeHover && event.type != UIEventTypeTouches)) return;
+    if (NCLRUsesPhoneMouseCapture()) {
+        // Some iPhone pointing devices expose button edges on a hover event.
+        // Use the mask only; its absolute coordinates belong to UIKit.
+        if (event.type == UIEventTypeHover && self.phoneMouseCaptured && !self.phoneUIKitButtonContact &&
+            self.phoneUIKitButtons != event.buttonMask &&
+            ([event touchesForWindow:self.gamePointerWindow].count ||
+             (self.touchOverlayWindow && [event touchesForWindow:self.touchOverlayWindow].count))) {
+            self.phoneUIKitButtons = event.buttonMask;
+            [self reconcileButtons];
+        }
+        return;
+    }
     [self refreshPointerLock];
     UIWindow *window = self.gamePointerWindow;
     if (!self.mouseInputActive || self.lockHeld || self.mouseLook || !window) return;
@@ -1696,6 +2139,548 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
         [self publishMenuCursorInView:view];
     }
     if (buttonEdge || (pointer && event.type == UIEventTypeHover)) {
+        UIEventButtonMask mask = buttonEdge && !contactDown ? 0 : event.buttonMask;
+        [self reconcileButton:0 pressed:(mask & UIEventButtonMaskPrimary) != 0 lockout:&_leftLockout];
+        [self reconcileButton:1 pressed:(mask & UIEventButtonMaskSecondary) != 0 lockout:&_rightLockout];
+        [self reconcileButton:2 pressed:(mask & UIEventButtonMaskForButtonNumber(3)) != 0
+                   lockout:&_middleLockout];
+    }
+}
+@end
+
+@implementation NCLRLegacyPhoneInput
+// The reference adapter binds devices when the game starts and releases them
+// when it stops. Pre-game diagnostics inspect discovery without binding input.
+- (void)startMouseObservation {
+}
+
+- (NSString *)mouseDiagnostics {
+    GCMouse *mouse = self.mouse ?: GCMouse.current ?: GCMouse.mice.firstObject;
+    NSString *status = self.mouse.mouseInput.mouseMovedHandler ? @"已绑定" :
+        (mouse ? @"已发现，进入游戏后绑定" : @"未发现设备");
+    return [NSString stringWithFormat:@"输入路径 iPhone 旧版\nGameController %@ · 辅助触控 %@\n原始回调 · 移动 %lu · 按键 %lu · 滚轮 %lu\n送入游戏 · 移动 %lu",
+            status, UIAccessibilityIsAssistiveTouchRunning() ? @"开" : @"关",
+            (unsigned long)self.rawMouseMoves, (unsigned long)self.rawMouseButtons,
+            (unsigned long)self.rawMouseScrolls, (unsigned long)self.gameMouseMoves];
+}
+
+- (void)start {
+    if (self.running) return;
+    self.running = YES;
+    self.gameMouseMoves = 0;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(devicesChanged:)
+                   name:GCKeyboardDidConnectNotification object:nil];
+    [center addObserver:self selector:@selector(devicesChanged:)
+                   name:GCKeyboardDidDisconnectNotification object:nil];
+    [center addObserver:self selector:@selector(devicesChanged:)
+                   name:GCMouseDidConnectNotification object:nil];
+    [center addObserver:self selector:@selector(devicesChanged:)
+                   name:GCMouseDidDisconnectNotification object:nil];
+    [center addObserver:self selector:@selector(devicesChanged:)
+                   name:GCControllerDidConnectNotification object:nil];
+    [center addObserver:self selector:@selector(devicesChanged:)
+                   name:GCControllerDidDisconnectNotification object:nil];
+    [center addObserver:self selector:@selector(devicesChanged:)
+                   name:UIApplicationDidBecomeActiveNotification object:nil];
+    [center addObserver:self selector:@selector(devicesChanged:)
+                   name:UIApplicationWillResignActiveNotification object:nil];
+    [center addObserver:self selector:@selector(devicesChanged:)
+                   name:UIApplicationDidEnterBackgroundNotification object:nil];
+    // iPadOS grants and drops the pointer lock on its own (a system gesture, a
+    // scene that stops qualifying, Escape): watch the real state instead of
+    // assuming the lock follows our preference.
+    [center addObserver:self selector:@selector(pointerLockStateChanged:)
+                   name:UIPointerLockStateDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(windowBecameKey:)
+                   name:UIWindowDidBecomeKeyNotification object:nil];
+    [center addObserver:self selector:@selector(windowResignedKey:)
+                   name:UIWindowDidResignKeyNotification object:nil];
+    // UIKit can drop a device's handlers while the app is in the background or
+    // while the system keyboard takes over. A slow tick reinstalls them even
+    // when no connect notification arrives.
+    self.watchdog = [NSTimer timerWithTimeInterval:1.0
+                                            target:self
+                                          selector:@selector(watchdogTick:)
+                                          userInfo:nil
+                                           repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:self.watchdog forMode:NSRunLoopCommonModes];
+    // A click can change the pointer path mid-press (granting or dropping the
+    // lock), and the system swallows the release with it; GameController gives
+    // us no second edge. Poll the buttons so a lost release cannot leave the
+    // game attacking forever; real edges still arrive first and are deduped.
+    self.buttonWatch = [NSTimer timerWithTimeInterval:0.1
+                                               target:self
+                                             selector:@selector(buttonWatchTick:)
+                                             userInfo:nil
+                                              repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:self.buttonWatch forMode:NSRunLoopCommonModes];
+    [self refreshDevices];
+    [NCLRVirtualMouse.shared start];
+}
+
+- (void)stop {
+    if (!self.running) return;
+    self.running = NO;
+    [self.watchdog invalidate];
+    self.watchdog = nil;
+    [self.buttonWatch invalidate];
+    self.buttonWatch = nil;
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    [self removeTouchBridge];
+    [NCLRVirtualMouse.shared stop];
+    [self detachKeyboard:YES];
+    [self detachMouse];
+    self.gamepad.extendedGamepad.valueChangedHandler = nil;
+    self.gamepad = nil;
+    horizon_ios_set_gamepad_attached(0);
+    horizon_ios_gamepad_state(0, 0, 0, 0, 0, 0, 0);
+    [self refreshPointerLock];
+    self.imeActive = NO;
+    horizon_ios_set_hardware_input(0, 0);
+    self.cursorReady = NO;
+}
+
+- (void)devicesChanged:(NSNotification *)note {
+    if ([note.name isEqualToString:UIApplicationWillResignActiveNotification] ||
+        [note.name isEqualToString:UIApplicationDidEnterBackgroundNotification]) {
+        // Leaving the app is another place a release never arrives; the game
+        // must not keep mining behind the launcher.
+        [self.touchForwarder cancelActiveTouches];
+        [self releaseAllButtons];
+        for (NSNumber *code in self.keysDown) {
+            if (NCLRHardwareGameActive) {
+                horizon_ios_hardware_key(code.unsignedShortValue, 0, 0, 0);
+            }
+        }
+        [self.keysDown removeAllObjects];
+        horizon_ios_gamepad_state(0, 0, 0, 0, 0, 0, 0);
+    }
+    __weak typeof(self) weakSelf = self;
+    NCLRRunOnMain(^{ [weakSelf refreshDevices]; });
+}
+
+- (void)refreshDevices {
+    if (!self.running) return;
+    NCLRRestoreVisibleKeyWindow();
+    [self ensureTouchBridge];
+    // Another path to the pad: the device watchdog runs even when the pad's
+    // own timer is delayed by a long frame or a screen transition.
+    [NCLRVirtualMouse.shared attach];
+    GCKeyboard *keyboard = GCKeyboard.coalescedKeyboard;
+    GCMouse *mouse = GCMouse.current;
+    if (!mouse) {
+        mouse = GCMouse.mice.firstObject;
+    }
+    self.keyboardMissTicks = keyboard ? 0 : self.keyboardMissTicks + 1;
+    self.mouseMissTicks = mouse ? 0 : self.mouseMissTicks + 1;
+    // A Bluetooth device can briefly drop off GameController while it rekeys.
+    // Keep the last device and its handlers for a few watchdog ticks so a
+    // transient miss does not flap the touch controls or the mouse capture.
+    GCKeyboard *wantedKeyboard = keyboard ?: (self.keyboardMissTicks >= 3 ? nil : self.keyboard);
+    GCMouse *wantedMouse = mouse ?: (self.mouseMissTicks >= 3 ? nil : self.mouse);
+    if (wantedKeyboard != self.keyboard ||
+        (wantedKeyboard && wantedKeyboard.keyboardInput.keyChangedHandler == nil)) {
+        [self detachKeyboard:YES];
+        self.keyboard = wantedKeyboard;
+        [self attachKeyboard:wantedKeyboard];
+    }
+    if (wantedMouse != self.mouse ||
+        (wantedMouse && wantedMouse.mouseInput.mouseMovedHandler == nil)) {
+        [self detachMouse];
+        self.mouse = wantedMouse;
+        [self attachMouse:wantedMouse];
+    }
+    GCController *pad = GCController.current;
+    if (!pad.extendedGamepad) {
+        pad = nil;
+        for (GCController *candidate in GCController.controllers) {
+            if (candidate.extendedGamepad) { pad = candidate; break; }
+        }
+    }
+    if (pad != self.gamepad) {
+        self.gamepad.extendedGamepad.valueChangedHandler = nil;
+        self.gamepad = pad;
+        if (pad) {
+            pad.handlerQueue = dispatch_get_main_queue();
+            __weak typeof(self) weakSelf = self;
+            pad.extendedGamepad.valueChangedHandler = ^(GCExtendedGamepad *profile, GCControllerElement *element) {
+                (void)profile; (void)element;
+                [weakSelf sampleGamepad];
+            };
+        }
+        [self sampleGamepad];
+    }
+    horizon_ios_set_gamepad_attached(self.gamepad != nil);
+    BOOL hasKeyboard = self.keyboard != nil;
+    BOOL hasMouse = self.mouse != nil;
+    horizon_ios_set_hardware_input((hasKeyboard || hasMouse) ? 1 : 0, hasMouse ? 1 : 0);
+    [self refreshPointerLock];
+    [self reconcileButtons];
+    [self sampleGamepad];
+}
+
+- (void)setTouchOverlayEnabled:(BOOL)enabled {
+    if (!enabled) {
+        [self.touchForwarder cancelActiveTouches];
+        if (self.touchForwarder.mouseContact) {
+            [self releaseAllButtons];
+            self.touchForwarder.mouseContact = nil;
+        }
+    }
+    self.touchOverlayWindow.hidden = !enabled || self.touchForwarder == nil;
+}
+
+- (void)ensureTouchBridgeOnWindow:(UIWindow *)window {
+    if (!NCLRHardwareGameActive || !NCLRNeedsTouchBridge()) return;
+    if (!window || window.hidden || window.alpha < 0.01) {
+        static BOOL logged;
+        if (!logged && self.running) {
+            logged = YES;
+            NCLRLog(@"touch bridge: no visible window yet");
+        }
+        return;
+    }
+    if ([window.rootViewController isKindOfClass:UIAlertController.class]) return;
+    // The launcher has its own UIWindow; only winit's game window
+    // (WinitUIWindow) needs the bridge. Installing it on the launcher window
+    // made "start game" and every toggle/button dead, because the recognizer
+    // cancelled the launcher's taps.
+    if (![NSStringFromClass(window.class) containsString:@"Winit"]) return;
+    UIView *game = window.rootViewController.view;
+    UIWindowScene *scene = window.windowScene;
+    if (!game || !scene) return;
+    BOOL legacyPhone = NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone;
+    if (self.touchForwarderWindow == window && self.touchForwarder.gameView == game) {
+        if (legacyPhone) self.touchOverlayWindow.frame = [window convertRect:window.bounds toCoordinateSpace:scene.coordinateSpace];
+        return;
+    }
+
+    // Some iOS versions never deliver fingers to the winit window. Receive
+    // them in a plain UIKit window and convert to the game view's coordinates.
+    [self removeTouchBridge];
+    UIWindow *overlay = [[NCLRTouchOverlayWindow alloc] initWithWindowScene:scene];
+    if (legacyPhone) overlay.frame = [window convertRect:window.bounds toCoordinateSpace:scene.coordinateSpace];
+    overlay.windowLevel = UIWindowLevelNormal + 1;
+    overlay.backgroundColor = UIColor.clearColor;
+    UIViewController *root = [NCLRTouchOverlayController new];
+    NCLRTouchForwarder *forwarder = [[NCLRTouchForwarder alloc] initWithFrame:window.bounds];
+    forwarder.gameView = game;
+    root.view = forwarder;
+    overlay.rootViewController = root;
+    self.touchOverlayWindow = overlay;
+    self.touchForwarder = forwarder;
+    self.touchForwarderWindow = window;
+    window.userInteractionEnabled = YES;
+    game.userInteractionEnabled = YES;
+    game.multipleTouchEnabled = YES;
+    [self setTouchOverlayEnabled:YES];
+    if (!window.isKeyWindow) [window makeKeyWindow];
+    NCLRLog(@"touch diag: bridge installed gameFrame=%@ overlayFrame=%@ hidden=%d key=%d",
+            NSStringFromCGRect(window.frame), NSStringFromCGRect(overlay.frame), overlay.hidden, window.isKeyWindow);
+    if (!self.touchBridgeLogged) {
+        self.touchBridgeLogged = YES;
+        NCLRLog(@"touch bridge: iOS %ld target=%@(overlay) viewClass=%@ key=%d",
+                (long)NSProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+                NSStringFromClass(overlay.class),
+                NSStringFromClass(game.class), window.isKeyWindow);
+    }
+}
+
+- (void)refreshPointerLock {
+    UIWindow *window = [self keyWindowForPointer];
+    UIWindowScene *scene = window.windowScene;
+    BOOL focused = self.running && NCLRHardwareGameActive && window.isKeyWindow &&
+        [NSStringFromClass(window.class) containsString:@"Winit"] &&
+        scene.activationState == UISceneActivationStateForegroundActive &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+        !window.rootViewController.presentedViewController;
+    UIWindow *gameWindow = focused ? window : nil;
+    BOOL active = focused && self.mouse != nil && !self.imeActive;
+    BOOL mouseLook = active && horizon_ios_pointer_hidden() != 0;
+    BOOL desired = active && (NCLRMouseCursorStyleValue != NCLRMouseCursorSystem || mouseLook);
+    BOOL held = active && scene.pointerLockState.isLocked;
+    BOOL windowChanged = gameWindow != self.gamePointerWindow;
+    BOOL requestChanged = windowChanged || desired != self.lockDesired;
+    if (!requestChanged && held == self.lockHeld && mouseLook == self.mouseLook
+        && active == self.mouseInputActive) return;
+
+    self.gamePointerWindow = gameWindow;
+    self.lockDesired = desired;
+    self.lockHeld = held;
+    self.mouseLook = mouseLook;
+    self.mouseInputActive = active;
+    if (windowChanged) {
+        self.cursorReady = NO;
+        self.legacyMenuUsesRelativeMotion = NO;
+        self.legacyMenuReceivedHover = NO;
+    }
+    [self releaseAllButtons];
+    if (held && !mouseLook) {
+        [self publishMenuCursorInView:gameWindow.rootViewController.view];
+    }
+    horizon_ios_set_locked_mouse_cursor((held || (active && self.legacyMenuUsesRelativeMotion)) ? 1 : 0);
+    if (requestChanged) [self requestPointerLock];
+    NCLRLog(@"pointer: request=%d locked=%d look=%d", desired, held, mouseLook);
+}
+
+- (BOOL)usesHardwareButtons {
+    return self.mouseInputActive && (self.lockHeld || self.mouseLook || self.legacyMenuUsesRelativeMotion);
+}
+
+- (void)reconcileButtons {
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    GCMouse *mouse = self.mouse;
+    if (!mouse) {
+        [self setButton:0 down:NO];
+        [self setButton:1 down:NO];
+        [self setButton:2 down:NO];
+        self.leftLockout = NO;
+        self.rightLockout = NO;
+        self.middleLockout = NO;
+        return;
+    }
+    if (![self usesHardwareButtons]) {
+        if (!mouse.mouseInput.leftButton.isPressed) self.leftLockout = NO;
+        if (!mouse.mouseInput.rightButton.isPressed) self.rightLockout = NO;
+        if (!mouse.mouseInput.middleButton.isPressed) self.middleLockout = NO;
+        return;
+    }
+    [self reconcileButton:0 pressed:mouse.mouseInput.leftButton.isPressed || (self.directMouseButtons & UIEventButtonMaskPrimary)
+                  lockout:&_leftLockout];
+    [self reconcileButton:1 pressed:mouse.mouseInput.rightButton.isPressed || (self.directMouseButtons & UIEventButtonMaskSecondary)
+                  lockout:&_rightLockout];
+    [self reconcileButton:2 pressed:mouse.mouseInput.middleButton.isPressed || (self.directMouseButtons & UIEventButtonMaskForButtonNumber(3))
+                  lockout:&_middleLockout];
+}
+
+- (void)releaseAllButtons {
+    self.directMouseButtons = 0;
+    GCMouse *mouse = self.mouse;
+    if (mouse) {
+        self.leftLockout = mouse.mouseInput.leftButton.isPressed;
+        self.rightLockout = mouse.mouseInput.rightButton.isPressed;
+        self.middleLockout = mouse.mouseInput.middleButton.isPressed;
+    }
+    [self setButton:0 down:NO];
+    [self setButton:1 down:NO];
+    [self setButton:2 down:NO];
+}
+
+- (void)setButton:(int)button down:(BOOL)down {
+    if (down && UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    BOOL *slot = NULL;
+    switch (button) {
+        case 0: slot = &_leftDown; break;
+        case 1: slot = &_rightDown; break;
+        case 2: slot = &_middleDown; break;
+        default: return;
+    }
+    if (*slot == down) return;
+    *slot = down;
+    if (NCLRHardwareGameActive) horizon_ios_hardware_mouse_button(button, down ? 1 : 0);
+    if (!down && self.lockDesired && !self.lockHeld) {
+        // A click is the user gesture iPadOS wants before it grants back a lock
+        // it dropped, and the field rule is to ask on the release: asking on
+        // the press flips the pointer path in the middle of the click and
+        // strands its release on the other one.
+        [self requestPointerLock];
+    }
+}
+
+- (void)attachMouse:(GCMouse *)mouse {
+    if (!mouse) return;
+    mouse.handlerQueue = dispatch_get_main_queue();
+    mouse.mouseInput.mouseMovedHandler = ^(GCMouseInput *input, float deltaX, float deltaY) {
+        (void)input;
+        // GameController calls this on the main queue at the mouse's report
+        // rate. Passing each report straight on lets the game's own accumulator
+        // feed one turn per frame; batching here added a queue hop and made the
+        // view move in steps.
+        NCLRHardwareInput.shared.rawMouseMoves++;
+        [NCLRHardwareInput.shared applyMotionDX:deltaX dy:deltaY];
+    };
+    mouse.mouseInput.leftButton.pressedChangedHandler =
+        ^(GCControllerButtonInput *button, float value, BOOL pressed) {
+        (void)button; (void)value;
+        NCLRRunOnMain(^{
+            NCLRLegacyPhoneInput *input = (NCLRLegacyPhoneInput *)NCLRHardwareInput.shared;
+            input.rawMouseButtons++;
+            [input refreshPointerLock];
+            if ([input usesHardwareButtons]) {
+                [input reconcileButton:0 pressed:pressed || (input.directMouseButtons & UIEventButtonMaskPrimary)
+                                 lockout:&input->_leftLockout];
+            } else if (!pressed) {
+                input.leftLockout = NO;
+            }
+        });
+    };
+    mouse.mouseInput.rightButton.pressedChangedHandler =
+        ^(GCControllerButtonInput *button, float value, BOOL pressed) {
+        (void)button; (void)value;
+        NCLRRunOnMain(^{
+            NCLRLegacyPhoneInput *input = (NCLRLegacyPhoneInput *)NCLRHardwareInput.shared;
+            input.rawMouseButtons++;
+            [input refreshPointerLock];
+            if ([input usesHardwareButtons]) {
+                [input reconcileButton:1 pressed:pressed || (input.directMouseButtons & UIEventButtonMaskSecondary)
+                                 lockout:&input->_rightLockout];
+            } else if (!pressed) {
+                input.rightLockout = NO;
+            }
+        });
+    };
+    mouse.mouseInput.middleButton.pressedChangedHandler =
+        ^(GCControllerButtonInput *button, float value, BOOL pressed) {
+        (void)button; (void)value;
+        NCLRRunOnMain(^{
+            NCLRLegacyPhoneInput *input = (NCLRLegacyPhoneInput *)NCLRHardwareInput.shared;
+            input.rawMouseButtons++;
+            [input refreshPointerLock];
+            if ([input usesHardwareButtons]) {
+                [input reconcileButton:2 pressed:pressed || (input.directMouseButtons & UIEventButtonMaskForButtonNumber(3))
+                                 lockout:&input->_middleLockout];
+            } else if (!pressed) {
+                input.middleLockout = NO;
+            }
+        });
+    };
+    // The scroll wheel arrives as raw axes: vertical motion rides the first
+    // axis with the sign flipped, horizontal motion the second. The game reads
+    // a positive delta as a scroll up, so negate the vertical axis here.
+    mouse.mouseInput.scroll.valueChangedHandler =
+        ^(GCControllerDirectionPad *pad, float xValue, float yValue) {
+        (void)pad;
+        float horizontal = yValue;
+        float vertical = -xValue;
+        if (horizontal == 0.0f && vertical == 0.0f) return;
+        NCLRRunOnMain(^{
+            NCLRLegacyPhoneInput *input = (NCLRLegacyPhoneInput *)NCLRHardwareInput.shared;
+            input.rawMouseScrolls++;
+            if (input.mouseInputActive && input.gamePointerWindow.isKeyWindow) {
+                horizon_ios_hardware_mouse_scroll(horizontal, vertical);
+            }
+        });
+    };
+    self.cursorReady = NO;
+    [self reconcileButtons];
+}
+
+- (void)detachMouse {
+    GCMouse *mouse = self.mouse;
+    if (mouse) {
+        mouse.mouseInput.mouseMovedHandler = nil;
+        mouse.mouseInput.leftButton.pressedChangedHandler = nil;
+        mouse.mouseInput.rightButton.pressedChangedHandler = nil;
+        mouse.mouseInput.middleButton.pressedChangedHandler = nil;
+        mouse.mouseInput.scroll.valueChangedHandler = nil;
+    }
+    self.mouse = nil;
+    for (int button = 0; button < 3; button++) {
+        [self setButton:button down:NO];
+    }
+    self.leftLockout = NO;
+    self.rightLockout = NO;
+    self.middleLockout = NO;
+    self.cursorReady = NO;
+    self.legacyMenuReceivedHover = NO;
+    self.legacyMenuUsesRelativeMotion = NO;
+}
+
+- (void)applyMotionDX:(float)deltaX dy:(float)deltaY {
+    if (!self.mouse || !isfinite(deltaX) || !isfinite(deltaY) ||
+        (deltaX == 0 && deltaY == 0)) return;
+    if ((horizon_ios_pointer_hidden() != 0) != self.mouseLook && !self.imeActive) {
+        [self refreshPointerLock];
+    }
+    if (!self.mouseInputActive || !self.gamePointerWindow.isKeyWindow) return;
+    if (self.mouseLook) {
+        self.gameMouseMoves++;
+        double dx = NCLRMouseSwapAxes ? deltaY : deltaX;
+        double dy = -(NCLRMouseSwapAxes ? deltaX : deltaY);
+        if (NCLRMouseInvertX) dx = -dx;
+        if (NCLRMouseInvertY) dy = -dy;
+        horizon_ios_hardware_mouse_delta(dx * NCLRMouseSensitivity, dy * NCLRMouseSensitivity);
+    } else if (self.lockHeld || (NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone && !self.legacyMenuReceivedHover)) {
+        if (!self.lockHeld && !self.legacyMenuUsesRelativeMotion) {
+            self.legacyMenuUsesRelativeMotion = YES;
+            horizon_ios_set_locked_mouse_cursor(1);
+            NCLRLog(@"input: using iPhone relative menu cursor until UIKit hover arrives");
+        }
+        self.gameMouseMoves++;
+        UIView *view = self.gamePointerWindow.rootViewController.view;
+        if (!self.cursorReady) [self publishMenuCursorInView:view];
+        self.cursor = CGPointMake(self.cursor.x + deltaX, self.cursor.y - deltaY);
+        [self publishMenuCursorInView:view];
+    }
+}
+
+- (void)handlePointerEvent:(UIEvent *)event {
+    if (!self.mouse || (event.type != UIEventTypeHover && event.type != UIEventTypeTouches)) return;
+    [self refreshPointerLock];
+    UIWindow *window = self.gamePointerWindow;
+    if (!self.mouseInputActive || self.lockHeld || self.mouseLook || !window) return;
+    if (self.legacyMenuUsesRelativeMotion &&
+        (event.type != UIEventTypeHover || self.leftDown || self.rightDown || self.middleDown)) return;
+    UIView *view = window.rootViewController.view;
+    if (!view) return;
+    NSSet<UITouch *> *touches = [event touchesForWindow:window];
+    if (self.touchForwarderWindow == window && !self.touchOverlayWindow.hidden) {
+        NSSet<UITouch *> *overlayTouches = [event touchesForWindow:self.touchOverlayWindow];
+        if (overlayTouches.count) touches = [touches ?: [NSSet set] setByAddingObjectsFromSet:overlayTouches];
+    }
+    UITouch *pointer = nil;
+    BOOL buttonEdge = NO;
+    BOOL contactDown = NO;
+    for (UITouch *touch in touches) {
+        if (event.type == UIEventTypeHover) {
+            if (touch.type != UITouchTypePencil &&
+                (touch.phase == UITouchPhaseRegionEntered || touch.phase == UITouchPhaseRegionMoved)) {
+                pointer = touch;
+            }
+            continue;
+        }
+        if (touch.type != UITouchTypeIndirectPointer) continue;
+        switch (touch.phase) {
+            case UITouchPhaseBegan:
+                buttonEdge = YES;
+                contactDown = YES;
+                pointer = touch;
+                break;
+            case UITouchPhaseMoved:
+                contactDown = YES;
+                pointer = touch;
+                break;
+            case UITouchPhaseStationary:
+                contactDown = YES;
+                break;
+            case UITouchPhaseEnded:
+                buttonEdge = YES;
+                if (!pointer) pointer = touch;
+                break;
+            case UITouchPhaseCancelled:
+                buttonEdge = YES;
+                break;
+            default:
+                break;
+        }
+    }
+    if (pointer) {
+        if (event.type == UIEventTypeHover && NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone) {
+            self.legacyMenuReceivedHover = YES;
+            if (self.legacyMenuUsesRelativeMotion) {
+                self.legacyMenuUsesRelativeMotion = NO;
+                horizon_ios_set_locked_mouse_cursor(0);
+            }
+        }
+        UIWindow *source = pointer.window ?: window;
+        CGPoint point = [pointer locationInView:source];
+        if (source != window) point = [source convertPoint:point toWindow:window];
+        self.cursor = [view convertPoint:point fromView:window];
+        self.cursorReady = YES;
+        [self publishMenuCursorInView:view];
+    }
+    if (!self.touchForwarder.mouseContact && (buttonEdge || (pointer && event.type == UIEventTypeHover))) {
         UIEventButtonMask mask = buttonEdge && !contactDown ? 0 : event.buttonMask;
         [self reconcileButton:0 pressed:(mask & UIEventButtonMaskPrimary) != 0 lockout:&_leftLockout];
         [self reconcileButton:1 pressed:(mask & UIEventButtonMaskSecondary) != 0 lockout:&_rightLockout];
@@ -1845,7 +2830,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 }
 
 - (void)attach {
-    if (!NCLRVirtualMouseMode) {
+    if (!NCLRVirtualMouseMode || NCLRHardwareInput.shared.phoneMouseCaptured) {
         [self stop];
         return;
     }
@@ -1916,7 +2901,10 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
        shouldReceiveTouch:(UITouch *)touch {
     (void)gestureRecognizer;
     if ([touch.view isKindOfClass:UITextView.class]) return NO;
-    return YES;
+    if (NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone) {
+        return touch != NCLRHardwareInput.shared.touchForwarder.mouseContact;
+    }
+    return !NCLRHardwareInput.shared.phoneMouseCaptured;
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
@@ -2104,6 +3092,7 @@ static NSData *NCLRReadMouseCursorPNG(NSURL *url) {
         preferences.mouseInvertY = NCLRInputFlag(json, @"mouseInvertY");
         preferences.mouseSwapAxes = NCLRInputFlag(json, @"mouseSwapAxes");
         preferences.mouseSensitivity = NCLRInputSensitivity(json, @"mouseSensitivity", 1.5, 0.5, 10.0);
+        preferences.mouseCursorStyle = NCLRUsesPhoneMouseCapture() ? NCLRMouseCursorDot : NCLRMouseCursorSystem;
         NSNumber *cursorStyle = stored[@"mouseCursorStyle"];
         if ([cursorStyle isKindOfClass:NSNumber.class]
             && cursorStyle.integerValue >= NCLRMouseCursorDot
@@ -4038,6 +5027,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 @property (nonatomic, strong) UIButton *cancelLaunchDownload;
 @property (nonatomic, strong) UIProgressView *launchProgress;
 @property (nonatomic) BOOL checkingAccount;
+@property (nonatomic) BOOL launchScheduled;
 @property (nonatomic, copy) NSString *validatedCommunityToken;
 @property (nonatomic, strong) NSDate *communityValidationTime;
 @end
@@ -4246,7 +5236,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
             : preparer.cancellable ? @"正在下载游戏资源…" : @"正在组装游戏资源…";
     }
     [self.launchButton setTitle:title forState:UIControlStateNormal];
-    self.launchButton.enabled = !preparing && !self.checkingAccount;
+    self.launchButton.enabled = !preparing && !self.checkingAccount && !self.launchScheduled;
     BOOL showProgress = preparing && !preparer.cancelRequested;
     BOOL showCancel = showProgress && preparer.cancellable;
     BOOL changed = (self.launchProgress.hidden == showProgress ||
@@ -4323,7 +5313,30 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 }
 
 - (void)launchTapped {
-    if (NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
+    if (self.launchScheduled || NCLRHardwareGameActive ||
+        NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
+    if (NCLRCurrentInputRoute() != NCLRInputRouteLegacyPhone) {
+        [self launchGameIfReady];
+        return;
+    }
+
+    // winit runs a nested main run loop. Enter it after UIKit finishes
+    // dispatching the launch tap so subsequent touches can be delivered.
+    self.launchScheduled = YES;
+    [self updateLaunchControlsAnimated:NO];
+    NCLRLog(@"touch diag: launch scheduled dispatchDepth=%lu", (unsigned long)NCLRLegacyUIKitDispatchDepth);
+    CFRunLoopRef runLoop = CFRunLoopGetMain();
+    CFRunLoopPerformBlock(runLoop, kCFRunLoopDefaultMode, ^{
+        self.launchScheduled = NO;
+        [self updateLaunchControlsAnimated:NO];
+        if (!self.viewIfLoaded.window || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+        [self launchGameIfReady];
+    });
+    CFRunLoopWakeUp(runLoop);
+}
+
+- (void)launchGameIfReady {
+    if (NCLRHardwareGameActive || NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
     NCLRAuth *auth = NCLRAuth.shared;
     NSDictionary *account = auth.selectedAccount;
     NSString *type = account[@"type"];
@@ -4482,11 +5495,18 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         fflush(stderr);
     }
     unsetenv("NCLR_MENU_CURSOR_PNG");
+    unsetenv("NCLR_MENU_CURSOR_SIZE_POINTS");
     if (input.mouseCursorStyle != NCLRMouseCursorSystem) {
         NSURL *custom = NCLRCustomMouseCursorURL();
         NSURL *cursor = input.mouseCursorStyle == NCLRMouseCursorCustom && NCLRReadMouseCursorPNG(custom)
             ? custom : [NSBundle.mainBundle URLForResource:@"NCLRMenuCursor" withExtension:@"png"];
-        if (cursor) setenv("NCLR_MENU_CURSOR_PNG", cursor.fileSystemRepresentation, 1);
+        if (cursor) {
+            setenv("NCLR_MENU_CURSOR_PNG", cursor.fileSystemRepresentation, 1);
+            if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
+                [cursor.lastPathComponent isEqualToString:@"NCLRMenuCursor.png"]) {
+                setenv("NCLR_MENU_CURSOR_SIZE_POINTS", "10.8", 1);
+            }
+        }
     }
     NCLRHardwareGameActive = YES;
     [[NCLRHardwareInput shared] start];
@@ -4501,8 +5521,12 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     }
     NCLRLog(@"engine start: resources=%@ display_hdr=%d refresh=%ld",
             resources.lastPathComponent, displayHDR, (long)screenLimit);
+    if (NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone) {
+        NCLRLog(@"touch diag: engine entry dispatchDepth=%lu", (unsigned long)NCLRLegacyUIKitDispatchDepth);
+    }
     int result = horizon_ios_run(resources.UTF8String, game.UTF8String);
     unsetenv("NCLR_MENU_CURSOR_PNG");
+    unsetenv("NCLR_MENU_CURSOR_SIZE_POINTS");
     unsetenv("HORIZON_IOS_TOUCH_CONTROLLER");
     NCLRLog(@"engine returned %d", result);
     NCLRHardwareGameActive = NO;
@@ -5954,12 +6978,45 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
 @property (nonatomic, strong) UILabel *mouseSensitivityValue;
 @property (nonatomic, strong) UISegmentedControl *mouseCursorStyleControl;
 @property (nonatomic, strong) UIButton *mouseCursorUploadButton;
+@property (nonatomic, strong) UILabel *mouseDiagnosticLabel;
+@property (nonatomic, strong) NSTimer *mouseDiagnosticTimer;
 @property (nonatomic, strong) UILabel *gyroValue;
 @property (nonatomic, strong) UILabel *downloadConcurrencyValue;
 @property (nonatomic, strong) UILabel *wasmMemoryValue;
 @end
 
 @implementation NCLRSettingsController
+- (void)didMoveToParentViewController:(UIViewController *)parent {
+    [super didMoveToParentViewController:parent];
+    if (!parent) return;
+    [self updateMouseDiagnostics];
+    [self.mouseDiagnosticTimer invalidate];
+    __weak typeof(self) weakSelf = self;
+    self.mouseDiagnosticTimer = [NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
+        if (!weakSelf) {
+            [timer invalidate];
+            return;
+        }
+        [weakSelf updateMouseDiagnostics];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:self.mouseDiagnosticTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)willMoveToParentViewController:(UIViewController *)parent {
+    [super willMoveToParentViewController:parent];
+    if (!parent) {
+        [self.mouseDiagnosticTimer invalidate];
+        self.mouseDiagnosticTimer = nil;
+    }
+}
+
+- (void)updateMouseDiagnostics {
+    NCLRHardwareInput *input = NCLRHardwareInput.shared;
+    [input refreshMouseDevice];
+    NSString *diagnostics = input.mouseDiagnostics;
+    if (![self.mouseDiagnosticLabel.text isEqualToString:diagnostics]) self.mouseDiagnosticLabel.text = diagnostics;
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     [self setupPage];
@@ -6252,9 +7309,13 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
                             size:11 weight:UIFontWeightRegular
                            color:NCLRColor(0.66, 0.66, 0.66, 1)];
     hint.numberOfLines = 0;
+    self.mouseDiagnosticLabel = [self label:@"" size:12 weight:UIFontWeightMedium
+                                      color:NCLRColor(0.85, 0.85, 0.85, 1)];
+    self.mouseDiagnosticLabel.numberOfLines = 0;
+    self.mouseDiagnosticLabel.accessibilityIdentifier = @"nclr.settings.rawMouseDiagnostics";
     UILabel *cursorCaption = [self label:@"光标样式" size:12 weight:UIFontWeightMedium
                                    color:NCLRColor(0.76, 0.76, 0.76, 1)];
-    self.mouseCursorStyleControl = [[UISegmentedControl alloc] initWithItems:@[@"圆点", @"系统", @"自定义"]];
+    self.mouseCursorStyleControl = [[UISegmentedControl alloc] initWithItems:@[@"系统", @"圆点", @"自定义"]];
     self.mouseCursorStyleControl.accessibilityLabel = cursorCaption.text;
     cursorCaption.isAccessibilityElement = NO;
     [self.mouseCursorStyleControl.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
@@ -6301,6 +7362,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[
         header,
         hint,
+        self.mouseDiagnosticLabel,
         cursorOptions,
         sensRow,
         [self mouseAxisRow:self.mouseInvertXSwitch],
@@ -6333,13 +7395,17 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
 }
 
 - (void)refreshMouseCursorStyleControl {
+    NSArray<NSNumber *> *styles = NCLRMouseCursorStyleOrder();
     NCLRMouseCursorStyle style = NCLRInputPreferences.shared.mouseCursorStyle;
-    self.mouseCursorStyleControl.selectedSegmentIndex = style;
+    self.mouseCursorStyleControl.selectedSegmentIndex = [styles indexOfObject:@(style)];
     self.mouseCursorUploadButton.hidden = style != NCLRMouseCursorCustom;
 }
 
 - (void)mouseCursorStyleChanged:(UISegmentedControl *)sender {
-    NCLRMouseCursorStyle style = sender.selectedSegmentIndex;
+    NSArray<NSNumber *> *styles = NCLRMouseCursorStyleOrder();
+    NSInteger index = sender.selectedSegmentIndex;
+    if (index < 0 || index >= (NSInteger)styles.count) return;
+    NCLRMouseCursorStyle style = styles[index].integerValue;
     if (style == NCLRMouseCursorCustom && !NCLRReadMouseCursorPNG(NCLRCustomMouseCursorURL())) {
         [self refreshMouseCursorStyleControl];
         [self pickMouseCursorPNG];
@@ -9451,8 +10517,39 @@ static void NCLRWarmUpNetwork(void) {
 
 @implementation NCLRApplication
 - (void)sendEvent:(UIEvent *)event {
-    [super sendEvent:event];
-    [NCLRHardwareInput.shared handlePointerEvent:event];
+    NCLRHardwareInput *input = NCLRHardwareInput.shared;
+    BOOL legacyPhone = NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone;
+    if (legacyPhone) {
+        NCLRLegacyUIKitDispatchDepth += 1;
+        NCLRTouchForwarder *forwarder = input.touchForwarder;
+        BOOL logEvent = NO;
+        if (NCLRHardwareGameActive && event.type == UIEventTypeTouches) {
+            static NSUInteger directEvents, otherEvents;
+            for (UITouch *touch in event.allTouches) {
+                if (touch.phase != UITouchPhaseBegan) continue;
+                NSUInteger *count = touch.type == UITouchTypeDirect ? &directEvents : &otherEvents;
+                if (*count >= 16) continue;
+                *count += 1;
+                logEvent = YES;
+                break;
+            }
+        }
+        if (logEvent) NCLRLogLegacyTouchEvent(event, input.touchOverlayWindow, forwarder.gameView.window, @"before UIKit");
+        NSSet<UITouch *> *previousTouches = forwarder.preDispatchedTouches;
+        [forwarder dispatchLegacyTouchEvent:event];
+        [super sendEvent:event];
+        if (logEvent) NCLRLogLegacyTouchEvent(event, input.touchOverlayWindow, input.touchForwarder.gameView.window, @"after UIKit");
+        forwarder.preDispatchedTouches = previousTouches;
+        UITouch *mouseContact = forwarder.mouseContact;
+        if (mouseContact && (mouseContact.phase == UITouchPhaseEnded || mouseContact.phase == UITouchPhaseCancelled)) {
+            forwarder.mouseContact = nil;
+        }
+    } else {
+        if ([input consumePhoneMouseTouchEvent:event]) return;
+        [super sendEvent:event];
+    }
+    [input handlePointerEvent:event];
+    if (legacyPhone) NCLRLegacyUIKitDispatchDepth -= 1;
 }
 @end
 
@@ -9607,9 +10704,14 @@ static void NCLRTextInputEndHook(void) {
     NCLRInstallCrashHandlers();
     // Build marker: proves which build is installed (the touch-bridge test
     // builds print this; older builds do not).
-    NCLRLog(@"nclr build: mouse-cursor-style-v1 (PNG menu cursor)");
+    NSOperatingSystemVersion os = NSProcessInfo.processInfo.operatingSystemVersion;
+    NCLRLog(@"nclr build: legacy touch diagnostics %@", [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"]);
+    NCLRLog(@"nclr build: input profiles iOS %ld.%ld.%ld (route=%ld)",
+            (long)os.majorVersion, (long)os.minorVersion, (long)os.patchVersion,
+            (long)NCLRCurrentInputRoute());
     NCLRLog(@"launch iOS %@ model %@", UIDevice.currentDevice.systemVersion,
             UIDevice.currentDevice.model);
+    [NCLRHardwareInput.shared startMouseObservation];
     horizon_ios_set_text_input_hooks(NCLRTextInputBeginHook, NCLRTextInputEndHook);
     // A call or Siri interrupts the mixable session; when the system says the
     // game may resume, re-arm the same category so the engine gets its output

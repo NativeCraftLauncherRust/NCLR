@@ -44,15 +44,24 @@ Last reviewed 2026-12-06
 - iOS 基础补丁的菜单退出绘制走 `draw_menu_escape`。触控叠加补丁保留这个回退路径，并按当前键鼠模式控制菜单触控和触摸光标；独立 touchpad 布局由对应场景绘制。
 - `touchpad-input-mode.patch` 将设备连接状态与键鼠模式分开。GameController 的实际输入进入键鼠模式，直接触摸先切换回触控，再执行命中和世界手势；持有的手指离开前禁止键鼠模式切换。UIKit 的间接指针触点由独立的鼠标输入路径处理。
 - `ios/main_l1.m` 的触控桥由透明窗口的根视图直接接收手指和 Pencil 的多点触控。游戏窗口保留键盘焦点。触点按 ID 转发，抬起时移除。应用失去活跃状态、隐藏触控层或退出游戏时，取消仍按住的触点。虚拟鼠标手势同时接收拖动，视图及时收到按下和抬起事件。
-- iOS 外接鼠标以游戏窗口所在 scene 的实际指针锁状态决定菜单光标。锁定时由位移更新引擎坐标，`ios-mouse-cursor-style.patch` 加载并居中绘制默认或自定义 PNG。未锁定时，UIKit 从游戏窗口或触控覆盖层提供绝对位置，点击前先更新位置。游戏视角经独立的相对位移接口输入，有焦点时可在等待锁定期间继续转动。
+- `NCLRCurrentInputRoute` 按设备与系统版本选择旧版 iPhone、iOS 26 及以上的 iPhone、iPadOS 及其他设备的默认路径。现代 iPhone 的 `NCLRModernPhoneInputPolicy` 独立管理指针锁策略与显示，复用既有 UIKit／GCMouse 传输。用户已验证 iOS 27.2 走 UIKit 路径并关闭「执行触控手势」后可操作游戏，游戏内系统指针仍可见。现代 iPhone 适配器在游戏视图和触控覆盖层安装 `UIPointerInteraction`，视角模式返回 `hiddenPointerStyle`，状态切换时 invalidate，失焦、系统键盘或退出游戏时移除交互并恢复指针。用户真机反馈该方案仍无法隐藏系统光标，隐藏问题继续待修复。
+- 用户要求构建模拟器版本后，使用 Rust 1.100.0 的 `aarch64-apple-ios-sim` 重新编译引擎，并经 `scripts/build-launcher.sh` 导出 arm64 模拟器构建 `202612061542`。`ios/compile-app-icon.sh` 读取现有 `SDK_NAME` 和部署目标参数，模拟器与真机图标编译均通过。产物位于主仓库 `dist/ios186-uikit-simulator-20261206/`，包含 `NCLR.app` 和 `NCLR-iOS186-UIKit-Simulator-20261206.app.zip`。官方源码／WASM／IPA 检查、源文件哈希、Mach-O 模拟器平台 7、签名、输入策略符号、原始 PNG 及 ZIP 内全部 89 个文件字节核对通过。隔离的 iOS 18.6 iPhone 16 Pro 模拟器安装启动后显示首页并持续运行，游戏内鼠标行为待验证。
+- 光标样式的保存值为圆点 0、系统 1、自定义 2。界面通过 `NCLRMouseCursorStyleOrder` 按系统、圆点、自定义映射，读取及点击均转换显示索引。支持系统指针的路径在缺少有效保存值时默认系统，旧版 iPhone 默认圆点。已有有效选择优先读取，避免调整显示顺序后改变保存值含义。
+- iOS 26 及以上的 iPhone 与 iPad 在应用启动时绑定 `GCMouse`，连接及成为当前设备的通知对象可在设备列表为空时作为发现来源。原始回调在游戏焦点判断前计数，「外接鼠标」页独立显示原始计数和最近一次游戏移动转发计数。断开设备立即移除其回调并释放接管。
 - 菜单触摸转换为鼠标左键后，跨界面释放仍需走鼠标路径。否则 `physical_buttons` 残留左键，`apply_touch_attack` 的多设备保护会保留攻击状态。`menu_mouse_touch` 按手指记录该输入，`route_menu_mouse_touch` 覆盖进入世界后的释放、取消与其他手指隔离。
 - 像素动作键在地面也为下降格预留空间，并避让下方背包、副手和盾牌。飞行与浅水的上升键复用跳跃锚点。斜方向按纵向移动状态分别显示前方或后方两个角。
 - touchpad 从 `touchpad.json` 读取移动和交互选项。keypad 的 `mode` 与 `split_controls` 沿用原格式。
-- touchpad 摇杆的内建疾跑键在原按键记录保存 `trigger: "hold"` 或 `trigger: "tap"`，缺省为点按切换。`patches/touchpad-sprint.patch` 将触控疾跑的显式关闭传入移动模拟，使用现有疾跑抑制逻辑清除疾跑状态和速度修正，保留摇杆向量。摇杆触点结束时清除点按锁定。
+- `touchpad-button-modes.patch` 统一内置和自定义按键事件。JSON v1 使用 `buttonModesVersion: 1` 标记新版语义，旧文件中的 `tap` 和 `hold` 读取为 `hold`。新版 `tap` 是随触点按下和释放，`hold` 是点按锁定，`repeat` 是定时点击，频率由 `repeatRate` 保存。场景、焦点或键鼠接管时清理触点和锁定状态。地面十字键潜行在「按住」模式下，接连完成两次短触才切换锁定。
 - 资源 PNG 保持用户提供的原始字节，内建贴图编译嵌入 HUD。准备脚本复制 `assets/bedrock-touch/` 作为引擎编译输入，打包脚本将同一资源目录装入启动器以绘制预览。
-- 方向键四角与正方向同尺寸，`pixel_cell` 直接按三分之一格切分。跳跃始终使用 `02_action_glyphs/jump`，不按十字键状态切换贴图。潜行双击只切换 `pixel_sneak_latched`，保持静音。通用绘制和按钮贴图对 `double_tap_sneak` 忽略触摸按压，只显示已经锁定的下蹲。飞行、入水、骑乘切换释放潜行锁定，乘船状态切换清理已有触控所有权。
+- 方向键四角与正方向同尺寸，`pixel_cell` 直接按三分之一格切分。跳跃始终使用 `02_action_glyphs/jump`，不按十字键状态切换贴图。潜行双击保持静音，touchpad 通过统一按键状态管理锁定。通用绘制和按钮贴图对 `double_tap_sneak` 忽略触摸按压，只显示已经锁定的下蹲。飞行、入水、骑乘切换释放潜行锁定，乘船状态切换清理已有触控所有权。
 - 飞行和浅水的上升键位于跳跃锚点，下降键固定在其下方一格间距；原实现两个按钮共用锚点并被裁到同一点。顶部行只由菜单、聊天、HUD 显隐、调试和视角五个控件组成，使用 `native_so/{menu,chat,hide_ui,debug,perspective}` 的 18×18 原图与 `_pressed` 变体。系统键盘键使用重绘的 `native_so/keyboard` 及其 `_pressed` 变体，引擎贴图键仍沿用 `bedrock/native_so/keyboard` 以兼容旧自定义记录。潜行在十字键和摇杆状态都使用 `02_action_glyphs/sneak`。
 - 情境操作共用 `touch_context_action()` 与控制器引导查询，翻译来自既有 Verb。顶部 `Settings` 控件沿用 F1 的 HUD 显隐入口，Debug 为 F3，Perspective 为 F5。紧凑顶部行使用可见矩形命中，避免原通用外扩范围吞掉相邻按钮。
 - 背包分堆手势独立存放于 `pixel_inventory`，菜单鼠标已有所有者时沿用该输入。提交时校验原始物品与容器。快捷栏长按丢弃另存物品快照，滑出和 Mod 接管取消待执行动作。
 - HUD 显隐与乘船状态改变时释放已有触控动作，隐藏 HUD 后禁止快捷栏和额外按钮命中，顶部恢复按钮继续可用。
 - 2026-11-29 最终补丁在全新准备树及重复准备中还原，19 个源码文件与全部资源逐字节一致，58 张 PNG 与用户提供的原件字节一致。常规 arm64 iOS 库检查与启动器对象编译通过。完整触控测试为 90 通过、3 失败，三个失败函数及其普通按钮绘制逻辑与修改前一致，涉及旧样式断言。触控专项 83 项通过。扩展 iOS 测试目标在 `horizon-threads/src/allocation_count.rs` 的 mimalloc 引用失败，游戏资源相关测试和真机操作待验证。
+- iPhone 的内建圆点由启动器通过 NCLR_MENU_CURSOR_SIZE_POINTS=10.8 配置，PNG 原件保持逐字节一致。ios-mouse-cursor-size 补丁在 ios-mouse-cursor-style 之后应用，HUD 绘制时读取尺寸并校验有限正值。自定义光标与 iPad 沿用 18 pt 缺省尺寸。尺寸按当前游戏启动环境读取，支持同一进程切换样式后重新启动游戏。
+- 旧版 iPhone 输入以用户提供的 NCLR-Input-Profiles-20261206-unsigned.ipa 为参考。该文件与 dist/input-profiles-20261206 留存包的 SHA-256 相同，为 3d4a252a171e6ca6a15ea12a3007b5d1a8b539e4e552fe76a77ce66af2ac1e51，构建号 202612060447。入口源码 SHA-256 为 1152a39ec4f419afe2ee412b67da9b8c93820786b42d6d356846bf5b9281af2a，对应 52d9ec4 上的未提交改动。NCLRLegacyPhoneInput 覆盖该参考实现的差异方法，共用相同的键盘、手柄和指针请求辅助方法。旧版设备在开始游戏时绑定鼠标，结束时解绑。
+- 路由按设备与系统选择。iPhone <=18 使用 NCLRLegacyPhoneInput，iPhone >=26 使用独立 modernPhoneInput 策略，iPad 使用自身路径，其他组合使用默认路径。临时宿主机回归核对 30 个旧版输入方法及全部触控转发方法与参考源码一致，诊断计数与适配类类型声明单独归一化。6400 组版本／设备路由与 30 组实际源码触点去重、取消、菜单相对到绝对坐标切换、点击释放、锁定丢失和 IME 场景通过。arm64-apple-ios15.0 UI 编译通过。iOS 26 与 iPad 的原有硬件输入方法及现代指针策略与改动前逐字节核对一致。
+- 旧版 iPhone 的 `launchTapped` 通过主运行循环默认模式调度 `launchGameIfReady`。启动点击应先退出 UIKit 的事件分发栈，随后才能进入会嵌套调用 `CFRunLoopRun` 的引擎。资源准备和账号校验完成后仍从 `launchTapped` 发起，待调度期间防止重复进入。iOS 18.6 的独立 UIKit 对照验证了这一顺序。真机日志使用 `touch diag: engine entry dispatchDepth=0` 核对启动时机，再用触点的窗口归属和转发记录确认输入已恢复。
+
+- 参考输入适配真机包由 scripts/build-launcher.sh 导出至主仓库 dist/ios18-input-profiles-20261206/NCLR-iOS18-Input-Profiles-20261206-unsigned.ipa，构建号 202612061728，SHA-256 为 9d349fdf4c38aec7140321bac9887201dd94840627e2d5115e0848a65f6b2d69。正式源码／WASM／IPA 校验通过，最终二进制已核对旧版适配类及输入方法、现代指针类、arm64 iOS 平台、最低 iOS 15.0、源码和引擎哈希、原 PNG 字节及 10.8 尺寸标记。包内为 ad-hoc 签名，codesign 深度严格校验通过，真机安装需重签。真机触控与鼠标交互待验收。

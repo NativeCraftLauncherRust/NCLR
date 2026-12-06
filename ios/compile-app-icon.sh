@@ -8,6 +8,8 @@ OUT="$2"
 ICON_DIR="$3"
 ICON_SOURCE="$ROOT/ios/NCLRG.icon"
 PARTIAL="$OUT/NCLRG-partial.plist"
+SDK_NAME="${SDK_NAME:-iphoneos}"
+IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-15.0}"
 
 xcodebuild -version | grep -E '^Xcode 27(\.|$)'
 test -f "$ICON_SOURCE/icon.json"
@@ -19,10 +21,10 @@ if [ -f "$ICON_DIR/BrandIcon.png" ]; then
     cp "$ICON_DIR/BrandIcon.png" "$APP/"
 fi
 
-xcrun --sdk iphoneos actool "$ICON_SOURCE" \
+xcrun --sdk "$SDK_NAME" actool "$ICON_SOURCE" \
     --compile "$APP" \
-    --platform iphoneos \
-    --minimum-deployment-target 15.0 \
+    --platform "$SDK_NAME" \
+    --minimum-deployment-target "$IPHONEOS_DEPLOYMENT_TARGET" \
     --target-device iphone \
     --target-device ipad \
     --app-icon NCLRG \
