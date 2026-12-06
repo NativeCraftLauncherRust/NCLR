@@ -1,0 +1,122 @@
+diff --git a/crates/cargo-horizon-mod/src/wasm.rs b/crates/cargo-horizon-mod/src/wasm.rs
+index 622c8c7..cd28f97 100644
+--- a/crates/cargo-horizon-mod/src/wasm.rs
++++ b/crates/cargo-horizon-mod/src/wasm.rs
+@@ -27,7 +27,12 @@ const PROFILE: &str = "horizon-wasm";
+ const FLAGS: &str = "-Crelocation-model=pic -Zshare-generics=n -Zdefault-visibility=hidden --cfg=horizon_shared_artifacts_v2";
+ 
+ /// Guest boundary exports, kept even though they originate in an rlib dependency.
+-const GUEST_EXPORTS: &[&str] = &["horizon_layout", "horizon_in", "horizon_hook"];
++const GUEST_EXPORTS: &[&str] = &[
++    "horizon_layout",
++    "horizon_in",
++    "horizon_hook",
++    "horizon_mod_abi",
++];
+ 
+ /// The pinned toolchain's version line, its sysroot's linker, installing it first if needed.
+ struct Toolchain {
+diff --git a/crates/horizon-mod-api/src/lib.rs b/crates/horizon-mod-api/src/lib.rs
+index c6b375f..62a9979 100644
+--- a/crates/horizon-mod-api/src/lib.rs
++++ b/crates/horizon-mod-api/src/lib.rs
+@@ -58,6 +58,13 @@ extern crate self as mod_api;
+ mod equip_reads;
+ 
+ pub use mod_vocab::*;
++/// The mod ABI this API build targets.
++///
++/// A game with the same `MOD_ABI` accepts a mod whose layout fingerprint differs
++/// (for example, an engine update that did not change the mod API). Bump this
++/// only for a breaking mod API change.
++pub const MOD_ABI: u32 = 1;
++
+ /// Shared Wire values and the mod-side transport.
+ pub mod wire {
+     pub use mod_vocab::wire::*;
+diff --git a/crates/horizon-mod-api/src/wire/wire_guest.rs b/crates/horizon-mod-api/src/wire/wire_guest.rs
+index bc979ef..f24d9f3 100644
+--- a/crates/horizon-mod-api/src/wire/wire_guest.rs
++++ b/crates/horizon-mod-api/src/wire/wire_guest.rs
+@@ -1052,6 +1052,13 @@ mod entry {
+         *crate::wire::LAYOUT
+     }
+ 
++    /// The mod ABI this guest targets. A game with the same ABI accepts the mod
++    /// even when the layout fingerprint differs.
++    #[unsafe(no_mangle)]
++    pub extern "C" fn horizon_mod_abi() -> u32 {
++        crate::MOD_ABI
++    }
++
+     #[unsafe(no_mangle)]
+     pub extern "C" fn horizon_in(len: u32) -> *mut u8 {
+         input(len as usize)
+diff --git a/crates/horizon-mod-wasm/src/runtime.rs b/crates/horizon-mod-wasm/src/runtime.rs
+index 8842141..bd65f90 100644
+--- a/crates/horizon-mod-wasm/src/runtime.rs
++++ b/crates/horizon-mod-wasm/src/runtime.rs
+@@ -937,19 +937,35 @@ impl WasmMod {
+                 continue;
+             }
+             let load = |e: wasmtime::Error| Refusal::Runtime(format!("{e:#}"));
++            // A mod built for the same mod ABI may carry an older layout
++            // fingerprint: engine updates that keep the API stable must not
++            // invalidate it. Missing export means a legacy mod (ABI 1).
++            let mod_abi = instance
++                .get_typed_func::<(), u32>(&mut group.store, "horizon_mod_abi")
++                .ok()
++                .and_then(|abi| abi.call(&mut group.store, ()).ok())
++                .unwrap_or(1);
++            let abi_compatible = mod_abi == mod_api::MOD_ABI;
+             let layout = instance
+                 .get_typed_func::<(), u64>(&mut group.store, "horizon_layout")
+                 .map_err(load)?
+                 .call(&mut group.store, ())
+                 .map_err(load)?;
+             if layout != *mod_api::wire::LAYOUT {
+-                if layout == mod_api::wire_core_layout() {
+-                    return Err(Refusal::Runtime("prepared can_equip ABI layout mismatch: guest carries the old unprepared layout; rebuild the wasm mod".into()));
++                if abi_compatible {
++                    log::warn!(
++                        "wasm mod {name}: layout {layout} differs from this game ({mod_abi}); \
++                         accepted because the mod ABI matches"
++                    );
++                } else {
++                    if layout == mod_api::wire_core_layout() {
++                        return Err(Refusal::Runtime("prepared can_equip ABI layout mismatch: guest carries the old unprepared layout; rebuild the wasm mod".into()));
++                    }
++                    return Err(Refusal::Layout {
++                        built: layout,
++                        game: *mod_api::wire::LAYOUT,
++                    });
+                 }
+-                return Err(Refusal::Layout {
+-                    built: layout,
+-                    game: *mod_api::wire::LAYOUT,
+-                });
+             }
+             if instance
+                 .get_func(&mut group.store, "horizon_layout_ext")
+@@ -961,10 +977,17 @@ impl WasmMod {
+                     .call(&mut group.store, ())
+                     .map_err(load)?;
+                 if built != mod_points::POINT_LAYOUT {
+-                    return Err(Refusal::PointLayout {
+-                        built,
+-                        game: mod_points::POINT_LAYOUT,
+-                    });
++                    if abi_compatible {
++                        log::warn!(
++                            "wasm mod {name}: point layout {built} differs from this game ({mod_abi}); \
++                             accepted because the mod ABI matches"
++                        );
++                    } else {
++                        return Err(Refusal::PointLayout {
++                            built,
++                            game: mod_points::POINT_LAYOUT,
++                        });
++                    }
+                 }
+             }
+             let input = instance

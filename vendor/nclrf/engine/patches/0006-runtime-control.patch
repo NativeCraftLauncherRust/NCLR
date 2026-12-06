@@ -1,0 +1,24 @@
+diff --git a/crates/horizon-client/src/game/runtime/agent/mod.rs b/crates/horizon-client/src/game/runtime/agent/mod.rs
+index c97a594..5f26cdb 100644
+--- a/crates/horizon-client/src/game/runtime/agent/mod.rs
++++ b/crates/horizon-client/src/game/runtime/agent/mod.rs
+@@ -476,6 +476,7 @@ impl Game<'_> {
+             Screen::Mod => "mod",
+             Screen::HudEditor => "hud-editor",
+             Screen::Studio => "studio",
++            Screen::Map { .. } => "map",
+             Screen::EmoteWheel => "emote-wheel",
+         }
+     }
+diff --git a/crates/horizon-client/src/game/runtime/control.rs b/crates/horizon-client/src/game/runtime/control.rs
+index 7c7bdab..9fc29f6 100644
+--- a/crates/horizon-client/src/game/runtime/control.rs
++++ b/crates/horizon-client/src/game/runtime/control.rs
+@@ -1470,6 +1470,7 @@ impl Game<'_> {
+             Screen::Mod => "mod",
+             Screen::HudEditor => "hud-editor",
+             Screen::Studio => "studio",
++            Screen::Map { .. } => "map",
+             Screen::EmoteWheel => "emote-wheel",
+         }
+     }

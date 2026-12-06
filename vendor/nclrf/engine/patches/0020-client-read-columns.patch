@@ -1,0 +1,80 @@
+diff --git a/crates/horizon-client/src/game/modding/native_world_columns.rs b/crates/horizon-client/src/game/modding/native_world_columns.rs
+index a644f08..afc4f9f 100644
+--- a/crates/horizon-client/src/game/modding/native_world_columns.rs
++++ b/crates/horizon-client/src/game/modding/native_world_columns.rs
+@@ -72,6 +72,26 @@ impl Game<'_> {
+         }
+         Ok(self.loaded_column_heights(columns, heightmap))
+     }
++    /// For a client mod that draws a map: `below` blocks under and `above` blocks from each column's height by
++    /// `heightmap` in the world this window shows, as the states seen, with the biome's grass, foliage and water
++    /// tints at the column's top. Reads this client's own copies of the chunks, so a column it does not hold reads
++    /// air. `Err` says why nothing was read: no client world, a span of 0 or more than the level's height, or a
++    /// read of more than 1,048,576 blocks (`MAX_READ`).
++    pub(super) fn client_read_columns(
++        &self,
++        columns: &[(i32, i32)],
++        heightmap: mod_api::Heightmap,
++        range: (u32, u32),
++    ) -> Result<mod_api::ColumnBlocks, String> {
++        if !self.remote.as_ref().is_some_and(|r| r.logged_in) {
++            return Err("no client world is open".to_string());
++        }
++        let (below, above) = range;
++        let started = std::time::Instant::now();
++        let out = self.read_loaded_block_columns(columns, heightmap, below, above)?;
++        self.native_read_logged(started, "client column read", columns.len());
++        Ok(out)
++    }
+     /// For a server mod: each column's height by `heightmap` in the authoritative level `dimension` (the one being
+     /// ticked), none for a column not loaded. `Err` says why nothing was read: another dimension or a client of a
+     /// server, or more than 65,536 columns (`MAX_COLUMNS`).
+diff --git a/crates/horizon-mod-vocab/src/hooks_tests.rs b/crates/horizon-mod-vocab/src/hooks_tests.rs
+index 6a7c038..2a92dd4 100644
+--- a/crates/horizon-mod-vocab/src/hooks_tests.rs
++++ b/crates/horizon-mod-vocab/src/hooks_tests.rs
+@@ -685,6 +685,12 @@ fn client_heights_take_a_client_host(host: &dyn ClientHost) -> Result<Vec<Option
+     host.client_surface_heights(&[(0, 0), (16, -16)], Heightmap::MotionBlocking)
+ }
+ 
++/// Compile-only: a client mod reads a map tile's columns from the world its window shows.
++#[allow(dead_code)]
++fn client_columns_take_a_client_host(host: &dyn ClientHost) -> Result<crate::ColumnBlocks, String> {
++    host.client_read_columns(&[(0, 0), (16, -16)], crate::Heightmap::WorldSurface, (1, 1))
++}
++
+ /// Compile-only: a client mod moves the view onto an entity and back through the `&mut dyn ClientHost`
+ /// its hooks get.
+ #[allow(dead_code)]
+diff --git a/crates/horizon-mod-vocab/src/host/client_view.rs b/crates/horizon-mod-vocab/src/host/client_view.rs
+index f8497d0..af3f31f 100644
+--- a/crates/horizon-mod-vocab/src/host/client_view.rs
++++ b/crates/horizon-mod-vocab/src/host/client_view.rs
+@@ -101,6 +101,27 @@ pub trait ClientViewClientHost {
+         heightmap: Heightmap,
+     ) -> Result<Vec<Option<i32>>, String>;
+     /// Side: client.
++    /// For a client mod that draws a map: each column's height by `heightmap` in the world this
++    /// window shows (none where its chunk is not loaded) and its blocks from `below` under that
++    /// height to `above - 1` over it, bottom first (air outside the column and where it is not
++    /// loaded), as indices into the states seen, with the biome's grass, foliage and water tints
++    /// at the column's top (0 where it is not loaded; unblended). It is the same shape a server
++    /// mod gets from `read_columns`, read from this client's own copies of the chunks, and it is
++    /// one call for a whole map tile instead of a `level_block_state` for every block: a 256x256
++    /// tile of surface colours costs one call, not 65,536 cross-ABI reads.
++    ///
++    /// `Err`, reading nothing, when no client world is open, when `below + above` is 0 or more
++    /// than the level's height, or when the read would be more than 1,048,576 blocks
++    /// (`MAX_READ`): read a big map in pieces, and keep each to the columns the client holds,
++    /// as `client_surface_heights` reports them.
++    #[access(WorldOnly)]
++    fn client_read_columns(
++        &self,
++        columns: &[(i32, i32)],
++        heightmap: Heightmap,
++        range: (u32, u32),
++    ) -> Result<ColumnBlocks, String>;
++    /// Side: client.
+     /// Points the view at `entity` (`Minecraft.setCameraEntity`), as a server's camera packet
+     /// does; the local player's own ref puts it back. True when the view now follows it; false,
+     /// with nothing changed, for a stale ref, an entity this window is not shown, or one the

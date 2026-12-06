@@ -1,0 +1,10 @@
+# Upstream engine this patch series applies to.
+# Change only together with verifying `engine/apply.sh` on a clean checkout.
+[upstream]
+repo = "https://github.com/horizon-rust/horizon.git"
+commit = "69ab572dbd1bf2f2924a424f791014e09d9d0b50"
+toolchain = "1.99.1-x86_64-pc-windows-msvc"
+
+[build]
+profile = "fast"
+package = "horizon-game"

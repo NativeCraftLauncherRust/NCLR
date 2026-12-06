@@ -1,0 +1,293 @@
+diff --git a/crates/horizon-client/src/game/items/recipe_book.rs b/crates/horizon-client/src/game/items/recipe_book.rs
+index 3ae70f4..d6dd780 100644
+--- a/crates/horizon-client/src/game/items/recipe_book.rs
++++ b/crates/horizon-client/src/game/items/recipe_book.rs
+@@ -382,6 +382,7 @@ impl Game<'_> {
+                 Kind::Inventory
+             });
+             let env = Env {
++                crafting_result: Some(self),
+                 crafting_remainder: Some(self),
+                 player: None,
+                 player_entity_id: None,
+diff --git a/crates/horizon-client/src/game/modding/native_menus.rs b/crates/horizon-client/src/game/modding/native_menus.rs
+index add7a45..cc2286e 100644
+--- a/crates/horizon-client/src/game/modding/native_menus.rs
++++ b/crates/horizon-client/src/game/modding/native_menus.rs
+@@ -273,6 +273,32 @@ pub(super) fn open_menu_of(host: &LanHost, conn: u32) -> Option<(i32, &str, Opti
+ 
+ /// Where the game calls the menu hook points.
+ impl Game<'_> {
++    /// The crafting grid's result as the mods answer it (`crafting_result`): the grid crosses
++    /// as item ids and counts, the answer comes back as an id and a count the engine turns into
++    /// a stack. The host is read-only, so this is a query, not a write.
++    fn mods_crafting_result(
++        &self,
++        ask: horizon_client::menu::CraftingResultAsk<'_>,
++    ) -> Option<(String, String, u32)> {
++        let mut items = ask.items.to_vec();
++        let mut counts = ask.counts.to_vec();
++        let mut recipe = String::new();
++        let mut item = None;
++        let mut count = 0;
++        let call = mod_api::__private::CraftingResultCall {
++            player: ask.player,
++            window: ask.window,
++            grid_items: &mut items,
++            grid_counts: &mut counts,
++            vanilla_recipe: ask.vanilla_recipe.map(str::to_owned),
++            answer_recipe: &mut recipe,
++            answer_item: &mut item,
++            answer_count: &mut count,
++        };
++        self.native_crafting_result(call);
++        item.map(|item| (recipe, item, count))
++    }
++
+     /// `ServerPlayer.openMenu` / `openHorseInventory`: called only after
+     /// constructing the menu, queuing its open packet and sending full contents.
+     /// Remember it before dispatch so a hook can close it synchronously.
+@@ -1118,3 +1144,12 @@ mod tests {
+         assert_eq!(native_menu_inventory_slot(9, 9), Some(9));
+     }
+ }
++
++impl horizon_client::menu::CraftingResult for Game<'_> {
++    fn result_for(
++        &self,
++        ask: horizon_client::menu::CraftingResultAsk<'_>,
++    ) -> Option<(String, String, u32)> {
++        self.mods_crafting_result(ask)
++    }
++}
+diff --git a/crates/horizon-client/src/game/native_hooks/crafting_result.rs b/crates/horizon-client/src/game/native_hooks/crafting_result.rs
+new file mode 100644
+index 0000000..af4fd11
+--- /dev/null
++++ b/crates/horizon-client/src/game/native_hooks/crafting_result.rs
+@@ -0,0 +1,8 @@
++use super::*;
++
++impl Game<'_> {
++    /// The crafting grid's result, as the mods' `crafting_result` answers it.
++    pub(in crate::game) fn native_crafting_result(&self, call: mod_api::__private::CraftingResultCall<'_>) {
++        self.fire_crafting_result(call);
++    }
++}
+diff --git a/crates/horizon-client/src/game/network/lan_crafting.rs b/crates/horizon-client/src/game/network/lan_crafting.rs
+index 63bf130..8344936 100644
+--- a/crates/horizon-client/src/game/network/lan_crafting.rs
++++ b/crates/horizon-client/src/game/network/lan_crafting.rs
+@@ -151,6 +151,7 @@ impl Game<'_> {
+ 
+     pub(super) fn menu_env(&self) -> Env<'_> {
+         Env {
++            crafting_result: Some(self),
+             crafting_remainder: Some(self),
+             player: self
+                 .lan_acting_uuid
+diff --git a/crates/horizon-client/src/game/network/lan_trading.rs b/crates/horizon-client/src/game/network/lan_trading.rs
+index 44abac5..de7a9ca 100644
+--- a/crates/horizon-client/src/game/network/lan_trading.rs
++++ b/crates/horizon-client/src/game/network/lan_trading.rs
+@@ -295,6 +295,7 @@ impl Game<'_> {
+         let g = &host.hub.guests[gi];
+         let (player_uuid, player_entity_id) = (g.uuid, g.entity_id);
+         let env = Env {
++            crafting_result: Some(self),
+             crafting_remainder: Some(self),
+             player: Some(player_uuid),
+             player_entity_id: Some(player_entity_id),
+diff --git a/crates/horizon-client/src/game/network/remote/mod.rs b/crates/horizon-client/src/game/network/remote/mod.rs
+index b1a918f..5020564 100644
+--- a/crates/horizon-client/src/game/network/remote/mod.rs
++++ b/crates/horizon-client/src/game/network/remote/mod.rs
+@@ -15028,6 +15028,7 @@ pub(crate) mod tests {
+             can_equip: None,
+             known_recipes: None,
+             slot_rules: None,
++            crafting_result: Some(self),
+         };
+         let mut menu = Menu::new(Kind::Inventory);
+         let cobblestone = ItemStack {
+diff --git a/crates/horizon-client/src/menu.rs b/crates/horizon-client/src/menu.rs
+index eed86de..4835138 100644
+--- a/crates/horizon-client/src/menu.rs
++++ b/crates/horizon-client/src/menu.rs
+@@ -22,8 +22,8 @@ use horizon_world::native_load_context::{LoopContext, LoopSide};
+ pub use mod_api::item::menu::{LogicalSide, MenuButtonContext};
+ mod models;
+ pub use models::{
+-    AnvilCraft, AnvilUpdate, AnvilVanilla, CarriedAccess, GrindstonePlace, GrindstoneTake,
+-    SlotContext, SlotRules, SlotView, StackedOnOther,
++    AnvilCraft, AnvilUpdate, AnvilVanilla, CarriedAccess, CraftingResult, CraftingResultAsk,
++    GrindstonePlace, GrindstoneTake, SlotContext, SlotRules, SlotView, StackedOnOther,
+ };
+ mod slot_context;
+ pub use slot_context::{SlotSnapshot, apply_menu_slot_rules, lan_container};
+@@ -130,6 +130,9 @@ pub struct Env<'a> {
+     /// The mods' `menu_slot_rules`, lent by the game with the read-only `Host` behind it (none
+     /// keeps every slot's own answer: a data-only consumer, or a click made without the game).
+     pub slot_rules: Option<&'a dyn SlotRules>,
++    /// The mods' `crafting_result`, lent the same way: the recompute pass holds no host, and a
++    /// mod's answer needs one to be read. None keeps the engine's own match.
++    pub crafting_result: Option<&'a dyn CraftingResult>,
+ }
+ 
+ /// The maps of the level a menu is in.
+@@ -1054,6 +1057,12 @@ impl Menu {
+         {
+             result = Some(banner::loom_result(banner_stack, &color, pattern));
+         }
++        // A mod's own answer wins over the engine's match: it names an item id and the cells
++        // one take uses, and the engine builds the stack and consumes those cells.
++        let result = env
++            .crafting_result
++            .and_then(|answer| self.mod_crafting_answer(env, answer))
++            .or(result);
+         self.state.containers[RESULT][0] = result;
+     }
+ 
+@@ -2067,9 +2076,64 @@ impl Menu {
+                 }
+                 Some(stack)
+             });
++        // A mod's own answer wins over the engine's match: it names an item id and the cells
++        // one take uses, and the engine builds the stack and consumes those cells.
++        let result = env
++            .crafting_result
++            .and_then(|answer| self.mod_crafting_answer(env, answer))
++            .or(result);
+         self.state.containers[RESULT][0] = result;
+     }
+ 
++    /// The mods' answer for this grid, as a stack for the result slot: `None` when none
++    /// answers, when the item id names no item, or when the grid is not a crafting grid. The
++    /// engine keeps ownership of consumption: the take path uses one from every filled cell.
++    fn mod_crafting_answer(&self, env: &Env, answer: &dyn CraftingResult) -> Option<ItemStack> {
++        let n = self.state.grid_size;
++        if n == 0 {
++            return None;
++        }
++        let cells = &self.state.containers[GRID];
++        let filled: Vec<&ItemStack> = cells
++            .iter()
++            .take(n * n)
++            .map(|cell| cell.as_ref())
++            .collect::<Option<Vec<&ItemStack>>>()?;
++        let items: Vec<Option<String>> = (0..n * n)
++            .map(|at| cells.get(at).and_then(|cell| cell.as_ref()).map(|s| s.item.to_string()))
++            .collect();
++        let counts: Vec<u32> = (0..n * n)
++            .map(|at| cells.get(at).and_then(|cell| cell.as_ref()).map_or(0, |s| s.count))
++            .collect();
++        let _ = filled;
++        let vanilla = env
++            .recipes
++            .find_with(env.loop_context, cells, n, &|id| {
++                env.maps.and_then(|maps| maps.state(id)).map(|(_, scale)| scale)
++            })
++            .map(|(id, _)| crate::crafting::qualified(id));
++        let (recipe, item, count) = answer.result_for(CraftingResultAsk {
++            player: env.player.unwrap_or_default(),
++            window: None,
++            items: &items,
++            counts: &counts,
++            vanilla_recipe: vanilla.as_deref(),
++        })?;
++        if recipe.is_empty() || count == 0 {
++            return None;
++        }
++        let item: Arc<str> = Arc::from(item.as_str());
++        if env.items.get(&item).is_none() {
++            return None;
++        }
++        Some(ItemStack {
++            item,
++            count,
++            damage: 0,
++            extra: None,
++        })
++    }
++
+     /// `FurnaceResultSlot.checkTakeAchievements`: what `carried` and
+     /// `removeCount` were, kept for `ItemSmeltedEvent` when a server caller
+     /// listens; the count starts again.
+@@ -2865,7 +2929,6 @@ impl Menu {
+             } else {
+                 0
+             };
+-            self.state.containers[RESULT][0] = result;
+         }
+         let has = self.state.containers[RESULT][0].is_some();
+         m.notify_trade_updated(has);
+diff --git a/crates/horizon-client/src/menu/models.rs b/crates/horizon-client/src/menu/models.rs
+index 2a69eb1..ff602f0 100644
+--- a/crates/horizon-client/src/menu/models.rs
++++ b/crates/horizon-client/src/menu/models.rs
+@@ -74,6 +74,24 @@ pub trait SlotRules {
+     );
+ }
+ 
++/// A crafting grid's result as a mod would answer it (`crafting_result`), lent to the
++/// recompute pass because that pass holds no host. The engine keeps ownership: it builds
++/// the stack from the answer's id and consumes the grid.
++pub trait CraftingResult {
++    /// `(recipe id, item id, count)` for `ask`, or `None` to keep the engine's own match.
++    fn result_for(&self, ask: CraftingResultAsk<'_>) -> Option<(String, String, u32)>;
++}
++
++/// One grid's ask: its cells as item ids and counts (4 or 9, row-major), the player whose
++/// menu it is, that window, and the recipe the engine matched.
++pub struct CraftingResultAsk<'a> {
++    pub player: u128,
++    pub window: Option<i32>,
++    pub items: &'a [Option<String>],
++    pub counts: &'a [u32],
++    pub vanilla_recipe: Option<&'a str>,
++}
++
+ /// What `AnvilUpdateEvent` asks about once `createResult` made vanilla's
+ /// result with a left input, and what the mods may change: the `output`,
+ /// its level `cost` and `material_cost`, the units of `right` used (0 or
+diff --git a/crates/horizon-mod-vocab/src/hooks/crafting_result.rs b/crates/horizon-mod-vocab/src/hooks/crafting_result.rs
+new file mode 100644
+index 0000000..869f270
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/crafting_result.rs
+@@ -0,0 +1,35 @@
++//! The `crafting_result` hook: declarations the mod API generator reads (see `hooks/mod.rs`).
++
++pub trait Hooks {
++    /// The crafting grid `grid_items`/`grid_counts` would make, asked once after the grid's
++    /// contents change and before the result slot is written. Cells are row-major, 4 for an
++    /// inventory's grid and 9 for a crafting table's, with `None` for an empty cell; a count
++    /// belongs to a filled cell. `vanilla_recipe` is the recipe the engine matched, or empty.
++    ///
++    /// A mod answers with `answer_recipe` (empty keeps the engine's own answer), the result's
++    /// item id in `answer_item` with its `answer_count`. The engine builds the stack and
++    /// consumes the grid itself, one from every filled cell, as vanilla's crafting table does;
++    /// consuming only some cells needs the take path to change and is not part of this hook
++    /// yet. When two mods answer, the later one replaces the earlier one's and sees what it
++    /// wrote.
++    ///
++    /// Server-side, and asked on no client: a client's prediction stays the engine's until the
++    /// server's slot reaches it. Never asked for a grid that is not a crafting grid, and not at
++    /// all when no part listens.
++    #[hook(
++        side = "server",
++        contract = "listen",
++        host = "read",
++        neoforge = "none (vanilla CraftingMenu.slotChangedCraftingGrid)"
++    )]
++    fn crafting_result(
++        player: u128,
++        window: Option<i32>,
++        grid_items: &mut Vec<Option<String>>,
++        grid_counts: &mut Vec<u32>,
++        vanilla_recipe: Option<String>,
++        answer_recipe: &mut String,
++        answer_item: &mut Option<String>,
++        answer_count: &mut u32,
++    );
++}

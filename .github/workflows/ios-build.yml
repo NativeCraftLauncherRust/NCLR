@@ -42,6 +42,19 @@ jobs:
         env:
           HORIZON_DIR: ${{ runner.temp }}/horizon
         run: bash scripts/prepare-horizon.sh
+      - name: Apply complete NclRf ABI 1 series
+        env:
+          HORIZON_DIR: ${{ runner.temp }}/horizon
+        run: |
+          set -euo pipefail
+          grep -Fx '0008-mod-abi.patch' vendor/nclrf/engine/series
+          mkdir -p "$HORIZON_DIR/nclrf"
+          cp -R vendor/nclrf/api/engine-api "$HORIZON_DIR/nclrf/engine-api"
+          while IFS= read -r patch; do
+            [ -n "$patch" ] || continue
+            git -C "$HORIZON_DIR" apply "$PWD/vendor/nclrf/engine/patches/$patch"
+            echo "Applied $patch"
+          done < vendor/nclrf/engine/series
       - name: Build iOS static library
         env:
           HORIZON_DIR: ${{ runner.temp }}/horizon
@@ -70,7 +83,7 @@ jobs:
             MAIN_SOURCE="$PWD/ios/main_l1.m" \
             INFO_PLIST="$PWD/ios/Info-launcher.plist" \
             BUNDLE_ID=dev.zrxmaxlnx.nclr \
-            IPA_NAME=NCLR-V1.1.1-unsigned.ipa \
+            IPA_NAME=NCLR-V1.2.0-unsigned.ipa \
             ICON_DIR="$PWD/ios/icons" \
             RESOURCE_DIR="" SHIP_BUNDLE="" \
             WASM_STD_DIR="$PWD/ios/wasm-std" \
@@ -79,7 +92,7 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NCLR-V1.1.1-unsigned
+          name: NCLR-V1.2.0-unsigned
           path: |
             dist-nclr/*.ipa
             dist-nclr/*.manifest.json

@@ -1,0 +1,122 @@
+diff --git a/crates/horizon-client/src/game/interface/mod_image_tests.rs b/crates/horizon-client/src/game/interface/mod_image_tests.rs
+index f4c6765..4f5546a 100644
+--- a/crates/horizon-client/src/game/interface/mod_image_tests.rs
++++ b/crates/horizon-client/src/game/interface/mod_image_tests.rs
+@@ -56,3 +56,28 @@ fn an_api_only_mods_image_draws_with_no_mixin() {
+         });
+     });
+ }
++
++/// A patch replaces one rectangle and leaves the rest: a map's tile atlas uploads only the tile
++/// that changed.
++#[test]
++#[ignore = "daily"]
++fn a_patch_rewrites_one_rectangle_of_the_mod_image() {
++    let mods = vec![ModEntry::new("api-only", Box::new(ApiOnly))];
++    with_mods(mods.into(), || {
++        crate::game::native_entity_refs::tests::with_client_game(|game| {
++            assert!(game.mod_image(16, 16, &GREEN.repeat(16 * 16)));
++            assert!(game.mod_image_patch([4, 4, 8, 8], &BLACK.repeat(8 * 8)));
++            let mut batch = HudBatch::scratch(SIZE);
++            batch.patches.append(&mut game.map_patches);
++            let (src, dst) = ([0.0, 0.0, 16.0, 16.0], [0.0, 0.0, 64.0, 64.0]);
++            assert!(game.native_sprite(&mut batch, MOD_IMAGE_SPRITE, src, dst, None));
++            let pixels = render_hud(&batch, &game.gui.atlas, SIZE).expect("software Vulkan draw");
++            // Every texel is 4 GUI pixels: the patched rectangle is texels 4..12, so pixels
++            // 16..48, and the rest of the image stays green.
++            assert_eq!(pixel(&pixels, 32, 32), BLACK, "inside the patch");
++            assert_eq!(pixel(&pixels, 4, 4), GREEN, "outside the patch");
++            assert!(!game.mod_image_patch([8, 8, 16, 16], &BLACK.repeat(16 * 16)), "past the slot");
++            assert!(!game.mod_image_patch([0, 0, 4, 4], &BLACK.repeat(3 * 3)), "wrong size");
++        });
++    });
++}
+diff --git a/crates/horizon-client/src/game/native_hooks/base.rs b/crates/horizon-client/src/game/native_hooks/base.rs
+index c4a0a56..89a3a07 100644
+--- a/crates/horizon-client/src/game/native_hooks/base.rs
++++ b/crates/horizon-client/src/game/native_hooks/base.rs
+@@ -4514,6 +4514,33 @@ impl Game<'_> {
+         });
+         true
+     }
++    /// Part of a mod's own image: `rect` (`[x, y, width, height]` in the image's own pixels)
++    /// takes `rgba`, the rest of the image keeps what it had. False when the rectangle leaves
++    /// the slot or `rgba` is not that size.
++    pub(in crate::game) fn mod_image_patch(&mut self, rect: [u32; 4], rgba: &[u8]) -> bool {
++        let Some(slot) = self
++            .gui
++            .atlas
++            .sprites
++            .get(crate::hud::MOD_IMAGE_SPRITE)
++            .copied()
++        else {
++            return false;
++        };
++        let [x, y, width, height] = rect;
++        if !mod_image_patch_fits(x, y, width, height, rgba.len(), slot.w, slot.h) {
++            return false;
++        }
++        let (w, h) = (self.gui.atlas.width as f32, self.gui.atlas.height as f32);
++        self.map_patches.push(horizon_client::font::Patch {
++            x: (slot.u0 * w).round() as u32 + x,
++            y: (slot.v0 * h).round() as u32 + y,
++            width,
++            height,
++            rgba: rgba.to_vec(),
++        });
++        true
++    }
+     /// Part `src` (`[x, y, w, h]` in the sprite's own pixels) of sprite
+     /// `name` (vanilla's `gui/...`, or a content mod's GUI texture
+     /// `mymod:gui/...`), drawn stretched into `dst` (`[x, y, w, h]` in GUI
+diff --git a/crates/horizon-client/src/game/native_hooks/shared.rs b/crates/horizon-client/src/game/native_hooks/shared.rs
+index f2d1f2d..1d32899 100644
+--- a/crates/horizon-client/src/game/native_hooks/shared.rs
++++ b/crates/horizon-client/src/game/native_hooks/shared.rs
+@@ -3417,6 +3417,25 @@ fn mod_image_fits(width: u32, height: u32, rgba: usize, slot_width: u32, slot_he
+         && rgba == width as usize * height as usize * 4
+ }
+ 
++/// Whether `rgba` holds the `width` x `height` rectangle at `x`, `y` of a
++/// `slot_width` x `slot_height` atlas slot, and that rectangle stays inside it
++/// (a native mod's `mod_image_patch`).
++fn mod_image_patch_fits(
++    x: u32,
++    y: u32,
++    width: u32,
++    height: u32,
++    rgba: usize,
++    slot_width: u32,
++    slot_height: u32,
++) -> bool {
++    width > 0
++        && height > 0
++        && x.saturating_add(width) <= slot_width
++        && y.saturating_add(height) <= slot_height
++        && rgba == width as usize * height as usize * 4
++}
++
+ /// Whether F3's debug screen, open when `debug`, covers `corner`
+ /// (`DebugScreenOverlay.extractRenderState`): its left and right columns
+ /// the top corners, and its charts the bottom corners `charts` (bottom left,
+diff --git a/crates/horizon-mod-vocab/src/host/client_render.rs b/crates/horizon-mod-vocab/src/host/client_render.rs
+index b938ce8..7f12575 100644
+--- a/crates/horizon-mod-vocab/src/host/client_render.rs
++++ b/crates/horizon-mod-vocab/src/host/client_render.rs
+@@ -56,6 +56,16 @@ pub trait ClientRenderClientHost {
+     #[access(WorldOnly)]
+     fn mod_image(&mut self, width: u32, height: u32, rgba: &[u8]) -> bool;
+     /// Side: client.
++    /// Replaces one rectangle of the same mod image, without resending the rest: `rect` is
++    /// `[x, y, width, height]` in the image's own pixels, and `rgba` is `width * height` pixels
++    /// of four bytes. A map keeping a tile atlas in the image (sixteen 256x256 tiles in the
++    /// 1024x1024 slot) uploads only the tiles that changed, so a scrolled or zoomed map costs a
++    /// patch per tile instead of a megabyte per frame. False when the rectangle leaves the
++    /// image, when it or the slot is empty, or when `rgba` is not that size. Uploads are
++    /// patches of one texture, so send one when the pixels changed, not every frame.
++    #[access(WorldOnly)]
++    fn mod_image_patch(&mut self, rect: [u32; 4], rgba: &[u8]) -> bool;
++    /// Side: client.
+     /// For a client mod drawing a block's faces itself (a copycat drawing its material's, from
+     /// `block_sprites`): the 0xRRGGBB colour a face of `state` with tint index `tint_index`
+     /// (`FaceSprite::tint_index`) is multiplied by at `pos`, as the chunk mesher tints it there

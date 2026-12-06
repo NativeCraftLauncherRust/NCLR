@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -80,6 +81,7 @@ def main():
                 "schema_version": 1,
                 "engine_sha256": sha256(args.engine),
                 "source_commit": revision,
+                "mod_abi": int(os.environ.get("NCLR_MOD_ABI", "1")),
                 "standard_library": manifest,
                 "legacy_sha256": sha256(Path(args.legacy)) if args.legacy else None,
             }

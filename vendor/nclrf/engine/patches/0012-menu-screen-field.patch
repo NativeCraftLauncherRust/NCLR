@@ -1,0 +1,96 @@
+diff --git a/crates/horizon-mod-package/src/content.rs b/crates/horizon-mod-package/src/content.rs
+index 47a5adb..404cf7c 100644
+--- a/crates/horizon-mod-package/src/content.rs
++++ b/crates/horizon-mod-package/src/content.rs
+@@ -948,6 +948,12 @@ pub struct MenuType {
+     /// mod names the containers (`native_menu_links`).
+     #[serde(default)]
+     pub links: Option<MenuLinks>,
++    /// the screen a client shows this menu in (`screen`), `<mod>:<screen>` in a
++    /// namespace the declaring mod owns. The client opens it as
++    /// `mod_screen_open` does when a menu of this type opens; without one the
++    /// menu has no screen of its own.
++    #[serde(default)]
++    pub screen: Option<String>,
+ }
+ 
+ /// a mod menu type's linked slots (`links`): `count` slots from `from` on,
+@@ -1645,6 +1651,20 @@ impl Content {
+                     }
+                 }
+             }
++            // A screen is the declaring mod's own: another mod's, an
++            // unowned namespace or an unsplit id names nothing a client can
++            // open for this menu.
++            if let Some(screen) = &file.screen {
++                let owned = screen.split_once(':').is_some_and(|(namespace, path)| {
++                    !path.is_empty() && self.namespaces.iter().any(|own| own == namespace)
++                });
++                if !namespaced_id(screen) || !owned {
++                    return Err(format!(
++                        "{name}: screen {screen:?} is not an id in owned namespaces {:?}",
++                        self.namespaces
++                    ));
++                }
++            }
+             self.menu_types.push(MenuType { id: menu, ..file });
+         }
+         Ok(())
+@@ -2543,7 +2563,7 @@ capabilities = ["registries"]
+         let files: &[(&str, &[u8])] = &[
+             (
+                 "data/ruby/horizon/menu/press.json",
+-                br#"{"slots": 9, "data_slots": 2, "results": [7, 8]}"#,
++                br#"{"slots": 9, "data_slots": 2, "results": [7, 8], "screen": "ruby:press"}"#,
+             ),
+             ("data/ruby/horizon/menu/bag.json", br#"{"slots": 4}"#),
+             (
+@@ -2557,6 +2577,19 @@ capabilities = ["registries"]
+             .iter()
+             .map(|m| (m.id.as_str(), m.slots, m.data_slots, m.results.clone()))
+             .collect();
++        // A screen the declaring mod names is kept; the others name none.
++        assert_eq!(
++            content
++                .menu_types
++                .iter()
++                .map(|m| (m.id.as_str(), m.screen.as_deref()))
++                .collect::<Vec<_>>(),
++            [
++                ("ruby:bag", None),
++                ("ruby:press", Some("ruby:press")),
++                ("ruby:station", None),
++            ]
++        );
+         assert_eq!(
+             menus,
+             [
+@@ -2658,6 +2691,28 @@ capabilities = ["registries"]
+                 "unknown field",
+             ),
+             ("menu-missing", r#"{"data_slots": 1}"#, "missing field"),
++            // A screen is the declaring mod's own: another mod's namespace, an
++            // unowned one, an unsplit id and an empty path are all refused.
++            (
++                "screen-foreign",
++                r#"{"slots": 9, "screen": "other:press"}"#,
++                "is not an id in owned namespaces",
++            ),
++            (
++                "screen-unowned",
++                r#"{"slots": 9, "screen": "minecraft:press"}"#,
++                "is not an id in owned namespaces",
++            ),
++            (
++                "screen-unsplit",
++                r#"{"slots": 9, "screen": "press"}"#,
++                "is not an id in owned namespaces",
++            ),
++            (
++                "screen-empty-path",
++                r#"{"slots": 9, "screen": "ruby:"}"#,
++                "is not an id in owned namespaces",
++            ),
+         ] {
+             let files: &[(&str, &[u8])] = &[("data/ruby/horizon/menu/a.json", file.as_bytes())];
+             let e = hmod(case, MANIFEST_TEXT, files).unwrap_err();

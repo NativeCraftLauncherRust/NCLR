@@ -1,0 +1,405 @@
+diff --git a/crates/horizon-mod-api/src/parts/equipment_slots.rs b/crates/horizon-mod-api/src/parts/equipment_slots.rs
+new file mode 100644
+index 0000000..fc4617d
+--- /dev/null
++++ b/crates/horizon-mod-api/src/parts/equipment_slots.rs
+@@ -0,0 +1,215 @@
++//! Validation for the shared native and wasm equipment slot declarations.
++use super::*;
++
++impl EquipmentSlotsRegistrar for PartRegistrar {
++    fn declare_equipment_slots(
++        &mut self,
++        id: &str,
++        spec: EquipmentSlotSpec,
++    ) -> Result<(), EquipmentSlotRegistrationError> {
++        use EquipmentSlotRegistrationError as Error;
++
++        let result = (|| {
++            if mod_vocab::__private::parts_installation::parts_installed() {
++                return Err(Error::Frozen);
++            }
++            let full = self
++                .owned_declaration_id(id)
++                .map_err(|_| Error::InvalidId)?;
++            if spec.count == 0 || spec.count > equipment_slot_limits::MAX_EQUIPMENT_POSITIONS {
++                return Err(Error::InvalidCount);
++            }
++            if self.equipment_slots.iter().any(|slot| slot.id == full) {
++                return Err(Error::Duplicate);
++            }
++            if self.equipment_slots.len() >= equipment_slot_limits::MAX_EQUIPMENT_SLOTS {
++                return Err(Error::Limit);
++            }
++            let used: u32 = self
++                .equipment_slots
++                .iter()
++                .map(|slot| u32::from(slot.spec.count))
++                .sum();
++            if used + u32::from(spec.count)
++                > equipment_slot_limits::MAX_EQUIPMENT_POSITIONS_PER_PLAYER
++            {
++                return Err(Error::Limit);
++            }
++            check_filter(&spec.accepts)?;
++            self.equipment_slots.push(EquipmentSlotDeclaration {
++                mod_id: self.mod_id.to_owned(),
++                id: full,
++                spec,
++            });
++            Ok(())
++        })();
++        if let Err(error) = &result {
++            self.refused.push(format!(
++                "mod {} equipment slot {id:?}: {error:?}",
++                self.mod_id
++            ));
++        }
++        result
++    }
++}
++
++/// A tag name is an identifier with an optional `#`; an explicit set is a
++/// non-empty, bounded, duplicate-free list of item identifiers. Existence of
++/// a tag is a load-time check (item tags do not exist during registration).
++fn check_filter(filter: &EquipmentSlotFilter) -> Result<(), EquipmentSlotRegistrationError> {
++    use EquipmentSlotRegistrationError as Error;
++
++    match filter {
++        EquipmentSlotFilter::Tag(tag) => {
++            let name = tag.strip_prefix('#').unwrap_or(tag);
++            if crate::Identifier::parse_namespaced(name).is_none() {
++                return Err(Error::InvalidFilter);
++            }
++            Ok(())
++        }
++        EquipmentSlotFilter::Items(items) => {
++            if items.is_empty() || items.len() > equipment_slot_limits::MAX_FILTER_ITEMS {
++                return Err(Error::InvalidFilter);
++            }
++            let mut seen = std::collections::BTreeSet::new();
++            for item in items {
++                if crate::Identifier::parse_namespaced(item).is_none() || !seen.insert(item) {
++                    return Err(Error::InvalidFilter);
++                }
++            }
++            Ok(())
++        }
++        // A filter variant added later is not one this engine can validate.
++        _ => Err(Error::InvalidFilter),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use EquipmentSlotRegistrationError as Error;
++
++    fn spec(count: u8) -> EquipmentSlotSpec {
++        EquipmentSlotSpec {
++            count,
++            accepts: EquipmentSlotFilter::Tag("example:rings".to_owned()),
++            drop_on_death: false,
++            sync: true,
++        }
++    }
++
++    #[test]
++    fn equipment_slots_qualify_owned_ids_and_keep_the_spec() {
++        let mut registrar = PartRegistrar::new("example");
++        registrar
++            .declare_equipment_slots("ring", spec(2))
++            .expect("a bare path is qualified with the mod id");
++        registrar
++            .declare_equipment_slots(
++                "example:amulet",
++                EquipmentSlotSpec {
++                    count: 1,
++                    accepts: EquipmentSlotFilter::Items(vec![
++                        "example:amulet".to_owned(),
++                        "minecraft:emerald".to_owned(),
++                    ]),
++                    drop_on_death: true,
++                    sync: false,
++                },
++            )
++            .expect("a second slot in an owned namespace stands");
++        assert_eq!(registrar.equipment_slots.len(), 2);
++        let ring = &registrar.equipment_slots[0];
++        assert_eq!(ring.mod_id, "example");
++        assert_eq!(ring.id, "example:ring");
++        assert_eq!(ring.spec, spec(2));
++        assert_eq!(registrar.equipment_slots[1].id, "example:amulet");
++        assert!(registrar.refused.is_empty());
++    }
++
++    #[test]
++    fn equipment_slots_refuse_bad_ids_duplicates_and_bad_filters() {
++        let mut registrar = PartRegistrar::new("example");
++        registrar.declare_equipment_slots("ring", spec(1)).unwrap();
++        assert_eq!(registrar.declare_equipment_slots("ring", spec(1)), Err(Error::Duplicate));
++        for id in ["minecraft:ring", "other:ring", "example:", ":ring", "example:Ring"] {
++            assert_eq!(
++                registrar.declare_equipment_slots(id, spec(1)),
++                Err(Error::InvalidId),
++                "{id}"
++            );
++        }
++        for filter in [
++            EquipmentSlotFilter::Tag(String::new()),
++            EquipmentSlotFilter::Tag("rings".to_owned()),
++            EquipmentSlotFilter::Items(Vec::new()),
++            EquipmentSlotFilter::Items(vec!["example:ring".to_owned(), "example:ring".to_owned()]),
++            EquipmentSlotFilter::Items(vec!["Ring".to_owned()]),
++        ] {
++            let mut bad = spec(1);
++            bad.accepts = filter;
++            assert_eq!(
++                registrar.declare_equipment_slots("belt", bad),
++                Err(Error::InvalidFilter)
++            );
++        }
++        registrar.declare_equipment_slots("belt", spec(1)).unwrap();
++        registrar.declare_equipment_slots("cloak", spec(1)).unwrap();
++        for slot in ["shirt", "glove", "hat", "bracelet", "shoe"] {
++            registrar.declare_equipment_slots(slot, spec(1)).unwrap();
++        }
++        // Eight slots and eight positions are the bound; the ninth is refused.
++        assert_eq!(
++            registrar.declare_equipment_slots("ninth", spec(1)),
++            Err(Error::Limit)
++        );
++        assert_eq!(registrar.equipment_slots.len(), 8);
++        assert!(registrar
++            .refused
++            .iter()
++            .all(|reason| reason.starts_with("mod example equipment slot ")));
++    }
++
++    #[test]
++    fn equipment_slots_refuse_zero_and_oversized_counts() {
++        let mut registrar = PartRegistrar::new("example");
++        assert_eq!(
++            registrar.declare_equipment_slots("ring", spec(0)),
++            Err(Error::InvalidCount)
++        );
++        assert_eq!(
++            registrar.declare_equipment_slots(
++                "ring",
++                spec(equipment_slot_limits::MAX_EQUIPMENT_POSITIONS + 1)
++            ),
++            Err(Error::InvalidCount)
++        );
++        assert!(registrar.equipment_slots.is_empty());
++    }
++
++    #[test]
++    fn equipment_slots_refuse_more_than_eight_positions_per_player() {
++        let mut registrar = PartRegistrar::new("example");
++        registrar
++            .declare_equipment_slots("ring", spec(equipment_slot_limits::MAX_EQUIPMENT_POSITIONS))
++            .unwrap();
++        assert_eq!(
++            registrar.declare_equipment_slots("amulet", spec(1)),
++            Err(Error::Limit)
++        );
++        assert_eq!(registrar.equipment_slots.len(), 1);
++    }
++
++    #[test]
++    fn equipment_slots_refuse_another_mods_id() {
++        let mut registrar = PartRegistrar::new("first");
++        registrar.declare_equipment_slots("ring", spec(1)).unwrap();
++        registrar.mod_id = "second";
++        assert_eq!(
++            registrar.declare_equipment_slots("first:ring", spec(1)),
++            Err(Error::InvalidId)
++        );
++        registrar.declare_equipment_slots("ring", spec(1)).unwrap();
++        assert_eq!(registrar.equipment_slots[1].id, "second:ring");
++    }
++}
+diff --git a/crates/horizon-mod-api/src/parts/registration_refusal.rs b/crates/horizon-mod-api/src/parts/registration_refusal.rs
+index 8675f25..2f8f628 100644
+--- a/crates/horizon-mod-api/src/parts/registration_refusal.rs
++++ b/crates/horizon-mod-api/src/parts/registration_refusal.rs
+@@ -60,6 +60,7 @@ impl PartRegistrar {
+             block_entity_types,
+             entity_attributes,
+             general_entity_types,
++            equipment_slots,
+             world_fluids,
+             entity_attribute_modifications,
+             attributes,
+diff --git a/crates/horizon-mod-api/src/parts/shared.rs b/crates/horizon-mod-api/src/parts/shared.rs
+index 094bdc6..8f692c5 100644
+--- a/crates/horizon-mod-api/src/parts/shared.rs
++++ b/crates/horizon-mod-api/src/parts/shared.rs
+@@ -67,6 +67,7 @@ pub struct PartRegistrar {
+     pub(crate) attributes: Vec<AttributeDeclaration>,
+     pub(crate) attribute_widenings: Vec<AttributeBoundsWidening>,
+     pub(crate) general_entity_types: Vec<GeneralEntityTypeDeclaration>,
++    pub(crate) equipment_slots: Vec<EquipmentSlotDeclaration>,
+     pub(crate) spawn_placements: Vec<SpawnPlacementDeclaration>,
+     /// The entity Part state declarations, for the game to check their entity types.
+     pub(crate) entity_part_states: Vec<mod_vocab::__private::EntityPartStateDeclaration>,
+@@ -113,6 +114,7 @@ impl PartRegistrar {
+             attributes: Vec::new(),
+             attribute_widenings: Vec::new(),
+             general_entity_types: Vec::new(),
++            equipment_slots: Vec::new(),
+             spawn_placements: Vec::new(),
+             entity_part_states: Vec::new(),
+             registry_keys: Default::default(),
+@@ -295,6 +297,7 @@ pub(crate) fn install_registrar(
+         attributes: registrar.attributes,
+         attribute_widenings: registrar.attribute_widenings,
+         general_entity_types: registrar.general_entity_types,
++        equipment_slots: registrar.equipment_slots,
+         entity_attribute_modifications: registrar.entity_attribute_modifications,
+         spawn_placements: registrar.spawn_placements,
+         entity_part_states: registrar.entity_part_states,
+diff --git a/crates/horizon-mod-vocab/src/exports/parts_equipment_slots.rs b/crates/horizon-mod-vocab/src/exports/parts_equipment_slots.rs
+new file mode 100644
+index 0000000..21486bb
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/exports/parts_equipment_slots.rs
+@@ -0,0 +1,6 @@
++//! Exports of `crate::parts` items defined in `parts/equipment_slots.rs`.
++pub use parts::equipment_limits as equipment_slot_limits;
++pub use parts::{EquipmentSlotFilter, EquipmentSlotRegistrationError, EquipmentSlotSpec};
++mod __private {
++    pub use crate::parts::{EquipmentSlotDeclaration, equipment_slot_declarations};
++}
+diff --git a/crates/horizon-mod-vocab/src/parts/equipment_slots.rs b/crates/horizon-mod-vocab/src/parts/equipment_slots.rs
+new file mode 100644
+index 0000000..1c0ab79
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/parts/equipment_slots.rs
+@@ -0,0 +1,114 @@
++//! Mod-declared equipment slots (a ring, an amulet, a belt) on a player.
++//!
++//! This part is the declaration half only: the engine remembers which slots
++//! exist and what they accept, but a mod still owns the screen that fills them.
++//! Storage and attribute resolution come later, over the attachment stack
++//! store the engine already has.
++
++use super::*;
++
++/// The bounds for declared equipment slots, shared by the registrar, the
++/// later storage/attribute code and the tests.
++// exhaustive: these are the whole Tier 1 bound set
++pub mod equipment_limits {
++    /// The most distinct equipment slot ids a player may have, across mods.
++    pub const MAX_EQUIPMENT_SLOTS: usize = 8;
++    /// The most positions one declared slot may offer.
++    pub const MAX_EQUIPMENT_POSITIONS: u8 = 8;
++    /// The most worn positions a player may have in total, across slots.
++    pub const MAX_EQUIPMENT_POSITIONS_PER_PLAYER: u32 = 8;
++    /// The most explicit item ids one slot's filter may list.
++    pub const MAX_FILTER_ITEMS: usize = 256;
++}
++
++/// What a declared equipment slot accepts, as its declaring mod wrote it.
++#[derive(Clone, Debug, PartialEq, Eq)]
++#[non_exhaustive]
++#[derive(horizon_mod_api_macros::Wire)]
++pub enum EquipmentSlotFilter {
++    /// An item tag (`example:rings` or `#example:rings`). The name is checked
++    /// as an identifier at registration; whether the tag exists is checked
++    /// when item tags are loaded, so a renamed datapack tag cannot silently
++    /// become an empty slot.
++    Tag(String),
++    /// An explicit set of item ids, each `namespace:path`.
++    Items(Vec<String>),
++}
++
++/// A mod's ask for one equipment slot.
++#[derive(Clone, Debug, PartialEq, Eq)]
++#[derive(horizon_mod_api_macros::Wire)]
++pub struct EquipmentSlotSpec {
++    /// How many items of this slot a player may wear at once, 1 to
++    /// [`equipment_limits::MAX_EQUIPMENT_POSITIONS`].
++    pub count: u8,
++    /// Which items may be worn in it.
++    pub accepts: EquipmentSlotFilter,
++    /// Whether the worn stacks drop when the player dies (`false` keeps them,
++    /// as a ProjectE ring does).
++    pub drop_on_death: bool,
++    /// Whether the owning player's client is sent what is worn.
++    pub sync: bool,
++}
++
++/// A validated equipment slot declaration as the engine reads it.
++#[derive(Clone, Debug)]
++// exhaustive: only registration builds it; the game reads it
++#[derive(horizon_mod_api_macros::Wire)]
++pub struct EquipmentSlotDeclaration {
++    /// The declaring mod's id: the first key of the catalog's sort order.
++    pub mod_id: String,
++    /// The slot's namespaced id (`example:ring`).
++    pub id: String,
++    /// The validated ask.
++    pub spec: EquipmentSlotSpec,
++}
++
++/// The equipment slots mods declared, in registration order.
++pub fn equipment_slot_declarations() -> &'static [EquipmentSlotDeclaration] {
++    installed().map_or(&[], |installed| &installed.equipment_slots)
++}
++
++/// Why a mod's equipment slot declaration was refused
++/// ([`EquipmentSlotsRegistrar::declare_equipment_slots`]).
++#[derive(Clone, Debug, PartialEq, Eq)]
++#[non_exhaustive]
++#[derive(horizon_mod_api_macros::Wire)]
++pub enum EquipmentSlotRegistrationError {
++    /// The id is malformed or in a namespace the declaring mod does not own.
++    InvalidId,
++    /// Another declaration already covers the id.
++    Duplicate,
++    /// `count` is zero or above [`equipment_limits::MAX_EQUIPMENT_POSITIONS`].
++    InvalidCount,
++    /// The filter is empty, names a malformed id, or names too many items.
++    InvalidFilter,
++    /// Declaring another slot would pass the per-player bound.
++    Limit,
++    /// The declarations are frozen; registration has already ended.
++    Frozen,
++}
++
++/// Registration of extra player equipment slots
++/// ([`Registrar::declare_equipment_slots`](EquipmentSlotsRegistrar::declare_equipment_slots)).
++pub trait EquipmentSlotsRegistrar {
++    /// Declare an equipment slot owned by this mod. `id` may be a bare path
++    /// (`ring`, qualified with the mod's id) or a full id in one of the
++    /// manifest's owned namespaces (`example:ring`). `count` is the number of
++    /// positions a player may fill, `accepts` is the item tag or explicit item
++    /// set that may be worn, `drop_on_death` decides whether death drops the
++    /// stacks, and `sync` sends the worn stacks to the owning player's client.
++    ///
++    /// The declarations of all mods join one table. An unowned or malformed id,
++    /// a duplicate, a `count` of zero or above the per-slot bound, a filter with
++    /// no entries or a malformed id, a declaration past the frozen registration
++    /// phase, or one that would put a player past the slot/position bounds
++    /// refuses naming the mod. A tag's existence is not checked here: item
++    /// tags are loaded after registration, and the load reports an unknown tag
++    /// rather than treating it as one that accepts nothing.
++    fn declare_equipment_slots(
++        &mut self,
++        id: &str,
++        spec: EquipmentSlotSpec,
++    ) -> Result<(), EquipmentSlotRegistrationError>;
++}
+diff --git a/crates/horizon-mod-vocab/src/parts/shared/registration_state.rs b/crates/horizon-mod-vocab/src/parts/shared/registration_state.rs
+index 1574ddb..8e58317 100644
+--- a/crates/horizon-mod-vocab/src/parts/shared/registration_state.rs
++++ b/crates/horizon-mod-vocab/src/parts/shared/registration_state.rs
+@@ -20,6 +20,7 @@ pub(crate) struct Installed {
+     pub(crate) attributes: Vec<super::attributes::AttributeDeclaration>,
+     pub(crate) attribute_widenings: Vec<super::attributes::AttributeBoundsWidening>,
+     pub(crate) general_entity_types: Vec<crate::parts::entity_types::GeneralEntityTypeDeclaration>,
++    pub(crate) equipment_slots: Vec<super::equipment_slots::EquipmentSlotDeclaration>,
+     pub(crate) spawn_placements: Vec<SpawnPlacementDeclaration>,
+     pub(crate) entity_part_states: Vec<crate::entity::part_state::EntityPartStateDeclaration>,
+     pub(crate) biome_modifiers: Vec<BiomeModifierDeclaration>,

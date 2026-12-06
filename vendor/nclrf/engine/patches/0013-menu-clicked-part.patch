@@ -1,0 +1,94 @@
+diff --git a/crates/horizon-client/src/game/modding/native_menu_inventory_tests.rs b/crates/horizon-client/src/game/modding/native_menu_inventory_tests.rs
+index 075f038..2658785 100644
+--- a/crates/horizon-client/src/game/modding/native_menu_inventory_tests.rs
++++ b/crates/horizon-client/src/game/modding/native_menu_inventory_tests.rs
+@@ -134,7 +134,14 @@ fn exercise(reopen: bool) {
+                         Ok::<_, ()>(())
+                     })
+                     .unwrap();
+-                game.native_menu_clicked(12, window, 9, 0, 0);
++                game.native_menu_clicked(mod_api::__private::MenuClickedCall {
++                    uuid: 12,
++                    window,
++                    slot: 9,
++                    button: 0,
++                    mode: 0,
++                    menu: None,
++                });
+                 assert_eq!(take.stack(game).unwrap().count(), 6);
+                 assert_eq!(give.stack(game).unwrap().count(), 5);
+                 assert_eq!(partial.stack(game).unwrap().count(), 16);
+diff --git a/crates/horizon-client/src/game/modding/native_menus.rs b/crates/horizon-client/src/game/modding/native_menus.rs
+index 6688f55..add7a45 100644
+--- a/crates/horizon-client/src/game/modding/native_menus.rs
++++ b/crates/horizon-client/src/game/modding/native_menus.rs
+@@ -372,7 +372,18 @@ impl Game<'_> {
+                 } => {
+                     // A click a mod's backed slots answer (arismoko/horizon#3385); any other goes to the mods.
+                     if !self.place_menu_click(uuid, window, slot, button, mode) {
+-                        self.native_menu_clicked(uuid, window, slot, button, mode);
++                        // The menu's registry type, so a listener can tell its own block
++                        // menu from a chest's; a vanilla or `open_menu` menu has none.
++                        let menu = self.menu(uuid, window).and_then(|m| self.menu_kind(m)).flatten();
++                        let call = mod_api::__private::MenuClickedCall {
++                            uuid,
++                            window,
++                            slot,
++                            button,
++                            mode,
++                            menu,
++                        };
++                        self.native_menu_clicked(call);
+                     }
+                 }
+                 NativeMenuEvent::Closed { uuid, window } => {
+diff --git a/crates/horizon-client/src/game/native_hooks/base.rs b/crates/horizon-client/src/game/native_hooks/base.rs
+index f4a0cba..c38e4e2 100644
+--- a/crates/horizon-client/src/game/native_hooks/base.rs
++++ b/crates/horizon-client/src/game/native_hooks/base.rs
+@@ -3183,13 +3183,9 @@ impl Game<'_> {
+     /// UUID.
+     pub(in crate::game) fn native_menu_clicked(
+         &mut self,
+-        uuid: u128,
+-        window: i32,
+-        slot: i32,
+-        button: i32,
+-        mode: i32,
++        call: mod_api::__private::MenuClickedCall,
+     ) {
+-        self.fire_menu_clicked(uuid, window, slot, button, mode);
++        self.fire_menu_clicked(call);
+     }
+     /// A menu a mod opened closed: the player closed it, the server or a mod
+     /// opened another, or the player left.
+diff --git a/crates/horizon-mod-vocab/src/hooks/menu_clicked.rs b/crates/horizon-mod-vocab/src/hooks/menu_clicked.rs
+index d89bf10..188ec26 100644
+--- a/crates/horizon-mod-vocab/src/hooks/menu_clicked.rs
++++ b/crates/horizon-mod-vocab/src/hooks/menu_clicked.rs
+@@ -7,7 +7,10 @@ pub trait Hooks {
+     /// inventory, `native_menu_inventory_slot`; -999 outside), the `button`
+     /// and the click's `mode` (`ClickType`'s id) of the player `uuid`.
+     /// No player's state is swapped in: the menu helpers take the player's
+-    /// UUID. `ItemPlace::MenuSlot` reaches the menu's own storage and its player's
++    /// UUID. `menu` names the clicked menu's registry type (`example:table`) so a
++    /// mod can tell its own block menu from a chest the player opened; a vanilla
++    /// menu, and a menu a mod opened with `open_menu`, have no type and report
++    /// none. `ItemPlace::MenuSlot` reaches the menu's own storage and its player's
+     /// inventory and hotbar slots. `PlayerSlot` and `PlayerHand` resolve the online
+     /// clicking player through the usual acting-player or guest path. All writes
+     /// use transactions; stale menus and player identities refuse writes.
+@@ -16,5 +19,12 @@ pub trait Hooks {
+         contract = "listen",
+         neoforge = "none (vanilla AbstractContainerMenu.clicked; NeoForge adds no event or extension for it)"
+     )]
+-    fn menu_clicked();
++    fn menu_clicked(
++        uuid: u128,
++        window: i32,
++        slot: i32,
++        button: i32,
++        mode: i32,
++        menu: Option<String>,
++    );
+ }

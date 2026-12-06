@@ -1,0 +1,869 @@
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 55bd735..9c457df 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -269,6 +269,12 @@ enum Screen {
+     /// Horizon Studio script screen (`studio_screen_open`): canvas draws
+     /// itself, takes input through the screen hooks, does not draw chat.
+     Studio,
++    /// A filled map held up: the map picture the server sent for `id`, drawn
++    /// full screen (NclRf private train: the engine had no map screen, so a
++    /// content mod's magic map could not show its picture).
++    Map {
++        id: i32,
++    },
+ }
+ impl Screen {
+     /// The id native mods see for this screen (`ScreenView.id`, the
+@@ -300,6 +306,7 @@ impl Screen {
+             Screen::Mod => "mod",
+             Screen::HudEditor => "hud_editor",
+             Screen::Studio => "studio",
++            Screen::Map { .. } => "map",
+         }
+     }
+ }
+@@ -1143,6 +1150,18 @@ struct Game<'a> {
+     /// `horizon-ctl gpu-passes detail`: also dispatch times and counters.
+     gpu_pass_detail: bool,
+     screen: Screen,
++    /// The item id whose `minecraft:map_id` opened the map screen, for its
++    /// title (NclRf private train: a content mod's magic map names itself).
++    map_item: Option<String>,
++    /// A map the player is holding up in front of the camera: the map id, the
++    /// item id for the title, and the ticks left (kept for the old screen).
++    held_map: Option<(i32, String, u32)>,
++    /// The hand projection and viewport of the frame being drawn: the held
++    /// map's picture is projected into the first-person hand pose with them.
++    hand_projection: Option<glam::Mat4>,
++    /// NclRf private train: trophy block positions near the camera (tick, list).
++    tf_trophy_cache: std::cell::RefCell<Option<(i64, Vec<([i32; 3], u8)>)>>,
++    hand_viewport: [f32; 2],
+     screen_state: screen_build::ScreenState,
+     window: Option<Arc<Window>>,
+     /// What `window_resize` last reported: the physical size and the GUI settings behind the scaled size.
+@@ -4483,6 +4502,7 @@ impl Game<'_> {
+     }
+     fn tick(&mut self) -> Result<()> {
+         self.expire_client_cracks();
++        self.tick_held_map();
+         if self.agent.hold_server {
+             return Ok(());
+         }
+@@ -4611,6 +4631,9 @@ impl Game<'_> {
+         if running {
+             horizon_client::spans::time("tick_lan_packets", || self.tick_lan_packets());
+             sent = horizon_client::spans::time("tick_blocks", || self.tick_blocks())?;
++            self.tick_tf_boss_spawners();
++            self.tick_tf_portal();
++            self.tick_tf_portal_ritual();
+             // What the blocks spawned (a dispensed minecart, a lit TNT, a
+             // placed boat) joins before the entities tick.
+             span("mods_joins_flush", || self.native_joins_flush(false, 0));
+@@ -5204,6 +5227,9 @@ impl Game<'_> {
+         }
+         // The mod layers above the last vanilla layer drawn.
+         self.draw_mod_gui_layers(None, &mut batch);
++        if show_hud && self.screen == Screen::Playing {
++            self.draw_held_map(&mut batch);
++        }
+         self.hud_layer_next = None;
+         // Screen.extractBlurredBackground blurs the world and HUD, while the
+         // screen's background, widgets, toasts and debug overlay stay sharp.
+@@ -5289,6 +5315,7 @@ impl Game<'_> {
+                 self.draw_pad_menu_guide(&mut batch, from);
+             }
+             Screen::Chat => self.draw_chat_screen(&mut batch),
++            Screen::Map { id } => self.draw_map_screen(&mut batch, id),
+             Screen::Playing | Screen::Options | Screen::Win => {}
+         }
+         // ScreenEvent.Render.Post: the open screen has drawn itself and its
+@@ -8712,6 +8739,9 @@ impl Game<'_> {
+                 size[1].max(1) as f32,
+                 depth_far,
+             );
++            self.hand_projection =
++                Some(glam::Mat4::from_cols_array(&hand_projection));
++            self.hand_viewport = [size[0] as f32, size[1].max(1) as f32];
+             self.screen_quads(alpha as f32, size, scale, hand_projection)
+         };
+         if !title {
+@@ -10716,6 +10746,10 @@ impl<'a> Game<'a> {
+             gpu_passes: false,
+             gpu_pass_detail: false,
+             screen: Screen::Playing,
++            map_item: None,
++            hand_projection: None,
++            hand_viewport: [1.0, 1.0],
++            held_map: None,
+             screen_state: screen_build::ScreenState::default(),
+             window: None,
+             resize_state: None,
+@@ -10938,6 +10972,7 @@ impl<'a> Game<'a> {
+             crystal_model: prepared.crystal_model,
+             cushion_model: prepared.cushion_model,
+             entity_models: prepared.entity_models,
++            tf_trophy_cache: Default::default(),
+             carts: Default::default(),
+             watched_vehicles: Vec::new(),
+             jukebox_sounds: HashMap::new(),
+@@ -11333,8 +11368,14 @@ pub(crate) fn run_with(
+     crate::game::part_admission::admit_parts(mod_api::__private::mods())?;
+     // The structure types those mods registered, handed to the engine before
+     // any world opens, as its StructureRegistry reads them.
++    let mut installed_structure_types = native_structure_types::installed_structure_types();
++    // NclRf private train: the Twilight Forest port's single-template landmark
++    // structures (its structure JSONs name `twilightforest:landmark`).
++    installed_structure_types.extend(
++        horizon_world::worldgen::structure::tf_landmarks::installed_structure_types(),
++    );
+     if horizon_world::worldgen::structure::mod_types::install_mod_structure_types(
+-        native_structure_types::installed_structure_types(),
++        installed_structure_types,
+     )
+     .is_err()
+     {
+diff --git a/crates/horizon-client/src/game/blocks/cartography.rs b/crates/horizon-client/src/game/blocks/cartography.rs
+index 3d04a7c..abb3a45 100644
+--- a/crates/horizon-client/src/game/blocks/cartography.rs
++++ b/crates/horizon-client/src/game/blocks/cartography.rs
+@@ -159,11 +159,46 @@ impl Game<'_> {
+     /// `(x, y)` drawn `scale` GUI pixels per map pixel. Only those with
+     /// `renderOnFrame` (`MapDecorationType.showOnItemFrame`) are drawn: the
+     /// screen's `map` skips the player arrows and the two markers.
+-    fn draw_map_decorations(&self, batch: &mut HudBatch, id: i32, x: f32, y: f32, scale: f32) {
++    pub(in crate::game) fn draw_map_decorations(&self, batch: &mut HudBatch, id: i32, x: f32, y: f32, scale: f32) {
++        self.draw_map_decorations_for(batch, id, x, y, scale, true);
++    }
++    /// [`Self::draw_map_decorations`] with the frame rule given: `show_only_frame`
++    /// is false for a map held in the hand, which also shows the player's arrow.
++    pub(in crate::game) fn draw_map_decorations_for(
++        &self,
++        batch: &mut HudBatch,
++        id: i32,
++        x: f32,
++        y: f32,
++        scale: f32,
++        show_only_frame: bool,
++    ) {
+         let Some(map) = self.maps.data.get(&id) else {
+             return;
+         };
+-        for d in map.decorations.iter().filter(|d| shown_on_frame(d.sprite)) {
++        static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++        if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
++            log::warn!("Horizon: map {} decorations: {:?}", id,
++                map.decorations.iter().map(|d| d.sprite.clone()).collect::<Vec<_>>());
++        }
++        for d in map
++            .decorations
++            .iter()
++            .filter(|d| !show_only_frame || shown_on_frame(d.sprite))
++        {
++            // A Twilight Forest landmark: the original's map icon is the boss's
++            // head; the trophy item's icon shows that head, so draw the item.
++            if let Some(item) = super::maps::tf_icon_item(&d.sprite)
++                .filter(|_| !self.gui.atlas.sprites.contains_key(d.sprite))
++            {
++                let p = glam::Mat4::from_translation(glam::Vec3::new(x, y, 0.0))
++                    * glam::Mat4::from_scale(glam::Vec3::new(scale, scale, 1.0))
++                    * super::maps::decoration_pose(d, 0.0);
++                let at = p.transform_point3(glam::Vec3::ZERO);
++                let stack = ItemStack::new(item, 1);
++                self.draw_item(batch, &stack, at.x - 8.0, at.y - 8.0);
++                continue;
++            }
+             let Some(s) = self.gui.atlas.sprites.get(d.sprite).copied() else {
+                 continue;
+             };
+diff --git a/crates/horizon-client/src/game/blocks/maps/mod.rs b/crates/horizon-client/src/game/blocks/maps/mod.rs
+index ac25b54..8e54d79 100644
+--- a/crates/horizon-client/src/game/blocks/maps/mod.rs
++++ b/crates/horizon-client/src/game/blocks/maps/mod.rs
+@@ -671,7 +671,7 @@ impl Default for Maps {
+     }
+ }
+ /// `MapColor.getColorFromPackedId` as RGBA bytes (NONE is transparent).
+-fn packed_rgba(packed: u8) -> [u8; 4] {
++pub(in crate::game) fn packed_rgba(packed: u8) -> [u8; 4] {
+     let id = usize::from(packed >> 2);
+     if id == 0 || id >= MAP_COLORS.len() {
+         return [0; 4];
+@@ -686,6 +686,60 @@ fn packed_rgba(packed: u8) -> [u8; 4] {
+ pub(super) fn map_id(stack: &ItemStack) -> Option<i32> {
+     stack.data().and_then(|d| d.map_id)
+ }
++/// The Twilight Forest landmarks a magic map marks, with the trophy item
++/// drawn for each (the original mod's map icons are the bosses' heads; the
++/// trophy item's icon is that head on its pedestal).
++const TF_MAP_ICONS: [(&str, &str); 10] = [
++    ("twilightforest:lich_tower", "twilightforest:map/decorations/lich_tower"),
++    ("twilightforest:hydra_lair", "twilightforest:map/decorations/hydra_lair"),
++    ("twilightforest:naga_courtyard", "twilightforest:map/decorations/naga_courtyard"),
++    ("twilightforest:aurora_palace", "twilightforest:map/decorations/aurora_palace"),
++    ("twilightforest:labyrinth", "twilightforest:map/decorations/labyrinth"),
++    ("twilightforest:dark_tower", "twilightforest:map/decorations/dark_tower"),
++    ("twilightforest:knight_stronghold", "twilightforest:map/decorations/knight_stronghold"),
++    ("twilightforest:yeti_cave", "twilightforest:map/decorations/yeti_lair"),
++    ("twilightforest:quest_grove", "twilightforest:map/decorations/quest_grove"),
++    ("twilightforest:final_castle", "twilightforest:map/decorations/final_castle"),
++];
++
++/// Trophy items drawn when the atlas has no map icon sprite.
++const TF_FALLBACK_ITEMS: [(&str, &str); 9] = [
++    ("twilightforest:lich_tower", "twilightforest:lich_trophy"),
++    ("twilightforest:hydra_lair", "twilightforest:hydra_trophy"),
++    ("twilightforest:naga_courtyard", "twilightforest:naga_trophy"),
++    ("twilightforest:aurora_palace", "twilightforest:snow_queen_trophy"),
++    ("twilightforest:labyrinth", "twilightforest:minoshroom_trophy"),
++    ("twilightforest:dark_tower", "twilightforest:ur_ghast_trophy"),
++    ("twilightforest:knight_stronghold", "twilightforest:knight_phantom_trophy"),
++    ("twilightforest:yeti_cave", "twilightforest:alpha_yeti_trophy"),
++    ("twilightforest:quest_grove", "twilightforest:quest_ram_trophy"),
++];
++
++/// The item icon (as a decoration sprite) of the landmark `id`.
++fn tf_icon_sprite(id: &str) -> Option<&'static str> {
++    TF_MAP_ICONS
++        .iter()
++        .find(|(structure, _)| *structure == id)
++        .map(|(_, icon)| *icon)
++}
++
++/// The landmark id a decoration sprite stands for.
++fn tf_icon_type(sprite: &str) -> Option<&'static str> {
++    TF_MAP_ICONS
++        .iter()
++        .find(|(_, icon)| *icon == sprite)
++        .map(|(structure, _)| *structure)
++}
++
++/// The item whose icon a TF map decoration draws.
++pub(in crate::game) fn tf_icon_item(sprite: &str) -> Option<&'static str> {
++    let (structure, _) = TF_MAP_ICONS.iter().find(|(_, icon)| *icon == sprite)?;
++    TF_FALLBACK_ITEMS
++        .iter()
++        .find(|(id, _)| id == structure)
++        .map(|(_, item)| *item)
++}
++
+ /// `MapDecorationTypes` Horizon draws: (type, sprite).
+ const DECORATION_TYPES: [(&str, &str); 40] = [
+     ("player", "map/decorations/player"),
+@@ -780,6 +834,7 @@ fn decoration_sprite(id: &str) -> Option<&'static str> {
+         .iter()
+         .find(|(n, _)| *n == name)
+         .map(|(_, sprite)| *sprite)
++        .or_else(|| tf_icon_sprite(id))
+         .or_else(|| horizon_client::map_decoration_types::registered().sprite(id))
+ }
+ /// The type a decoration's sprite stands for, as its registry names it (a mod's with its
+@@ -789,6 +844,7 @@ fn decoration_type(sprite: &str) -> Option<&'static str> {
+         .iter()
+         .find(|(_, s)| *s == sprite)
+         .map(|(name, _)| *name)
++        .or_else(|| tf_icon_type(sprite))
+         .or_else(|| horizon_client::map_decoration_types::registered().id_of(sprite))
+ }
+ impl Game<'_> {
+@@ -797,6 +853,26 @@ impl Game<'_> {
+         DECORATION_TYPES.iter().any(|(_, s)| *s == sprite)
+     }
+ }
++/// Files the landmark decorations on map `m` (once; a decoration whose key is
++/// already there is replaced in place).
++fn add_tf_icons(m: &mut MapData, icons: &[(&'static str, f64, f64)], game_time: i64) {
++    for (structure, x, z) in icons {
++        let Some(sprite) = tf_icon_sprite(structure) else {
++            continue;
++        };
++        log::warn!("Horizon: tf map icon {} -> {} at {},{}", structure, sprite, x, z);
++        m.add_decoration(
++            sprite,
++            Some(game_time),
++            Key::Item(JavaString::from(format!("tf:{structure}").as_str())),
++            *x,
++            *z,
++            0.0,
++            None,
++        );
++    }
++}
++
+ /// A named `minecraft:map_decorations` entry: key, sprite, x, z, rotation.
+ type StaticDecoration = (JavaString, &'static str, f64, f64, f32);
+ 
+@@ -875,6 +951,104 @@ fn decoration_rotation(nether: bool, game_time: i64, y_rot: f64) -> u8 {
+     }
+ }
+ impl Game<'_> {
++    /// `map_id`, falling back to the item definition's `minecraft:map_id`
++    /// component: a content item's components do not materialize on the stack.
++    fn map_id_of(&self, stack: &ItemStack) -> Option<i32> {
++        map_id(stack).or_else(|| self.items().get(&stack.item).and_then(|info| info.map_id))
++    }
++    /// Queues map `id`'s pixels for the GUI atlas at `rect`, through the
++    /// HUD-time patch queue so a map drawn after the frame's own upload list is
++    /// built still reaches the atlas on the next frame.
++    pub(in crate::game) fn push_map_texture_patch(&mut self, id: i32, rect: Rect) {
++        let Some(m) = self.maps.data.get(&id) else {
++            return;
++        };
++        let rgba: Vec<u8> = m.colors.iter().flat_map(|&c| packed_rgba(c)).collect();
++        let (w, h) = (self.gui.atlas.width as f32, self.gui.atlas.height as f32);
++        self.text_patches
++            .get_mut()
++            .push(horizon_client::font::Patch {
++                x: (rect.u0 * w).round() as u32,
++                y: (rect.v0 * h).round() as u32,
++                width: 128,
++                height: 128,
++                rgba,
++            });
++    }
++    /// Makes map `id` the map a held item shows on this side: creates its data
++    /// (centred on the player) when the render thread has none, marks the
++    /// landmarks and the player's arrow, then paints what the player can see.
++    pub(in crate::game) fn tick_held_map_texture(&mut self, id: i32) {
++        let Some(p) = self.player.as_ref().map(|p| p.position) else {
++            return;
++        };
++        let dim = self.dimension_id().to_owned();
++        let missing = !self.maps.data.contains_key(&id);
++        if missing {
++            self.maps.missing.remove(&id);
++            let mut m = MapData::fresh(p.x, p.z, 4, &dim);
++            if dim == "twilightforest:twilight_forest" {
++                let icons = self.tf_map_icon_positions(&m.center);
++                add_tf_icons(&mut m, &icons, self.world.game_time);
++            }
++            m.add_decoration(
++                PLAYER,
++                Some(self.world.game_time),
++                Key::Player(HOST),
++                p.x,
++                p.z,
++                f64::from(self.yaw),
++                None,
++            );
++            self.maps.data.insert(id, m);
++        }
++        // A held map sweeps its picture every frame (the hand shows it).
++        self.update_map(id);
++        // Landmark icons may arrive after the map data was created (the client
++        // builds it before the server has cached the structure positions).
++        if dim == "twilightforest:twilight_forest"
++            && let Some(m) = self.maps.data.get(&id)
++            && !m
++                .decorations
++                .iter()
++                .any(|d| matches!(&d.key, Key::Item(k) if k.to_string_lossy().starts_with("tf:")))
++        {
++            let center = m.center;
++            let icons = self.tf_map_icon_positions(&center);
++            if !icons.is_empty()
++                && let Some(m) = self.maps.data.get_mut(&id)
++            {
++                add_tf_icons(m, &icons, self.world.game_time);
++            }
++        }
++        if let Some(m) = self.maps.data.get(&id) {
++        }
++    }
++    /// The trophy item whose icon the decoration sprite draws, if it is one of
++    /// the Twilight Forest boss markers.
++    pub(in crate::game) fn tf_map_icon_item(&self, sprite: &str) -> Option<&'static str> {
++        tf_icon_item(sprite)
++    }
++    /// The sprite, map-pixel x and y of map `id`'s decorations, for the held
++    /// map drawing (the map module's `Decoration` stays private).
++    pub(in crate::game) fn map_decoration_list(&self, id: i32) -> Vec<(String, f32, f32)> {
++        self.maps
++            .data
++            .get(&id)
++            .map(|map| {
++                map.decorations
++                    .iter()
++                    .map(|d| {
++                        (
++                            d.sprite.to_owned(),
++                            f32::from(d.x) / 2.0 + 64.0,
++                            f32::from(d.y) / 2.0 + 64.0,
++                        )
++                    })
++                    .collect()
++            })
++            .unwrap_or_default()
++    }
+     fn dimension_id(&self) -> &'static str {
+         self.dim.id()
+     }
+@@ -1335,6 +1509,7 @@ impl Game<'_> {
+     }
+     /// Held maps update; every carried map tracks the player marker.
+     pub(super) fn tick_maps(&mut self) {
++        self.ensure_content_maps();
+         let Some(p) = self.player.as_ref().map(|p| p.position) else {
+             return;
+         };
+@@ -1353,14 +1528,14 @@ impl Game<'_> {
+         let held: Vec<i32> = [Some(self.selected), Some(super::shield::OFFHAND_SLOT)]
+             .into_iter()
+             .flatten()
+-            .filter_map(|i| self.stack_in(i).and_then(map_id))
++            .filter_map(|i| self.stack_in(i).and_then(|s| self.map_id_of(s)))
+             .collect();
+         let carried: Vec<(i32, Vec<StaticDecoration>)> = self
+             .inventory
+             .iter()
+             .chain(std::iter::once(&self.offhand))
+             .flatten()
+-            .filter_map(|s| Some((map_id(s)?, static_decorations(s))))
++            .filter_map(|s| Some((self.map_id_of(s)?, static_decorations(s))))
+             .collect();
+         let (yaw, dim) = (self.yaw, self.dimension_id());
+         let game_time = self.world.game_time;
+@@ -1394,7 +1569,96 @@ impl Game<'_> {
+             self.update_map(id);
+         }
+     }
+-    /// The maps the player carries, for `status`: how many of their pixels
++    /// Gives every carried content-map item a real `MapItemSavedData` (created
++    /// fresh the first time, loaded from `data/minecraft/maps/<id>.dat` after a
++    /// restart) and makes sure the Twilight Forest landmarks are marked on it.
++    pub(in crate::game) fn ensure_content_maps(&mut self) {
++        let Some(p) = self.player.as_ref().map(|p| p.position) else {
++            return;
++        };
++        let dim = self.dimension_id();
++        let mut carried: Vec<(i32, u8)> = Vec::new();
++        for stack in self.inventory.iter().flatten().chain(self.offhand.iter()) {
++            let Some(id) = self.map_id_of(stack) else { continue };
++            if !stack.item.starts_with("twilightforest:") {
++                continue;
++            }
++            let scale = 4; // the largest vanilla scale: the whole landmark search area fits
++            carried.push((id, scale));
++        }
++        if carried.is_empty() {
++            return;
++        }
++        for (id, _) in &carried {
++            if !self.maps.data.contains_key(id) && !self.maps.missing.contains(id) {
++                // `MapItem.getSavedData`: whatever a save holds loads first.
++                let _ = self.map(*id);
++            }
++        }
++        // Which carried maps still need the landmark icons, and their centres.
++        let mut need: Vec<(i32, [i32; 2])> = Vec::new();
++        for (id, _) in &carried {
++            if let Some(m) = self.maps.data.get(id) {
++                let has_icons = m.decorations.iter().any(|d| {
++                    matches!(&d.key, Key::Item(k) if k.to_string_lossy().starts_with("tf:"))
++                });
++                if !has_icons && m.dimension == dim {
++                    need.push((*id, m.center));
++                }
++            }
++        }
++        let tf_dim = dim == "twilightforest:twilight_forest";
++        for (id, center) in need {
++            let icons = if tf_dim {
++                self.tf_map_icon_positions(&center)
++            } else {
++                Vec::new()
++            };
++            let game_time = self.world.game_time;
++            if let Some(m) = self.maps.data.get_mut(&id) {
++                add_tf_icons(m, &icons, game_time);
++            }
++        }
++        // Maps with no saved data at all become fresh, centred on the player.
++        for (id, scale) in carried {
++            log::warn!("ensure map id={id} scale={scale} has={}", self.maps.data.contains_key(&id));
++            if self.maps.data.contains_key(&id) {
++                continue;
++            }
++            self.maps.missing.remove(&id);
++            let mut m = MapData::fresh(p.x, p.z, scale, dim);
++            if tf_dim {
++                let icons = self.tf_map_icon_positions(&m.center);
++                add_tf_icons(&mut m, &icons, self.world.game_time);
++            }
++            self.maps.data.insert(id, m);
++        }
++    }
++    /// Where the nearest Twilight Forest landmarks are around `center` (world
++    /// coordinates), found through the worldgen locator.
++    fn tf_map_icon_positions(&self, center: &[i32; 2]) -> Vec<(&'static str, f64, f64)> {
++        // The client creates its own held-map data and has no structure locator;
++        // the integrated server computes the landmarks once and caches them here.
++        static CACHE: std::sync::Mutex<Vec<(&'static str, f64, f64)>> =
++            std::sync::Mutex::new(Vec::new());
++        let Some(locator) = self.end.locator() else {
++            return CACHE.lock().map(|c| c.clone()).unwrap_or_default();
++        };
++        let mut out = Vec::new();
++        for (structure, _) in TF_MAP_ICONS {
++            let names = [structure.to_string()];
++            if let Some((_, at)) = locator.locate(&names, [center[0], 64, center[1]], 64) {
++                out.push((structure, f64::from(at[0]), f64::from(at[2])));
++            }
++        }
++        if !out.is_empty()
++            && let Ok(mut cache) = CACHE.lock()
++        {
++            *cache = out.clone();
++        }
++        out
++    }
++    /// The maps the player carries, for `status`
+     /// are drawn, and their decorations.
+     pub(super) fn maps_status(&self) -> Vec<serde_json::Value> {
+         self.inventory
+@@ -1687,6 +1951,7 @@ impl Game<'_> {
+     }
+     /// The atlas slot showing map `id`, its texture uploaded when it changed.
+     pub(super) fn map_texture(&mut self, id: i32) -> Option<Rect> {
++        log::warn!("map_texture id={id} had={}", self.maps.data.contains_key(&id));
+         self.map(id)?;
+         let slot = match self.maps.slots.show(&id) {
+             Some(slot) => slot,
+diff --git a/crates/horizon-client/src/game/interface/bossbars.rs b/crates/horizon-client/src/game/interface/bossbars.rs
+index 746bb54..7ba9fc7 100644
+--- a/crates/horizon-client/src/game/interface/bossbars.rs
++++ b/crates/horizon-client/src/game/interface/bossbars.rs
+@@ -670,6 +670,60 @@ impl Game<'_> {
+                 });
+             }
+         }
++        // NclRf private train: content entities the Twilight Forest port marks
++        // as bosses get a real boss bar, like the wither's: the mob's own
++        // health, its translation key, and a colour per landmark boss. A
++        // content entity type cannot ask for one through the mod API, so the
++        // private overlay keeps the table; the content side owns the names
++        // (`entity.twilightforest.*` translations).
++        if viewer.here {
++            const CONTENT_BOSSES: &[(&str, i32)] = &[
++                ("twilightforest:lich", 5),
++                ("twilightforest:naga", 3),
++                ("twilightforest:hydra", 2),
++                ("twilightforest:ur_ghast", 6),
++                ("twilightforest:snow_queen", 1),
++                ("twilightforest:minoshroom", 2),
++                ("twilightforest:alpha_yeti", 1),
++                ("twilightforest:armored_giant", 6),
++                ("twilightforest:giant_miner", 6),
++                ("twilightforest:king_spider", 2),
++                ("twilightforest:knight_phantom", 1),
++                ("twilightforest:carminite_golem", 2),
++            ];
++            let range = f64::from(10.min(viewer.view_chunks.max(0)) * 16);
++            for m in self.mobs.iter().filter(|m| m.alive() && !m.removed) {
++                let Some(&(_, color)) = CONTENT_BOSSES.iter().find(|(id, _)| *id == m.kind.id) else {
++                    continue;
++                };
++                let (dx, dz) = (m.position.x - viewer.at[0], m.position.z - viewer.at[2]);
++                if dx * dx + dz * dz > range * range {
++                    continue;
++                }
++                let progress = (m.health / m.attrs.max_health).clamp(0.0, 1.0);
++                let name = if let Some(text) = &m.custom_name_text {
++                    json_to_tag(&text.component())
++                } else if let Some(name) = &m.custom_name {
++                    Tag::String(name.as_str().into())
++                } else {
++                    // Content entity translation keys use a dot where the id
++                    // uses its namespace colon (`entity.twilightforest.lich`).
++                    let key = format!("entity.{}", m.kind.id.replacen(':', ".", 1));
++                    translate_tag(&key)
++                };
++                out.push(Offer {
++                    id: super::lan::entity_uuid(m.id),
++                    name,
++                    progress,
++                    color,
++                    overlay: 0,
++                    darken: false,
++                    music: false,
++                    fog: false,
++                    scope: Scope::Level(self.dim),
++                });
++            }
++        }
+         if viewer.here {
+             for (id, name, progress) in self.raid_bars_at(viewer.uuid) {
+                 out.push(Offer {
+diff --git a/crates/horizon-client/src/game/interface/debug_options.rs b/crates/horizon-client/src/game/interface/debug_options.rs
+index 45501d0..c728062 100644
+--- a/crates/horizon-client/src/game/interface/debug_options.rs
++++ b/crates/horizon-client/src/game/interface/debug_options.rs
+@@ -536,7 +536,8 @@ fn debug_options_interrupts(screen: Screen, playing_overlay: bool) -> bool {
+         | Screen::ServerLinks
+         | Screen::ConfirmLink
+         | Screen::DialogWarning
+-        | Screen::Mod => true,
++        | Screen::Mod
++        | Screen::Map { .. } => true,
+         Screen::Chat
+         | Screen::Options
+         | Screen::WorldOptions
+diff --git a/crates/horizon-client/src/game/interface/frame_geometry.rs b/crates/horizon-client/src/game/interface/frame_geometry.rs
+index bcb5237..683f02c 100644
+--- a/crates/horizon-client/src/game/interface/frame_geometry.rs
++++ b/crates/horizon-client/src/game/interface/frame_geometry.rs
+@@ -332,7 +332,11 @@ impl Game<'_> {
+                 continue;
+             };
+             let item_id = self.rendered_item_id(&stack.item);
+-            if let Some(id) = maps::map_id(&stack) {
++            // NclRf private train: a content item's map id is a default
++            // component, so a stack's own data has none; the item table does.
++            let held_map_id = maps::map_id(&stack)
++                .or_else(|| self.items().get(&stack.item).and_then(|info| info.map_id));
++            if let Some(id) = held_map_id {
+                 use horizon_client::first_person::{MapHold, map_arm_poses, one_handed_map_pose};
+                 let hold = MapHold::of(hand, off_hand_empty);
+                 // renderOneHandedMap and renderTwoHandedMap: the arms under
+diff --git a/crates/horizon-client/src/game/interface/inventory_slots.rs b/crates/horizon-client/src/game/interface/inventory_slots.rs
+index f95e370..bb9eb1a 100644
+--- a/crates/horizon-client/src/game/interface/inventory_slots.rs
++++ b/crates/horizon-client/src/game/interface/inventory_slots.rs
+@@ -6,7 +6,7 @@ use super::*;
+ thread_local! { pub(in crate::game) static SLOT_POSITIONS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+ 
+ impl Game<'_> {
+-    pub(super) fn draw_item(&self, batch: &mut HudBatch, stack: &ItemStack, x: f32, y: f32) {
++    pub(in crate::game) fn draw_item(&self, batch: &mut HudBatch, stack: &ItemStack, x: f32, y: f32) {
+         // `GuiGraphicsExtractor.item`: the resolved item model (tints, foil and
+         // special renderers included), then the decorations.
+         self.draw_item_model(batch, stack, x, y);
+diff --git a/crates/horizon-client/src/game/interface/map_screen.rs b/crates/horizon-client/src/game/interface/map_screen.rs
+new file mode 100644
+index 0000000..4bb7e73
+--- /dev/null
++++ b/crates/horizon-client/src/game/interface/map_screen.rs
+@@ -0,0 +1,188 @@
++﻿//! Maps held up in front of the camera (NclRf private train; the engine had
++//! no `MapScreen`). A filled map carries a `minecraft:map_id`; the server sends
++//! its 128x128 picture through `PlayerRef::send_map`. Using such an item makes
++//! this screen's drawing appear as a parchment-framed map over the HUD while
++//! the player keeps playing, the way the original Twilight Forest magic map is
++//! held in hand: the item's own name below it and the player's arrow at the
++//! centre (the picture is centred on the player when it is sent). The boss
++//! markers are baked into the picture by the content mod.
++use super::Game;
++use horizon_client::hud::{HudBatch, rgba};
++use horizon_client::items::ItemStack;
++
++/// How many ticks a held map stays up after use (10 seconds).
++const HELD_MAP_TICKS: u32 = 200;
++
++impl Game<'_> {
++    /// The map `id` held up in front of the camera, titled by `item`.
++    pub(super) fn show_held_map(&mut self, id: i32, item: String) {
++        self.held_map = Some((id, item, HELD_MAP_TICKS));
++    }
++
++    /// Count the held map's display time down.
++    pub(super) fn tick_held_map(&mut self) {
++        if let Some((_, _, ticks)) = &mut self.held_map {
++            *ticks = ticks.saturating_sub(1);
++            if *ticks == 0 {
++                self.held_map = None;
++            }
++        }
++    }
++
++    /// The held map's item name, from its item id.
++    fn map_lang_name(item: &str) -> String {
++        let (namespace, path) = item.split_once(':').unwrap_or(("minecraft", item));
++        // A blank content map shows the filled map's name once opened.
++        let filled = match path {
++            "magic_map" => "filled_magic_map",
++            "maze_map" => "filled_maze_map",
++            "ore_map" => "filled_ore_map",
++            "boss_map" => "filled_boss_map",
++            other => other,
++        };
++        horizon_client::lang::get(&format!("item.{namespace}.{filled}"))
++    }
++
++    /// A map drawn as a parchment-framed picture with a shadow, its title and
++    /// the player's own arrow at the centre.
++    fn draw_map_picture(&mut self, batch: &mut HudBatch, id: i32, item: &str, hint: bool) {
++        self.draw_map_picture_at(batch, id, item, 1.0, 0.5, hint);
++    }
++
++    /// [`Self::draw_map_picture`] with the picture's size/centre as fractions of
++    /// the view: `scale` of the full-screen size, `height_frac` of the screen
++    /// height for its centre (a held map sits low and to the right by default).
++    fn draw_map_picture_at(
++        &mut self,
++        batch: &mut HudBatch,
++        id: i32,
++        item: &str,
++        scale: f32,
++        centre_x_frac: f32,
++        hint: bool,
++    ) {
++        let (w, h) = (batch.width, batch.height);
++        let size = ((w.min(h) * 0.86).min(600.0)) * scale;
++        let frame = 12.0 * scale;
++        let x = w * centre_x_frac - size / 2.0;
++        let y = h * 0.55 - size / 2.0;
++        let atlas = &self.gui.atlas;
++        // Soft shadow, dark wooden border, parchment rim, inner edge.
++        batch.fill(
++            atlas,
++            x - frame - 8.0,
++            y - frame - 8.0,
++            size + 2.0 * frame + 16.0,
++            size + 2.0 * frame + 16.0,
++            rgba(0x00, 0x00, 0x00, 0x70),
++        );
++        batch.fill(
++            atlas,
++            x - frame,
++            y - frame,
++            size + 2.0 * frame,
++            size + 2.0 * frame,
++            rgba(0x3b, 0x2a, 0x16, 0xff),
++        );
++        batch.fill(
++            atlas,
++            x - frame + 3.0,
++            y - frame + 3.0,
++            size + 2.0 * frame - 6.0,
++            size + 2.0 * frame - 6.0,
++            rgba(0xd9, 0xc4, 0x96, 0xff),
++        );
++        batch.fill(
++            atlas,
++            x - 2.0,
++            y - 2.0,
++            size + 4.0,
++            size + 4.0,
++            rgba(0x2a, 0x1c, 0x0e, 0xff),
++        );
++        if let Some(rect) = self.map_texture(id) {
++            // Upload this map's pixels in the same batch that draws them: the
++            // HUD patch list is staged before the frame's first pass, so a patch
++            // pushed here reaches the atlas reliably.
++            if let Some(map) = self.maps.data.get(&id) {
++                let rgba: Vec<u8> = map.colors.iter().flat_map(|&c| crate::game::maps::packed_rgba(c)).collect();
++                let (w, h) = (self.gui.atlas.width as f32, self.gui.atlas.height as f32);
++                batch.patches.push(horizon_client::font::Patch {
++                    x: (rect.u0 * w).round() as u32,
++                    y: (rect.v0 * h).round() as u32,
++                    width: 128,
++                    height: 128,
++                    rgba,
++                });
++            }
++            batch.rect_uv(x, y, size, size, rect, u32::MAX);
++            // MapRenderer draws decorations in map pixels scaled by the screen.
++            self.draw_map_decorations_for(batch, id, x, y, size / 128.0, false);
++        }
++        let title = Self::map_lang_name(item);
++        let tw = HudBatch::text_width(&self.gui.atlas, &title);
++        batch.text(
++            &self.gui.atlas,
++            &title,
++            (w - tw) / 2.0,
++            y + size + frame + 10.0,
++            u32::MAX,
++            true,
++        );
++        if hint {
++            let hint = "Press Esc to close";
++            let hw = HudBatch::text_width(&self.gui.atlas, hint);
++            batch.text(
++                &self.gui.atlas,
++                hint,
++                (w - hw) / 2.0,
++                y + size + frame + 30.0,
++                rgba(0xc0, 0xc0, 0xc0, 255),
++                true,
++            );
++        }
++    }
++
++    /// The map item in the player's hands (`ItemInfo::map_id` for a content
++    /// map, whose components do not materialize on the stack).
++    fn hand_map(&self) -> Option<(i32, String)> {
++        for stack in self
++            .held()
++            .into_iter()
++            .chain(self.offhand.as_ref())
++        {
++            let id = stack
++                .data()
++                .and_then(|data| data.map_id)
++                .or_else(|| self.items().get(&stack.item).and_then(|info| info.map_id))?;
++            return Some((id, stack.item.to_string()));
++        }
++        None
++    }
++    /// The magic map held in the hand: the map's picture and decorations
++    /// drawn through the same path as the screen map (the GUI-atlas texture
++    /// upload the engine already does), placed as a held item in the view.
++    pub(super) fn draw_held_map(&mut self, batch: &mut HudBatch) {
++        let Some((id, item)) = self.hand_map() else {
++            return;
++        };
++        self.tick_held_map_texture(id);
++        self.draw_map_picture_at(batch, id, &item, 0.52, 0.72, false);
++    }
++
++    /// The full-screen map screen (kept for a `Screen::Map`).
++    pub(super) fn draw_map_screen(&mut self, batch: &mut HudBatch, id: i32) {
++        let (w, h) = (batch.width, batch.height);
++        batch.fill_gradient(
++            &self.gui.atlas,
++            (0.0, 0.0, w, h),
++            rgba(0x10, 0x10, 0x10, 0xC0),
++            rgba(0x10, 0x10, 0x10, 0xD0),
++        );
++        let item = self
++            .map_item
++            .clone()
++            .unwrap_or_else(|| "minecraft:filled_map".to_owned());
++        self.draw_map_picture(batch, id, &item, true);
++    }
++}
+diff --git a/crates/horizon-client/src/game/interface/play_keys.rs b/crates/horizon-client/src/game/interface/play_keys.rs
+index a2fc208..fca5fce 100644
+--- a/crates/horizon-client/src/game/interface/play_keys.rs
++++ b/crates/horizon-client/src/game/interface/play_keys.rs
+@@ -97,6 +97,7 @@ impl Game<'_> {
+                 Screen::Mod => self.close_mod_screen(),
+                 Screen::Studio => self.close_studio_screen(),
+                 Screen::HudEditor => self.close_hud_editor(),
++                Screen::Map { .. } => self.set_screen(Screen::Playing),
+             },
+             // `checkHotbarKeyPressed`: the keys the controls bind to the off
+             // hand and the hotbar slots, so a rebound key swaps instead of
+diff --git a/crates/horizon-client/src/game/interface/screens.rs b/crates/horizon-client/src/game/interface/screens.rs
+index 1d400d8..dea82d2 100644
+--- a/crates/horizon-client/src/game/interface/screens.rs
++++ b/crates/horizon-client/src/game/interface/screens.rs
+@@ -85,7 +85,8 @@ impl Screen {
+             | Self::CommandBlock
+             | Self::BlockEditor
+             | Self::DebugOptions
+-            | Self::HudEditor => true,
++            | Self::HudEditor
++            | Self::Map { .. } => true,
+         }
+     }
+     /// `Screen.isAllowedInPortal`: `LocalPlayer.handlePortalTransitionEffect`
+@@ -121,7 +122,7 @@ impl Screen {
+             | Self::Mod
+             // The HUD editor shows the HUD it moves.
+             | Self::HudEditor
+-            | Self::Studio | Self::EmoteWheel => false,
++            | Self::Studio | Self::EmoteWheel | Self::Map { .. } => false,
+             // WinScreen.extractBackground: the poem fills the screen with the End portal, the
+             // credits alone blur. Game::menu_blur knows which one rolls.
+             Self::Win => false,

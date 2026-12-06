@@ -1,0 +1,52 @@
+diff --git a/crates/horizon-client/src/game/modding/native_menus.rs b/crates/horizon-client/src/game/modding/native_menus.rs
+index cc2286e..cdc0d36 100644
+--- a/crates/horizon-client/src/game/modding/native_menus.rs
++++ b/crates/horizon-client/src/game/modding/native_menus.rs
+@@ -110,6 +110,19 @@ impl Game<'_> {
+             MenuReplace::InPlace => self.guest_close_all(conn),
+         }
+     }
++    /// The mods' `open_menu_type`: a content mod menu type with no block behind it, the
++    /// player and the type's key from the caller.
++    pub(super) fn open_menu_type(
++        &mut self,
++        player: mod_api::PlayerRef,
++        menu: mod_api::MenuKey,
++        title: Text,
++        extra: Vec<u8>,
++        replace: MenuReplace,
++    ) -> Result<Option<i32>, mod_api::OpenMenuError> {
++        self.player_open_mod_menu(player, menu, title, extra, None, replace)
++    }
++
+     /// `ServerPlayer.openMenu(provider, extraDataWriter)` for a content mod menu type and no
+     /// block: the type's container slots show empty and their clicks reach the mods, as
+     /// `open_menu`'s do; `extra` and `pos` go first in its `horizon:menu_extra` payload, and
+diff --git a/crates/horizon-mod-vocab/src/host/players.rs b/crates/horizon-mod-vocab/src/host/players.rs
+index 780a887..b6ebf0e 100644
+--- a/crates/horizon-mod-vocab/src/host/players.rs
++++ b/crates/horizon-mod-vocab/src/host/players.rs
+@@ -20,6 +20,23 @@ pub trait PlayersHost {
+ /// The server host's methods of the `players` area, implemented by the game and reached through [`ServerHost`].
+ #[horizon_mod_api_macros::host_area]
+ pub trait PlayersServerHost {
++    /// Side: server.
++    /// Opens the mod menu type `menu` for `player` with no block behind it: its container
++    /// slots start empty (the mod fills them through `ItemPlace::MenuSlot`), `extra` reaches
++    /// the client's own screen (at most `menu_extra::MAX_DATA` bytes), and the window it
++    /// returns is the one `menu_clicked` and `menu_closed` name. `replace` closes the open
++    /// menu first or in place, as `open_menu` does. Refused for a menu type this mod did not
++    /// declare, a player who is not here, a client that reads no blockless menu, and a menu
++    /// its own `guest_may_open` stops.
++    #[access(WorldOnly)]
++    fn open_menu_type(
++        &mut self,
++        player: PlayerRef,
++        menu: MenuKey,
++        title: Text,
++        extra: Vec<u8>,
++        replace: MenuReplace,
++    ) -> Result<Option<i32>, OpenMenuError>;
+     /// Side: server.
+     /// Create or retrieve a connectionless player for the level currently in place.
+     #[access(WorldOnly)]

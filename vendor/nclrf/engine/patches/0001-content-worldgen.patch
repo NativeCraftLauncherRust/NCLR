@@ -1,0 +1,597 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 65a3b7f..c5fcf19 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1866,6 +1866,7 @@ dependencies = [
+  "log",
+  "miniz_oxide 0.8.9",
+  "naga",
++ "nclrf-engine-api",
+  "objc2 0.6.5",
+  "objc2-app-kit 0.3.2",
+  "objc2-foundation 0.3.2",
+@@ -2838,6 +2839,7 @@ dependencies = [
+  "libm",
+  "log",
+  "lz4_flex",
++ "nclrf-engine-api",
+  "postcard",
+  "rustix 1.1.5",
+  "serde",
+@@ -3663,6 +3665,14 @@ dependencies = [
+  "winapi",
+ ]
+ 
++[[package]]
++name = "nclrf-engine-api"
++version = "0.1.0"
++dependencies = [
++ "serde",
++ "serde_json",
++]
++
+ [[package]]
+ name = "ndk"
+ version = "0.9.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index 52c624a..16ab2d2 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -76,6 +76,7 @@ members = [
+     "crates/horizon-release-sign",
+     "crates/horizon-mod-deps",
+     "xtask",
++    "nclrf/engine-api",
+ ]
+ resolver = "2"
+ 
+diff --git a/crates/horizon-client/src/game/runtime/resource_load.rs b/crates/horizon-client/src/game/runtime/resource_load.rs
+index f644b7b..07d664c 100644
+--- a/crates/horizon-client/src/game/runtime/resource_load.rs
++++ b/crates/horizon-client/src/game/runtime/resource_load.rs
+@@ -534,7 +534,7 @@ pub(super) fn take_modified_attribute_rows(
+ #[allow(clippy::too_many_arguments)]
+ pub(super) fn load_resources(
+     mut resolved: horizon_assets::resource_source::ResourceRoot,
+-    additional_data: Vec<Arc<horizon_client::datapack::DataPack>>,
++    mut additional_data: Vec<Arc<horizon_client::datapack::DataPack>>,
+     launch_world: Option<&str>,
+     vanilla_root: &std::path::Path,
+     settings: &Settings,
+@@ -672,6 +672,7 @@ pub(super) fn load_resources(
+         environment,
+         collision,
+     } = core;
++    let mut entity_models = entity_models;
+     let assets = Arc::new(assets);
+     let render = Arc::new(render);
+     // The namespaces of the mod block states registered now: what every level.dat saved from
+@@ -686,6 +687,54 @@ pub(super) fn load_resources(
+             .map(|state| state.name.as_str());
+         level_mods::set_block_namespaces(Some(level_mods::mod_namespaces(names)));
+     }
++    // The content mods' data files are a datapack of their own (the server's
++    // DataStore makes one too). Worldgen packs also have to see it, before the
++    // launch world's data preload opens a level: a content mod's dimension,
++    // noise settings and biomes live there, and without this pack the worldgen
++    // overrides cannot find them, so a registered level fails with "missing
++    // noise settings <mod>:...".
++    if !additional_data
++        .iter()
++        .any(|pack| pack.id == "file/horizon-content")
++    {
++        let content = horizon_client::datapack::DataPack::from_source(
++            "file/horizon-content".into(),
++            resolved.data_changes().clone(),
++        );
++        log::info!(
++            "Horizon: content worldgen packs: settings={} biomes={} features={}",
++            content.list_kinds(&["worldgen/noise_settings"]).len(),
++            content.list_kinds(&["worldgen/biome"]).len(),
++            content.list_kinds(&["worldgen/feature", "worldgen/configured_feature"]).len(),
++        );
++        let content = Arc::new(content);
++        crate::game::world_loading::set_content_pack(content.clone());
++        additional_data.push(content);
++    }
++    // NclRf private train: a content mod's converted entity models
++    // (`horizon_entity_model/*.json`, baked Part rows) join the vanilla table.
++    if !headless {
++        if let Some(content) = additional_data
++            .iter()
++            .find(|pack| pack.id == "file/horizon-content")
++        {
++            let mut rows = serde_json::Map::new();
++            for path in content.list_kinds(&["horizon_entity_model"]) {
++                if let Some(bytes) = content.read(&path)
++                    && let Ok(serde_json::Value::Object(map)) =
++                        serde_json::from_slice::<serde_json::Value>(&bytes)
++                {
++                    rows.extend(map);
++                }
++            }
++            if !rows.is_empty() {
++                entity_models = horizon_client::mobs::EntityModelDocument::merge(
++                    entity_models,
++                    serde_json::Value::Object(rows),
++                );
++            }
++        }
++    }
+     if let Some(folder) = launch_world {
+         world_loading::preload_launch_world(
+             folder,
+diff --git a/crates/horizon-client/src/game/runtime/resource_loader.rs b/crates/horizon-client/src/game/runtime/resource_loader.rs
+index 0d45a52..e936ee5 100644
+--- a/crates/horizon-client/src/game/runtime/resource_loader.rs
++++ b/crates/horizon-client/src/game/runtime/resource_loader.rs
+@@ -43,6 +43,8 @@ pub(super) struct EntityModels {
+     pub(super) evoker_fangs: Option<Arc<horizon_client::mobs::Part>>,
+     /// BannerModel's pole and flag (a raid captain's banner).
+     pub(super) banner: Option<(horizon_client::mobs::Part, horizon_client::mobs::Part)>,
++    /// NclRf private train: trophy heads, drawn by the private overlay.
++    pub(crate) trophy: crate::game::tf_trophy::TrophyModels,
+ }
+ 
+ impl EntityModels {
+@@ -56,6 +58,7 @@ impl EntityModels {
+             evoker_fangs: model("minecraft:evoker_fangs#main").map(Arc::new),
+             banner: model("minecraft:standing_banner#main")
+                 .zip(model("minecraft:standing_banner#flag")),
++            trophy: crate::game::tf_trophy::TrophyModels::load(document),
+         }
+     }
+ }
+diff --git a/crates/horizon-client/src/game/world/world_loading.rs b/crates/horizon-client/src/game/world/world_loading.rs
+index 201ac3b..2f87db3 100644
+--- a/crates/horizon-client/src/game/world/world_loading.rs
++++ b/crates/horizon-client/src/game/world/world_loading.rs
+@@ -441,6 +441,20 @@ static PRELOAD: std::sync::Mutex<Preload> = std::sync::Mutex::new(Preload::Idle)
+ /// at the title screen itself: many players only go to Multiplayer, and
+ /// small machines need the memory. Dropped after `PRELOAD_KEPT` away from
+ /// the world screens without a world opening.
++/// The content mods' data pack, installed once by the resource load: a level a
++/// mod registered at startup opens through a `PackResources` whose
++/// `additional_data` was captured before the content root existed, so the
++/// pack must be reachable here as well (its noise settings/biomes/dimensions
++/// are what make the registered level open at all).
++static CONTENT_PACK: std::sync::OnceLock<
++    Arc<horizon_client::datapack::DataPack>,
++> = std::sync::OnceLock::new();
++
++/// Install the content mods' data pack for later level opens. The first one stays.
++pub(crate) fn set_content_pack(pack: Arc<horizon_client::datapack::DataPack>) {
++    let _ = CONTENT_PACK.set(pack);
++}
++
+ pub(super) fn preload_world_data(
+     on_world_screens: bool,
+     resources: &std::path::Path,
+@@ -635,10 +649,22 @@ pub(super) fn packed_biomes(
+         .entries("biomes")
+         .filter_map(|(id, json)| Some((id.to_owned(), serde_json::from_str(json).ok()?)))
+         .collect();
++    log::info!(
++        "Horizon: packed biomes: enabled packs {:?}, entries {}, parsed {}",
++        enabled.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
++        overrides.entries("biomes").count(),
++        packed.len(),
++    );
+     if packed.is_empty() {
+         return base.clone();
+     }
+-    Arc::new(base.with_packs(packed.iter().map(|(i, v)| (i.as_str(), v))))
++    let table = Arc::new(base.with_packs(packed.iter().map(|(i, v)| (i.as_str(), v))));
++    log::info!(
++        "Horizon: world biome table: base {}, packed {}",
++        base.list.len(),
++        table.list.len()
++    );
++    table
+ }
+ /// The worldgen entries the world's generator reads, for the live feature
+ /// registry: the same biome table and packs as `make_streaming`'s, so both share
+@@ -1271,12 +1297,18 @@ pub(super) fn make_streaming(
+         let structures =
+             horizon_client::save::WorldGen::read(world_root).is_none_or(|w| w.structures);
+         let preset = horizon_client::save::WorldGen::preset(world_root);
++        let mut additional = pack.additional_data.to_vec();
++        if let Some(content) = CONTENT_PACK.get()
++            && !additional.iter().any(|p| p.id == content.id)
++        {
++            additional.push(content.clone());
++        }
+         let overrides = world_worldgen_overrides(
+             world_root,
+             &options.resources,
+             &biomes,
+             enabled_features,
+-            &pack.additional_data,
++            &additional,
+         );
+         let saved_stem = horizon_client::save::world_gen_settings(world_root)
+             .and_then(|s| s.get("dimensions")?.get(dim.id()).cloned())
+diff --git a/crates/horizon-world/Cargo.toml b/crates/horizon-world/Cargo.toml
+index b25262b..18ab0c2 100644
+--- a/crates/horizon-world/Cargo.toml
++++ b/crates/horizon-world/Cargo.toml
+@@ -8,6 +8,7 @@ description = "Horizon vanilla world data, NBT, regions and chunk storage"
+ 
+ [dependencies]
+ libm = "=0.2.16"
++nclrf-engine-api = { path = "../../nclrf/engine-api" }
+ log = "0.4"
+ serde_json = { version = "1.0.151", features = ["raw_value"] }
+ serde = { version = "1", features = ["derive"] }
+diff --git a/crates/horizon-world/src/worldgen/decoration.rs b/crates/horizon-world/src/worldgen/decoration.rs
+index 3e2e92b..e8a4886 100644
+--- a/crates/horizon-world/src/worldgen/decoration.rs
++++ b/crates/horizon-world/src/worldgen/decoration.rs
+@@ -49,9 +49,28 @@ pub struct FeatureDecorationPlan {
+ impl FeatureDecorationPlan {
+     /// The list must preserve the generator's possible-biome encounter order.
+     /// Each biome identity occurs once; feature identity is allocation identity.
++    ///
++    /// Repeated identities inside one step are removed first (through
++    /// `nclrf-engine-api`): the engine's feature ordering graph treats them as a
++    /// cycle and refuses to open the dimension, so the pack's duplicate never
++    /// reaches it.
+     pub fn new(
+-        biomes: Vec<(DecorationBiome, Vec<Vec<FeatureIdentity>>)>,
++        mut biomes: Vec<(DecorationBiome, Vec<Vec<FeatureIdentity>>)>,
+     ) -> Result<Self, FeatureSortError> {
++        for (biome, steps) in &mut biomes {
++            for (index, step) in steps.iter_mut().enumerate() {
++                let removed = nclrf_engine_api::dedupe_by(step);
++                if removed > 0 {
++                    log::warn!(
++                        "Horizon: biome {} feature step {} repeated a placed feature {} time(s); \
++                         removed before ordering",
++                        biome.0,
++                        index,
++                        removed
++                    );
++                }
++            }
++        }
+         let ordered = biomes
+             .iter()
+             .map(|(_, steps)| steps.clone())
+diff --git a/crates/horizon-world/src/worldgen/overrides.rs b/crates/horizon-world/src/worldgen/overrides.rs
+index 814c838..f198b15 100644
+--- a/crates/horizon-world/src/worldgen/overrides.rs
++++ b/crates/horizon-world/src/worldgen/overrides.rs
+@@ -294,13 +294,13 @@ impl WorldgenOverrides {
+     /// biome's climate goes to its nearest neighbours). Returns what it
+     /// left out, for the log.
+     pub fn finish(&mut self, known: impl Fn(&str) -> bool) -> Vec<String> {
+-        let left_out = self.retain("biomes", &known);
+-        let mut warnings: Vec<String> = left_out
+-            .iter()
+-            .map(|id| {
+-                format!("biome {id} is new: Horizon cannot add biomes yet, so it is left out")
+-            })
+-            .collect();
++        // NclRf private train: a content mod's biomes are added to the client's
++        // `Biomes` table (`Biomes::with_packs` appends them), so they do not
++        // have to be left out here. Keeping them lets a mod's level use its
++        // own biome source and colours instead of falling back to plains.
++        let _ = known;
++        let left_out: Vec<String> = Vec::new();
++        let mut warnings: Vec<String> = Vec::new();
+         if left_out.is_empty() {
+             return warnings;
+         }
+diff --git a/crates/horizon-world/src/worldgen/structure.rs b/crates/horizon-world/src/worldgen/structure.rs
+index ae37327..afa841d 100644
+--- a/crates/horizon-world/src/worldgen/structure.rs
++++ b/crates/horizon-world/src/worldgen/structure.rs
+@@ -24,6 +24,7 @@ pub mod start_checks;
+ pub mod stronghold;
+ pub mod template;
+ pub mod temple;
++pub mod tf_landmarks;
+ 
+ use horizon_core::geometry::Direction;
+ use processor::ProcessorList;
+diff --git a/crates/horizon-world/src/worldgen/structure/tf_landmarks.rs b/crates/horizon-world/src/worldgen/structure/tf_landmarks.rs
+new file mode 100644
+index 0000000..3ae04a6
+--- /dev/null
++++ b/crates/horizon-world/src/worldgen/structure/tf_landmarks.rs
+@@ -0,0 +1,295 @@
++﻿//! NclRf private train: Twilight Forest landmark structures placed from the
++//! port's carried structure templates.
++//!
++//! Content mods cannot register a `StructureType` in code, and the engine's
++//! `minecraft:template` feature cannot reach a content pack's templates. This
++//! private structure type bridges the two: the structure's JSON carries
++//! `"template": "<structure template id>"` (the port's `data/twilightforest/
++//! structure/**.nbt`), and the type places that template whole at the surface
++//! of the start chunk, the way vanilla's nether fossils or shipwrecks do.
++//!
++//! The port's camp/graveyard/druid-hut/well sets are single templates or a few
++//! pieces; landmark assembly code (Lich Tower and friends) still needs its own
++//! generators and is not covered by this type.
++use super::legacy::{LegacyPiece, PieceContext, Result as PieceResult, TemplateHandler, TemplatePiece};
++use super::mod_types::{ModStructureType, ModStructureTypes};
++use super::start::StartContext;
++use super::{Mirror, Rotation, StructureResources};
++use crate::heightmap::HeightmapType;
++use horizon_core::nbt::{JavaString, Tag};
++use horizon_core::position::ChunkPos;
++use horizon_core::random::{LegacyRandom, RandomSource, WorldgenRandom};
++use std::sync::Arc;
++
++/// The type id the port's structure JSONs name (`"type": "twilightforest:landmark"`).
++pub const LANDMARK_TYPE: &str = "twilightforest:landmark";
++
++/// A single-template landmark: `{"template": "twilightforest:feature/graveyard/graveyard"}`.
++#[derive(Debug, Default)]
++pub struct TemplateLandmark;
++
++fn read_offset(tag: Option<&Tag>) -> [i32; 3] {
++    let mut out = [0, 0, 0];
++    let values: Vec<i32> = match tag {
++        Some(Tag::List(items)) => items
++            .iter()
++            .filter_map(|value| match value {
++                Tag::Int(v) => Some(*v),
++                Tag::Short(v) => Some(i32::from(*v)),
++                Tag::Byte(v) => Some(i32::from(*v)),
++                _ => None,
++            })
++            .collect(),
++        Some(Tag::IntArray(items)) => items.clone(),
++        _ => Vec::new(),
++    };
++    if values.len() == 3 {
++        out = [values[0], values[1], values[2]];
++    }
++    out
++}
++
++fn read_rotations(tag: Option<&Tag>) -> Vec<Rotation> {
++    let mut out = Vec::new();
++    if let Some(Tag::List(values)) = tag {
++        for value in values {
++            if let Tag::String(name) = value
++                && let Some(rotation) = Rotation::from_name(&name.to_string_lossy())
++            {
++                out.push(rotation);
++            }
++        }
++    }
++    out
++}
++
++/// One template the landmark places, relative to the structure origin.
++struct PieceSpec {
++    template: String,
++    offset: [i32; 3],
++    rotations: Vec<Rotation>,
++}
++
++fn piece_specs(config: &Tag) -> Vec<PieceSpec> {
++    let mut specs = Vec::new();
++    if let Some(Tag::List(entries)) = config.get("pieces") {
++        for entry in entries {
++            let Tag::Compound(fields) = entry else {
++                continue;
++            };
++            let Some(Tag::String(template)) = fields.get(&JavaString::from("template")) else {
++                continue;
++            };
++            specs.push(PieceSpec {
++                template: template.to_string_lossy(),
++                offset: read_offset(fields.get(&JavaString::from("offset"))),
++                rotations: read_rotations(fields.get(&JavaString::from("rotations"))),
++            });
++        }
++    }
++    if specs.is_empty()
++        && let Some(Tag::String(template)) = config.get("template")
++    {
++        specs.push(PieceSpec {
++            template: template.to_string_lossy(),
++            offset: [0, 0, 0],
++            rotations: Vec::new(),
++        });
++    }
++    specs
++}
++
++/// Templates the landmarks were generated with, so a saved piece can be read
++/// back in the same session without the structure resources.
++static LANDMARK_TEMPLATES: std::sync::OnceLock<
++    std::sync::Mutex<std::collections::HashMap<String, Arc<super::StructureTemplate>>>,
++> = std::sync::OnceLock::new();
++
++fn cached_templates() -> &'static std::sync::Mutex<
++    std::collections::HashMap<String, Arc<super::StructureTemplate>>,
++> {
++    LANDMARK_TEMPLATES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
++}
++
++fn cache_template(name: &str, template: &Arc<super::StructureTemplate>) {
++    cached_templates()
++        .lock()
++        .unwrap_or_else(|e| e.into_inner())
++        .insert(name.to_owned(), template.clone());
++}
++
++fn template_from_saved(tag: &horizon_core::nbt::Compound) -> Option<Arc<super::StructureTemplate>> {
++    let text = |key: &str| match tag.get(&JavaString::from(key))? {
++        Tag::String(value) => Some(value.to_string_lossy()),
++        _ => None,
++    };
++    let name = text("Template")?;
++    cached_templates()
++        .lock()
++        .unwrap_or_else(|e| e.into_inner())
++        .get(&name)
++        .cloned()
++}
++
++fn saved_position(tag: &horizon_core::nbt::Compound) -> Option<[i32; 3]> {
++    let int = |key: &str| match tag.get(&JavaString::from(key))? {
++        Tag::Int(value) => Some(*value),
++        _ => None,
++    };
++    Some([int("TPX")?, int("TPY")?, int("TPZ")?])
++}
++
++fn saved_rotation(tag: &horizon_core::nbt::Compound) -> Option<Rotation> {
++    let name = match tag.get(&JavaString::from("Rot"))? {
++        Tag::String(value) => value.to_string_lossy(),
++        _ => return None,
++    };
++    Rotation::ALL
++        .into_iter()
++        .find(|rotation| rotation.saved_name() == name)
++}
++
++impl ModStructureType for TemplateLandmark {
++    fn prepare_config(&self, config: &serde_json::Value) -> std::result::Result<Arc<Tag>, String> {
++        horizon_core::json_nbt::json_to_tag(config)
++            .map(Arc::new)
++            .map_err(|error| error.to_string())
++    }
++
++    fn find_generation_point(
++        &self,
++        context: &mut dyn StartContext,
++        resources: &StructureResources,
++        chunk: ChunkPos,
++        config: &Arc<Tag>,
++        random: &mut WorldgenRandom<LegacyRandom>,
++    ) -> Option<([i32; 3], Vec<Box<dyn LegacyPiece>>)> {
++        let specs = piece_specs(config);
++        if specs.is_empty() {
++            return None;
++        }
++        // The first template's surface decides where the whole landmark sits:
++        // the first air block above the chunk centre's world surface column.
++        let x = chunk.x * 16 + 8;
++        let z = chunk.z * 16 + 8;
++        let min_y = context.generator_min_y();
++        // Ignore the forest canopy: a landmark sits on the ground under the
++        // trees, as the original mod places its hill and tree templates.
++        let column = context.base_column(x, z, HeightmapType::MotionBlockingNoLeaves);
++        let mut y = min_y;
++        for (index, occupied) in column.iter().enumerate() {
++            if *occupied {
++                y = min_y + i32::try_from(index).ok()? + 1;
++            }
++        }
++        let origin = [x, y, z];
++        let mut pieces: Vec<Box<dyn LegacyPiece>> = Vec::new();
++        for spec in specs {
++            let Some(template) = resources.template(&spec.template) else {
++                continue;
++            };
++            cache_template(&spec.template, &template);
++            let rotation = if spec.rotations.is_empty() {
++                Rotation::random(random)
++            } else {
++                let index = random
++                    .next_int_bound(spec.rotations.len() as i32)
++                    .ok()? as usize;
++                spec.rotations[index]
++            };
++            let position = [
++                origin[0] + spec.offset[0],
++                origin[1] + spec.offset[1],
++                origin[2] + spec.offset[2],
++            ];
++            let piece = TemplatePiece::new(
++                "twilightforest:tflm",
++                &spec.template,
++                template,
++                position,
++                rotation,
++                Mirror::None,
++                [0, 0, 0],
++                Arc::new(super::processor::ProcessorList::default()),
++                true,
++                vec![
++                    "minecraft:structure_block".into(),
++                    "minecraft:jigsaw".into(),
++                    "minecraft:structure_void".into(),
++                ],
++                TemplateHandler::Plain,
++            );
++            pieces.push(Box::new(LandmarkPiece(piece)));
++        }
++        if pieces.is_empty() {
++            return None;
++        }
++        Some((origin, pieces))
++    }
++
++    fn load_piece(
++        &self,
++        _registry: &crate::registry::BlockRegistry,
++        tag: &horizon_core::nbt::Compound,
++    ) -> Option<Box<dyn LegacyPiece>> {
++        // A saved piece: its template was cached while this session generated
++        // the structure. A fresh process that opens the world again before
++        // generating the chunk cannot resolve it; the start then regenerates
++        // from its seed, which puts the same pieces back.
++        let template = template_from_saved(tag)?;
++        let position = saved_position(tag)?;
++        let rotation = saved_rotation(tag)?;
++        let template_name = match tag.get(&JavaString::from("Template"))? {
++            Tag::String(value) => value.to_string_lossy(),
++            _ => return None,
++        };
++        let piece = TemplatePiece::new(
++            "twilightforest:tflm",
++            &template_name,
++            template,
++            position,
++            rotation,
++            Mirror::None,
++            [0, 0, 0],
++            Arc::new(super::processor::ProcessorList::default()),
++            true,
++            vec![
++                "minecraft:structure_block".into(),
++                "minecraft:jigsaw".into(),
++                "minecraft:structure_void".into(),
++            ],
++            TemplateHandler::Plain,
++        );
++        Some(Box::new(LandmarkPiece(piece)))
++    }
++}
++
++#[derive(Debug)]
++struct LandmarkPiece(TemplatePiece);
++
++impl LegacyPiece for LandmarkPiece {
++    fn bounding_box(&self) -> horizon_core::bounding_box::BoundingBox {
++        self.0.bounding_box
++    }
++
++    fn type_name(&self) -> &'static str {
++        "twilightforest:tflm"
++    }
++
++    fn save(&self) -> Option<horizon_core::nbt::Compound> {
++        Some(self.0.saved())
++    }
++
++    fn post_process(&self, context: &mut PieceContext<'_>) -> PieceResult<()> {
++        self.0.place_at(context, self.0.position, &[])?;
++        Ok(())
++    }
++}
++
++/// The private structure types this overlay adds, handed to the engine before
++/// any world opens (merged with native mods' types by the game).
++pub fn installed_structure_types() -> ModStructureTypes {
++    let mut types = ModStructureTypes::new();
++    types.insert(LANDMARK_TYPE.to_owned(), Arc::new(TemplateLandmark));
++    types
++}

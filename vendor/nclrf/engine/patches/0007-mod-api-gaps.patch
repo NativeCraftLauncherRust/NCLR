@@ -1,0 +1,201 @@
+diff --git a/crates/horizon-client/src/game/interface/screen_build.rs b/crates/horizon-client/src/game/interface/screen_build.rs
+index c335742..25a665b 100644
+--- a/crates/horizon-client/src/game/interface/screen_build.rs
++++ b/crates/horizon-client/src/game/interface/screen_build.rs
+@@ -33,6 +33,7 @@ pub(super) struct ObservedScreen {
+     pub(super) slots: usize,
+     pub(super) mouse: [f32; 2],
+     pub(super) partial_tick: f32,
++    pub(super) menu_window: i32,
+ }
+ 
+ impl ObservedScreen {
+@@ -45,6 +46,7 @@ impl ObservedScreen {
+             slots: self.slots,
+             mouse: self.mouse,
+             partial_tick: self.partial_tick,
++            menu_window: self.menu_window,
+         })
+     }
+ }
+diff --git a/crates/horizon-client/src/game/items/item_use.rs b/crates/horizon-client/src/game/items/item_use.rs
+index 91914c6..e91b39b 100644
+--- a/crates/horizon-client/src/game/items/item_use.rs
++++ b/crates/horizon-client/src/game/items/item_use.rs
+@@ -517,7 +517,7 @@ impl Game<'_> {
+                 .as_ref()
+                 .is_some_and(|p| p.health.food.food < 20);
+         let mut answer = None;
+-        self.native_can_eat(stack, vanilla, &mut answer);
++        self.native_can_eat(stack, vanilla, can_always_eat, &mut answer);
+         answer.unwrap_or(vanilla)
+     }
+ }
+diff --git a/crates/horizon-client/src/game/native_hooks/base.rs b/crates/horizon-client/src/game/native_hooks/base.rs
+index c4a0a56..f4a0cba 100644
+--- a/crates/horizon-client/src/game/native_hooks/base.rs
++++ b/crates/horizon-client/src/game/native_hooks/base.rs
+@@ -3319,9 +3319,10 @@ impl Game<'_> {
+         &self,
+         stack: Option<&ItemStack>,
+         vanilla_can_eat: bool,
++        can_always_eat: bool,
+         can_eat: &mut Option<bool>,
+     ) {
+-        self.fire_can_eat(stack, vanilla_can_eat, can_eat);
++        self.fire_can_eat(stack, vanilla_can_eat, can_always_eat, can_eat);
+     }
+     /// NeoForge's `LivingEntityUseItemEvent.Start`: `entity` starts using
+     /// `stack` in `hand` (`LivingEntity.startUsingItem`), for `duration`
+@@ -4858,6 +4859,14 @@ impl Game<'_> {
+         }
+         self.known_displays()
+     }
++    /// Enabled mod recipe kinds for the `minecraft:crafting` type.
++    pub(in crate::game) fn crafting_recipe_kinds(&self) -> Vec<String> {
++        mod_api::__private::parts_installation::crafting_recipe_kinds()
++    }
++    /// Enabled serializers as (serializer id, produced recipe type).
++    pub(in crate::game) fn recipe_serializers(&self) -> Vec<(String, String)> {
++        mod_api::__private::parts_installation::recipe_serializers()
++    }
+     /// Places a recipe in the open screen's grid as a click in the recipe
+     /// book does (`ServerboundPlaceRecipePacket`): the inventory's grid or a
+     /// crafting table's. `all` places as many as the items allow, as with
+diff --git a/crates/horizon-client/src/game/native_hooks/base_tests/screen_open_tests.rs b/crates/horizon-client/src/game/native_hooks/base_tests/screen_open_tests.rs
+index 94d313a..78ee1ef 100644
+--- a/crates/horizon-client/src/game/native_hooks/base_tests/screen_open_tests.rs
++++ b/crates/horizon-client/src/game/native_hooks/base_tests/screen_open_tests.rs
+@@ -352,6 +352,7 @@ fn observed(id: &'static str, overlay: bool) -> Option<ObservedScreen> {
+         slots: 0,
+         mouse: [0.0; 2],
+         partial_tick: 0.0,
++        menu_window: 0,
+     })
+ }
+ 
+diff --git a/crates/horizon-client/src/game/native_hooks/shared.rs b/crates/horizon-client/src/game/native_hooks/shared.rs
+index 59873ef..399f4e8 100644
+--- a/crates/horizon-client/src/game/native_hooks/shared.rs
++++ b/crates/horizon-client/src/game/native_hooks/shared.rs
+@@ -66,6 +66,7 @@ impl Game<'_> {
+             slots: 0,
+             mouse: self.cursor(),
+             partial_tick: self.clock.fraction() as f32,
++            menu_window: self.remote_menu_id(),
+         }))
+     }
+ 
+@@ -207,6 +208,7 @@ impl Game<'_> {
+             slots: if none { 0 } else { self.slot_count() },
+             mouse: self.cursor(),
+             partial_tick: self.clock.fraction() as f32,
++            menu_window: self.remote_menu_id(),
+         })
+     }
+     #[cfg(test)]
+@@ -298,6 +300,7 @@ impl Game<'_> {
+             slots: view.slots,
+             mouse: view.mouse,
+             partial_tick: view.partial_tick,
++            menu_window: view.menu_window,
+         }
+     }
+ 
+@@ -868,6 +871,7 @@ impl Game<'_> {
+             slots: self.slot_count(),
+             mouse: self.cursor(),
+             partial_tick: self.clock.fraction() as f32,
++            menu_window: self.remote_menu_id(),
+         })
+     }
+     /// The title's own screen as a native mod sees it (`ScreenView`):
+@@ -885,6 +889,7 @@ impl Game<'_> {
+             slots: 0,
+             mouse: self.cursor(),
+             partial_tick: self.clock.fraction() as f32,
++            menu_window: self.remote_menu_id(),
+         }))
+     }
+     /// The open screen's container panel in GUI pixels (`screen`'s, the one
+@@ -4346,6 +4351,7 @@ mod tests {
+                     slots: 0,
+                     mouse: [0.0; 2],
+                     partial_tick: 0.0,
++                    menu_window: 0,
+                 };
+                 let mut areas = Vec::new();
+                 if fire {
+diff --git a/crates/horizon-client/src/game/native_hooks/shared/screen_view.rs b/crates/horizon-client/src/game/native_hooks/shared/screen_view.rs
+index 8e65071..60ab988 100644
+--- a/crates/horizon-client/src/game/native_hooks/shared/screen_view.rs
++++ b/crates/horizon-client/src/game/native_hooks/shared/screen_view.rs
+@@ -11,5 +11,6 @@ pub(super) fn screen_view_with_id<'a>(view: &ScreenView<'a>, id: &'static str) -
+         slots: view.slots,
+         mouse: view.mouse,
+         partial_tick: view.partial_tick,
++        menu_window: view.menu_window,
+     })
+ }
+diff --git a/crates/horizon-mod-vocab/src/built.rs b/crates/horizon-mod-vocab/src/built.rs
+index a00b6b8..5971538 100644
+--- a/crates/horizon-mod-vocab/src/built.rs
++++ b/crates/horizon-mod-vocab/src/built.rs
+@@ -136,6 +136,7 @@ pub struct ScreenView<'a> {
+     pub slots: usize,
+     pub mouse: [f32; 2],
+     pub partial_tick: f32,
++    pub menu_window: i32,
+ }
+ impl<'a> From<ScreenView<'a>> for super::ScreenView<'a> {
+     fn from(v: ScreenView<'a>) -> Self {
+@@ -147,6 +148,7 @@ impl<'a> From<ScreenView<'a>> for super::ScreenView<'a> {
+             slots,
+             mouse,
+             partial_tick,
++            menu_window,
+         } = v;
+         Self {
+             id,
+@@ -156,6 +158,7 @@ impl<'a> From<ScreenView<'a>> for super::ScreenView<'a> {
+             slots,
+             mouse,
+             partial_tick,
++            menu_window,
+         }
+     }
+ }
+diff --git a/crates/horizon-mod-vocab/src/client/types.rs b/crates/horizon-mod-vocab/src/client/types.rs
+index 80cf3cb..d7cf480 100644
+--- a/crates/horizon-mod-vocab/src/client/types.rs
++++ b/crates/horizon-mod-vocab/src/client/types.rs
+@@ -782,6 +782,9 @@ pub struct ScreenView<'a> {
+     /// This frame's partial tick (`getGameTimeDeltaPartialTick(false)`, 0 to
+     /// 1): what the screen draws animation against.
+     pub partial_tick: f32,
++    /// The client's open-menu window id (`containerId`), 0 for the player's
++    /// inventory. The number recipe-book packets carry.
++    pub menu_window: i32,
+ }
+ 
+ /// A camera-local visual light, with no gameplay light or shadow writes.
+diff --git a/crates/horizon-mod-vocab/src/host/recipes.rs b/crates/horizon-mod-vocab/src/host/recipes.rs
+index 8c93a62..48c8169 100644
+--- a/crates/horizon-mod-vocab/src/host/recipes.rs
++++ b/crates/horizon-mod-vocab/src/host/recipes.rs
+@@ -60,6 +60,15 @@ pub trait RecipesHost {
+     /// Rebuilt when the recipe table changes. Does not unlock any recipes.
+     #[access(PublishedResources)]
+     fn recipe_book_category(&mut self, kind: &str) -> Option<RecipeBookCategory>;
++    /// Side: both.
++    /// Enabled mod recipe kinds registered for the `minecraft:crafting` type,
++    /// sorted; includes kinds whose last recipe disappeared on reload.
++    #[access(Metadata)]
++    fn crafting_recipe_kinds(&self) -> Vec<String>;
++    /// Side: both.
++    /// Every enabled recipe serializer as (serializer id, produced recipe type).
++    #[access(Metadata)]
++    fn recipe_serializers(&self) -> Vec<(String, String)>;
+ }
+ /// The client host's methods of the `recipes` area, implemented by the game and reached through [`crate::ClientHost`].
+ #[horizon_mod_api_macros::host_area]
