@@ -160,7 +160,7 @@ def check_preparation():
                       'touchpad-sneak', 'touchpad-attack-indicator', 'touchpad-chat-scene', 'touchpad-esc-art',
                       'touchpad-sprint', 'touchpad-sensitivity', 'touchpad-input-mode', 'touchpad-scene-opacity',
                       'touchpad-menu', 'touchpad-opacity', 'touchpad-hardware-mode', 'touchpad-layout',
-                      'pixel-touch-controls', 'mod-api-touch-input', 'ios-all'):
+                      'pixel-touch-controls', 'mod-api-touch-input', 'ios-srv-resolution', 'ios-all'):
             command = ['git', '-C', horizon, 'apply', '--reverse']
             patch_path = ROOT / f'patches/{patch}.patch'
             run(command + ['--check', patch_path], env=env)
