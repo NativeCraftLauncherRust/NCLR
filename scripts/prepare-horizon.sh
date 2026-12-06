@@ -108,6 +108,7 @@ touch_patches=(
     ios-yggdrasil
     ios-locked-mouse-cursor
     ios-mouse-cursor-style
+    ios-mouse-cursor-size
     touchpad-button-modes
 )
 removed_touch_patches=()
