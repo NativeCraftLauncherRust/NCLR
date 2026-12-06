@@ -94,7 +94,7 @@ impl Link {
     pub fn recv(&mut self) -> Option<Event> {
         let mut buffer = [0u8; envelope::MAX_BODY + 32];
         let read = self.socket.recv(&mut buffer).ok()?;
-        let parsed = envelope::parse(&buffer[..read])?;
+        let parsed = envelope::parse_clientbound(&buffer[..read])?;
         let plaintext = self.secret.decrypt(parsed.body)?;
         let kind = PacketKind::from_byte(*plaintext.first()?);
         match kind {
@@ -143,8 +143,42 @@ mod tests {
     }
 
     fn send_from_server(socket: &UdpSocket, client: SocketAddr, secret: &Secret, payload: &[u8]) {
-        let bytes = envelope::sealed_datagram(1, secret, payload);
+        let bytes = envelope::sealed_clientbound(secret, payload);
         socket.send_to(&bytes, client).expect("send");
+    }
+
+    #[test]
+    fn clientbound_voice_decodes_while_microphone_sender_is_active() {
+        let (server, address) = server();
+        let secret = Secret::from_bytes(&[0x63; 16]).unwrap();
+        let mut link = Link::connect(address, secret.clone(), 7).unwrap();
+        let mut sender = link.mic_sender().unwrap();
+        sender.send_mic(&[1, 2, 3], false).unwrap();
+        let mut buffer = [0u8; 2048];
+        let (_, client) = server.recv_from(&mut buffer).unwrap();
+        let mut encoder = crate::codec::Encoder::new().unwrap();
+        let pcm: Vec<_> = (0..crate::codec::FRAME).map(|i|
+            0.2 * (std::f32::consts::TAU * 440.0 * i as f32 / 48000.0).sin()).collect();
+        let opus = encoder.encode(&pcm).unwrap();
+        let mut payload = vec![PacketKind::PlayerSound.to_byte()];
+        payload.extend_from_slice(&5u128.to_be_bytes());
+        payload.extend_from_slice(&6u128.to_be_bytes());
+        envelope::write_varint(opus.len() as u32, &mut payload);
+        payload.extend_from_slice(&opus);
+        payload.extend_from_slice(&9i64.to_be_bytes());
+        payload.extend_from_slice(&48.0f32.to_be_bytes());
+        payload.push(0);
+        send_from_server(&server, client, &secret, &payload);
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        let sound = loop {
+            if let Some(Event::Sound(sound)) = link.recv() { break sound; }
+            assert!(std::time::Instant::now() < deadline, "server voice was discarded");
+            std::thread::yield_now();
+        };
+        let mut decoder = crate::codec::Decoder::new().unwrap();
+        let decoded = decoder.decode(&sound.data).unwrap();
+        assert_eq!(decoded.len(), crate::codec::FRAME);
+        assert!(decoded.iter().map(|v| v*v).sum::<f32>() > 0.1);
     }
 
     #[test]
@@ -259,7 +293,7 @@ mod tests {
         let (_, from) = server.recv_from(&mut buffer).expect("auth");
         // 用错的密钥加密：客户端必须安静丢掉
         let wrong = Secret::from_bytes(&[0x99; 16]).unwrap();
-        let bytes = envelope::sealed_datagram(1, &wrong, &[6]);
+        let bytes = envelope::sealed_clientbound(&wrong, &[6]);
         server.send_to(&bytes, from).expect("send");
         assert_eq!(link.recv(), None);
     }
