@@ -59,7 +59,7 @@ index 55bd735..5022f77 100644
 +    /// Open UDP link once the server sent a secret (game/voice).
 +    voice_link: Option<horizon_voice::link::Link>,
 +    voice_decoder: Option<horizon_voice::codec::Decoder>,
-+    voice_encoder: Option<horizon_voice::codec::Encoder>,
++    voice_encoder: Option<horizon_voice::codec::AsyncEncoder>,
 +    /// Capture is running (the app owns it).
 +    voice_mic_live: bool,
 +    /// Samples read from the app that do not make a whole frame yet.
@@ -246,14 +246,14 @@ new file mode 100644
 index 0000000..1efcff9
 --- /dev/null
 +++ b/crates/horizon-client/src/game/voice/.game-area
-@@ -0,0 +1 @@
+@@ -0,0 +1,1 @@
 +Area roots are discovered; child folders belong to their module.
 diff --git a/crates/horizon-client/src/game/voice/mod.rs b/crates/horizon-client/src/game/voice/mod.rs
 new file mode 100644
 index 0000000..95d104a
 --- /dev/null
 +++ b/crates/horizon-client/src/game/voice/mod.rs
-@@ -0,0 +1,380 @@
+@@ -0,0 +1,390 @@
 +//! Simple Voice Chat client (game/voice): control-plane handshake, the UDP audio
 +//! link, playback through the engine's own mixer, microphone capture, and the
 +//! touch panel's group commands.
@@ -270,7 +270,7 @@ index 0000000..95d104a
 +const MOD_ID: &str = "nclrvoice";
 +
 +/// 状态文件里的构建标识，用于确认手机上跑的是哪一版。
-+const BUILD: &str = "svc24";
++const BUILD: &str = "svc26";
 +
 +impl super::Game<'_> {
 +    /// Once per tick: handshake, link, both audio directions, panel commands.
@@ -320,6 +320,7 @@ index 0000000..95d104a
 +        }
 +        self.pump_voice();
 +        self.pump_mic();
++        self.flush_voice_encoder();
 +        // The panel writes a file; polling it every tick is 20 opens a second for
 +        // nothing. Four times a second is imperceptible to the player.
 +        if self.voice_status_tick % 5 == 0 {
@@ -391,7 +392,7 @@ index 0000000..95d104a
 +        // Tell the server we are not muted, like the real client does.
 +        self.voice_send(horizon_voice::control::channel::UPDATE_STATE, vec![0]);
 +        self.voice_decoder = horizon_voice::codec::Decoder::new().ok();
-+        self.voice_encoder = horizon_voice::codec::Encoder::new().ok();
++        self.voice_encoder = horizon_voice::codec::AsyncEncoder::new().ok();
 +    }
 +
 +    fn stop_voice(&mut self) {
@@ -413,9 +414,10 @@ index 0000000..95d104a
 +    }
 +
 +    fn pump_voice(&mut self) {
-+        // A burst must not decode for a whole frame: three packets is 60 ms of audio and
-+        // the rest waits in the socket for the next tick.
-+        for _ in 0..3 {
++        // Drain bursts/multiple speakers, but give the game back its tick promptly.
++        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(3);
++        for _ in 0..32 {
++            if std::time::Instant::now() >= deadline { break; }
 +            let event = match self.voice_link.as_mut() {
 +                Some(link) => link.recv(),
 +                None => None,
@@ -533,9 +535,9 @@ index 0000000..95d104a
 +            let wanted = (AGC_TARGET / peak).clamp(1.0, AGC_MAX);
 +            self.voice_mic_gain += (wanted - self.voice_mic_gain) * 0.3;
 +        }
-+        let gain = self.voice_mic_gain.clamp(1.0, AGC_MAX);
++        let gain = self.voice_mic_gain.clamp(1.0, AGC_MAX).min(0.95 / peak.max(0.001));
 +        let amplified;
-+        let samples: &[f32] = if gain > 1.02 {
++        let samples: &[f32] = if (gain - 1.0).abs() > 0.02 {
 +            amplified = frame
 +                .iter()
 +                .map(|sample| (sample * gain).clamp(-1.0, 1.0))
@@ -552,9 +554,17 @@ index 0000000..95d104a
 +        else {
 +            return;
 +        };
-+        let Ok(packet) = encoder.encode(samples) else { return };
-+        if link.send_mic(&packet, false).is_ok() {
-+            self.voice_frames_sent = self.voice_frames_sent.wrapping_add(1);
++        let _ = link;
++        let _ = encoder.submit(samples);
++    }
++
++    fn flush_voice_encoder(&mut self) {
++        let (Some(link), Some(encoder)) = (self.voice_link.as_mut(), self.voice_encoder.as_ref())
++        else { return };
++        while let Some(packet) = encoder.poll() {
++            if self.voice_transmit && link.send_mic(&packet, false).is_ok() {
++                self.voice_frames_sent = self.voice_frames_sent.wrapping_add(1);
++            }
 +        }
 +    }
 +

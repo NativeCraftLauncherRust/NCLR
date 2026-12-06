@@ -565,7 +565,8 @@ static void NCLRVoiceMicWrite(const float *frames, size_t count) {
 int nclr_voice_mic_start(int sample_rate) {
     if (NCLRVoiceMicEngine != nil) return 1;
     NCLRVoiceMicRate = sample_rate > 0 ? sample_rate : 48000;
-    NCLRVoiceMicCapacity = (size_t)NCLRVoiceMicRate * 2;
+    // Keep at most 200 ms: after a game stall, resume with recent speech.
+    NCLRVoiceMicCapacity = (size_t)NCLRVoiceMicRate / 5;
     NCLRVoiceMicRing = calloc(NCLRVoiceMicCapacity, sizeof(float));
     if (NCLRVoiceMicRing == NULL) return 0;
     NCLRVoiceMicHead = 0;

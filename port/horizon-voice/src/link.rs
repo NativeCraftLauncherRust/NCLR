@@ -5,6 +5,7 @@
 
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
+#[cfg(test)]
 use std::time::Duration;
 
 use crate::crypto::Secret;
@@ -40,7 +41,7 @@ impl Link {
     pub fn connect(remote: SocketAddr, secret: Secret, player: u128) -> io::Result<Self> {
         let socket = UdpSocket::bind("0.0.0.0:0")?;
         socket.connect(remote)?;
-        socket.set_read_timeout(Some(Duration::from_millis(200)))?;
+        socket.set_nonblocking(true)?;
         Ok(Self { socket, secret, player, sequence: 0 })
     }
 
@@ -84,7 +85,7 @@ impl Link {
         self.send_payload(&mic.encode())
     }
 
-    /// 收一个包；超时返回 `None`（正常，调用方继续 tick）。
+    /// Poll one datagram without ever waiting for network input.
     pub fn recv(&mut self) -> Option<Event> {
         let mut buffer = [0u8; envelope::MAX_BODY + 32];
         let read = self.socket.recv(&mut buffer).ok()?;
@@ -139,6 +140,16 @@ mod tests {
     fn send_from_server(socket: &UdpSocket, client: SocketAddr, secret: &Secret, payload: &[u8]) {
         let bytes = envelope::sealed_datagram(1, secret, payload);
         socket.send_to(&bytes, client).expect("send");
+    }
+
+    #[test]
+    fn idle_poll_never_waits_for_network() {
+        let (_server, address) = server();
+        let secret = Secret::from_bytes(&[0x42; 16]).unwrap();
+        let mut link = Link::connect(address, secret, 1).unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..100 { assert_eq!(link.recv(), None); }
+        assert!(start.elapsed() < Duration::from_millis(100), "idle polling blocked the game tick");
     }
 
     #[test]

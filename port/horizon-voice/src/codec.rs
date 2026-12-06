@@ -24,7 +24,9 @@ pub struct Encoder {
 
 impl Encoder {
     pub fn new() -> Result<Self, String> {
-        let inner = OpusEncoder::new(RATE, 1, Application::Voip).map_err(|error| error.to_string())?;
+        let mut inner = OpusEncoder::new(RATE, 1, Application::Voip).map_err(|error| error.to_string())?;
+        inner.complexity = 2;
+        inner.bitrate_bps = 64_000;
         Ok(Self { inner, packet: vec![0u8; MAX_PACKET_BYTES] })
     }
 
@@ -45,6 +47,39 @@ impl Encoder {
             return Err(format!("opus frame {written} bytes exceeds {MAX_PACKET}"));
         }
         Ok(self.packet[..written].to_vec())
+    }
+}
+
+/// A bounded encoding worker: game ticks only copy PCM and poll completed packets.
+/// Four frames cap queued input at 80 ms; overload drops new input instead of
+/// allowing unbounded memory, latency, or blocking the render/tick thread.
+pub struct AsyncEncoder {
+    input: std::sync::mpsc::SyncSender<Vec<f32>>,
+    output: std::sync::mpsc::Receiver<Vec<u8>>,
+}
+
+impl AsyncEncoder {
+    pub fn new() -> Result<Self, String> {
+        let mut encoder = Encoder::new()?;
+        let (input, frames) = std::sync::mpsc::sync_channel::<Vec<f32>>(4);
+        let (packets, output) = std::sync::mpsc::sync_channel(4);
+        std::thread::Builder::new().name("nclr-opus-encode".into()).spawn(move || {
+            while let Ok(frame) = frames.recv() {
+                if let Ok(packet) = encoder.encode(&frame) {
+                    // Never stall the worker when the game stops polling.
+                    let _ = packets.try_send(packet);
+                }
+            }
+        }).map_err(|error| error.to_string())?;
+        Ok(Self { input, output })
+    }
+
+    pub fn submit(&self, pcm: &[f32]) -> bool {
+        self.input.try_send(pcm.to_vec()).is_ok()
+    }
+
+    pub fn poll(&self) -> Option<Vec<u8>> {
+        self.output.try_recv().ok()
     }
 }
 
@@ -75,6 +110,26 @@ mod tests {
         (0..FRAME)
             .map(|index| amplitude * (2.0 * std::f32::consts::PI * 440.0 * index as f32 / RATE as f32).sin())
             .collect()
+    }
+
+    #[test]
+    fn worker_preserves_fifty_consecutive_frames() {
+        let encoder = AsyncEncoder::new().unwrap();
+        let mut decoder = Decoder::new().unwrap();
+        for _ in 0..50 {
+            assert!(encoder.submit(&sine(0.2)), "worker input overflow");
+            let packet = encoder.output.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+            assert_eq!(decoder.decode(&packet).unwrap().len(), FRAME);
+        }
+    }
+
+    #[test]
+    fn stalled_consumer_does_not_block_submissions() {
+        let encoder = AsyncEncoder::new().unwrap();
+        let frame = sine(0.2);
+        let start = std::time::Instant::now();
+        for _ in 0..1000 { encoder.submit(&frame); }
+        assert!(start.elapsed() < std::time::Duration::from_millis(100));
     }
 
     #[test]
