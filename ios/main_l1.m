@@ -463,6 +463,7 @@ static void NCLRLog(NSString *format, ...) {
 /// `NCLRGameAudioActive` lets interruption recovery re-arm that session only
 /// while the game runs instead of waking a silent session up in the launcher.
 static BOOL NCLRGameAudioActive = NO;
+static BOOL NCLRVoiceAudioActive = NO;
 
 static void NCLRConfigureAudioSessionForMixing(void) {
     AVAudioSession *audio = AVAudioSession.sharedInstance;
@@ -489,8 +490,7 @@ static void NCLRConfigureAudioSessionForVoice(void) {
     NSError *error = nil;
     // PlayAndRecord alone keeps the microphone available; DefaultToSpeaker plus an
     // explicit speaker override is what actually puts the voice out of the loudspeaker.
-    // No MixWithOthers (it routes PlayAndRecord to the earpiece on many devices) and no
-    // voice-chat mode (its echo canceller costs a core and squashes the volume).
+    // Use the built-in microphone and speaker; do not negotiate a narrowband headset route.
     if (![audio setCategory:AVAudioSessionCategoryPlayAndRecord
                 withOptions:AVAudioSessionCategoryOptionDefaultToSpeaker
                       error:&error]) {
@@ -498,6 +498,12 @@ static void NCLRConfigureAudioSessionForVoice(void) {
         return;
     }
     [audio setMode:AVAudioSessionModeDefault error:NULL];
+    for (AVAudioSessionPortDescription *port in audio.availableInputs) {
+        if ([port.portType isEqualToString:AVAudioSessionPortBuiltInMic]) {
+            [audio setPreferredInput:port error:NULL];
+            break;
+        }
+    }
     [audio setPreferredSampleRate:48000.0 error:NULL];
     [audio setPreferredIOBufferDuration:0.02 error:NULL];
     error = nil;
@@ -521,6 +527,9 @@ static void NCLRConfigureAudioSessionForVoiceIdle(void) {
 // The engine calls this when the voice link starts and stops. No on-screen control: the
 // microphone is always live while the game runs and voice is simply on.
 void nclr_voice_audio_session(int active) {
+    BOOL enabled = active != 0;
+    if (enabled == NCLRVoiceAudioActive) return;
+    NCLRVoiceAudioActive = enabled;
     if (active) {
         NCLRConfigureAudioSessionForVoice();
     } else if (NCLRGameAudioActive) {
@@ -593,6 +602,12 @@ int nclr_voice_mic_start(int sample_rate) {
         NCLRLog(@"voice: microphone %.0f Hz %u ch -> 48 kHz mono (%@)",
                 format.sampleRate, (unsigned)format.channelCount,
                 NCLRVoiceMicConverter ? @"resampling" : @"converter refused");
+        if (NCLRVoiceMicConverter == nil) {
+            NCLRLog(@"voice: refusing capture with mismatched sample rate");
+            free(NCLRVoiceMicRing);
+            NCLRVoiceMicRing = NULL;
+            return 0;
+        }
     }
     // Always report 48 kHz: `target` is what the ring holds.
     NCLRVoiceMicRate = 48000;
@@ -9661,6 +9676,10 @@ static void NCLRTextInputEndHook(void) {
                                            selector:@selector(audioSessionInterrupted:)
                                                name:AVAudioSessionInterruptionNotification
                                              object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(audioRouteChanged:)
+                                               name:AVAudioSessionRouteChangeNotification
+                                             object:nil];
     if ([NCLRActiveTouchController() isEqualToString:@"touchpad"] &&
         ![NSFileManager.defaultManager fileExistsAtPath:NCLRTouchpadPath()]) {
         NSError *error = nil;
@@ -9686,13 +9705,28 @@ static void NCLRTextInputEndHook(void) {
     }
 }
 
+- (void)audioRouteChanged:(NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!NCLRGameAudioActive || !NCLRVoiceAudioActive) return;
+        AVAudioSession *audio = AVAudioSession.sharedInstance;
+        for (AVAudioSessionPortDescription *port in audio.currentRoute.outputs) {
+            if ([port.portType isEqualToString:AVAudioSessionPortBuiltInSpeaker]) return;
+        }
+        NSError *error = nil;
+        if (![audio overrideOutputAudioPort:AVAudioSessionPortOverrideSpeaker error:&error]) {
+            NCLRLog(@"audio: restoring speaker failed: %@", error.localizedDescription);
+        }
+    });
+}
+
 - (void)audioSessionInterrupted:(NSNotification *)note {
     if (!NCLRGameAudioActive) return;
     NSNumber *type = note.userInfo[AVAudioSessionInterruptionTypeKey];
     if (type.unsignedIntegerValue != AVAudioSessionInterruptionTypeEnded) return;
     NSNumber *options = note.userInfo[AVAudioSessionInterruptionOptionKey];
     if (!(options.unsignedIntegerValue & AVAudioSessionInterruptionOptionShouldResume)) return;
-    NCLRConfigureAudioSessionForMixing();
+    if (NCLRVoiceAudioActive) NCLRConfigureAudioSessionForVoice();
+    else NCLRConfigureAudioSessionForMixing();
 }
 @end
 

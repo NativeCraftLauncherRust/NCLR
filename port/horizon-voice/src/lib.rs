@@ -273,3 +273,5 @@ mod gain_tests {
         assert!((proximity_gain(24.0, 48.0) - 0.75).abs() < 1e-6, "half way is three quarters");
     }
 }
+#[cfg(any(target_os = "ios", feature = "native-opus"))]
+mod native_opus;

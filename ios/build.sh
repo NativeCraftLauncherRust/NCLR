@@ -64,6 +64,7 @@ HORIZON_DIR="$HORIZON_DIR" CARGO_TARGET_DIR="$TARGET_DIR" \
 
 rm -rf "$OUT" "$DIST"
 mkdir -p "$APP" "$DIST"
+cp "$ROOT/vendor/opus-LICENSE.txt" "$APP/OPUS-LICENSE.txt"
 
 nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
 

@@ -45,6 +45,11 @@ impl Link {
         Ok(Self { socket, secret, player, sequence: 0 })
     }
 
+    /// Independent sending handle for the capture worker (its own sequence).
+    pub fn mic_sender(&self) -> io::Result<Self> {
+        Ok(Self { socket: self.socket.try_clone()?, secret: self.secret.clone(), player: self.player, sequence: 0 })
+    }
+
     pub fn player(&self) -> u128 {
         self.player
     }

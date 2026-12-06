@@ -36,6 +36,14 @@ jobs:
         env:
           HORIZON_DIR: ${{ runner.temp }}/horizon
         run: bash scripts/prepare-horizon.sh
+      - name: Build official libopus and validate native voice
+        env:
+          HORIZON_DIR: ${{ runner.temp }}/horizon
+        run: |
+          set -euxo pipefail
+          bash scripts/build-opus.sh "$RUNNER_TEMP/nclr-opus"
+          NCLR_OPUS_LIB_DIR="$RUNNER_TEMP/nclr-opus/host" cargo test --manifest-path "$HORIZON_DIR/Cargo.toml" -p horizon-voice --release --features native-opus -- --nocapture
+          echo "NCLR_OPUS_LIB_DIR=$RUNNER_TEMP/nclr-opus/ios" >> "$GITHUB_ENV"
       - name: Build iOS static library
         env:
           HORIZON_DIR: ${{ runner.temp }}/horizon
@@ -77,4 +85,5 @@ jobs:
           path: |
             dist-nclr/*.ipa
             dist-nclr/*.manifest.json
+            ${{ runner.temp }}/nclr-opus/OPUS-LICENSE.txt
           if-no-files-found: error

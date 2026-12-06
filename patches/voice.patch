@@ -253,7 +253,7 @@ new file mode 100644
 index 0000000..95d104a
 --- /dev/null
 +++ b/crates/horizon-client/src/game/voice/mod.rs
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,367 @@
 +//! Simple Voice Chat client (game/voice): control-plane handshake, the UDP audio
 +//! link, playback through the engine's own mixer, microphone capture, and the
 +//! touch panel's group commands.
@@ -270,7 +270,7 @@ index 0000000..95d104a
 +const MOD_ID: &str = "nclrvoice";
 +
 +/// 状态文件里的构建标识，用于确认手机上跑的是哪一版。
-+const BUILD: &str = "svc26";
++const BUILD: &str = "svc27-native";
 +
 +impl super::Game<'_> {
 +    /// Once per tick: handshake, link, both audio directions, panel commands.
@@ -392,7 +392,7 @@ index 0000000..95d104a
 +        // Tell the server we are not muted, like the real client does.
 +        self.voice_send(horizon_voice::control::channel::UPDATE_STATE, vec![0]);
 +        self.voice_decoder = horizon_voice::codec::Decoder::new().ok();
-+        self.voice_encoder = horizon_voice::codec::AsyncEncoder::new().ok();
++        self.voice_encoder = self.voice_link.as_ref().and_then(|link| horizon_voice::codec::AsyncEncoder::new_for_link(link).ok());
 +    }
 +
 +    fn stop_voice(&mut self) {
@@ -481,6 +481,12 @@ index 0000000..95d104a
 +            self.voice_mic_live = true;
 +            self.voice_mic_failures = 0;
 +        }
++        if let Some(encoder) = self.voice_encoder.as_ref() {
++            encoder.set_capture(self.voice_mic_live, self.voice_transmit);
++        }
++        // On iOS the worker drains capture and sends at 50 packets/sec even if
++        // rendering stalls. Never read the same ring from two consumers.
++        if cfg!(target_os = "ios") { return; }
 +        while self.voice_mic_pending.len() < horizon_voice::codec::FRAME * 4 {
 +            let need = (horizon_voice::codec::FRAME * 4 - self.voice_mic_pending.len()).min(horizon_voice::codec::FRAME);
 +            let mut scratch = [0.0f32; horizon_voice::codec::FRAME];
@@ -515,40 +521,11 @@ index 0000000..95d104a
 +
 +    /// Encodes one frame and queues it on the link; counts it and tracks the mic peak.
 +    ///
-+    /// A phone microphone is quiet, and Opus spends its bits on whatever level it is
-+    /// given, so the listener hears hiss around a faint voice. Lift each frame towards
-+    /// `AGC_TARGET` with a smoothed gain: instant gain changes pump audibly.
++    /// Submit unmodified PCM; capture level is owned by the platform audio service.
 +    fn send_voice_frame(&mut self, frame: &[f32]) {
-+        const AGC_TARGET: f32 = 0.5;
-+        const AGC_MAX: f32 = 8.0;
-+        const AGC_FLOOR: f32 = 0.004;
-+
-+        let peak = frame.iter().fold(0.0f32, |most, sample| most.max(sample.abs()));
-+        if peak > self.voice_mic_peak {
-+            self.voice_mic_peak = peak;
-+        }
-+        // Silence costs as much to encode as speech, and a muted microphone is silent for
-+        // most of a session. Skip those frames: the listener hears the same nothing, and
-+        // the encoder (a pure-Rust port at complexity 9) stops eating the game's frame.
-+        // A silent frame keeps the previous gain instead of slamming it to maximum.
-+        if peak > AGC_FLOOR {
-+            let wanted = (AGC_TARGET / peak).clamp(1.0, AGC_MAX);
-+            self.voice_mic_gain += (wanted - self.voice_mic_gain) * 0.3;
-+        }
-+        let gain = self.voice_mic_gain.clamp(1.0, AGC_MAX).min(0.95 / peak.max(0.001));
-+        let amplified;
-+        let samples: &[f32] = if (gain - 1.0).abs() > 0.02 {
-+            amplified = frame
-+                .iter()
-+                .map(|sample| (sample * gain).clamp(-1.0, 1.0))
-+                .collect::<Vec<f32>>();
-+            &amplified
-+        } else {
-+            frame
-+        };
-+        if peak * gain > self.voice_mic_peak {
-+            self.voice_mic_peak = peak * gain;
-+        }
++        let peak = frame.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
++        self.voice_mic_peak = self.voice_mic_peak.max(peak);
++        let samples = frame;
 +
 +        let (Some(link), Some(encoder)) = (self.voice_link.as_mut(), self.voice_encoder.as_mut())
 +        else {
@@ -562,7 +539,7 @@ index 0000000..95d104a
 +        let (Some(link), Some(encoder)) = (self.voice_link.as_mut(), self.voice_encoder.as_ref())
 +        else { return };
 +        while let Some(packet) = encoder.poll() {
-+            if self.voice_transmit && link.send_mic(&packet, false).is_ok() {
++            if packet.is_empty() || (self.voice_transmit && link.send_mic(&packet, false).is_ok()) {
 +                self.voice_frames_sent = self.voice_frames_sent.wrapping_add(1);
 +            }
 +        }

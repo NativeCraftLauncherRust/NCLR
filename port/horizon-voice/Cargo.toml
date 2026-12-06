@@ -9,3 +9,6 @@ license = "LGPL-3.0-or-later"
 aes-gcm = { version = "0.10", features = ["aes", "alloc"] }
 getrandom = "0.2"
 opus-pure = { path = "../opus-pure" }
+
+[features]
+native-opus = []
