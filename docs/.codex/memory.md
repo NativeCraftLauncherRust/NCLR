@@ -37,6 +37,8 @@ Last reviewed 2026-12-06
 - `touchpad-chat-scene.patch` 在 `Screen::Chat` 绘制和命中聊天布局，进入聊天释放世界控件和自定义键的触点状态，旧触点抬起仍由触控层消费。旧布局缺少 `chat` 时用两个默认按键，显式 `chat: []` 保持为空。游戏内默认键盘位置使用 iOS winit 安全区原点，绘制和命中共用同一矩形。
 - `touchpad-attack-indicator.patch` 修复触控方案把 `attackIndicator` 的“准心”模式强制改成“物品栏”。触控设置只决定准心精灵是否绘制；隐藏准心时 `hud_layout::crosshair_attack` 继续在原版中心位置绘制攻击指示器，关闭和物品栏模式保持各自路径，不写回保存的选项。该补丁在 `touchpad-chat-scene` 之后、`wasm-memory` 之前应用。
 - `touchpad-sneak.patch` 让内建潜行／下降和 keypad 的 Shift 共用独立的触控潜行状态。手柄重绑、键盘修饰键状态和键鼠潜行切换独立处理。游戏刻仍从 `Action::Sneak` 读取触控潜行，短触至少保留一刻，打开界面或失焦释放触控输入。
+- `ios-gameplay-controls-and-recipes.patch` 让内建跳跃直接持有 `Action::Jump`，使手柄设置和重绑不影响触控，短触可保留一游戏刻。飞行和水中把 touchpad 下降固定为随触点按放，地面潜行继续读取各自的触发设置。工作台由服务端菜单 ID 识别，走现有配方书绘制和点击入口。
+- `ios-compact-recipe-book.patch` 使用配方书已有的窄界面判定，在 iOS 上隐藏底层容器与效果栏。书本按钮移动到分页箭头右侧，绘制、点击和手柄焦点共用同一位置。
 - 打包前先确认准备树里的 `crates/horizon-ios` 与 `third_party/winit` 是从当前仓库 `port/` 同步的；`.local/horizon` 可能早于 IME 导出（`horizon_ios_text_commit` / `horizon_ios_set_text_input_hooks`），直接用会链接失败。重复 prepare 会先反向移除 overlay，手工反向检查后必须恢复，否则下一次“already applied”判断会跳过新补丁。`scripts/build-launcher.sh` 的 manifest 只有 engine / ipa / sha256 / wasm_runtime_check 四项；`ios/build.sh` 是最终打 zip 的地方。
 - v1 自定义按钮用可选的 `keys` 数组保存组合键，`key` 保存首个键值兼容单键读取。组合修饰键与实体键盘状态分别持有，游戏动作合并读取。多个触点共享相同键值时，由最后一个触点释放该键。
 - 启动器通过 `HORIZON_IOS_TOUCH_CONTROLLER` 把当前选择交给引擎。首次启动迁移旧实验开关的选择及移动、交互选项，现有 keypad 布局保留原 JSON。陀螺仪和鼠标偏好迁移至 `NSUserDefaults`。

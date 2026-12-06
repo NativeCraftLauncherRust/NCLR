@@ -1,0 +1,313 @@
+diff --git a/crates/horizon-client-input/src/held.rs b/crates/horizon-client-input/src/held.rs
+index f6f3f0d12396579e26d859f13e2aeeb9cde1a290..4f125b7bb37e355ce034dc4d062397a6e7800c74 100644
+--- a/crates/horizon-client-input/src/held.rs
++++ b/crates/horizon-client-input/src/held.rs
+@@ -14,6 +14,8 @@ pub enum Source {
+     Keyboard,
+     Pad,
+     Touchpad,
++    /// The built-in touch jump button owns its hold independently of other bindings.
++    TouchJump,
+     /// The on-screen sneak and descend controls own their own hold.
+     TouchSneak,
+     /// `horizon-ctl`'s `key` and `mouse` and the agent commands that walk and click.
+@@ -31,6 +33,7 @@ impl Source {
+             Source::Mod => 8,
+             Source::Touchpad => 16,
+             Source::TouchSneak => 32,
++            Source::TouchJump => 64,
+         }
+     }
+ }
+diff --git a/crates/horizon-client-render/src/touch.rs b/crates/horizon-client-render/src/touch.rs
+index e859aa12f5ba959b52fac488bedee17af5084c1e..3081767fb435fb1698d860f36b7b4569eeae9679 100644
+--- a/crates/horizon-client-render/src/touch.rs
++++ b/crates/horizon-client-render/src/touch.rs
+@@ -1130,26 +1130,45 @@ mod pixel_sneak_tests {
+     }
+ 
+     #[test]
+-    fn touchpad_descent_is_momentary_with_factory_layout() {
++    fn touchpad_descent_is_momentary_even_with_saved_sneak_modes() {
+         use touchpad::Context;
+-        use winit::event::TouchPhase::{Ended, Started};
++        use winit::event::TouchPhase::{Cancelled, Ended, Started};
+ 
+         let dir = tempfile::tempdir().unwrap();
+         for movement in ["dpad", "joystick"] {
+-            std::fs::write(dir.path().join("touchpad.json"),
+-                format!(r#"{{"version":1,"movement":"{movement}"}}"#)).unwrap();
+-            let mut controls = TouchControls::load_ios_controller(Some(dir.path()), Some("touchpad"));
+-            controls.viewport(844, 390);
+-            controls.reset_touchpad(Some(Context::World));
+-            for (flying, swimming) in [(true, false), (false, true)] {
+-                controls.set_player_context(flying, swimming, false, false);
+-                let down = controls.placement(Control::Sneak).center;
+-                assert_eq!(controls.control_at(down), Some(Control::Sneak));
+-                let now = Instant::now();
+-                assert!(controls.touchpad_contact(1, Started, down, now).consumed);
+-                assert!(controls.poll_state().held(Button::RightStick));
+-                controls.touchpad_contact(1, Ended, down, now);
+-                assert!(!controls.poll_state().held(Button::RightStick));
++            for (version, trigger) in [(0, "tap"), (1, "tap"), (1, "hold"), (1, "repeat")] {
++                let profile = serde_json::json!({
++                    "version": 1, "buttonModesVersion": version, "movement": movement,
++                    "layouts": {"world": [{
++                        "id": "sneak", "trigger": trigger,
++                        "x": 0.72, "y": 0.88, "width": 0.09, "height": 0.09
++                    }]}
++                });
++                std::fs::write(dir.path().join("touchpad.json"), profile.to_string()).unwrap();
++                let mut controls = TouchControls::load_ios_controller(Some(dir.path()), Some("touchpad"));
++                controls.viewport(844, 390);
++                controls.reset_touchpad(Some(Context::World));
++                if trigger == "repeat" {
++                    let sneak = controls.placement(Control::Sneak).center;
++                    let now = Instant::now();
++                    assert!(controls.touchpad_contact(2, Started, sneak, now).consumed);
++                    controls.set_player_context(false, true, false, false);
++                    assert!(controls.touchpad_repeats(now + Duration::from_secs(1)).is_empty());
++                    assert!(controls.touchpad_contact(2, Ended, sneak, now).consumed);
++                }
++                for (flying, swimming) in [(true, false), (false, true)] {
++                    controls.set_player_context(flying, swimming, false, false);
++                    let down = controls.placement(Control::Sneak).center;
++                    assert_eq!(controls.control_at(down), Some(Control::Sneak));
++                    for release in [Ended, Cancelled] {
++                        let now = Instant::now();
++                        assert!(controls.touchpad_contact(1, Started, down, now).consumed);
++                        assert!(controls.poll_state().held(Button::RightStick));
++                        assert!(controls.poll_state().held(Button::RightStick));
++                        controls.touchpad_contact(1, release, down, now);
++                        assert!(!controls.poll_state().held(Button::RightStick));
++                    }
++                }
+             }
+         }
+     }
+diff --git a/crates/horizon-client-render/src/touch/pixel_controls.rs b/crates/horizon-client-render/src/touch/pixel_controls.rs
+index bf2b3380217ce9ddc4998d9e5416808ae93c82c9..1bd7afbc25b8738b4232d011aa5c61925193cc73 100644
+--- a/crates/horizon-client-render/src/touch/pixel_controls.rs
++++ b/crates/horizon-client-render/src/touch/pixel_controls.rs
+@@ -27,9 +27,7 @@ impl TouchControls {
+         if (flying, swimming, mounted) != (self.vertical_movement, self.swimming, self.mounted) {
+             self.pixel_sneak_latched = false;
+             self.last_sneak_tap = None;
+-            if self.settings.dpad() {
+-                self.clear_touchpad_sneak_taps();
+-            }
++            self.reset_touchpad_sneak_trigger();
+             if self.settings.experimental_pixel_touch {
+                 self.toggled.remove(&(Control::Sneak as usize));
+                 self.pending.set(crate::gamepad::Button::RightStick, false);
+diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon-client-render/src/touch/touchpad.rs
+index 72ec2a0cf0956dae9bcbaa36363cc7a03b173076..fae6b7845682181131a03b54150a4e46bd294d86 100644
+--- a/crates/horizon-client-render/src/touch/touchpad.rs
++++ b/crates/horizon-client-render/src/touch/touchpad.rs
+@@ -951,25 +951,32 @@ impl TouchControls {
+         let Some(profile) = &self.touchpad else {
+             return ButtonOptions::new(Trigger::Tap, false, None);
+         };
+-        let mut options = profile.layout(Context::World).builtins.get(&(control as usize))
++        let button = profile.layout(Context::World).builtins.get(&(control as usize));
++        let mut options = button
+             .map(|button| button.options)
+             .unwrap_or_else(|| ButtonOptions::new(builtin_default_trigger(control, profile.movement), false, None));
+-        if control == Control::Sneak && !self.dpad_sneak_cell(control)
+-            && !profile.layout(Context::World).builtins.get(&(control as usize))
+-                .is_some_and(|button| button.explicit_trigger)
++        if control == Control::Sneak
++            && (self.vertical_movement || self.swimming
++                || (!self.dpad_sneak_cell(control)
++                    && !button.is_some_and(|button| button.explicit_trigger)))
+         {
+             options.trigger = Trigger::Tap;
+         }
+         options
+     }
+ 
+-    pub(super) fn clear_touchpad_sneak_taps(&mut self) {
++    pub(super) fn reset_touchpad_sneak_trigger(&mut self) {
+         let contacts = &mut self.touchpad_contacts;
++        let sneak = ButtonId::Builtin(Control::Sneak);
+         contacts.last_sneak_tap = None;
+-        contacts.latched.remove(&ButtonId::Builtin(Control::Sneak));
+-        for contact in contacts.fingers.values_mut().flatten() {
+-            if let Some(tap) = &mut contact.sneak_tap {
+-                tap.valid = false;
++        contacts.latched.remove(&sneak);
++        // A still-held momentary press can follow the player into water.
++        // Consume the rest of any gesture started in a ground-only mode.
++        for finger in contacts.fingers.values_mut() {
++            if finger.as_ref().is_some_and(|contact| {
++                contact.button == sneak && contact.options.trigger != Trigger::Tap
++            }) {
++                *finger = None;
+             }
+         }
+     }
+diff --git a/crates/horizon-client/src/game/interface/pad/mod.rs b/crates/horizon-client/src/game/interface/pad/mod.rs
+index 89da8031adb5c217f2bcb9392aaf73a0c1ef5fad..9b57ade0407cf1f6828cac05e5e6547485935064 100644
+--- a/crates/horizon-client/src/game/interface/pad/mod.rs
++++ b/crates/horizon-client/src/game/interface/pad/mod.rs
+@@ -58,6 +58,8 @@ pub(super) struct Pads {
+     injected: PadState,
+     /// The virtual pad came from the on-screen touch controls, not a pad.
+     touch_input: bool,
++    touch_jump: bool,
++    touch_jump_pressed_at: Option<u64>,
+     /// The on-screen controls have already applied their own sneak trigger modes.
+     touch_sneak: bool,
+     touch_sneak_pressed_at: Option<u64>,
+@@ -290,7 +292,9 @@ impl Pads {
+     /// The on-screen touch controls' state, as the virtual pad's.
+     pub(super) fn inject_state(&mut self, mut state: PadState) {
+         self.touch_input = state != PadState::default();
++        self.touch_jump = state.held(Button::South);
+         self.touch_sneak = state.held(Button::RightStick);
++        state.set(Button::South, false);
+         state.set(Button::RightStick, false);
+         self.injected = state;
+     }
+@@ -388,7 +392,7 @@ impl Game<'_> {
+ 
+     /// Once per loop iteration: read the pads and act on button changes.
+     pub(super) fn poll_pads(&mut self, event_loop: &dyn EventLoopCtl) {
+-        self.poll_touch_sneak();
++        self.poll_touch_movement();
+         self.pad.virtual_input = self.pad.injected != PadState::default();
+         let context = self.pad_context();
+         if let Some(old) = self.pad.context.filter(|old| *old != context) {
+@@ -527,13 +531,27 @@ impl Game<'_> {
+         self.pad_menu_frame(event_loop);
+     }
+ 
+-    fn poll_touch_sneak(&mut self) {
+-        let key = KeyCode::ShiftLeft;
++    fn poll_touch_movement(&mut self) {
+         let playing = self.screen == Screen::Playing
+             && self.focused
+             && self.title.is_none()
+             && !self.gui_takes_touch()
+             && !self.replay.playing();
++        let jump = KeyCode::Space;
++        if playing && self.pad.touch_jump {
++            if !self.keys.held_by(&jump, Source::TouchJump) {
++                self.pad.touch_jump_pressed_at = Some(self.ticks);
++                if let Err(error) = self.mapped_key(jump, true, false, jump, Source::TouchJump) {
++                    log::warn!("Horizon: touch jump: {error}");
++                }
++            }
++        } else if !playing || self.pause || self.pad.touch_jump_pressed_at != Some(self.ticks) {
++            // A touch can start and end between input polls and still needs a game tick.
++            if self.pad.touch_jump_pressed_at.take().is_some() {
++                self.keys.release(&jump, Source::TouchJump);
++            }
++        }
++        let key = KeyCode::ShiftLeft;
+         if playing && self.pad.touch_sneak {
+             if !self.keys.held_by(&key, Source::TouchSneak) {
+                 self.pad.touch_sneak_pressed_at = Some(self.ticks);
+diff --git a/crates/horizon-client/src/game/interface/pad/parity_tests.rs b/crates/horizon-client/src/game/interface/pad/parity_tests.rs
+index d4a3283a1d28f7096631c9b77bb401bbc2fb9c28..57a55da691a2be6e4d53938e1358000754d6cfac 100644
+--- a/crates/horizon-client/src/game/interface/pad/parity_tests.rs
++++ b/crates/horizon-client/src/game/interface/pad/parity_tests.rs
+@@ -89,6 +89,37 @@ fn pad_release(game: &mut Game, button: Button) {
+     game.pad_button(&NoEventLoop, button, false).unwrap();
+ }
+ 
++#[test]
++#[ignore = "requires HORIZON_TEST_RESOURCES"]
++fn touch_jump_reaches_gameplay_when_controller_jump_is_disabled() {
++    playing(|game| {
++        game.focused = true;
++        game.settings.controller.bind("key.jump", Some(Button::East));
++        game.settings.controller.enabled = false;
++        let jump = KeyCode::Space;
++        let mut touch = PadState::default();
++        touch.set(Button::South, true);
++        game.pad.inject_state(touch);
++        game.poll_pads(&NoEventLoop);
++        assert!(game.keys.held(Action::Jump));
++
++        game.pad.inject_state(PadState::default());
++        game.poll_pads(&NoEventLoop);
++        assert!(game.keys.held(Action::Jump), "the tap reaches a game tick");
++        game.ticks += 1;
++        game.poll_pads(&NoEventLoop);
++        assert!(!game.keys.held(Action::Jump));
++
++        game.keys.press(jump, Source::Keyboard);
++        game.pad.inject_state(touch);
++        game.poll_pads(&NoEventLoop);
++        game.focused = false;
++        game.poll_pads(&NoEventLoop);
++        assert!(!game.keys.held_by(&jump, Source::TouchJump));
++        assert!(game.keys.held(Action::Jump), "the keyboard still holds jump");
++    });
++}
++
+ #[test]
+ #[ignore = "requires HORIZON_TEST_RESOURCES"]
+ fn touch_sneak_survives_modifier_healing_and_ignores_controller_bindings() {
+diff --git a/crates/horizon-client/src/game/interface/play_input.rs b/crates/horizon-client/src/game/interface/play_input.rs
+index b4ef4b597fdb37d76904a9319d1af2f518e7412b..4f55b463f98cf3594e9e66fc94e758060f3e132d 100644
+--- a/crates/horizon-client/src/game/interface/play_input.rs
++++ b/crates/horizon-client/src/game/interface/play_input.rs
+@@ -178,7 +178,7 @@ impl Game<'_> {
+                     .translate_all(*physical)
+                     .contains(&Ok(key))
+             }),
+-            Source::Agent | Source::Mod | Source::TouchSneak => false,
++            Source::Agent | Source::Mod | Source::TouchSneak | Source::TouchJump => false,
+         }
+     }
+     /// Apply a physical key to every mapping bound to it.
+@@ -330,6 +330,7 @@ impl Game<'_> {
+             self.toggles.screen_closed(options);
+         } else {
+             self.toggles.screen_opened(options);
++            self.keys.release(&KeyCode::Space, Source::TouchJump);
+             self.keys.release(&KeyCode::ShiftLeft, Source::TouchSneak);
+         }
+         self.sync_toggle(0);
+@@ -421,7 +422,7 @@ impl Game<'_> {
+             return true;
+         }
+         match source {
+-            Source::Keyboard | Source::Agent | Source::Mod | Source::TouchSneak => {
++            Source::Keyboard | Source::Agent | Source::Mod | Source::TouchSneak | Source::TouchJump => {
+                 self.input_holds(mapping)
+             }
+             Source::Touchpad if self.input_holds(mapping)
+diff --git a/crates/horizon-client/src/game/items/recipe_book.rs b/crates/horizon-client/src/game/items/recipe_book.rs
+index 3ae70f4469c6ff20b97aed2d7a62670738ac6284..796d552a125e2fb56c838a79afda90306c0a43d7 100644
+--- a/crates/horizon-client/src/game/items/recipe_book.rs
++++ b/crates/horizon-client/src/game/items/recipe_book.rs
+@@ -210,10 +210,7 @@ impl Game<'_> {
+         }
+         match self.container_kind() {
+             None if self.container.is_none()
+-                && self
+-                    .remote
+-                    .as_ref()
+-                    .is_none_or(|r| r.menu.as_ref().is_none()) =>
++                && matches!(self.remote_menu_type(), None | Some("minecraft:crafting")) =>
+             {
+                 Some(BookType::Crafting)
+             }
+diff --git a/crates/horizon-client/src/game/network/remote/mod.rs b/crates/horizon-client/src/game/network/remote/mod.rs
+index 8b9d70c5a9be552ac385de15b5c0959ff020dbee..c03eba9e00a526999c28930dfb4476fc008930e1 100644
+--- a/crates/horizon-client/src/game/network/remote/mod.rs
++++ b/crates/horizon-client/src/game/network/remote/mod.rs
+@@ -12107,6 +12107,10 @@ pub(crate) mod tests {
+                 })
+             };
+             game.handle_packet(open()).unwrap();
++            assert_eq!(
++                game.active_book(),
++                Some(horizon_client::recipe_book::BookType::Crafting)
++            );
+             assert_eq!(game.menu_slot_count(menu), None);
+             assert!(!menu.click(game, &[pickup(36)]));
+             let crafting = game

@@ -1,0 +1,149 @@
+diff --git a/crates/horizon-client/src/game/interface/container_layout.rs b/crates/horizon-client/src/game/interface/container_layout.rs
+index 7041cd301aa6f5933f30909c7344f380bf0dacd3..f4bf6c6fc692aad14f7e0c8b3ba794af28a83543 100644
+--- a/crates/horizon-client/src/game/interface/container_layout.rs
++++ b/crates/horizon-client/src/game/interface/container_layout.rs
+@@ -87,6 +87,7 @@ impl Game<'_> {
+         let covered = self.screen == Screen::Inventory && self.title.is_some();
+         let book = (!covered).then(|| self.recipe_book_rect(batch)).flatten();
+         let shows_effects = !covered
++            && !self.compact_vanilla_recipe_book(batch.width)
+             && match self.screen {
+                 Screen::Creative => true,
+                 Screen::Inventory => {
+diff --git a/crates/horizon-client/src/game/interface/inventory_slots.rs b/crates/horizon-client/src/game/interface/inventory_slots.rs
+index f95e3701d7fbd14920ddfd42fba94641ca8eac90..10c795deb0b8fefa42ee0537f7596606c87e9002 100644
+--- a/crates/horizon-client/src/game/interface/inventory_slots.rs
++++ b/crates/horizon-client/src/game/interface/inventory_slots.rs
+@@ -424,10 +424,45 @@ impl Game<'_> {
+         if self.draw_station(batch) {
+             return;
+         }
++        self.render_transparent_background("inventory", batch);
++        let compact_book = self.compact_vanilla_recipe_book(batch.width);
+         let (ox, oy) = self.inventory_origin(batch);
++        if compact_book {
++            self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
++        } else {
++            self.draw_inventory_contents(batch, ox, oy);
++        }
++        let book_tip = self.draw_recipe_book(batch);
++        let effect_tip = if !compact_book
++            && self.container.is_none()
++            && self.craft_size == 2
++            && !self.mount_active()
++        {
++            self.draw_inventory_effects(batch, (ox, oy), 176)
++        } else {
++            None
++        };
++        let browser_tip = self.draw_mod_browser(batch);
++        self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
++        if let Some(lines) = book_tip {
++            self.draw_tooltip_lines(batch, &lines, self.cursor.0, self.cursor.1);
++        }
++        self.draw_carried(batch);
++        if !compact_book {
++            self.draw_slot_tooltip(batch);
++            self.draw_native_screen_tooltip(batch);
++        }
++        if let Some(lines) = effect_tip {
++            self.draw_tooltip_lines(batch, &lines, self.cursor.0, self.cursor.1);
++        }
++        if let Some(tooltip) = browser_tip {
++            self.draw_mod_browser_tooltip(batch, tooltip);
++        }
++    }
++
++    fn draw_inventory_contents(&mut self, batch: &mut HudBatch, ox: f32, oy: f32) {
+         {
+             let atlas = &self.gui.atlas;
+-            self.render_transparent_background("inventory", batch);
+             let part = |batch: &mut HudBatch,
+                         name: &str,
+                         sx: f32,
+@@ -587,27 +622,6 @@ impl Game<'_> {
+         self.draw_inventory_slots(batch, ox, oy);
+         self.draw_hovered_slot_highlight(batch, true, ox, oy);
+         self.draw_sort_buttons(batch, ox, oy);
+-        let book_tip = self.draw_recipe_book(batch);
+-        let effect_tip = if self.container.is_none() && self.craft_size == 2 && !self.mount_active()
+-        {
+-            self.draw_inventory_effects(batch, (ox, oy), 176)
+-        } else {
+-            None
+-        };
+-        let browser_tip = self.draw_mod_browser(batch);
+-        self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
+-        if let Some(lines) = book_tip {
+-            self.draw_tooltip_lines(batch, &lines, self.cursor.0, self.cursor.1);
+-        }
+-        self.draw_carried(batch);
+-        self.draw_slot_tooltip(batch);
+-        self.draw_native_screen_tooltip(batch);
+-        if let Some(lines) = effect_tip {
+-            self.draw_tooltip_lines(batch, &lines, self.cursor.0, self.cursor.1);
+-        }
+-        if let Some(tooltip) = browser_tip {
+-            self.draw_mod_browser_tooltip(batch, tooltip);
+-        }
+     }
+ }
+ 
+diff --git a/crates/horizon-client/src/game/items/recipe_book.rs b/crates/horizon-client/src/game/items/recipe_book.rs
+index 796d552a125e2fb56c838a79afda90306c0a43d7..766ad8e72f39885eb96478c1f1c21f8537c89d3e 100644
+--- a/crates/horizon-client/src/game/items/recipe_book.rs
++++ b/crates/horizon-client/src/game/items/recipe_book.rs
+@@ -246,6 +246,11 @@ impl Game<'_> {
+         (self.mod_book_open() && self.mod_book_overlay(width))
+             || (width < NARROW && self.active_book().is_some_and(|b| self.book_open(b)))
+     }
++    /// On iOS a narrow vanilla recipe book replaces the underlying container panel.
++    pub(super) fn compact_vanilla_recipe_book(&self, width: f32) -> bool {
++        cfg!(target_os = "ios")
++            && self.active_book().is_some_and(|book| escape_closes_book(width, self.book_open(book)))
++    }
+     /// Whether typed keys go to the search box.
+     pub(super) fn recipe_search_focused(&self) -> bool {
+         (self.mod_book_open() || self.active_book().is_some_and(|b| self.book_open(b)))
+@@ -750,6 +755,11 @@ impl Game<'_> {
+     }
+     /// The green book button's top-left corner.
+     fn book_button_pos(&self, book: BookType, ox: f32, batch: &HudBatch) -> (f32, f32) {
++        if self.compact_vanilla_recipe_book(batch.width) {
++            let (x, y) = self.book_origin(batch);
++            // Beside the page arrows and below the fourth row of recipes.
++            return (x + 116.0, y + 137.0);
++        }
+         let mid = (batch.height / 2.0).floor();
+         match book {
+             BookType::Crafting if self.craft_size == 2 => (ox + 104.0, mid - 22.0),
+@@ -1886,6 +1896,15 @@ impl Game<'_> {
+         let cursor = self.cursor;
+         let (bx, by) = self.book_button_pos(book_type, ox, batch);
+         let hover = inside(cursor, bx, by, 20.0, 18.0);
++        if !self.compact_vanilla_recipe_book(batch.width) {
++            self.draw_ghost(batch, book_type);
++        }
++        let tooltip = if self.book_open(book_type) {
++            self.refresh_book_view(book_type);
++            self.draw_book_panel(batch, book_type)
++        } else {
++            None
++        };
+         batch.sprite(
+             &self.gui.atlas,
+             &sprite(if hover {
+@@ -1896,13 +1915,6 @@ impl Game<'_> {
+             bx,
+             by,
+         );
+-        self.draw_ghost(batch, book_type);
+-        let tooltip = if self.book_open(book_type) {
+-            self.refresh_book_view(book_type);
+-            self.draw_book_panel(batch, book_type)
+-        } else {
+-            None
+-        };
+         self.narrate_recipe_book(batch, book_type, [bx, by, 20.0, 18.0]);
+         tooltip
+     }

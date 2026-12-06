@@ -1134,6 +1134,58 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 - (CGFloat)pixelScaleForView:(UIView *)view;
 @end
 
+// GameController delivers the key to Horizon independently of UIKit. Claim
+// the same Escape in UIKit so it does not reach iPadOS's pointer-release path.
+@interface NCLRPadEscapeResponder : UIView
+@property (nonatomic, strong) NSMutableSet<UIPress *> *gameEscapes;
+@end
+
+@implementation NCLRPadEscapeResponder
+- (BOOL)canBecomeFirstResponder { return YES; }
+
+- (NSSet<UIPress *> *)unhandledPresses:(NSSet<UIPress *> *)presses {
+    NSMutableSet<UIPress *> *unhandled = [presses mutableCopy];
+    UIKeyModifierFlags shortcuts = UIKeyModifierShift | UIKeyModifierControl |
+                                   UIKeyModifierAlternate | UIKeyModifierCommand;
+    for (UIPress *press in presses) {
+        if (press.phase == UIPressPhaseBegan &&
+            press.key.keyCode == UIKeyboardHIDUsageKeyboardEscape &&
+            !(press.key.modifierFlags & shortcuts)) {
+            if (!self.gameEscapes) self.gameEscapes = [NSMutableSet set];
+            [self.gameEscapes addObject:press];
+            NCLRLog(@"input: UIKit handled bare Escape in the iPad game window");
+        }
+        if ([self.gameEscapes containsObject:press]) {
+            [unhandled removeObject:press];
+            if (press.phase == UIPressPhaseEnded || press.phase == UIPressPhaseCancelled) {
+                [self.gameEscapes removeObject:press];
+            }
+        }
+    }
+    return unhandled;
+}
+
+- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    NSSet<UIPress *> *unhandled = [self unhandledPresses:presses];
+    if (unhandled.count) [super pressesBegan:unhandled withEvent:event];
+}
+
+- (void)pressesChanged:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    NSSet<UIPress *> *unhandled = [self unhandledPresses:presses];
+    if (unhandled.count) [super pressesChanged:unhandled withEvent:event];
+}
+
+- (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    NSSet<UIPress *> *unhandled = [self unhandledPresses:presses];
+    if (unhandled.count) [super pressesEnded:unhandled withEvent:event];
+}
+
+- (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    NSSet<UIPress *> *unhandled = [self unhandledPresses:presses];
+    if (unhandled.count) [super pressesCancelled:unhandled withEvent:event];
+}
+@end
+
 @interface NCLRHardwareInput : NSObject {
 @protected
     BOOL _leftDown;
@@ -1176,6 +1228,7 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 @property (nonatomic, weak) UIWindow *cursorWindow;
 @property (nonatomic, weak) UIWindow *gamePointerWindow;
 @property (nonatomic, weak) UIViewController<NCLRGamePointerLock> *pointerLockController;
+@property (nonatomic, strong) NCLRPadEscapeResponder *padEscapeResponder;
 @property (nonatomic, assign) BOOL mouseLook;
 @property (nonatomic, assign) BOOL mouseInputActive;
 @property (nonatomic, assign) BOOL imeActive;
@@ -1608,6 +1661,21 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     [self reconcileButtons];
 }
 
+- (void)updatePadEscapeResponderInView:(UIView *)view {
+    NCLRPadEscapeResponder *responder = self.padEscapeResponder;
+    if (responder.superview != view) {
+        [responder resignFirstResponder];
+        [responder removeFromSuperview];
+        self.padEscapeResponder = nil;
+        if (view) {
+            responder = [[NCLRPadEscapeResponder alloc] initWithFrame:CGRectZero];
+            [view addSubview:responder];
+            self.padEscapeResponder = responder;
+        }
+    }
+    if (view && !responder.isFirstResponder) [responder becomeFirstResponder];
+}
+
 - (void)refreshPointerLock {
     UIWindow *window = [self keyWindowForPointer];
     UIWindowScene *scene = window.windowScene;
@@ -1618,6 +1686,10 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
         !window.rootViewController.presentedViewController;
     UIWindow *gameWindow = focused ? window : nil;
     BOOL active = focused && self.mouse != nil && !self.imeActive;
+    BOOL padHandlesEscape = active && NCLRCurrentInputRoute() == NCLRInputRoutePad &&
+        self.keyboard.keyboardInput.keyChangedHandler != nil;
+    [self updatePadEscapeResponderInView:
+        padHandlesEscape ? gameWindow.rootViewController.view : nil];
     BOOL mouseLook = active && horizon_ios_pointer_hidden() != 0;
     BOOL windowChanged = gameWindow != self.gamePointerWindow;
     if (!active || windowChanged) [self endPhoneMouseCapture];
@@ -1628,7 +1700,8 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     if (self.modernPhoneInput) {
         desired = active && [self.modernPhoneInput wantsPointerLockForMouseLook:mouseLook];
     }
-    BOOL held = !phone && active && scene.pointerLockState.isLocked;
+    UIPointerLockState *systemLock = active ? scene.pointerLockState : nil;
+    BOOL held = !phone && systemLock.isLocked;
     // The transparent touch window can own the visible pointer even while
     // the game requests a lock. Hide it on both hit-test surfaces in look mode.
     BOOL hideModernPointer = active && (mouseLook || (held && NCLRMouseCursorStyleValue != NCLRMouseCursorSystem));
@@ -1656,8 +1729,9 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     }
     horizon_ios_set_locked_mouse_cursor(gameCursor ? 1 : 0);
     if (requestChanged) [self requestPointerLock];
-    NCLRLog(@"pointer: capture=%d request=%d locked=%d look=%d gameCursor=%d",
-            self.phoneMouseCaptured, desired, held, mouseLook, gameCursor);
+    NCLRLog(@"pointer: capture=%d request=%d locked=%d look=%d gameCursor=%d available=%d padEscape=%d",
+            self.phoneMouseCaptured, desired, held, mouseLook, gameCursor,
+            systemLock != nil, self.padEscapeResponder.isFirstResponder);
 }
 
 - (void)requestPointerLock {
@@ -5486,7 +5560,14 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     // system log, which the person cannot read. Keep a copy beside the game
     // files so a failing world can be diagnosed from the device.
     NSString *engineLog = [NCLRDocuments() stringByAppendingPathComponent:@"engine.log"];
-    int logHandle = open(engineLog.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    NSString *previousLog = [engineLog stringByAppendingString:@".previous"];
+    fflush(stdout);
+    fflush(stderr);
+    if (rename(engineLog.fileSystemRepresentation, previousLog.fileSystemRepresentation) != 0 &&
+        errno != ENOENT) {
+        NCLRLog(@"engine: could not preserve previous log (errno %d), appending", errno);
+    }
+    int logHandle = open(engineLog.fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (logHandle >= 0) {
         dup2(logHandle, STDOUT_FILENO);
         dup2(logHandle, STDERR_FILENO);
@@ -7181,7 +7262,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
 
     UIView *about = [self card];
     UILabel *aboutTitle = [self eyebrow:@"关于"];
-    NSString *bundleVersion = [NSBundle mainBundle].infoDictionary[@"NCLRVersionName"] ?: @"V1.1";
+    NSString *bundleVersion = [NSBundle mainBundle].infoDictionary[@"NCLRVersionName"] ?: @"V1.1.1";
     UILabel *aboutText = [self label:[NSString stringWithFormat:@"NCLR Launcher · %@\n作者 ZRXMAXLNX、可心\nMinecraft 是 Mojang / Microsoft 的产品；本项目不是官方产品。", bundleVersion]
                                   size:11.0 weight:UIFontWeightRegular
                                  color:NCLRColor(0.65, 0.65, 0.65, 1.0)];

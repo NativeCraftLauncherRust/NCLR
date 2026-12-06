@@ -111,6 +111,8 @@ touch_patches=(
     ios-mouse-cursor-style
     ios-mouse-cursor-size
     touchpad-button-modes
+    ios-gameplay-controls-and-recipes
+    ios-compact-recipe-book
 )
 removed_touch_patches=()
 restore_touch_overlay() {
