@@ -7181,7 +7181,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
 
     UIView *about = [self card];
     UILabel *aboutTitle = [self eyebrow:@"关于"];
-    NSString *bundleVersion = [NSBundle mainBundle].infoDictionary[@"NCLRVersionName"] ?: @"V1.0.0";
+    NSString *bundleVersion = [NSBundle mainBundle].infoDictionary[@"NCLRVersionName"] ?: @"V1.1";
     UILabel *aboutText = [self label:[NSString stringWithFormat:@"NCLR Launcher · %@\n作者 ZRXMAXLNX、可心\nMinecraft 是 Mojang / Microsoft 的产品；本项目不是官方产品。", bundleVersion]
                                   size:11.0 weight:UIFontWeightRegular
                                  color:NCLRColor(0.65, 0.65, 0.65, 1.0)];
