@@ -109,6 +109,7 @@ touch_patches=(
     ios-yggdrasil
     ios-locked-mouse-cursor
     ios-mouse-cursor-style
+    ios-zh-cn-radial
 )
 removed_touch_patches=()
 restore_touch_overlay() {
