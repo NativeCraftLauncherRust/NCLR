@@ -479,8 +479,8 @@ index 0000000..95d104a
 +            self.voice_mic_live = true;
 +            self.voice_mic_failures = 0;
 +        }
-+        while self.voice_mic_pending.len() < horizon_voice::codec::FRAME {
-+            let need = horizon_voice::codec::FRAME - self.voice_mic_pending.len();
++        while self.voice_mic_pending.len() < horizon_voice::codec::FRAME * 4 {
++            let need = (horizon_voice::codec::FRAME * 4 - self.voice_mic_pending.len()).min(horizon_voice::codec::FRAME);
 +            let mut scratch = [0.0f32; horizon_voice::codec::FRAME];
 +            let Some(frames) = horizon_voice::mic::read(&mut scratch[..need]) else { break };
 +            self.voice_mic_pending.extend_from_slice(&scratch[..frames]);
