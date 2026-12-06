@@ -84,6 +84,7 @@ PY
 # Apply overlays in dependency order and remove them in reverse before
 # checking ios-all.patch. Restore any removed overlay if preparation fails.
 touch_patches=(
+    ios-srv-resolution
     mod-api-touch-input
     pixel-touch-controls
     touchpad-layout
