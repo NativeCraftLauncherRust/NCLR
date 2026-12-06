@@ -42,13 +42,7 @@
 
 NCLR 使用 Horizon 作为游戏引擎，负责启动器界面、iOS 平台集成、输入和资源准备。Horizon 提供 Java 版客户端逻辑、世界与渲染；NCLR 固定上游修订版，编译为 arm64 静态库，通过 C ABI 和 UIKit 生命周期接到同一个进程。
 
-游戏文件由设备直接下载，资源准备分三步：
-
-1. 按 Mojang 官方版本清单获取玩家本机的 `client.jar` 与资源索引；
-2. `hzr-export` 读取 JAR 字节码，生成方块、物品、命令、碰撞、生物等 38 组数据表；
-3. `hzr-device` 将数据表组装为本地资源目录，写入 `horizon-resources.json`。
-
-导出和组装全部用 Rust 实现，没有复制或反编译 Mojang 的 Java 代码，仓库里是 0 行 Mojang 代码。仓库和发行包不包含 `client.jar`、`ship.hzr3` 或生成后的数据表。
+游戏文件由设备直接下载。`hzr-export` 读取玩家本机的 `client.jar`，在设备上生成 Horizon 所需的数据表，再由 `hzr-device` 组装成本地资源目录，不需要预先打包 `ship.hzr3`。仓库和发行包都不包含 Minecraft 专有资源。
 
 ## 从源码构建
 
