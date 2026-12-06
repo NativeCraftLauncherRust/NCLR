@@ -50,6 +50,7 @@ extern void horizon_ios_set_virtual_mouse(int active);
 
 static BOOL NCLRPointerLockWanted = NO;
 static BOOL NCLRHardwareGameActive = NO;
+static NSUInteger NCLRLegacyUIKitDispatchDepth = 0;
 
 @protocol NCLRGamePointerLock
 - (void)nclrSetPointerLockWanted:(BOOL)wanted;
@@ -952,6 +953,20 @@ static BOOL NCLRNeedsTouchBridge(void) {
 }
 @end
 
+static void NCLRLogLegacyTouchEvent(UIEvent *event, UIWindow *overlay, UIWindow *gameWindow, NSString *stage) {
+    NSUInteger overlayTouches = overlay ? [event touchesForWindow:overlay].count : 0;
+    for (UITouch *touch in event.allTouches) {
+        if (touch.phase != UITouchPhaseBegan) continue;
+        UIWindow *window = touch.window;
+        CGPoint point = overlay ? [touch locationInView:overlay] : CGPointZero;
+        NCLRLog(@"touch diag: %@ t=%.6f type=%ld window=%@ overlayMatch=%d gameMatch=%d view=%@ overlayPresent=%d overlayHidden=%d overlayHitBounds=%d overlayTouches=%lu",
+                stage, touch.timestamp, (long)touch.type, NSStringFromClass(window.class) ?: @"none",
+                overlay && window == overlay, gameWindow && window == gameWindow,
+                NSStringFromClass(touch.view.class) ?: @"none", overlay != nil, overlay.hidden,
+                overlay && CGRectContainsPoint(overlay.bounds, point), (unsigned long)overlayTouches);
+    }
+}
+
 /// The overlay is the touch target. Its view receives each finger directly
 /// and forwards it to the game without waiting for a gesture recognizer.
 @interface NCLRTouchForwarder : UIView
@@ -961,6 +976,7 @@ static BOOL NCLRNeedsTouchBridge(void) {
 @property (nonatomic, strong) UITouch *mouseContact;
 @property (nonatomic, strong) NSHashTable<UITouch *> *mouseContacts;
 @property (nonatomic, assign) BOOL loggedLegacyTouch;
+- (void)logLegacyTouchResult:(NSString *)result touch:(UITouch *)touch phase:(NSInteger)phase;
 - (void)dispatchLegacyTouchEvent:(UIEvent *)event;
 - (void)cancelActiveTouches;
 @end
@@ -976,20 +992,44 @@ static BOOL NCLRNeedsTouchBridge(void) {
     return self;
 }
 
+- (void)logLegacyTouchResult:(NSString *)result touch:(UITouch *)touch phase:(NSInteger)phase {
+    if (phase != 0 || NCLRCurrentInputRoute() != NCLRInputRouteLegacyPhone || !NCLRHardwareGameActive) return;
+    static NSUInteger directLogs, otherLogs;
+    NSUInteger *count = touch.type == UITouchTypeDirect ? &directLogs : &otherLogs;
+    if (*count >= 24) return;
+    *count += 1;
+    NCLRLog(@"touch diag: bridge %@ t=%.6f type=%ld", result, touch.timestamp, (long)touch.type);
+}
+
 - (void)forwardTouches:(NSSet<UITouch *> *)touches phase:(NSInteger)phase {
     UIView *view = self.gameView;
-    if (!view) return;
+    if (!view) {
+        for (UITouch *touch in touches) [self logLegacyTouchResult:@"no game view" touch:touch phase:phase];
+        return;
+    }
     UIScreen *screen = view.window.screen ?: UIScreen.mainScreen;
     CGFloat scale = screen.scale > 0.0 ? screen.scale : 1.0;
     for (UITouch *touch in touches) {
         // Indirect pointer clicks are handled by the hardware mouse path.
-        if (touch.type != UITouchTypeDirect && touch.type != UITouchTypePencil) continue;
-        if (touch == self.mouseContact || [self.mouseContacts containsObject:touch] ||
-            [self.preDispatchedTouches containsObject:touch]) continue;
+        if (touch.type != UITouchTypeDirect && touch.type != UITouchTypePencil) {
+            [self logLegacyTouchResult:@"indirect contact" touch:touch phase:phase];
+            continue;
+        }
+        if (touch == self.mouseContact || [self.mouseContacts containsObject:touch]) {
+            [self logLegacyTouchResult:@"mouse contact" touch:touch phase:phase];
+            continue;
+        }
+        if ([self.preDispatchedTouches containsObject:touch]) {
+            [self logLegacyTouchResult:@"already dispatched" touch:touch phase:phase];
+            continue;
+        }
         NSNumber *key = @(0x8000000000000000ULL | (uint64_t)(uintptr_t)touch);
         BOOL active = [self.activeTouches containsObject:key];
         if (phase == 0) {
-            if (active) continue;
+            if (active) {
+                [self logLegacyTouchResult:@"already active" touch:touch phase:phase];
+                continue;
+            }
             [self.activeTouches addObject:key];
         } else {
             if (!active) continue;
@@ -997,6 +1037,7 @@ static BOOL NCLRNeedsTouchBridge(void) {
         }
         CGPoint point = [touch locationInView:view];
         horizon_ios_touch(key.unsignedLongLongValue, phase, point.x * scale, point.y * scale);
+        [self logLegacyTouchResult:@"sent to Rust" touch:touch phase:phase];
     }
 }
 
@@ -2335,6 +2376,8 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     game.multipleTouchEnabled = YES;
     [self setTouchOverlayEnabled:YES];
     if (!window.isKeyWindow) [window makeKeyWindow];
+    NCLRLog(@"touch diag: bridge installed gameFrame=%@ overlayFrame=%@ hidden=%d key=%d",
+            NSStringFromCGRect(window.frame), NSStringFromCGRect(overlay.frame), overlay.hidden, window.isKeyWindow);
     if (!self.touchBridgeLogged) {
         self.touchBridgeLogged = YES;
         NCLRLog(@"touch bridge: iOS %ld target=%@(overlay) viewClass=%@ key=%d",
@@ -4984,6 +5027,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 @property (nonatomic, strong) UIButton *cancelLaunchDownload;
 @property (nonatomic, strong) UIProgressView *launchProgress;
 @property (nonatomic) BOOL checkingAccount;
+@property (nonatomic) BOOL launchScheduled;
 @property (nonatomic, copy) NSString *validatedCommunityToken;
 @property (nonatomic, strong) NSDate *communityValidationTime;
 @end
@@ -5192,7 +5236,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
             : preparer.cancellable ? @"正在下载游戏资源…" : @"正在组装游戏资源…";
     }
     [self.launchButton setTitle:title forState:UIControlStateNormal];
-    self.launchButton.enabled = !preparing && !self.checkingAccount;
+    self.launchButton.enabled = !preparing && !self.checkingAccount && !self.launchScheduled;
     BOOL showProgress = preparing && !preparer.cancelRequested;
     BOOL showCancel = showProgress && preparer.cancellable;
     BOOL changed = (self.launchProgress.hidden == showProgress ||
@@ -5269,7 +5313,30 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 }
 
 - (void)launchTapped {
-    if (NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
+    if (self.launchScheduled || NCLRHardwareGameActive ||
+        NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
+    if (NCLRCurrentInputRoute() != NCLRInputRouteLegacyPhone) {
+        [self launchGameIfReady];
+        return;
+    }
+
+    // winit runs a nested main run loop. Enter it after UIKit finishes
+    // dispatching the launch tap so subsequent touches can be delivered.
+    self.launchScheduled = YES;
+    [self updateLaunchControlsAnimated:NO];
+    NCLRLog(@"touch diag: launch scheduled dispatchDepth=%lu", (unsigned long)NCLRLegacyUIKitDispatchDepth);
+    CFRunLoopRef runLoop = CFRunLoopGetMain();
+    CFRunLoopPerformBlock(runLoop, kCFRunLoopDefaultMode, ^{
+        self.launchScheduled = NO;
+        [self updateLaunchControlsAnimated:NO];
+        if (!self.viewIfLoaded.window || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+        [self launchGameIfReady];
+    });
+    CFRunLoopWakeUp(runLoop);
+}
+
+- (void)launchGameIfReady {
+    if (NCLRHardwareGameActive || NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
     NCLRAuth *auth = NCLRAuth.shared;
     NSDictionary *account = auth.selectedAccount;
     NSString *type = account[@"type"];
@@ -5454,6 +5521,9 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     }
     NCLRLog(@"engine start: resources=%@ display_hdr=%d refresh=%ld",
             resources.lastPathComponent, displayHDR, (long)screenLimit);
+    if (NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone) {
+        NCLRLog(@"touch diag: engine entry dispatchDepth=%lu", (unsigned long)NCLRLegacyUIKitDispatchDepth);
+    }
     int result = horizon_ios_run(resources.UTF8String, game.UTF8String);
     unsetenv("NCLR_MENU_CURSOR_PNG");
     unsetenv("NCLR_MENU_CURSOR_SIZE_POINTS");
@@ -10448,11 +10518,27 @@ static void NCLRWarmUpNetwork(void) {
 @implementation NCLRApplication
 - (void)sendEvent:(UIEvent *)event {
     NCLRHardwareInput *input = NCLRHardwareInput.shared;
-    if (NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone) {
+    BOOL legacyPhone = NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone;
+    if (legacyPhone) {
+        NCLRLegacyUIKitDispatchDepth += 1;
         NCLRTouchForwarder *forwarder = input.touchForwarder;
+        BOOL logEvent = NO;
+        if (NCLRHardwareGameActive && event.type == UIEventTypeTouches) {
+            static NSUInteger directEvents, otherEvents;
+            for (UITouch *touch in event.allTouches) {
+                if (touch.phase != UITouchPhaseBegan) continue;
+                NSUInteger *count = touch.type == UITouchTypeDirect ? &directEvents : &otherEvents;
+                if (*count >= 16) continue;
+                *count += 1;
+                logEvent = YES;
+                break;
+            }
+        }
+        if (logEvent) NCLRLogLegacyTouchEvent(event, input.touchOverlayWindow, forwarder.gameView.window, @"before UIKit");
         NSSet<UITouch *> *previousTouches = forwarder.preDispatchedTouches;
         [forwarder dispatchLegacyTouchEvent:event];
         [super sendEvent:event];
+        if (logEvent) NCLRLogLegacyTouchEvent(event, input.touchOverlayWindow, input.touchForwarder.gameView.window, @"after UIKit");
         forwarder.preDispatchedTouches = previousTouches;
         UITouch *mouseContact = forwarder.mouseContact;
         if (mouseContact && (mouseContact.phase == UITouchPhaseEnded || mouseContact.phase == UITouchPhaseCancelled)) {
@@ -10463,6 +10549,7 @@ static void NCLRWarmUpNetwork(void) {
         [super sendEvent:event];
     }
     [input handlePointerEvent:event];
+    if (legacyPhone) NCLRLegacyUIKitDispatchDepth -= 1;
 }
 @end
 
@@ -10618,6 +10705,7 @@ static void NCLRTextInputEndHook(void) {
     // Build marker: proves which build is installed (the touch-bridge test
     // builds print this; older builds do not).
     NSOperatingSystemVersion os = NSProcessInfo.processInfo.operatingSystemVersion;
+    NCLRLog(@"nclr build: legacy touch diagnostics %@", [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"]);
     NCLRLog(@"nclr build: input profiles iOS %ld.%ld.%ld (route=%ld)",
             (long)os.majorVersion, (long)os.minorVersion, (long)os.patchVersion,
             (long)NCLRCurrentInputRoute());
