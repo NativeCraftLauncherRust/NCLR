@@ -149,8 +149,11 @@
      }
 --- /dev/null
 +++ b/crates/horizon-protocol/src/resolver/dns/apple.rs
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,154 @@
 +//! Use iOS's system resolver (including VPN and per-interface DNS), not resolv.conf.
++// DNS-SD is a C API. Keep this exception confined to the audited platform wrapper;
++// the rest of horizon-protocol retains its crate-level deny(unsafe_code).
++#![allow(unsafe_code)]
 +use std::{
 +    ffi::{CString, c_char, c_void},
 +    time::{Duration, Instant},
