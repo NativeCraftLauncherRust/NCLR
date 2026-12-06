@@ -146,6 +146,8 @@ def check_preparation():
                               'src/standard_library.rs', 'src/bin/nclr-wasm-verify.rs')]
         paths += [horizon / path for path in (
             'crates/horizon-client-render/src/auth.rs',
+            'crates/horizon-client-render/src/touch/touchpad.rs',
+            'crates/horizon-client/src/game/interface/pointer_capture.rs',
             'crates/horizon-client/src/game/network/remote/mod.rs',
             'crates/horizon-client/src/game/world/integrated.rs',
         )]
@@ -153,7 +155,7 @@ def check_preparation():
         run(['bash', 'scripts/prepare-horizon.sh'], env=env)
         assert before == {path: path.read_bytes() for path in paths}
         env['GIT_CEILING_DIRECTORIES'] = str(horizon.parent)
-        for patch in ('ios-mouse-cursor-style', 'ios-locked-mouse-cursor', 'ios-yggdrasil', 'ios-gamepad-touch-visibility', 'ios-controller', 'ios-input-audit',
+        for patch in ('touchpad-button-modes', 'ios-mouse-cursor-style', 'ios-locked-mouse-cursor', 'ios-yggdrasil', 'ios-gamepad-touch-visibility', 'ios-controller', 'ios-input-audit',
                       'ios-title-touch', 'ios-frame-generation', 'wasm-reservation', 'wasm-memory',
                       'touchpad-sneak', 'touchpad-attack-indicator', 'touchpad-chat-scene', 'touchpad-esc-art',
                       'touchpad-sprint', 'touchpad-sensitivity', 'touchpad-input-mode', 'touchpad-scene-opacity',

@@ -48,9 +48,9 @@ Last reviewed 2026-12-06
 - 菜单触摸转换为鼠标左键后，跨界面释放仍需走鼠标路径。否则 `physical_buttons` 残留左键，`apply_touch_attack` 的多设备保护会保留攻击状态。`menu_mouse_touch` 按手指记录该输入，`route_menu_mouse_touch` 覆盖进入世界后的释放、取消与其他手指隔离。
 - 像素动作键在地面也为下降格预留空间，并避让下方背包、副手和盾牌。飞行与浅水的上升键复用跳跃锚点。斜方向按纵向移动状态分别显示前方或后方两个角。
 - touchpad 从 `touchpad.json` 读取移动和交互选项。keypad 的 `mode` 与 `split_controls` 沿用原格式。
-- touchpad 摇杆的内建疾跑键在原按键记录保存 `trigger: "hold"` 或 `trigger: "tap"`，缺省为点按切换。`patches/touchpad-sprint.patch` 将触控疾跑的显式关闭传入移动模拟，使用现有疾跑抑制逻辑清除疾跑状态和速度修正，保留摇杆向量。摇杆触点结束时清除点按锁定。
+- `touchpad-button-modes.patch` 统一内置和自定义按键事件。JSON v1 使用 `buttonModesVersion: 1` 标记新版语义，旧文件中的 `tap` 和 `hold` 读取为 `hold`。新版 `tap` 是随触点按下和释放，`hold` 是点按锁定，`repeat` 是定时点击，频率由 `repeatRate` 保存。场景、焦点或键鼠接管时清理触点和锁定状态。地面十字键潜行在「按住」模式下，接连完成两次短触才切换锁定。
 - 资源 PNG 保持用户提供的原始字节，内建贴图编译嵌入 HUD。准备脚本复制 `assets/bedrock-touch/` 作为引擎编译输入，打包脚本将同一资源目录装入启动器以绘制预览。
-- 方向键四角与正方向同尺寸，`pixel_cell` 直接按三分之一格切分。跳跃始终使用 `02_action_glyphs/jump`，不按十字键状态切换贴图。潜行双击只切换 `pixel_sneak_latched`，保持静音。通用绘制和按钮贴图对 `double_tap_sneak` 忽略触摸按压，只显示已经锁定的下蹲。飞行、入水、骑乘切换释放潜行锁定，乘船状态切换清理已有触控所有权。
+- 方向键四角与正方向同尺寸，`pixel_cell` 直接按三分之一格切分。跳跃始终使用 `02_action_glyphs/jump`，不按十字键状态切换贴图。潜行双击保持静音，touchpad 通过统一按键状态管理锁定。通用绘制和按钮贴图对 `double_tap_sneak` 忽略触摸按压，只显示已经锁定的下蹲。飞行、入水、骑乘切换释放潜行锁定，乘船状态切换清理已有触控所有权。
 - 飞行和浅水的上升键位于跳跃锚点，下降键固定在其下方一格间距；原实现两个按钮共用锚点并被裁到同一点。顶部行只由菜单、聊天、HUD 显隐、调试和视角五个控件组成，使用 `native_so/{menu,chat,hide_ui,debug,perspective}` 的 18×18 原图与 `_pressed` 变体。系统键盘键使用重绘的 `native_so/keyboard` 及其 `_pressed` 变体，引擎贴图键仍沿用 `bedrock/native_so/keyboard` 以兼容旧自定义记录。潜行在十字键和摇杆状态都使用 `02_action_glyphs/sneak`。
 - 情境操作共用 `touch_context_action()` 与控制器引导查询，翻译来自既有 Verb。顶部 `Settings` 控件沿用 F1 的 HUD 显隐入口，Debug 为 F3，Perspective 为 F5。紧凑顶部行使用可见矩形命中，避免原通用外扩范围吞掉相邻按钮。
 - 背包分堆手势独立存放于 `pixel_inventory`，菜单鼠标已有所有者时沿用该输入。提交时校验原始物品与容器。快捷栏长按丢弃另存物品快照，滑出和 Mod 接管取消待执行动作。

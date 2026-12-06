@@ -19,6 +19,12 @@ static NSString *const NCLRDefaultMenuClose = @"escape";
 static NSString *const NCLRLegacyMenuKeyboard = @"keyboard";
 static NSString *const NCLRDefaultsVersionKey = @"defaultsVersion";
 static const NSInteger NCLRMenuDefaultsVersion = 4;
+static NSString *const NCLRButtonModesVersionKey = @"buttonModesVersion";
+static const NSInteger NCLRButtonModesVersion = 1;
+
+static NSArray<NSString *> *NCLRTouchpadTriggers(void) {
+    return @[@"tap", @"hold", @"repeat"];
+}
 static const NSUInteger NCLRTouchpadMaxPNGBytes = 20 * 1024 * 1024;
 static const CGFloat NCLRTouchpadMinSize = 0.045;
 static const CGFloat NCLRTouchpadMaxSize = 0.90;
@@ -174,6 +180,18 @@ static NSArray<NSString *> *NCLRTouchpadNormalizeKeys(id value) {
     return keys.count ? [keys copy] : nil;
 }
 
+static NSInteger NCLRTouchpadRepeatRate(id value) {
+    return (NSInteger)round(NCLRTouchpadClamp(NCLRTouchpadNumber(value, 10), 1, 15));
+}
+
+static NSString *NCLRTouchpadTrigger(NCLRTouchpadRecord *record, NSString *movement) {
+    if (record[@"trigger"]) return record[@"trigger"];
+    NSString *identifier = record[@"id"];
+    if ([identifier isEqualToString:@"sprint"] ||
+        ([identifier isEqualToString:@"sneak"] && ![movement isEqualToString:@"joystick"])) return @"hold";
+    return @"tap";
+}
+
 static NCLRTouchpadRecord *NCLRTouchpadNormalizeRecord(NSString *scene, id value) {
     if (![value isKindOfClass:NSDictionary.class]) return nil;
     NSDictionary *input = value;
@@ -209,9 +227,12 @@ static NCLRTouchpadRecord *NCLRTouchpadNormalizeRecord(NSString *scene, id value
         record[NCLRShowInKeyboardMouseMode] = hardwareVisibility;
     }
     NSString *trigger = NCLRTouchpadString(input[@"trigger"]);
-    if ([identifier isEqualToString:@"sprint"] && [@[@"hold", @"tap"] containsObject:trigger ?: @""]) {
-        record[@"trigger"] = trigger;
+    if ([NCLRTouchpadTriggers() containsObject:trigger ?: @""]) record[@"trigger"] = trigger;
+    id swipe = input[@"swipe"];
+    if (swipe && CFGetTypeID((__bridge CFTypeRef)swipe) == CFBooleanGetTypeID()) {
+        record[@"swipe"] = swipe;
     }
+    if (input[@"repeatRate"]) record[@"repeatRate"] = @(NCLRTouchpadRepeatRate(input[@"repeatRate"]));
     if (key) {
         record[@"key"] = key;
         if (keys.count) record[@"keys"] = keys;
@@ -219,10 +240,6 @@ static NCLRTouchpadRecord *NCLRTouchpadNormalizeRecord(NSString *scene, id value
         if (label.length) record[@"label"] = label;
         if (background) record[@"background"] = background;
         else if (builtin) record[@"background"] = rawBackground;
-        if ([@[@"tap", @"hold", @"repeat"] containsObject:trigger ?: @""]) record[@"trigger"] = trigger;
-        if (input[@"swipe"] && CFGetTypeID((__bridge CFTypeRef)input[@"swipe"]) == CFBooleanGetTypeID()) {
-            record[@"swipe"] = input[@"swipe"];
-        }
     }
     return [record copy];
 }
@@ -405,6 +422,8 @@ static NSData *NCLRTouchpadReadImage(NSURL *url, NSError **error) {
     }
     NSDictionary *rawLayouts = [json[@"layouts"] isKindOfClass:NSDictionary.class] ? json[@"layouts"] : @{};
     BOOL modern = NCLRTouchpadNumber(json[NCLRDefaultsVersionKey], 0) >= NCLRMenuDefaultsVersion;
+    BOOL legacyModes = NCLRTouchpadNumber(json[NCLRButtonModesVersionKey], 0) < NCLRButtonModesVersion;
+    migrated |= legacyModes;
     NSMutableDictionary *layouts = [NSMutableDictionary dictionary];
     for (NSString *scene in NCLRTouchpadScenes()) {
         BOOL saved = [rawLayouts[scene] isKindOfClass:NSArray.class];
@@ -424,6 +443,13 @@ static NSData *NCLRTouchpadReadImage(NSURL *url, NSError **error) {
             }
             NCLRTouchpadRecord *record = NCLRTouchpadNormalizeRecord(scene, value);
             if (!record || [identifiers containsObject:record[@"id"]]) continue;
+            NSString *trigger = record[@"trigger"];
+            if (legacyModes && ([trigger isEqualToString:@"tap"] || [trigger isEqualToString:@"hold"] ||
+                                (!trigger && record[@"key"]))) {
+                NSMutableDictionary *updated = [record mutableCopy];
+                updated[@"trigger"] = @"hold";
+                record = [updated copy];
+            }
             [records addObject:record];
             [identifiers addObject:record[@"id"]];
         }
@@ -508,7 +534,7 @@ static NSData *NCLRTouchpadReadImage(NSURL *url, NSError **error) {
         @"version": @1, @"movement": self.movement, @"interaction": self.interaction,
         @"sensitivity": @(self.sensitivity),
         @"opacities": [self.sceneOpacities copy], NCLRDefaultsVersionKey: @(NCLRMenuDefaultsVersion),
-        @"layouts": layouts
+        @"layouts": layouts, NCLRButtonModesVersionKey: @(NCLRButtonModesVersion)
     };
     NSData *data = [NSJSONSerialization dataWithJSONObject:json
                      options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys error:error];
@@ -554,7 +580,7 @@ static NSData *NCLRTouchpadReadImage(NSURL *url, NSError **error) {
 @end
 
 static BOOL NCLRTouchpadControlVisible(NCLRTouchpadProfile *profile, NSString *identifier) {
-    if ([identifier isEqualToString:@"sprint"] || [identifier isEqualToString:@"sneak"]) {
+    if ([identifier isEqualToString:@"sprint"]) {
         return [profile.movement isEqualToString:@"joystick"];
     }
     if ([identifier isEqualToString:@"attack"] || [identifier isEqualToString:@"use"]) {
@@ -571,7 +597,7 @@ static NCLRTouchpadRecord *NCLRTouchpadRecordNamed(NSArray<NCLRTouchpadRecord *>
 }
 
 static NSArray<NCLRTouchpadRecord *> *NCLRTouchpadSceneRecords(NCLRTouchpadProfile *profile, NSString *scene,
-                                                              NCLRTouchpadLayouts *layouts, CGSize viewport) {
+                                                              NCLRTouchpadLayouts *layouts, CGSize viewport, BOOL includeInactive) {
     NSMutableArray<NCLRTouchpadRecord *> *result = [NSMutableArray array];
     NSArray<NCLRTouchpadRecord *> *records = layouts[scene];
     NSUInteger count;
@@ -583,9 +609,21 @@ static NSArray<NCLRTouchpadRecord *> *NCLRTouchpadSceneRecords(NCLRTouchpadProfi
     for (NSUInteger index = 0; index < count; index++) {
         const NCLRTouchpadControl *control = &controls[index];
         NSString *identifier = control->identifier;
-        if (!NCLRTouchpadControlVisible(profile, identifier)) continue;
+        if (!includeInactive && !NCLRTouchpadControlVisible(profile, identifier)) continue;
         NCLRTouchpadRecord *override = NCLRTouchpadRecordNamed(records, identifier);
-        if (!override && ([identifier isEqualToString:@"offhand"] || [identifier isEqualToString:@"shield"])) continue;
+        if ([identifier isEqualToString:@"sneak"] && ![profile.movement isEqualToString:@"joystick"]) {
+            NCLRTouchpadRecord *move = NCLRTouchpadRecordNamed(result, @"move");
+            NSMutableDictionary *center = override ? [override mutableCopy] : [NSMutableDictionary dictionary];
+            center[@"id"] = identifier;
+            center[@"x"] = move[@"x"];
+            center[@"y"] = move[@"y"];
+            center[@"width"] = @([move[@"width"] doubleValue] / 3);
+            center[@"height"] = center[@"width"];
+            [result addObject:center];
+            continue;
+        }
+        if (!includeInactive && !override &&
+            ([identifier isEqualToString:@"offhand"] || [identifier isEqualToString:@"shield"])) continue;
         if (override) {
             [result addObject:override];
             continue;
@@ -716,10 +754,9 @@ static void NCLRTouchpadDrawMovement(CGRect rect, BOOL joystick, CGFloat alpha) 
     }
 
     CGFloat cell = CGRectGetWidth(rect) / 3;
-    NSArray *sprites = @[@"04_dpad/up", @"04_dpad/left", @"02_action_glyphs/sneak",
-                         @"04_dpad/right", @"04_dpad/down"];
-    NSArray *symbols = @[@"arrow.up", @"arrow.left", @"arrow.down.to.line", @"arrow.right", @"arrow.down"];
-    CGPoint offsets[] = {{1, 0}, {0, 1}, {1, 1}, {2, 1}, {1, 2}};
+    NSArray *sprites = @[@"04_dpad/up", @"04_dpad/left", @"04_dpad/right", @"04_dpad/down"];
+    NSArray *symbols = @[@"arrow.up", @"arrow.left", @"arrow.right", @"arrow.down"];
+    CGPoint offsets[] = {{1, 0}, {0, 1}, {2, 1}, {1, 2}};
     for (NSUInteger index = 0; index < sprites.count; index++) {
         CGRect button = CGRectMake(rect.origin.x + offsets[index].x * cell, rect.origin.y + offsets[index].y * cell,
                                    cell, cell);
@@ -811,7 +848,7 @@ static void NCLRTouchpadDrawLabel(NSString *label, CGRect bounds, BOOL overArt, 
 
 - (NSArray<NCLRTouchpadRecord *> *)records {
     return NCLRTouchpadSceneRecords(self.profile, self.scene, self.draftLayouts ?: self.profile.layouts,
-                                    self.bounds.size);
+                                    self.bounds.size, NO);
 }
 
 - (NCLRTouchpadRecord *)recordAtPoint:(CGPoint)point {
@@ -1316,6 +1353,7 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 @property (nonatomic, strong) UISlider *widthSlider;
 @property (nonatomic, strong) UISlider *opacitySlider;
 @property (nonatomic, strong) UILabel *opacityValue;
+@property(nonatomic, strong) UILabel *repeatRateLabel;
 @end
 
 @implementation NCLRTouchpadEditorController
@@ -1468,8 +1506,12 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
     self.canvasHeightLimit.constant = MAX(150, MIN(520, CGRectGetHeight(safe) - 184));
 }
 
+- (NSArray<NCLRTouchpadRecord *> *)editableRecords {
+    return NCLRTouchpadSceneRecords(self.profile, self.scene, self.layouts, self.canvas.bounds.size, YES);
+}
+
 - (NCLRTouchpadRecord *)selectedRecord {
-    return NCLRTouchpadRecordNamed(self.canvas.records, self.selectedIdentifier);
+    return NCLRTouchpadRecordNamed([self editableRecords], self.selectedIdentifier);
 }
 
 - (NSString *)setupIdentifier {
@@ -1527,6 +1569,14 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 }
 
 - (void)updateRecord:(NCLRTouchpadRecord *)record {
+    if ([record[@"id"] isEqualToString:@"sneak"] && ![self.profile.movement isEqualToString:@"joystick"]) {
+        NCLRTouchpadRecord *saved = NCLRTouchpadRecordNamed(self.layouts[self.scene], @"sneak");
+        NSMutableDictionary *updated = [record mutableCopy];
+        // The centre cell's preview geometry comes from Move. Keep the
+        // independent sneak position for users who switch back to joystick.
+        for (NSString *field in @[@"x", @"y", @"width", @"height"]) updated[field] = saved[field];
+        record = updated;
+    }
     NCLRTouchpadRecord *normalized = NCLRTouchpadNormalizeRecord(self.scene, record);
     if (!normalized) return;
     NSMutableArray *records = [self.layouts[self.scene] mutableCopy];
@@ -1574,6 +1624,9 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
         NCLRTouchpadRecord *record = [self.canvas recordAtPoint:CGPointMake(point.x - delta.x, point.y - delta.y)];
         if (!record) record = [self.canvas recordAtPoint:point];
         if (!record) return;
+        if ([record[@"id"] isEqualToString:@"sneak"] && ![self.profile.movement isEqualToString:@"joystick"]) {
+            record = NCLRTouchpadRecordNamed(self.canvas.records, @"move");
+        }
         [self selectIdentifier:record[@"id"]];
         self.recordsBeforeDrag = self.layouts[self.scene];
         CGRect rect = NCLRTouchpadRect(record, viewport);
@@ -1610,7 +1663,7 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 - (UIMenu *)recordMenu {
     NSMutableArray<UIAction *> *actions = [NSMutableArray array];
     __weak typeof(self) weakSelf = self;
-    for (NCLRTouchpadRecord *record in self.canvas.records) {
+    for (NCLRTouchpadRecord *record in [self editableRecords]) {
         NSString *identifier = record[@"id"];
         UIAction *action = [UIAction actionWithTitle:[self titleForRecord:record] image:nil identifier:nil
             handler:^(UIAction *choice) { [weakSelf selectIdentifier:identifier]; }];
@@ -1695,14 +1748,7 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
     }
     [self addSwitch:@"在键鼠模式下仍然显示" on:[record[NCLRShowInKeyboardMouseMode] boolValue]
              action:@selector(keyboardMouseVisibilityChanged:)];
-    if ([record[@"id"] isEqualToString:@"sprint"]) {
-        UISegmentedControl *trigger = [self segments:@[@"按住", @"点按"] label:@"疾跑触发模式"
-                                              action:@selector(sprintTriggerChanged:)];
-        trigger.selectedSegmentIndex = [record[@"trigger"] isEqualToString:@"hold"] ? 0 : 1;
-        [self.inspector addArrangedSubview:[self column:@[
-            [self label:@"触发模式" style:UIFontTextStyleFootnote], trigger
-        ] spacing:3]];
-    }
+    [self addButtonTriggerProperties:record];
     if (record[@"key"]) {
         NSString *keyTitle = NCLRTouchpadKeysTitle(record[@"keys"] ?: @[record[@"key"]]);
         UIButton *key = [self button:keyTitle action:@selector(chooseKeyValue) primary:NO];
@@ -1711,6 +1757,13 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
         [self.inspector addArrangedSubview:[self column:@[[self label:@"对应键值" style:UIFontTextStyleFootnote], key] spacing:3]];
     }
 
+    BOOL dpadSneak = [record[@"id"] isEqualToString:@"sneak"] &&
+                     ![self.profile.movement isEqualToString:@"joystick"];
+    if (dpadSneak) {
+        [self.inspector addArrangedSubview:[self label:@"潜行键位于十字键中央。位置和大小随十字键调整。"
+                                               style:UIFontTextStyleFootnote]];
+        return;
+    }
     self.xSlider = [self geometrySlider:@"水平位置" min:0 max:1];
     self.ySlider = [self geometrySlider:@"垂直位置" min:0 max:1];
     BOOL freeAspect = record[@"key"] && !record[@"background"];
@@ -1832,15 +1885,6 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
     backgroundActions.spacing = 8;
     [self.inspector addArrangedSubview:[self column:@[[self label:@"按键背景" style:UIFontTextStyleFootnote], backgroundActions] spacing:3]];
 
-    UISegmentedControl *trigger = [self segments:@[@"单击", @"按住", @"连点"] label:@"触发模式"
-                                            action:@selector(triggerChanged:)];
-    NSInteger index = [@[@"tap", @"hold", @"repeat"] indexOfObject:record[@"trigger"] ?: @"hold"];
-    trigger.selectedSegmentIndex = index == NSNotFound ? 1 : index;
-    [self.inspector addArrangedSubview:[self column:@[[self label:@"触发模式" style:UIFontTextStyleFootnote], trigger] spacing:3]];
-
-    if ([self.scene isEqualToString:NCLRTouchpadWorld]) {
-        [self addSwitch:@"按住时可滑动视角" on:[record[@"swipe"] boolValue] action:@selector(swipeChanged:)];
-    }
     UIButton *remove = [self button:@"删除按键" action:@selector(removeButton) primary:NO];
     UIButtonConfiguration *configuration = remove.configuration;
     configuration.baseForegroundColor = UIColor.systemRedColor;
@@ -1848,10 +1892,61 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
     [self.inspector addArrangedSubview:remove];
 }
 
+- (void)addButtonTriggerProperties:(NCLRTouchpadRecord *)record {
+    UISegmentedControl *trigger = [self segments:@[@"单击", @"按住", @"连点"] label:@"触发模式"
+                                            action:@selector(triggerChanged:)];
+    NSString *mode = NCLRTouchpadTrigger(record, self.profile.movement);
+    trigger.selectedSegmentIndex = [NCLRTouchpadTriggers() indexOfObject:mode];
+    [self.inspector addArrangedSubview:[self column:@[
+        [self label:@"触发模式" style:UIFontTextStyleFootnote], trigger
+    ] spacing:3]];
+    if ([mode isEqualToString:@"repeat"]) {
+        UISlider *rate = [[UISlider alloc] init];
+        rate.minimumValue = 1;
+        rate.maximumValue = 15;
+        rate.value = NCLRTouchpadRepeatRate(record[@"repeatRate"]);
+        rate.accessibilityLabel = @"连点频率";
+        [rate.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+        [rate addTarget:self action:@selector(repeatRateChanged:) forControlEvents:UIControlEventValueChanged];
+        self.repeatRateLabel = [self label:@"" style:UIFontTextStyleFootnote];
+        self.repeatRateLabel.isAccessibilityElement = NO;
+        [self showRepeatRate:rate];
+        [self.inspector addArrangedSubview:[self column:@[self.repeatRateLabel, rate] spacing:3]];
+    }
+    [self addSwitch:@"按住时可滑动屏幕" on:[record[@"swipe"] boolValue] action:@selector(swipeChanged:)];
+    [self.inspector addArrangedSubview:[self button:@"配置指南" action:@selector(showTriggerGuide) primary:NO]];
+}
+
+- (void)showTriggerGuide {
+    UIAlertController *guide = [UIAlertController alertControllerWithTitle:@"按键配置指南" message:
+        @"单击：像键盘一样，轻点一下触发一次。手指不松开，按键就一直按着。\n\n"
+        @"按住：点一下就锁住按键，松手也保持按下，再点一下释放。十字键中央的潜行键用双击切换，双击下蹲，再双击站起。\n\n"
+        @"连点：轻点一下触发一次。长按时会反复按下和松开，松手就停止。用「连点频率」调整每秒点几次。\n\n"
+        @"按住时可滑动屏幕：从按键上开始滑动，游戏内可转动视角，菜单内可滑动列表。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [guide addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:guide animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+}
+
+- (void)showRepeatRate:(UISlider *)slider {
+    NSString *value = [NSString stringWithFormat:@"%ld 次/秒", (long)NCLRTouchpadRepeatRate(@(slider.value))];
+    self.repeatRateLabel.text = [@"连点频率  " stringByAppendingString:value];
+    slider.accessibilityValue = value;
+}
+
+- (void)repeatRateChanged:(UISlider *)sender {
+    NSMutableDictionary *record = [[self selectedRecord] mutableCopy];
+    if (!record) return;
+    NSInteger rate = NCLRTouchpadRepeatRate(@(sender.value));
+    record[@"repeatRate"] = @(rate);
+    [self updateRecord:record];
+    [self showRepeatRate:sender];
+}
+
 - (void)addButton {
     NSString *identifier = [@"custom-" stringByAppendingString:NSUUID.UUID.UUIDString.lowercaseString];
     [self updateRecord:@{@"id": identifier, @"x": @0.5, @"y": @0.5, @"width": @0.16,
-                         @"height": @0.12, @"key": @"Space", @"trigger": @"hold", @"swipe": @NO,
+                         @"height": @0.12, @"key": @"Space", @"trigger": @"tap", @"swipe": @NO,
                          @"opacity": @1.0}];
     [self selectIdentifier:identifier];
 }
@@ -1903,21 +1998,15 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 
 - (void)triggerChanged:(UISegmentedControl *)sender {
     NSMutableDictionary *record = [[self selectedRecord] mutableCopy];
-    if (!record[@"key"]) return;
-    record[@"trigger"] = @[@"tap", @"hold", @"repeat"][sender.selectedSegmentIndex];
+    if (!record || sender.selectedSegmentIndex == UISegmentedControlNoSegment) return;
+    record[@"trigger"] = NCLRTouchpadTriggers()[sender.selectedSegmentIndex];
     [self updateRecord:record];
-}
-
-- (void)sprintTriggerChanged:(UISegmentedControl *)sender {
-    NSMutableDictionary *record = [[self selectedRecord] mutableCopy];
-    if (![record[@"id"] isEqualToString:@"sprint"]) return;
-    record[@"trigger"] = sender.selectedSegmentIndex == 0 ? @"hold" : @"tap";
-    [self updateRecord:record];
+    [self rebuildInspector];
 }
 
 - (void)swipeChanged:(UISwitch *)sender {
     NSMutableDictionary *record = [[self selectedRecord] mutableCopy];
-    if (!record[@"key"]) return;
+    if (!record) return;
     record[@"swipe"] = @(sender.on);
     [self updateRecord:record];
 }

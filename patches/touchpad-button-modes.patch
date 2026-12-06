@@ -1,0 +1,1638 @@
+diff --git a/crates/horizon-client/src/game/interface/pad/mod.rs b/crates/horizon-client/src/game/interface/pad/mod.rs
+--- a/crates/horizon-client/src/game/interface/pad/mod.rs
++++ b/crates/horizon-client/src/game/interface/pad/mod.rs
+@@ -538,7 +538,9 @@
+             if !self.keys.held_by(&key, Source::TouchSneak) {
+                 self.pad.touch_sneak_pressed_at = Some(self.ticks);
+                 self.keys.press(key, Source::TouchSneak);
+-                self.toggles.0[SNEAK].click();
++                if !self.touch.has_touchpad() {
++                    self.toggles.0[SNEAK].click();
++                }
+                 if let Err(error) = self.key_pressed(key, key) {
+                     log::warn!("Horizon: touch sneak: {error}");
+                 }
+@@ -547,7 +549,9 @@
+             // Keep a short tap down through one simulation tick.
+             if self.pad.touch_sneak_pressed_at.take().is_some() {
+                 self.keys.release(&key, Source::TouchSneak);
+-                self.sync_toggle(SNEAK);
++                if !self.touch.has_touchpad() {
++                    self.sync_toggle(SNEAK);
++                }
+             }
+         }
+     }
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -875,7 +875,11 @@
+         if self.gui_takes_touch() {
+             self.touchpad_menu_context()
+         } else {
+-            (!self.ui.hide_gui && !self.touch.auxiliary_only).then_some(TouchpadContext::World)
++            Some(if self.ui.hide_gui || self.touch.auxiliary_only {
++                TouchpadContext::WorldShortcuts
++            } else {
++                TouchpadContext::World
++            })
+         }
+     }
+
+@@ -961,9 +965,18 @@
+             (touch.location.x as f32 / width as f32).clamp(0.0, 1.0),
+             (touch.location.y as f32 / height as f32).clamp(0.0, 1.0),
+         ];
+-        let delivery =
+-            self.touch
+-                .touchpad_contact(touch.id as u64, touch.phase, point, Instant::now());
++        let w = width as f32;
++        let h = height as f32;
++        let keyboard = if context == Some(TouchpadContext::World) {
++            self.keyboard_button_rect(w, h).map(|[x, y, width, height]| {
++                [x / w, y / h, width / w, height / h]
++            })
++        } else {
++            None
++        };
++        let delivery = self.touch.touchpad_contact_with_keyboard(
++            touch.id as u64, touch.phase, point, Instant::now(), keyboard,
++        );
+         if let Some(context) = context {
+             self.apply_touchpad_edges(
+                 event_loop,
+@@ -971,14 +984,32 @@
+                 delivery.edges,
+                 touch.phase == winit::event::TouchPhase::Cancelled,
+             );
+-            if context == TouchpadContext::World && delivery.swipe != [0.0; 2] {
+-                let degrees = horizon_client_render::touch::camera_delta(
+-                    delivery.swipe,
+-                    width,
+-                    height,
+-                    &self.touch.settings,
+-                );
+-                self.look_turn(f64::from(degrees[0]) / 0.15, f64::from(degrees[1]) / 0.15);
++            if delivery.swipe != [0.0; 2] {
++                if context.is_world() {
++                    let degrees = horizon_client_render::touch::camera_delta(
++                        delivery.swipe, width, height, &self.touch.settings,
++                    );
++                    self.look_turn(f64::from(degrees[0]) / 0.15, f64::from(degrees[1]) / 0.15);
++                } else if self.touchpad_menu_context() == Some(context)
++                    && self.menu_mouse_touch.is_none()
++                {
++                    let device_id = winit::event::DeviceId::dummy();
++                    self.handle_window_event_inner(event_loop, WindowEvent::CursorMoved {
++                        device_id: device_id.clone(), position: touch.location,
++                    });
++                    if self.drag_button.is_none() {
++                        self.handle_window_event_inner(event_loop, WindowEvent::MouseWheel {
++                            device_id,
++                            delta: winit::event::MouseScrollDelta::PixelDelta(
++                                winit::dpi::PhysicalPosition::new(
++                                    f64::from(delivery.swipe[0] * w),
++                                    f64::from(delivery.swipe[1] * h),
++                                ),
++                            ),
++                            phase: winit::event::TouchPhase::Moved,
++                        });
++                    }
++                }
+             }
+             self.sync_touchpad_context(event_loop);
+         }
+@@ -1046,13 +1077,19 @@
+     ) {
+         use horizon_client_input::held::Source;
+         match input {
++            TouchpadInput::Builtin(control) => self.touch.activate_touchpad_control(control, pressed),
++            TouchpadInput::Paddle(left) => {
++                if pressed {
++                    self.touch.pulse_touchpad_paddle(left);
++                }
++            }
+             TouchpadInput::Keyboard => {
+                 if pressed {
+                     self.toggle_keyboard_input();
+                 }
+             }
+             TouchpadInput::Key(key) => {
+-                if pressed && context == TouchpadContext::World && self.touchpad_debug_key(key) {
++                if pressed && context.is_world() && self.touchpad_debug_key(key) {
+                     return;
+                 }
+                 if !pressed && self.touchpad_debug_modifier == Some(key) {
+@@ -1063,7 +1100,7 @@
+                 }
+                 let _ = self.mapped_key_from_source(key, pressed, false, Source::Touchpad);
+             }
+-            TouchpadInput::Mouse(button) if context == TouchpadContext::World => {
++            TouchpadInput::Mouse(button) if context.is_world() => {
+                 let _ = self.mouse_mapping(button, pressed, Source::Touchpad);
+             }
+             TouchpadInput::Mouse(button) => {
+diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -592,6 +592,7 @@
+                 if touch.phase == winit::event::TouchPhase::Started
+                     && game.host.screen == Screen::Playing
+                     && game.host.title.is_none()
++                    && !game.host.touch.has_touchpad()
+                 {
+                     let size = game
+                         .host
+diff --git a/crates/horizon-client/src/game/runtime/window_handler.rs b/crates/horizon-client/src/game/runtime/window_handler.rs
+--- a/crates/horizon-client/src/game/runtime/window_handler.rs
++++ b/crates/horizon-client/src/game/runtime/window_handler.rs
+@@ -534,7 +534,10 @@
+             && self.screen == Screen::Playing
+             && let DeviceEvent::MouseMotion { delta: (x, y) } = event
+         {
+-            if self.pad_radial_captures() {
++            if self.pad_radial_captures()
++                || cfg!(target_os = "ios") && crate::entry::ios_virtual_mouse()
++                    && self.touch.touchpad_has_contacts()
++            {
+                 return;
+             }
+             if x != 0.0 || y != 0.0 {
+diff --git a/crates/horizon-client-render/src/touch/draw.rs b/crates/horizon-client-render/src/touch/draw.rs
+--- a/crates/horizon-client-render/src/touch/draw.rs
++++ b/crates/horizon-client-render/src/touch/draw.rs
+@@ -68,7 +68,8 @@
+             // only starts the sequence, so it must not look pressed until the
+             // crouch actually latches.
+             let double_tap = self.double_tap_sneak(control);
+-            let pressed = (self.held(control, &state) || touched) && !double_tap;
++            let pressed = (self.held(control, &state) || touched || self.touchpad_builtin_pressed(control))
++                && !double_tap;
+             if self.settings.experimental_pixel_touch
+                 && self.draw_pixel_button(b, a, control, bounds, pressed)
+             {
+@@ -110,7 +111,8 @@
+     /// and label treatment as every other touch control.
+     pub fn draw_keyboard_overlay(&self, b: &mut HudBatch, a: &HudAtlas, bounds: [f32; 4]) {
+         if self.settings.experimental_pixel_touch {
+-            self.draw_pixel_button(b, a, Control::Keyboard, bounds, false);
++            let pressed = self.touchpad_builtin_pressed(Control::Keyboard);
++            self.draw_pixel_button(b, a, Control::Keyboard, bounds, pressed);
+             return;
+         }
+         button(
+@@ -238,6 +240,11 @@
+ impl TouchControls {
+     /// Whether this control is the experimental D-pad's double-tap crouch.
+     pub(super) fn double_tap_sneak(&self, control: Control) -> bool {
++        self.dpad_sneak_cell(control)
++            && (!self.has_touchpad() || self.touchpad_builtin_trigger(control) == super::touchpad::Trigger::Hold)
++    }
++
++    pub(super) fn dpad_sneak_cell(&self, control: Control) -> bool {
+         control == Control::Sneak
+             && self.settings.experimental_pixel_touch
+             && self.settings.dpad()
+diff --git a/crates/horizon-client-render/src/touch/layout.rs b/crates/horizon-client-render/src/touch/layout.rs
+--- a/crates/horizon-client-render/src/touch/layout.rs
++++ b/crates/horizon-client-render/src/touch/layout.rs
+@@ -42,7 +42,7 @@
+
+ /// The built-in controls. The order is the index into a layout row and into
+ /// `button_visibility`, so new controls go at the end.
+-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+ pub enum Control {
+     Move,
+     Sprint,
+diff --git a/crates/horizon-client-render/src/touch/pixel_controls.rs b/crates/horizon-client-render/src/touch/pixel_controls.rs
+--- a/crates/horizon-client-render/src/touch/pixel_controls.rs
++++ b/crates/horizon-client-render/src/touch/pixel_controls.rs
+@@ -27,6 +27,9 @@
+         if (flying, swimming, mounted) != (self.vertical_movement, self.swimming, self.mounted) {
+             self.pixel_sneak_latched = false;
+             self.last_sneak_tap = None;
++            if self.settings.dpad() {
++                self.clear_touchpad_sneak_taps();
++            }
+             if self.settings.experimental_pixel_touch {
+                 self.toggled.remove(&(Control::Sneak as usize));
+                 self.pending.set(crate::gamepad::Button::RightStick, false);
+@@ -272,7 +275,7 @@
+                     rect[2] * batch.width,
+                     rect[3] * batch.height,
+                 ];
+-                let pressed = self
++                let pressed = self.touchpad_input_held(super::touchpad::Input::Paddle(index == 0)) || self
+                     .fingers
+                     .values()
+                     .any(|(role, _)| matches!(role, Role::Paddle(left) if *left == (index == 0)));
+@@ -419,7 +422,8 @@
+                 !self.vertical_movement
+                     && !self.swimming
+                     && !self.mounted
+-                    && (self.sneaking || self.pixel_sneak_latched)
++                    && (self.sneaking || self.pixel_sneak_latched
++                        || self.touchpad_input_held(super::touchpad::Input::Builtin(Control::Sneak)))
+             }
+             Control::Sprint => self.touchpad_sprint_selection() == Some(true),
+             _ => false,
+diff --git a/crates/horizon-client-render/src/touch/tests/mod.rs b/crates/horizon-client-render/src/touch/tests/mod.rs
+--- a/crates/horizon-client-render/src/touch/tests/mod.rs
++++ b/crates/horizon-client-render/src/touch/tests/mod.rs
+@@ -101,50 +101,39 @@
+ }
+
+ #[test]
+-fn touchpad_sprint_triggers_keep_the_joystick_vector() {
++fn touchpad_sprint_modes_keep_the_joystick_vector() {
++    use touchpad::{Context, Edge, Input};
++    use winit::event::TouchPhase::{Ended, Moved, Started};
++
+     let home = tempfile::tempdir().unwrap();
+-    for (trigger, hold) in [("", false), (r#","trigger":"tap""#, false), (r#","trigger":"hold""#, true)] {
+-        std::fs::write(
+-            home.path().join("touchpad.json"),
+-            format!(r#"{{"version":1,"movement":"joystick","layouts":{{"world":[
+-                {{"id":"sprint","x":0.30,"y":0.90,"width":0.16,"height":0.16{trigger}}}
+-            ]}}}}"#),
+-        )
+-        .unwrap();
++    for mode in ["tap", "hold", "repeat"] {
++        std::fs::write(home.path().join("touchpad.json"), format!(r#"{{
++            "version":1,"buttonModesVersion":1,"movement":"joystick","layouts":{{"world":[
++                {{"id":"sprint","x":0.30,"y":0.90,"width":0.16,"height":0.16,"trigger":"{mode}"}}
++            ]}}
++        }}"#)).unwrap();
+         let mut touch = TouchControls::load_ios_controller(Some(home.path()), Some("touchpad"));
+         touch.viewport(844, 390);
++        touch.reset_touchpad(Some(Context::World));
+         let movement = touch.placement(Control::Move);
+         let [x, y] = movement.center;
+         let forward = [x, y - movement.size * 0.45];
+         let sprint = touch.placement(Control::Sprint).center;
+-        assert_eq!(touch.control_at(sprint), Some(Control::Sprint));
+-        touch.update(1, movement.center, true, false);
+-        touch.update(1, forward, false, false);
++        let now = Instant::now();
++        assert!(touch.touchpad_contact(1, Started, movement.center, now).consumed);
++        touch.touchpad_contact(1, Moved, forward, now);
+         let vector = touch.poll_state().left;
+         assert!(vector[1] > 0.5);
+-
+-        let mut before = hold.then_some(false);
+-        for (finger, active) in (2..6).zip([true, false, true, false]) {
+-            touch.update(finger, sprint, true, false);
+-            assert_eq!(touch.touchpad_sprint(), if hold { Some(true) } else { before });
+-            touch.update(finger, sprint, false, true);
+-            before = Some(!hold && active);
+-            assert_eq!(touch.touchpad_sprint(), before);
+-            assert_eq!(touch.poll_state().left, vector);
+-        }
+-
+-        touch.update(6, sprint, true, false);
+-        touch.cancel(6);
+-        assert_eq!(touch.touchpad_sprint(), Some(false));
+-        touch.update(7, sprint, true, false);
+-        touch.update(7, sprint, false, true);
+-        assert_eq!(touch.touchpad_sprint(), Some(!hold));
+-        touch.update(1, forward, false, true);
+-        assert_eq!(touch.touchpad_sprint(), None);
+-        touch.update(8, movement.center, true, false);
+-        touch.update(8, forward, false, false);
+-        assert_eq!(touch.touchpad_sprint(), hold.then_some(false));
+-        touch.clear();
++        let delivery = touch.touchpad_contact(2, Started, sprint, now);
++        let input = Input::Builtin(Control::Sprint);
++        assert_eq!(delivery.edges, if mode == "repeat" { [Edge::Click(input)] } else { [Edge::Press(input)] });
++        touch.activate_touchpad_control(Control::Sprint, true);
++        assert_eq!(touch.poll_state().left, vector);
++        assert_eq!(touch.touchpad_sprint(), Some(true));
++        touch.touchpad_contact(2, Ended, sprint, now);
++        assert_eq!(touch.poll_state().left, vector);
++        assert_eq!(touch.touchpad_sprint(), Some(mode == "hold"));
++        touch.reset_touchpad(None);
+         assert_eq!(touch.touchpad_sprint(), None);
+     }
+ }
+diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon-client-render/src/touch/touchpad.rs
+--- a/crates/horizon-client-render/src/touch/touchpad.rs
++++ b/crates/horizon-client-render/src/touch/touchpad.rs
+@@ -1,5 +1,5 @@
+ //! NCLR's versioned iOS touchpad profile, shared by drawing and hit testing.
+-use super::{Control, Placement, TouchControls, layout};
++use super::{Control, DOUBLE_TAP, DRAG_SLOP, HOLD_DELAY, Placement, TouchControls, layout};
+ use crate::hud::{HudAtlas, HudBatch, Rect, rgba};
+ use serde::Deserialize;
+ use std::collections::{BTreeMap, HashSet};
+@@ -28,6 +28,17 @@
+     Inventory,
+     Pause,
+     Chat,
++    WorldShortcuts,
++}
++
++impl Context {
++    pub fn is_world(self) -> bool {
++        matches!(self, Self::World | Self::WorldShortcuts)
++    }
++
++    fn layout_index(self) -> usize {
++        if self.is_world() { Self::World as usize } else { self as usize }
++    }
+ }
+
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+@@ -35,6 +46,8 @@
+     Key(KeyCode),
+     Mouse(MouseButton),
+     Keyboard,
++    Builtin(Control),
++    Paddle(bool),
+ }
+
+ impl Input {
+@@ -96,9 +109,9 @@
+
+ #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+ #[serde(rename_all = "lowercase")]
+-enum Trigger {
++pub(super) enum Trigger {
++    #[default]
+     Tap,
+-    #[default]
+     Hold,
+     Repeat,
+ }
+@@ -203,13 +216,35 @@
+     trigger: Option<Trigger>,
+     #[serde(default)]
+     swipe: bool,
++    #[serde(default, rename = "repeatRate")]
++    repeat_rate: Option<serde_json::Value>,
+     #[serde(default, rename = "showInKeyboardMouseMode")]
+     show_in_keyboard_mouse_mode: bool,
+ }
+
++#[derive(Clone, Copy)]
++struct ButtonOptions {
++    trigger: Trigger,
++    swipe: bool,
++    repeat_interval: Duration,
++}
++
++impl ButtonOptions {
++    fn new(trigger: Trigger, swipe: bool, rate: Option<&serde_json::Value>) -> Self {
++        let rate = rate.and_then(serde_json::Value::as_f64)
++            .unwrap_or(10.0).clamp(1.0, 15.0).round();
++        Self {
++            trigger,
++            swipe,
++            repeat_interval: Duration::from_secs_f64(1.0 / rate),
++        }
++    }
++}
++
+ struct Builtin {
+     geometry: Geometry,
+-    trigger: Option<Trigger>,
++    options: ButtonOptions,
++    explicit_trigger: bool,
+     show_in_keyboard_mouse_mode: bool,
+ }
+
+@@ -218,8 +253,7 @@
+     binding: Binding,
+     label: String,
+     background: Option<String>,
+-    trigger: Trigger,
+-    swipe: bool,
++    options: ButtonOptions,
+     show_in_keyboard_mouse_mode: bool,
+ }
+
+@@ -230,7 +264,7 @@
+ }
+
+ impl Layout {
+-    fn parse(context: Context, records: Vec<serde_json::Value>) -> Self {
++    fn parse(context: Context, records: Vec<serde_json::Value>, movement: Movement, legacy: bool) -> Self {
+         let mut layout = Self::default();
+         let mut ids = HashSet::new();
+         for value in records {
+@@ -243,14 +277,21 @@
+             let builtin = (context == Context::World)
+                 .then(|| Control::from_launcher_id(&record.id))
+                 .flatten()
+-                .filter(|control| *control != Control::Move || record.id == "move")
+-                .map(|control| control as usize);
++                .filter(|control| *control != Control::Move || record.id == "move");
++            let trigger = match record.trigger {
++                Some(Trigger::Tap | Trigger::Hold) if legacy => Trigger::Hold,
++                Some(trigger) => trigger,
++                None if legacy && record.key.is_some() => Trigger::Hold,
++                None => builtin.map_or(Trigger::Tap, |control| builtin_default_trigger(control, movement)),
++            };
++            let options = ButtonOptions::new(trigger, record.swipe, record.repeat_rate.as_ref());
+             if let Some(builtin) = builtin {
+                 layout.builtins.insert(
+-                    builtin,
++                    builtin as usize,
+                     Builtin {
+                         geometry: record.geometry,
+-                        trigger: record.trigger,
++                        options,
++                        explicit_trigger: record.trigger.is_some(),
+                         show_in_keyboard_mouse_mode: record.show_in_keyboard_mouse_mode,
+                     },
+                 );
+@@ -264,8 +305,7 @@
+                     binding: Binding::Single(Input::Key(KeyCode::Escape)),
+                     label: String::new(),
+                     background: None,
+-                    trigger: Trigger::Tap,
+-                    swipe: false,
++                    options,
+                     show_in_keyboard_mouse_mode: record.show_in_keyboard_mouse_mode,
+                 });
+             } else if record.id.strip_prefix("custom-").is_some_and(uuid)
+@@ -283,8 +323,7 @@
+                             file.strip_suffix(".png").is_some_and(uuid)
+                                 || context == Context::Chat && chat_button_art(file).is_some()
+                         }),
+-                    trigger: record.trigger.unwrap_or_default(),
+-                    swipe: record.swipe,
++                    options,
+                     show_in_keyboard_mouse_mode: record.show_in_keyboard_mouse_mode,
+                 });
+             }
+@@ -352,7 +391,7 @@
+ impl SceneOpacities {
+     fn get(&self, context: Context, legacy: f32) -> f32 {
+         match context {
+-            Context::World => self.world.unwrap_or(legacy),
++            Context::World | Context::WorldShortcuts => self.world.unwrap_or(legacy),
+             Context::Inventory => self.inventory.unwrap_or(legacy),
+             Context::Pause => self.pause.unwrap_or(legacy),
+             Context::Chat => self.chat.unwrap_or(1.0),
+@@ -363,6 +402,8 @@
+ #[derive(Deserialize)]
+ struct File {
+     version: u32,
++    #[serde(default, rename = "buttonModesVersion")]
++    button_modes_version: u32,
+     #[serde(default)]
+     movement: Movement,
+     #[serde(default)]
+@@ -422,8 +463,7 @@
+             binding: Binding::Single(input),
+             label: String::new(),
+             background: Some(art.to_owned()),
+-            trigger: Trigger::Tap,
+-            swipe: false,
++            options: ButtonOptions::new(Trigger::Tap, false, None),
+             show_in_keyboard_mouse_mode: false,
+         })
+         .collect(),
+@@ -465,24 +505,27 @@
+         let values = file.opacities.unwrap_or_default();
+         let opacities = [Context::World, Context::Inventory, Context::Pause, Context::Chat]
+             .map(|context| combined_opacity(values.get(context, file.opacity), 1.0));
++        let parse = |context, records| {
++            Layout::parse(context, records, file.movement, file.button_modes_version == 0)
++        };
+         (file.version == 1).then(|| Self {
+             movement: file.movement,
+             interaction: file.interaction,
+             sensitivity: touch_sensitivity(file.sensitivity),
+             opacities,
+             layouts: [
+-                Layout::parse(Context::World, file.layouts.world),
+-                Layout::parse(Context::Inventory, file.layouts.inventory),
+-                Layout::parse(Context::Pause, file.layouts.pause),
++                parse(Context::World, file.layouts.world),
++                parse(Context::Inventory, file.layouts.inventory),
++                parse(Context::Pause, file.layouts.pause),
+                 file.layouts.chat.map_or_else(default_chat_layout, |rows| {
+-                    Layout::parse(Context::Chat, rows)
++                    parse(Context::Chat, rows)
+                 }),
+             ],
+         })
+     }
+
+     fn layout(&self, context: Context) -> &Layout {
+-        &self.layouts[context as usize]
++        &self.layouts[context.layout_index()]
+     }
+
+     fn sensitivity(&self) -> f32 {
+@@ -490,7 +533,17 @@
+     }
+
+     fn opacity(&self, context: Context) -> f32 {
+-        self.opacities[context as usize]
++        self.opacities[context.layout_index()]
++    }
++}
++
++fn builtin_default_trigger(control: Control, movement: Movement) -> Trigger {
++    if control == Control::Sprint
++        || control == Control::Sneak && matches!(movement, Movement::Dpad)
++    {
++        Trigger::Hold
++    } else {
++        Trigger::Tap
+     }
+ }
+
+@@ -550,17 +603,36 @@
+ }
+
+ const REPEAT_DELAY: Duration = Duration::from_millis(350);
+-const REPEAT_INTERVAL: Duration = Duration::from_millis(100);
++#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
++enum ButtonId {
++    Custom(usize),
++    Builtin(Control),
++    Paddle(bool),
++}
++
++struct SneakTap {
++    start: [f32; 2],
++    since: Instant,
++    rect: [f32; 4],
++    valid: bool,
++}
++
++impl SneakTap {
++    fn contains(&self, point: [f32; 2], aspect: f32) -> bool {
++        layout::contains(self.rect, point)
++            && ((point[0] - self.start[0]) * aspect).hypot(point[1] - self.start[1]) <= DRAG_SLOP
++    }
++}
+
+ struct Contact {
+-    index: usize,
++    button: ButtonId,
+     binding: Binding,
+-    trigger: Trigger,
+-    rect: [f32; 4],
++    options: ButtonOptions,
+     previous: [f32; 2],
+-    swipe: bool,
+-    inside: bool,
+     next_repeat: Instant,
++    polled: bool,
++    latched_here: bool,
++    sneak_tap: Option<SneakTap>,
+ }
+
+ #[derive(Default)]
+@@ -569,6 +641,9 @@
+     // Keep cancelled fingers claimed until their release. A release must
+     // never become an inventory click after the button changed screens.
+     fingers: BTreeMap<u64, Option<Contact>>,
++    latched: BTreeMap<ButtonId, (Binding, [f32; 2])>,
++    movement_pulse: Option<[f32; 2]>,
++    last_sneak_tap: Option<Instant>,
+ }
+
+ #[derive(Default)]
+@@ -581,12 +656,15 @@
+ impl Contacts {
+     fn reset(&mut self, context: Option<Context>) -> Vec<Edge> {
+         self.context = context;
++        self.movement_pulse = None;
++        self.last_sneak_tap = None;
+         let holds: Vec<_> = self
+             .fingers
+             .values_mut()
+             .filter_map(Option::take)
+-            .filter(|contact| contact.trigger == Trigger::Hold)
++            .filter(|contact| contact.options.trigger == Trigger::Tap)
+             .map(|contact| contact.binding)
++            .chain(std::mem::take(&mut self.latched).into_values().map(|(binding, _)| binding))
+             .collect();
+         self.release_holds(&holds)
+     }
+@@ -595,8 +673,25 @@
+         self.fingers
+             .values()
+             .flatten()
+-            .filter(|contact| contact.trigger == Trigger::Hold)
++            .filter(|contact| contact.options.trigger == Trigger::Tap)
+             .map(|contact| &contact.binding)
++            .chain(self.latched.values().map(|(binding, _)| binding))
++    }
++
++    fn touching(&self, button: ButtonId) -> bool {
++        self.fingers.values().flatten().any(|contact| contact.button == button)
++    }
++
++    fn pressed(&self, button: ButtonId) -> bool {
++        self.latched.contains_key(&button) || self.touching(button)
++    }
++
++    fn movement_point(&self) -> Option<[f32; 2]> {
++        let move_button = ButtonId::Builtin(Control::Move);
++        self.fingers.values().flatten()
++            .find(|contact| contact.button == move_button && contact.options.trigger == Trigger::Tap)
++            .map(|contact| contact.previous)
++            .or_else(|| self.latched.get(&move_button).map(|(_, point)| *point))
+     }
+
+     fn held(&self, input: Input) -> bool {
+@@ -612,7 +707,7 @@
+         })
+     }
+
+-    fn press(&self, binding: &Binding, hold: bool, keyboard: bool) -> Vec<Edge> {
++    fn press(&self, binding: &Binding, hold: bool) -> Vec<Edge> {
+         let inputs = match binding {
+             Binding::Single(input) => {
+                 return if !hold {
+@@ -639,7 +734,7 @@
+                 edges.push(Edge::ComboPress(input));
+             }
+         }
+-        if keyboard && inputs.contains(&Input::Keyboard) {
++        if inputs.contains(&Input::Keyboard) {
+             edges.push(Edge::Press(Input::Keyboard));
+         }
+         if !hold {
+@@ -680,11 +775,41 @@
+         edges
+     }
+
+-    fn begin(&mut self, id: u64, contact: Contact) -> Delivery {
+-        let edges = match contact.trigger {
+-            Trigger::Hold => self.press(&contact.binding, true, true),
+-            Trigger::Repeat => self.press(&contact.binding, false, true),
+-            Trigger::Tap => Vec::new(),
++    fn toggle(&mut self, contact: &mut Contact) -> Vec<Edge> {
++        if let Some((binding, _)) = self.latched.remove(&contact.button) {
++            self.release_holds(&[binding])
++        } else {
++            let edges = self.press(&contact.binding, true);
++            self.latched.insert(contact.button, (contact.binding.clone(), contact.previous));
++            contact.latched_here = true;
++            edges
++        }
++    }
++
++    fn begin(&mut self, id: u64, mut contact: Contact) -> Delivery {
++        let edges = match contact.options.trigger {
++            Trigger::Tap => self.press(&contact.binding, true),
++            Trigger::Hold if contact.sneak_tap.is_some() => {
++                let tap = contact.sneak_tap.as_mut().unwrap();
++                for active in self.fingers.values_mut().flatten() {
++                    if let Some(other) = &mut active.sneak_tap {
++                        other.valid = false;
++                        tap.valid = false;
++                    }
++                }
++                if !tap.valid {
++                    self.last_sneak_tap = None;
++                }
++                Vec::new()
++            }
++            Trigger::Hold if !self.touching(contact.button) => self.toggle(&mut contact),
++            Trigger::Repeat => {
++                if contact.button == ButtonId::Builtin(Control::Move) {
++                    self.movement_pulse = Some(contact.previous);
++                }
++                self.press(&contact.binding, false)
++            }
++            Trigger::Hold => Vec::new(),
+         };
+         self.fingers.insert(id, Some(contact));
+         Delivery {
+@@ -694,7 +819,7 @@
+         }
+     }
+
+-    fn update(&mut self, id: u64, phase: TouchPhase, point: [f32; 2]) -> Delivery {
++    fn update(&mut self, id: u64, phase: TouchPhase, point: [f32; 2], aspect: f32, now: Instant) -> Delivery {
+         let Some(finger) = self.fingers.get_mut(&id) else {
+             return Delivery::default();
+         };
+@@ -705,29 +830,53 @@
+         match phase {
+             TouchPhase::Moved => {
+                 if let Some(contact) = finger {
+-                    contact.inside &= layout::contains(contact.rect, point);
+-                    if contact.swipe {
++                    if contact.options.swipe {
+                         result.swipe = [
+                             point[0] - contact.previous[0],
+                             point[1] - contact.previous[1],
+                         ];
+                     }
++                    if let Some(tap) = &mut contact.sneak_tap {
++                        tap.valid &= tap.contains(point, aspect);
++                    }
+                     contact.previous = point;
++                    if let Some((_, latched_point)) = self.latched.get_mut(&contact.button) {
++                        *latched_point = point;
++                    }
+                 }
+             }
+             TouchPhase::Ended | TouchPhase::Cancelled => {
+-                if let Some(Some(contact)) = self.fingers.remove(&id) {
+-                    result.edges = match contact.trigger {
+-                        Trigger::Hold => self.release_holds(std::slice::from_ref(&contact.binding)),
+-                        Trigger::Tap
+-                            if phase == TouchPhase::Ended
+-                                && contact.inside
+-                                && layout::contains(contact.rect, point) =>
++                if let Some(Some(mut contact)) = self.fingers.remove(&id) {
++                    if let Some(tap) = &contact.sneak_tap {
++                        let last = self.last_sneak_tap.take();
++                        if phase == TouchPhase::Ended && tap.valid && tap.contains(point, aspect)
++                            && now.duration_since(tap.since) < HOLD_DELAY
+                         {
+-                            self.press(&contact.binding, false, true)
++                            if last.is_some_and(|last| now.duration_since(last) < DOUBLE_TAP) {
++                                result.edges = self.toggle(&mut contact);
++                            } else {
++                                self.last_sneak_tap = Some(now);
++                            }
+                         }
+-                        _ => Vec::new(),
+-                    };
++                        return result;
++                    }
++                    match contact.options.trigger {
++                        Trigger::Tap => {
++                            if contact.button == ButtonId::Builtin(Control::Move)
++                                && !contact.polled
++                                && phase == TouchPhase::Ended
++                            {
++                                self.movement_pulse = Some(contact.previous);
++                            }
++                            result.edges = self.release_holds(&[contact.binding]);
++                        }
++                        Trigger::Hold if phase == TouchPhase::Cancelled && contact.latched_here => {
++                            if let Some((binding, _)) = self.latched.remove(&contact.button) {
++                                result.edges = self.release_holds(&[binding]);
++                            }
++                        }
++                        _ => {}
++                    }
+                 }
+             }
+             TouchPhase::Started => {}
+@@ -738,8 +887,14 @@
+     fn repeats(&mut self, now: Instant) -> Vec<Vec<Edge>> {
+         let mut bindings = Vec::new();
+         for contact in self.fingers.values_mut().flatten() {
+-            if contact.trigger == Trigger::Repeat && contact.inside && now >= contact.next_repeat {
+-                contact.next_repeat = now + REPEAT_INTERVAL;
++            if contact.options.trigger == Trigger::Repeat && now >= contact.next_repeat {
++                contact.next_repeat += contact.options.repeat_interval;
++                if contact.next_repeat <= now {
++                    contact.next_repeat = now + contact.options.repeat_interval;
++                }
++                if contact.button == ButtonId::Builtin(Control::Move) {
++                    self.movement_pulse = Some(contact.previous);
++                }
+                 if !bindings.contains(&contact.binding) {
+                     bindings.push(contact.binding.clone());
+                 }
+@@ -747,7 +902,7 @@
+         }
+         bindings
+             .iter()
+-            .map(|binding| self.press(binding, false, false))
++            .map(|binding| self.press(binding, false))
+             .collect()
+     }
+ }
+@@ -769,6 +924,7 @@
+                 .contains_key(&(Control::Offhand as usize));
+             controls.settings.launcher_trigger_modes = true;
+             controls.touchpad = Some(profile);
++            log::info!("Horizon: touchpad button modes enabled");
+         } else {
+             if let Some(home) = home {
+                 controls
+@@ -787,11 +943,52 @@
+         self.touchpad.is_some()
+     }
+
+-    pub(super) fn touchpad_sprint_is_hold(&self) -> bool {
+-        self.touchpad
+-            .as_ref()
+-            .and_then(|profile| profile.layout(Context::World).builtins.get(&(Control::Sprint as usize)))
+-            .is_some_and(|button| button.trigger == Some(Trigger::Hold))
++    pub(super) fn touchpad_builtin_trigger(&self, control: Control) -> Trigger {
++        self.touchpad_builtin_options(control).trigger
++    }
++
++    fn touchpad_builtin_options(&self, control: Control) -> ButtonOptions {
++        let Some(profile) = &self.touchpad else {
++            return ButtonOptions::new(Trigger::Tap, false, None);
++        };
++        let mut options = profile.layout(Context::World).builtins.get(&(control as usize))
++            .map(|button| button.options)
++            .unwrap_or_else(|| ButtonOptions::new(builtin_default_trigger(control, profile.movement), false, None));
++        if control == Control::Sneak && !self.dpad_sneak_cell(control)
++            && !profile.layout(Context::World).builtins.get(&(control as usize))
++                .is_some_and(|button| button.explicit_trigger)
++        {
++            options.trigger = Trigger::Tap;
++        }
++        options
++    }
++
++    pub(super) fn clear_touchpad_sneak_taps(&mut self) {
++        let contacts = &mut self.touchpad_contacts;
++        contacts.last_sneak_tap = None;
++        contacts.latched.remove(&ButtonId::Builtin(Control::Sneak));
++        for contact in contacts.fingers.values_mut().flatten() {
++            if let Some(tap) = &mut contact.sneak_tap {
++                tap.valid = false;
++            }
++        }
++    }
++
++    pub(super) fn touchpad_builtin_pressed(&self, control: Control) -> bool {
++        self.touchpad_contacts.pressed(ButtonId::Builtin(control))
++    }
++
++    pub(super) fn touchpad_movement_point(&self) -> Option<[f32; 2]> {
++        self.touchpad_contacts.movement_point()
++    }
++
++    pub(super) fn take_touchpad_movement_pulse(&mut self) -> Option<[f32; 2]> {
++        for contact in self.touchpad_contacts.fingers.values_mut().flatten() {
++            if contact.button == ButtonId::Builtin(Control::Move) {
++                contact.polled = true;
++            }
++        }
++        self.touchpad_contacts.movement_pulse.take()
+     }
+
+     pub fn uses_launcher_keypad(&self) -> bool {
+@@ -811,18 +1008,12 @@
+     }
+
+     pub fn show_world_touch_control(&self, control: Control) -> bool {
+-        // The D-pad's centre is part of the movement control in the editor.
+-        let control = if self.double_tap_sneak(control) {
+-            Control::Move
+-        } else {
+-            control
+-        };
+         self.show_touchpad_builtin(Context::World, control as usize)
+     }
+
+     pub(super) fn touchpad_pixel_placement(&self, control: Control) -> Placement {
+         let aspect = self.aspect();
+-        if self.double_tap_sneak(control) {
++        if self.dpad_sneak_cell(control) {
+             let movement = self.touchpad_pixel_placement(Control::Move);
+             return Placement {
+                 size: movement.size / 3.0,
+@@ -836,7 +1027,7 @@
+             .expect("touchpad controller")
+             .layout(Context::World);
+         let paired = (self.vertical_movement || self.swimming || self.mounted)
+-            && !layout.builtins.contains_key(&(Control::Sneak as usize));
++            && (self.settings.dpad() || !layout.builtins.contains_key(&(Control::Sneak as usize)));
+         if paired && control == Control::Sneak {
+             let mut jump = self.touchpad_pixel_placement(Control::Jump);
+             jump.center[1] += 1.04 * jump.size;
+@@ -870,6 +1061,13 @@
+     }
+
+     pub fn reset_touchpad(&mut self, context: Option<Context>) -> Vec<Edge> {
++        if self.touchpad_contacts.context.is_some_and(Context::is_world) {
++            self.pending = Default::default();
++            self.touchpad_sprint_used = false;
++            self.touchpad_sprint_pulse = false;
++            self.touchpad_sprint_pulsed = false;
++            self.touchpad_paddles_pulse = [false; 2];
++        }
+         self.touchpad_contacts.reset(context)
+     }
+
+@@ -903,6 +1101,10 @@
+
+     pub fn touchpad_repeats(&mut self, now: Instant) -> Vec<Vec<Edge>> {
+         self.touchpad_contacts.repeats(now)
++    }
++
++    pub fn touchpad_has_contacts(&self) -> bool {
++        self.touchpad_contacts.fingers.values().any(Option::is_some)
+     }
+
+     pub fn touchpad_contact_was_reset(&self, id: u64) -> bool {
+@@ -916,49 +1118,80 @@
+         point: [f32; 2],
+         now: Instant,
+     ) -> Delivery {
+-        let Some(profile) = &self.touchpad else {
+-            return Delivery::default();
+-        };
++        self.touchpad_contact_with_keyboard(id, phase, point, now, None)
++    }
++
++    pub fn touchpad_contact_with_keyboard(
++        &mut self,
++        id: u64,
++        phase: TouchPhase,
++        point: [f32; 2],
++        now: Instant,
++        keyboard: Option<[f32; 4]>,
++    ) -> Delivery {
+         if phase != TouchPhase::Started {
+-            return self.touchpad_contacts.update(id, phase, point);
+-        }
+-        let Some(context) = self.touchpad_contacts.context else {
++            let aspect = self.aspect();
++            return self.touchpad_contacts.update(id, phase, point, aspect, now);
++        }
++        let (Some(profile), Some(context)) = (&self.touchpad, self.touchpad_contacts.context) else {
+             return Delivery::default();
+         };
+         let aspect = self.aspect();
+-        let hit = profile
+-            .layout(context)
+-            .custom
+-            .iter()
+-            .enumerate()
+-            .rev()
+-            .filter(|(_, button)| !self.touchpad_hardware_mode || button.show_in_keyboard_mouse_mode)
+-            .find_map(|(index, button)| {
+-                let rect = button.geometry.placement(aspect, false).rect(aspect);
+-                layout::contains(rect, point).then_some((
+-                    index,
+-                    rect,
+-                    button.binding.clone(),
+-                    button.trigger,
+-                    button.swipe,
+-                ))
++        let custom = profile.layout(context).custom.iter().enumerate().rev()
++            .filter(|(_, button)| {
++                context != Context::WorldShortcuts
++                    && (!self.touchpad_hardware_mode || button.show_in_keyboard_mouse_mode)
++            })
++            .find(|(_, button)| layout::contains(button.geometry.placement(aspect, false).rect(aspect), point))
++            .map(|(index, button)| (ButtonId::Custom(index), button.binding.clone(), button.options));
++        let builtin = || {
++            if !context.is_world() {
++                return None;
++            }
++            let control = if keyboard.is_some_and(|rect| layout::contains(rect, point)) {
++                Control::Keyboard
++            } else {
++                self.control_at(point)?
++            };
++            if context == Context::WorldShortcuts && !Self::auxiliary_control(control) {
++                return None;
++            }
++            let (button, input) = if control == Control::Move && self.boat {
++                let left = point[0] < self.placement(Control::Move).center[0];
++                (ButtonId::Paddle(left), Input::Paddle(left))
++            } else {
++                let input = match control {
++                    Control::Keyboard => Input::Keyboard,
++                    Control::Debug => Input::Key(KeyCode::F3),
++                    _ => Input::Builtin(control),
++                };
++                (ButtonId::Builtin(control), input)
++            };
++            Some((button, Binding::Single(input), self.touchpad_builtin_options(control)))
++        };
++        let Some((button, binding, options)) = custom.or_else(builtin) else {
++            return Delivery::default();
++        };
++        // Keep one steering finger for the movement group. A latched direction
++        // can be released with the next press anywhere on the group.
++        if matches!(button, ButtonId::Builtin(Control::Move) | ButtonId::Paddle(_))
++            && self.touchpad_contacts.touching(button)
++        {
++            self.touchpad_contacts.fingers.insert(id, None);
++            return Delivery { consumed: true, ..Delivery::default() };
++        }
++        let sneak_tap = (button == ButtonId::Builtin(Control::Sneak)
++            && self.double_tap_sneak(Control::Sneak))
++            .then(|| SneakTap {
++                start: point,
++                since: now,
++                rect: self.placement(Control::Sneak).rect(aspect),
++                valid: true,
+             });
+-        if let Some((index, rect, binding, trigger, swipe)) = hit {
+-            return self.touchpad_contacts.begin(
+-                id,
+-                Contact {
+-                    index,
+-                    binding,
+-                    trigger,
+-                    rect,
+-                    swipe,
+-                    previous: point,
+-                    inside: true,
+-                    next_repeat: now + REPEAT_DELAY,
+-                },
+-            );
+-        }
+-        Delivery::default()
++        self.touchpad_contacts.begin(id, Contact {
++            button, binding, options, previous: point, next_repeat: now + REPEAT_DELAY,
++            polled: false, latched_here: false, sneak_tap,
++        })
+     }
+
+     pub fn draw_touchpad(
+@@ -975,12 +1208,7 @@
+         let bounds = |[x, y, w, h]: [f32; 4]| [x * width, y * height, w * width, h * height];
+         let pressed = |index| {
+             self.touchpad_contacts.context == Some(context)
+-                && self
+-                    .touchpad_contacts
+-                    .fingers
+-                    .values()
+-                    .flatten()
+-                    .any(|contact| contact.index == index)
++                && self.touchpad_contacts.pressed(ButtonId::Custom(index))
+         };
+         for (index, button) in profile
+             .layout(context)
+@@ -1224,7 +1452,7 @@
+     #[test]
+     fn hardware_mode_respects_each_menu_button_and_ignores_hidden_overlaps() {
+         let profile = Profile::parse(br#"{
+-            "version": 1, "layouts": {
++            "version": 1, "buttonModesVersion": 1, "layouts": {
+                 "inventory": [
+                     {"id":"custom-e26d46ca-3a84-4461-b911-84aea929d79d",
+                      "x":0.1,"y":0.1,"width":0.1,"height":0.1,
+@@ -1250,7 +1478,7 @@
+         controls.touchpad_contact(1, TouchPhase::Ended, [0.5, 0.5], now);
+         assert!(controls.touchpad_contact(2, TouchPhase::Started, [0.1, 0.1], now).consumed);
+         let ended = controls.touchpad_contact(2, TouchPhase::Ended, [0.1, 0.1], now);
+-        assert_eq!(ended.edges, [Edge::Click(Input::Key(KeyCode::Escape))]);
++        assert_eq!(ended.edges, [Edge::Release(Input::Key(KeyCode::Escape))]);
+         assert!(!controls.touchpad_contact(3, TouchPhase::Started, [0.18, 0.066], now).consumed);
+         controls.reset_touchpad(Some(Context::Pause));
+         assert!(!controls.touchpad_contact(4, TouchPhase::Started, [0.057, 0.066], now).consumed);
+@@ -1277,9 +1505,14 @@
+         let now = Instant::now();
+         for (id, x, input) in [(1, 0.74, Input::Keyboard), (2, 0.87, Input::Key(KeyCode::Escape))] {
+             let start = controls.touchpad_contact(id, TouchPhase::Started, [x, 0.15], now);
+-            assert!(start.consumed && start.edges.is_empty());
++            assert!(start.consumed);
++            assert_eq!(start.edges, [Edge::Press(input)]);
+             let end = controls.touchpad_contact(id, TouchPhase::Ended, [x, 0.15], now);
+-            assert_eq!(end.edges, [Edge::Click(input)]);
++            if input == Input::Keyboard {
++                assert!(end.edges.is_empty());
++            } else {
++                assert_eq!(end.edges, [Edge::Release(input)]);
++            }
+         }
+         controls.set_touchpad_hardware_mode(true);
+         assert!(!controls.touchpad_contact(3, TouchPhase::Started, [0.74, 0.15], now).consumed);
+@@ -1331,9 +1564,9 @@
+     fn with_buttons(trigger: &str, swipe: bool, scene: &str) -> TouchControls {
+         let file = format!(
+             r#"{{
+-            "version": 1, "layouts": {{"{scene}": [{{
++            "version": 1, "buttonModesVersion": 1, "layouts": {{"{scene}": [{{
+                 "id":"{MOVE_ID}","x":0.5,"y":0.5,"width":0.2,"height":0.1,
+-                "key":"MouseRight","label":"Use","trigger":"{trigger}","swipe":{swipe}
++                "key":"MouseRight","label":"Use","trigger":"{trigger}","swipe":{swipe},"repeatRate":5
+             }}]}}
+         }}"#
+         );
+@@ -1344,8 +1577,8 @@
+     }
+
+     #[test]
+-    fn hold_swipe_and_scene_change_release_exactly_once() {
+-        let mut controls = with_buttons("hold", true, "world");
++    fn momentary_swipe_and_scene_change_release_exactly_once() {
++        let mut controls = with_buttons("tap", true, "world");
+         controls.reset_touchpad(Some(Context::World));
+         let now = Instant::now();
+         let click = Input::Mouse(MouseButton::Right);
+@@ -1363,63 +1596,66 @@
+     }
+
+     #[test]
+-    fn tap_and_repeat_respect_scene_and_cancellation() {
++    fn hold_toggles_on_successive_presses_and_releases_on_scene_change() {
+         let now = Instant::now();
+         let mouse = Input::Mouse(MouseButton::Right);
+         let at = [0.5, 0.5];
+-        let mut tap = with_buttons("tap", false, "inventory");
+-        tap.reset_touchpad(Some(Context::World));
+-        assert!(
+-            !tap.touchpad_contact(1, TouchPhase::Started, at, now)
+-                .consumed
+-        );
+-        tap.reset_touchpad(Some(Context::Inventory));
+-        assert!(
+-            tap.touchpad_contact(1, TouchPhase::Started, at, now)
+-                .consumed
+-        );
+-        assert!(
+-            tap.touchpad_contact(1, TouchPhase::Cancelled, at, now)
+-                .edges
+-                .is_empty()
+-        );
+-        assert!(
+-            tap.touchpad_contact(2, TouchPhase::Started, at, now)
+-                .edges
+-                .is_empty()
+-        );
+-        assert_eq!(
+-            tap.touchpad_contact(2, TouchPhase::Ended, at, now).edges,
+-            [Edge::Click(mouse)]
+-        );
+-
+-        let mut repeat = with_buttons("repeat", false, "pause");
++        let mut controls = with_buttons("hold", true, "world");
++        controls.reset_touchpad(Some(Context::World));
++        assert_eq!(controls.touchpad_contact(1, TouchPhase::Started, at, now).edges, [Edge::Press(mouse)]);
++        assert!(controls.touchpad_contact(1, TouchPhase::Ended, at, now).edges.is_empty());
++        assert!(controls.touchpad_input_held(mouse));
++        assert_eq!(controls.touchpad_contact(2, TouchPhase::Started, at, now).edges, [Edge::Release(mouse)]);
++        assert!(controls.touchpad_contact(2, TouchPhase::Ended, at, now).edges.is_empty());
++        assert!(!controls.touchpad_input_held(mouse));
++        controls.touchpad_contact(3, TouchPhase::Started, at, now);
++        controls.touchpad_contact(3, TouchPhase::Ended, at, now);
++        assert_eq!(controls.reset_touchpad(Some(Context::Inventory)), [Edge::Release(mouse)]);
++    }
++
++    #[test]
++    fn button_modes_migrate_only_old_selections() {
++        for (version, tap) in [(0, Trigger::Hold), (1, Trigger::Tap)] {
++            let file = serde_json::json!({
++                "version": 1, "buttonModesVersion": version, "layouts": {
++                    "world": [{
++                        "id":"jump","x":0.75,"y":0.5,"width":0.2,"height":0.1,"trigger":"tap"
++                    }, {
++                        "id":MOVE_ID,"key":"Space","x":0.5,"y":0.5,"width":0.2,"height":0.1,"trigger":"hold"
++                    }],
++                    "pause": [{
++                        "id":"escape","x":0.95,"y":0.1,"width":0.1,"height":0.1,"trigger":"repeat","repeatRate":5
++                    }]
++                }
++            });
++            let profile = Profile::parse(&serde_json::to_vec(&file).unwrap()).unwrap();
++            let world = profile.layout(Context::World);
++            assert_eq!(world.builtins[&(Control::Jump as usize)].options.trigger, tap);
++            assert_eq!(world.custom[0].options.trigger, Trigger::Hold);
++            let escape = &profile.layout(Context::Pause).custom[0].options;
++            assert_eq!(escape.trigger, Trigger::Repeat);
++            assert_eq!(escape.repeat_interval, Duration::from_millis(200));
++        }
++    }
++
++    #[test]
++    fn repeat_uses_saved_rate_and_stops_on_release() {
++        let now = Instant::now();
++        let mouse = Input::Mouse(MouseButton::Right);
++        let at = [0.5, 0.5];
++        let mut repeat = with_buttons("repeat", true, "pause");
++        assert!(!repeat.touchpad_contact(1, TouchPhase::Started, at, now).consumed);
+         repeat.reset_touchpad(Some(Context::Pause));
+-        assert_eq!(
+-            repeat
+-                .touchpad_contact(3, TouchPhase::Started, at, now)
+-                .edges,
+-            [Edge::Click(mouse)]
+-        );
+-        assert!(
+-            repeat
+-                .touchpad_repeats(now + Duration::from_millis(300))
+-                .is_empty()
+-        );
+-        assert_eq!(
+-            repeat.touchpad_repeats(now + Duration::from_millis(350)),
+-            [vec![Edge::Click(mouse)]]
+-        );
+-        assert_eq!(
+-            repeat.touchpad_repeats(now + Duration::from_millis(450)),
+-            [vec![Edge::Click(mouse)]]
+-        );
+-        repeat.touchpad_contact(3, TouchPhase::Ended, at, now);
+-        assert!(
+-            repeat
+-                .touchpad_repeats(now + Duration::from_secs(1))
+-                .is_empty()
+-        );
++        assert_eq!(repeat.touchpad_contact(1, TouchPhase::Started, at, now).edges, [Edge::Click(mouse)]);
++        assert!(!repeat.touchpad_input_held(mouse));
++        let moved = repeat.touchpad_contact(1, TouchPhase::Moved, [0.625, 0.5], now);
++        assert_eq!(moved.swipe, [0.125, 0.0]);
++        assert!(repeat.touchpad_repeats(now + Duration::from_millis(349)).is_empty());
++        assert_eq!(repeat.touchpad_repeats(now + Duration::from_millis(350)), [vec![Edge::Click(mouse)]]);
++        assert!(repeat.touchpad_repeats(now + Duration::from_millis(549)).is_empty());
++        assert_eq!(repeat.touchpad_repeats(now + Duration::from_millis(550)), [vec![Edge::Click(mouse)]]);
++        repeat.touchpad_contact(1, TouchPhase::Ended, at, now);
++        assert!(repeat.touchpad_repeats(now + Duration::from_secs(1)).is_empty());
+     }
+
+     #[test]
+diff --git a/crates/horizon-client-render/src/touch.rs b/crates/horizon-client-render/src/touch.rs
+--- a/crates/horizon-client-render/src/touch.rs
++++ b/crates/horizon-client-render/src/touch.rs
+@@ -65,10 +65,6 @@
+     },
+     /// Landed on a control that acted at once; nothing more until it lifts.
+     Ignore,
+-    /// Toggles touchpad sprint when the finger lifts on the button.
+-    SprintTap,
+-    /// Holds touchpad sprint until this finger lifts.
+-    SprintHold,
+     /// Holds the shield up.
+     Shield,
+     /// One of a boat's independent paddle controls.
+@@ -157,7 +153,10 @@
+     /// The experimental D-pad's double-tap crouch latch.
+     pixel_sneak_latched: bool,
+     sprint_latched: bool,
+-    touchpad_sprint_toggle: Option<bool>,
++    touchpad_sprint_used: bool,
++    touchpad_sprint_pulse: bool,
++    touchpad_sprint_pulsed: bool,
++    touchpad_paddles_pulse: [bool; 2],
+     aspect: f32,
+ }
+
+@@ -256,7 +255,7 @@
+     }
+
+     fn moving(&self) -> bool {
+-        self.fingers
++        self.touchpad_movement_point().is_some() || self.fingers
+             .values()
+             .any(|(r, _)| matches!(r, Role::Move(_)))
+     }
+@@ -272,11 +271,9 @@
+     }
+
+     fn touchpad_sprint_selection(&self) -> Option<bool> {
+-        if self.touchpad_sprint_is_hold() {
+-            Some(self.fingers.values().any(|(role, _)| matches!(role, Role::SprintHold)))
+-        } else {
+-            self.touchpad_sprint_toggle
+-        }
++        let held = self.touchpad_input_held(touchpad::Input::Builtin(Control::Sprint));
++        (self.touchpad_sprint_used || self.touchpad_builtin_trigger(Control::Sprint) == touchpad::Trigger::Tap)
++            .then_some(held || self.touchpad_sprint_pulsed)
+     }
+
+     /// Whether this finger belongs to the touch controls.
+@@ -288,7 +285,6 @@
+     pub fn ignore(&mut self, id: u64) {
+         self.swipe_fingers.remove(&id);
+         match self.fingers.get(&id) {
+-            Some((Role::Move(_), _)) => self.touchpad_sprint_toggle = None,
+             Some((Role::PixelSneakTap { .. }, _)) => self.last_sneak_tap = None,
+             _ => {}
+         }
+@@ -335,6 +331,7 @@
+                 && visibility != layout::HIDDEN
+                 && (self.settings.contextual_interact || self.settings.experimental_pixel_touch)
+                 && (self.context_use
++                    || self.touchpad_input_held(touchpad::Input::Builtin(Control::Use))
+                     || self
+                         .fingers
+                         .values()
+@@ -428,7 +425,8 @@
+     pub fn shield_held(&self) -> bool {
+         self.settings.shield_button
+             && self.shield_available
+-            && (self.toggled.contains(&(Control::Shield as usize)) || self
++            && (self.touchpad_input_held(touchpad::Input::Builtin(Control::Shield))
++                || self.toggled.contains(&(Control::Shield as usize)) || self
+                 .fingers
+                 .values()
+                 .any(|(r, _)| matches!(r, Role::Shield)))
+@@ -516,10 +514,6 @@
+             return;
+         };
+         match role {
+-            Role::Move(_) => self.touchpad_sprint_toggle = None,
+-            Role::SprintTap if self.control_at(point) == Some(Control::Sprint) => {
+-                self.touchpad_sprint_toggle = Some(self.touchpad_sprint_toggle != Some(true));
+-            }
+             Role::Extra(index) => self.extra_release(index),
+             Role::Debug => self.release_debug(),
+             Role::PixelSneakTap { start, since, valid } => {
+@@ -564,7 +558,6 @@
+     pub fn cancel(&mut self, id: u64) {
+         self.swipe_fingers.remove(&id);
+         match self.fingers.remove(&id) {
+-            Some((Role::Move(_), _)) => self.touchpad_sprint_toggle = None,
+             Some((Role::Extra(index), _)) => self.extra_release(index),
+             Some((Role::Debug, _)) => self.release_debug(),
+             Some((Role::PixelSneakTap { .. }, _)) => self.last_sneak_tap = None,
+@@ -645,12 +638,7 @@
+         let swipe_through = control.is_some_and(|c| {
+             c != Control::Move && self.settings.swipe_buttons.contains(&(c as usize))
+         });
+-        if self.settings.experimental_pixel_touch && self.settings.dpad()
+-            && control == Some(Control::Sneak)
+-            && !self.vertical_movement
+-            && !self.swimming
+-            && !self.mounted
+-        {
++        if !self.has_touchpad() && control.is_some_and(|control| self.double_tap_sneak(control)) {
+             let mut valid = true;
+             for (role, _) in self.fingers.values_mut() {
+                 if let Role::PixelSneakTap { valid: active_valid, .. } = role {
+@@ -747,13 +735,6 @@
+                     Role::Ignore
+                 }
+             }
+-            Some(Control::Sprint) if self.has_touchpad() && self.settings.bedrock_joystick => {
+-                if self.touchpad_sprint_is_hold() {
+-                    Role::SprintHold
+-                } else {
+-                    Role::SprintTap
+-                }
+-            }
+             Some(Control::Sprint) if self.settings.sprint_toggle => {
+                 self.sprint_latched = !self.sprint_latched;
+                 Role::Ignore
+@@ -800,7 +781,6 @@
+         self.last_sneak_tap = None;
+         self.pixel_sneak_latched = false;
+         self.sprint_latched = false;
+-        self.touchpad_sprint_toggle = None;
+         self.pending = PadState::default();
+         self.aim = None;
+         self.tap_aim = None;
+@@ -883,6 +863,12 @@
+     /// sets [`Self::aim`], [`Self::holding`] and [`Self::holding_use`].
+     pub fn poll_state(&mut self) -> PadState {
+         let mut state = self.state().merge(&std::mem::take(&mut self.pending));
++        let movement_pulse = self.take_touchpad_movement_pulse();
++        if state.left == [0.0; 2] && let Some(point) = movement_pulse {
++            self.apply_movement(&mut state, self.placement(Control::Move).center, point);
++        }
++        self.touchpad_paddles_pulse = [false; 2];
++        self.touchpad_sprint_pulsed = std::mem::take(&mut self.touchpad_sprint_pulse);
+         self.aim = self.tap_aim.take();
+         self.holding_use = false;
+         self.holding = false;
+@@ -947,6 +933,91 @@
+         self.holding_use = true;
+     }
+
++    /// Play the down edge of an editable world control. Its ongoing state
++    /// comes from the same touchpad contacts as a custom key.
++    pub fn activate_touchpad_control(&mut self, control: Control, pressed: bool) {
++        if !pressed {
++            return;
++        }
++        match control {
++            Control::Sprint => {
++                self.touchpad_sprint_used = true;
++                if self.touchpad_builtin_trigger(Control::Sprint) != touchpad::Trigger::Hold {
++                    self.touchpad_sprint_pulse = true;
++                }
++            }
++            Control::Chat => self.chat_requested = true,
++            Control::Settings => self.settings_requested = true,
++            Control::Perspective => self.perspective_requested = true,
++            Control::Keyboard => self.keyboard_requested = true,
++            Control::Offhand => {
++                self.clicked = true;
++                self.tap_label(SWAP_HANDS);
++            }
++            Control::Shield => self.clicked = true,
++            _ => {}
++        }
++        Self::set_touchpad_pad_button(&mut self.pending, control);
++    }
++
++    pub fn pulse_touchpad_paddle(&mut self, left: bool) {
++        self.touchpad_paddles_pulse[usize::from(left)] = true;
++    }
++
++    fn set_touchpad_pad_button(state: &mut PadState, control: Control) {
++        match Self::button(control) {
++            Some(Button::LeftTrigger) => state.triggers[0] = 1.0,
++            Some(Button::RightTrigger) => state.triggers[1] = 1.0,
++            Some(Button::LeftStick) | None => {}
++            Some(button) => state.set(button, true),
++        }
++    }
++
++    fn apply_movement(&self, state: &mut PadState, anchor: [f32; 2], point: [f32; 2]) {
++        if self.settings.experimental_pixel_touch && self.settings.dpad() {
++            state.left = self.pixel_move_vector(point);
++            if state.left[1] > 0.5 && self.settings.sprint_with_joystick {
++                state.set(Button::LeftStick, true);
++            }
++            return;
++        }
++        let radius = self.placement(Control::Move).size / 2.0;
++        let raw = [
++            (point[0] - anchor[0]) * self.aspect() / radius,
++            (anchor[1] - point[1]) / radius,
++        ];
++        if self.settings.dpad() {
++            let left = raw
++                .map(|v| if v.abs() < 1.0 / 3.0 { 0.0 } else { v.signum() });
++            state.left = left;
++            if left[1] > 0.5
++                && self.settings.sprint_with_joystick
++            {
++                state.set(Button::LeftStick, true);
++            }
++            return;
++        }
++        // A small centre dead zone, then a smooth 0..1 ramp: a
++        // resting thumb does not creep the player, and a full push
++        // still reaches walking speed.
++        let dead = self.settings.joystick_deadzone;
++        let length = raw[0].hypot(raw[1]);
++        let magnitude = ((length - dead) / (1.0 - dead)).clamp(0.0, 1.0);
++        let direction = if length > 0.0 {
++            [raw[0] / length, raw[1] / length]
++        } else {
++            [0.0, 0.0]
++        };
++        state.left = [direction[0] * magnitude, direction[1] * magnitude];
++        // Pushing forward past the joystick's rim sprints; coming
++        // back inside stops.
++        if raw[1] > 1.0
++            && self.settings.sprint_with_joystick
++        {
++            state.set(Button::LeftStick, true);
++        }
++    }
++
+     /// The controller state the fingers hold right now.
+     pub fn state(&self) -> PadState {
+         let mut state = PadState::default();
+@@ -977,50 +1048,7 @@
+         }
+         for (role, point) in self.fingers.values() {
+             match role {
+-                Role::Move(anchor) => {
+-                    if self.settings.experimental_pixel_touch && self.settings.dpad() {
+-                        state.left = self.pixel_move_vector(*point);
+-                        if state.left[1] > 0.5 && self.settings.sprint_with_joystick {
+-                            state.set(Button::LeftStick, true);
+-                        }
+-                        continue;
+-                    }
+-                    let radius = self.placement(Control::Move).size / 2.0;
+-                    let raw = [
+-                        (point[0] - anchor[0]) * self.aspect() / radius,
+-                        (anchor[1] - point[1]) / radius,
+-                    ];
+-                    if self.settings.dpad() {
+-                        let left = raw
+-                            .map(|v| if v.abs() < 1.0 / 3.0 { 0.0 } else { v.signum() });
+-                        state.left = left;
+-                        if left[1] > 0.5
+-                            && self.settings.sprint_with_joystick
+-                        {
+-                            state.set(Button::LeftStick, true);
+-                        }
+-                        continue;
+-                    }
+-                    // A small centre dead zone, then a smooth 0..1 ramp: a
+-                    // resting thumb does not creep the player, and a full push
+-                    // still reaches walking speed.
+-                    let dead = self.settings.joystick_deadzone;
+-                    let length = raw[0].hypot(raw[1]);
+-                    let magnitude = ((length - dead) / (1.0 - dead)).clamp(0.0, 1.0);
+-                    let direction = if length > 0.0 {
+-                        [raw[0] / length, raw[1] / length]
+-                    } else {
+-                        [0.0, 0.0]
+-                    };
+-                    state.left = [direction[0] * magnitude, direction[1] * magnitude];
+-                    // Pushing forward past the joystick's rim sprints; coming
+-                    // back inside stops.
+-                    if raw[1] > 1.0
+-                        && self.settings.sprint_with_joystick
+-                    {
+-                        state.set(Button::LeftStick, true);
+-                    }
+-                }
++                Role::Move(anchor) => self.apply_movement(&mut state, *anchor, *point),
+                 Role::Paddle(_) => {},
+                 Role::Button(Button::LeftTrigger) | Role::Shield => state.triggers[0] = 1.0,
+                 Role::Button(Button::RightTrigger) => state.triggers[1] = 1.0,
+@@ -1028,15 +1056,25 @@
+                 Role::Look { .. }
+                 | Role::PixelSneakTap { .. }
+                 | Role::Ignore
+-                | Role::SprintTap
+-                | Role::SprintHold
+                 | Role::Extra(_)
+                 | Role::Debug => {}
+             }
+         }
++        if let Some(point) = self.touchpad_movement_point() {
++            self.apply_movement(&mut state, self.placement(Control::Move).center, point);
++        }
++        for control in Control::ALL {
++            if self.touchpad_input_held(touchpad::Input::Builtin(control)) && self.visible(control) {
++                Self::set_touchpad_pad_button(&mut state, control);
++            }
++        }
+         if self.boat && self.settings.experimental_pixel_touch {
+-            let left = self.fingers.values().any(|(role, _)| matches!(role, Role::Paddle(true)));
+-            let right = self.fingers.values().any(|(role, _)| matches!(role, Role::Paddle(false)));
++            let paddle = |left| {
++                self.touchpad_paddles_pulse[usize::from(left)]
++                    || self.touchpad_input_held(touchpad::Input::Paddle(left))
++                    || self.fingers.values().any(|(role, _)| matches!(role, Role::Paddle(side) if *side == left))
++            };
++            let (left, right) = (paddle(true), paddle(false));
+             state.left = match (left, right) {
+                 (true, true) => [0.0, 1.0],
+                 (true, false) => [1.0, 0.0],
+@@ -1092,27 +1130,68 @@
+     }
+
+     #[test]
+-    fn touchpad_descent_is_held_until_release_in_both_movement_modes() {
++    fn touchpad_descent_is_momentary_with_factory_layout() {
++        use touchpad::Context;
++        use winit::event::TouchPhase::{Ended, Started};
++
+         let dir = tempfile::tempdir().unwrap();
+         for movement in ["dpad", "joystick"] {
+-            std::fs::write(
+-                dir.path().join("touchpad.json"),
+-                format!(r#"{{"version":1,"movement":"{movement}"}}"#),
+-            )
+-            .unwrap();
++            std::fs::write(dir.path().join("touchpad.json"),
++                format!(r#"{{"version":1,"movement":"{movement}"}}"#)).unwrap();
+             let mut controls = TouchControls::load_ios_controller(Some(dir.path()), Some("touchpad"));
+             controls.viewport(844, 390);
++            controls.reset_touchpad(Some(Context::World));
+             for (flying, swimming) in [(true, false), (false, true)] {
+                 controls.set_player_context(flying, swimming, false, false);
+                 let down = controls.placement(Control::Sneak).center;
+                 assert_eq!(controls.control_at(down), Some(Control::Sneak));
+-                controls.update(1, down, true, false);
++                let now = Instant::now();
++                assert!(controls.touchpad_contact(1, Started, down, now).consumed);
+                 assert!(controls.poll_state().held(Button::RightStick));
+-                assert!(controls.poll_state().held(Button::RightStick));
+-                controls.update(1, down, false, true);
++                controls.touchpad_contact(1, Ended, down, now);
+                 assert!(!controls.poll_state().held(Button::RightStick));
+             }
+         }
++    }
++
++    #[test]
++    fn touchpad_dpad_sneak_switches_on_completed_double_taps() {
++        use touchpad::Context;
++        use winit::event::TouchPhase::{Ended, Moved, Started};
++
++        let dir = tempfile::tempdir().unwrap();
++        std::fs::write(dir.path().join("touchpad.json"), r#"{
++            "version":1,"buttonModesVersion":1,"movement":"dpad","layouts":{"world":[{
++                "id":"sneak","trigger":"hold","swipe":true,"x":0.72,"y":0.88,"width":0.09,"height":0.09
++            }]}
++        }"#).unwrap();
++        let mut controls = TouchControls::load_ios_controller(Some(dir.path()), Some("touchpad"));
++        controls.viewport(844, 390);
++        controls.reset_touchpad(Some(Context::World));
++        let at = controls.placement(Control::Move).center;
++        let now = Instant::now();
++        assert_eq!(controls.control_at(at), Some(Control::Sneak));
++        let moved = [at[0] + 0.125, at[1]];
++        assert!(controls.touchpad_contact(1, Started, at, now).consumed);
++        let [dx, dy] = controls.touchpad_contact(1, Moved, moved, now).swipe;
++        assert!((dx - 0.125).abs() < 0.00001);
++        assert_eq!(dy, 0.0);
++        controls.touchpad_contact(1, Ended, at, now);
++        assert!(!controls.poll_state().held(Button::RightStick));
++
++        for (id, crouching) in [(2, false), (3, true), (4, true), (5, false)] {
++            let down = now + Duration::from_millis(id * 80);
++            controls.touchpad_contact(id, Started, at, down);
++            assert_eq!(controls.poll_state().held(Button::RightStick), matches!(id, 4 | 5));
++            controls.touchpad_contact(id, Ended, at, down + Duration::from_millis(30));
++            assert_eq!(controls.poll_state().held(Button::RightStick), crouching);
++        }
++
++        controls.touchpad_contact(6, Started, at, now + Duration::from_secs(1));
++        controls.touchpad_contact(6, Ended, at, now + Duration::from_secs(1));
++        controls.touchpad_contact(7, Started, at, now + Duration::from_secs(2));
++        controls.touchpad_contact(7, Ended, at, now + Duration::from_secs(2));
++        assert!(!controls.poll_state().held(Button::RightStick));
+     }
+
+     #[test]
