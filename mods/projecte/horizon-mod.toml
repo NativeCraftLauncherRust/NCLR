@@ -1,0 +1,15 @@
+id = "projecte"
+name = "ProjectE"
+version = "0.1.0"
+description = "Transmutation: EMC values, the philosopher's stone, condensers and collectors. A port of sinkillerj's ProjectE to the Horizon mod API."
+authors = ["ProjectE port for Horizon"]
+license = "MIT"
+credits = "Original ProjectE by sinkillerj and contributors; ported to Horizon."
+homepage = "https://github.com/sinkillerj/ProjectE"
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
+
+[wasm]
+sha512 = "11851175f71cd1fcaa0650b994582ef776a2eeb7e5d88d0fbd57ea257741d20e96f3106327f8836d0672333be333e329aa44774b35bf9d516756fa18637d1e59"
+toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"
