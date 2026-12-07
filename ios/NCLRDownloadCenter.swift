@@ -1132,15 +1132,15 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
                   job.fileSize <= 0 || actualSize == job.fileSize else {
                 throw NCLRAPIError.http(422, "下载文件大小与来源记录不一致。")
             }
-            let digest = try NCLRFileHash.digest(file: stage, algorithm: job.hashAlgorithm)
-            guard digest.caseInsensitiveCompare(job.expectedHash) == .orderedSame else {
-                throw NCLRAPIError.http(422, "文件校验失败，已拒绝安装。")
-            }
             mutate(id) { $0.state = .verifying; $0.bytesReceived = actualSize; $0.totalBytes = actualSize }
 
             if job.source == .community {
                 try await installCommunity(job, stage: stage)
             } else {
+                let digest = try NCLRFileHash.digest(file: stage, algorithm: job.hashAlgorithm)
+                guard digest.caseInsensitiveCompare(job.expectedHash) == .orderedSame else {
+                    throw NCLRAPIError.http(422, "文件校验失败，已拒绝安装。")
+                }
                 guard job.fileName.lowercased().hasSuffix(".zip") else {
                     throw NCLRAPIError.http(415, "Modrinth 光影和资源包必须提供 ZIP 文件。")
                 }
@@ -1164,29 +1164,18 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
     }
 
     private func installCommunity(_ job: NCLRDownloadJob, stage: URL) async throws {
-        guard let selection = job.communitySelection, let internalID = job.communityInternalID else {
+        guard let selection = job.communitySelection, let internalID = job.communityInternalID,
+              job.hashAlgorithm.caseInsensitiveCompare("sha256") == .orderedSame,
+              job.expectedHash.caseInsensitiveCompare(selection.sha256) == .orderedSame else {
             throw NCLRAPIError.invalidResponse
         }
-        mutate(job.id) { $0.state = .verifying }
-        try await NCLRCommunityBridge.refresh(gameHome: job.gameHome)
-        _ = try await NCLRCommunityBridge.request(gameHome: job.gameHome, body: ["op": "inventory"])
-        let verify = try await NCLRCommunityBridge.request(gameHome: job.gameHome, body: [
-            "op": "verifyDownload", "id": selection.projectID, "version": selection.version,
+        try await NCLRCommunityBridge.installStaged(gameHome: job.gameHome, body: [
+            "id": selection.projectID, "version": selection.version,
             "sha256": selection.sha256, "installed": (selection.installedVersion as Any?) ?? NSNull(),
             "staging": stage.path
-        ])
-        if let error = verify["error"] as? String { throw NCLRAPIError.http(422, error) }
-
-        // A fresh signature and revocation check runs immediately before the
-        // Rust package installer rechecks dependencies and atomically promotes it.
-        try await NCLRCommunityBridge.refresh(gameHome: job.gameHome)
-        mutate(job.id) { $0.state = .installing }
-        let result = try await NCLRCommunityBridge.request(gameHome: job.gameHome, body: [
-            "op": "install", "id": selection.projectID, "version": selection.version,
-            "sha256": selection.sha256, "installed": (selection.installedVersion as Any?) ?? NSNull(),
-            "staging": stage.path
-        ])
-        if let error = result["error"] as? String { throw NCLRAPIError.http(422, error) }
+        ]) {
+            self.mutate(job.id) { $0.state = .installing }
+        }
         let association = NCLRInstalledAssociation(
             source: .community, projectID: selection.projectID, projectSlug: job.projectSlug,
             kind: .mods, versionID: job.versionID, version: job.version,
@@ -1346,6 +1335,17 @@ private enum NCLRFileHash {
 }
 
 private enum NCLRCommunityBridge {
+    static func installStaged(gameHome: String, body: [String: Any],
+                              willInstall: @escaping () -> Void) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            NCLRCommunityInstallStaged(gameHome, body as [AnyHashable: Any], willInstall) { value, error in
+                if let error { continuation.resume(throwing: NCLRAPIError.http(400, error)) }
+                else if value != nil { continuation.resume(returning: ()) }
+                else { continuation.resume(throwing: NCLRAPIError.invalidResponse) }
+            }
+        }
+    }
+
     static func request(gameHome: String, body: [String: Any]) async throws -> [String: Any] {
         try await withCheckedThrowingContinuation { continuation in
             NCLRCommunityCoreRequest(gameHome, body as [AnyHashable: Any]) { value, error in
@@ -1760,7 +1760,6 @@ private final class NCLRDownloadCenterModel: ObservableObject {
         let id = UUID().uuidString.lowercased()
         if resource.kind == .mods {
             try await NCLRCommunityBridge.refresh(gameHome: gameHome)
-            _ = try await NCLRCommunityBridge.request(gameHome: gameHome, body: ["op": "inventory"])
             let signed = try await NCLRCommunityBridge.request(gameHome: gameHome,
                                                                body: ["op": "project", "id": resource.id])
             guard let signedVersions = signed["versions"] as? [[String: Any]],

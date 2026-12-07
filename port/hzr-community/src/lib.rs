@@ -353,7 +353,6 @@ impl Client {
         id: &str,
         version: &str,
         sha256: &str,
-        expected_installed: Option<&str>,
     ) -> Result<(&Snapshot, &Project, &Release), String> {
         let Some(snapshot) = self.snapshot.as_ref().filter(|_| {
             self.verified_at
@@ -380,6 +379,14 @@ impl Client {
         if release.file.sha256 != sha256 {
             return Err("The signed file changed. Review the release before trying again.".into());
         }
+        Ok((snapshot, project, release))
+    }
+
+    fn check_installed(
+        &self,
+        project: &Project,
+        expected_installed: Option<&str>,
+    ) -> Result<(), String> {
         if self
             .installed(project)
             .map(|item| item.manifest.version.as_str())
@@ -387,7 +394,7 @@ impl Client {
         {
             return Err("The local mod changed. Review the release before trying again.".into());
         }
-        Ok((snapshot, project, release))
+        Ok(())
     }
 
     fn check_relations(
@@ -473,10 +480,15 @@ impl Client {
                 self.verified_at = None;
                 Ok(json!({"url": self.trust.root_url(), "limit": registry::MAX_ROOT}))
             }
-            Command::Targets { envelope } => Ok(serde_json::to_value(
-                self.trust.targets(&envelope, self.snapshot.as_ref())?,
-            )
-            .map_err(message)?),
+            Command::Targets { envelope } => {
+                self.verified_at = None;
+                if let Some(targets) = self.trust.targets(&envelope, self.snapshot.as_ref())? {
+                    serde_json::to_value(targets).map_err(message)
+                } else {
+                    self.verified_at = Some(Instant::now());
+                    Ok(json!({"unchanged": true}))
+                }
+            }
             Command::Accept {
                 envelope,
                 catalog,
@@ -522,8 +534,8 @@ impl Client {
                 sha256,
                 installed,
             } => {
-                let (snapshot, _, release) =
-                    self.selection(&id, &version, &sha256, installed.as_deref())?;
+                let (snapshot, project, release) = self.selection(&id, &version, &sha256)?;
+                self.check_installed(project, installed.as_deref())?;
                 let inventory = self
                     .inventory
                     .as_ref()
@@ -542,8 +554,8 @@ impl Client {
                 staging,
             } => {
                 self.staging(&staging)?;
-                let (_, _, release) =
-                    self.selection(&id, &version, &sha256, installed.as_deref())?;
+                let (_, project, release) = self.selection(&id, &version, &sha256)?;
+                self.check_installed(project, installed.as_deref())?;
                 package::verify_download(&staging, release)?;
                 Ok(json!({}))
             }
@@ -555,9 +567,8 @@ impl Client {
                 staging,
             } => {
                 self.staging(&staging)?;
-                self.inventory = Some(Inventory::scan(&self.settings.game_home)?);
-                let (snapshot, project, release) =
-                    self.selection(&id, &version, &sha256, installed.as_deref())?;
+                let (snapshot, project, release) = self.selection(&id, &version, &sha256)?;
+                // The installer scans and checks the expected installed version with the lock held.
                 package::install(
                     &self.settings.game_home,
                     &staging,

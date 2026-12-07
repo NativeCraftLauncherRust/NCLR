@@ -176,6 +176,56 @@ fn signature_and_artifact_mismatch_leave_the_previous_snapshot() {
 }
 
 #[test]
+fn refresh_reuses_a_verified_snapshot_only_for_the_same_signed_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let bytes = package::test_archive(CONTENT);
+    let entry = project(CONTENT, &bytes);
+    let current = snapshot(8, vec![entry.clone()], vec![]);
+    let mut client = Client::open(settings(&temp)).unwrap();
+    let targets = |wire: &Wire| Command::Targets {
+        envelope: wire.envelope.clone(),
+    };
+
+    assert!(client.execute(targets(&current)).unwrap()["catalog"].is_object());
+    assert!(client.verified_at.is_none());
+    client.accept(current).unwrap();
+    let mut client = Client::open(settings(&temp)).unwrap();
+    assert!(client.verified_at.is_none());
+    let current = snapshot(8, vec![entry.clone()], vec![]);
+    let stage = client.settings.support.join("staging/example.part");
+    fs::write(&stage, &bytes).unwrap();
+    let install = || install_command("install", &bytes, &stage, None);
+    assert!(client.execute(install()).unwrap_err().contains("Refresh"));
+    assert_eq!(
+        client.execute(targets(&current)).unwrap(),
+        json!({"unchanged": true})
+    );
+    client.execute(Command::Inventory).unwrap();
+    client
+        .execute(install_command("plan", &bytes, &stage, None))
+        .unwrap();
+
+    let mut wrong = snapshot(8, vec![entry.clone()], vec![]);
+    let mut envelope: Value = serde_json::from_str(&wrong.envelope).unwrap();
+    envelope["signature"] = json!(URL_SAFE_NO_PAD.encode([0; 64]));
+    wrong.envelope = envelope.to_string();
+    assert!(client.execute(targets(&wrong)).unwrap_err().contains("invalid Ed25519"));
+    assert!(client.execute(install()).unwrap_err().contains("Refresh"));
+
+    let replacement = snapshot(8, vec![entry.clone()], vec![revocation()]);
+    assert!(client.execute(targets(&replacement)).unwrap_err().contains("reused"));
+    let rollback = snapshot(7, vec![entry.clone()], vec![]);
+    assert!(client.execute(targets(&rollback)).unwrap_err().contains("rollback"));
+
+    let newer = snapshot(9, vec![entry], vec![revocation()]);
+    let artifacts = client.execute(targets(&newer)).unwrap();
+    assert!(artifacts["catalog"].is_object() && artifacts["revocations"].is_object());
+    assert!(client.execute(install()).unwrap_err().contains("Refresh"));
+    client.accept(newer).unwrap();
+    assert!(client.execute(install()).unwrap_err().contains("revoked"));
+}
+
+#[test]
 fn cache_blocks_rollback_revision_reuse_and_dropped_revocations_after_restart() {
     let temp = tempfile::tempdir().unwrap();
     let mut client = Client::open(settings(&temp)).unwrap();
@@ -665,6 +715,15 @@ fn verified_update_replaces_the_existing_file_and_preserves_enablement() {
     );
 
     fs::write(&stage, &updated).unwrap();
+    let stale = client.execute(Command::Install {
+        id: "touch-controls".into(),
+        version: "1.1.0".into(),
+        sha256: hash(&updated),
+        installed: None,
+        staging: stage.clone(),
+    });
+    assert!(stale.unwrap_err().contains("installed version changed"));
+    assert_eq!(fs::read(&target).unwrap(), original);
     let result = client
         .execute(Command::Install {
             id: "touch-controls".into(),

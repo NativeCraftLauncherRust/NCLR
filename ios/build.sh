@@ -128,6 +128,7 @@ if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
     if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRDownloadCenter[.]h[>"]' "$MAIN_SOURCE"; then
         grep -Fq '_OBJC_CLASS_$_NCLRDownloadCenterController' "$OUT/launcher-symbols.txt"
         grep -Fq 'NCLRCommunityValidateResourceArchive' "$OUT/launcher-symbols.txt"
+        grep -Fq 'NCLRCommunityInstallStaged' "$OUT/launcher-symbols.txt"
         grep -Fq 'nclr_community_validate_archive' "$OUT/launcher-symbols.txt"
     fi
     if grep -Fq 'NCLRLocalModInfo(' "$MAIN_SOURCE"; then

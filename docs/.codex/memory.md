@@ -1,6 +1,6 @@
 # 实现记忆
 
-Last reviewed 2026-12-07
+Last reviewed 2026-12-08
 
 - 页面转场只捕获右侧内容区域，快照通过根视图绘制以包含背景。
 - 页面切换模糊开关的新用户默认值为关闭，已有 `NSUserDefaults` 值优先保留。
@@ -25,6 +25,7 @@ Last reviewed 2026-12-07
 - `scripts/ios-swift-support.sh` 按入口的导入编译 `NCLRModCommunity.m`，并与下载中心 Swift 文件一起链接；修改新桥接文件时同步检查对象编译及最终 IPA 符号。
 - 社区 Registry 生产信任锚当前为 `ios/Info-launcher.plist` 中的 Ed25519 公钥和最低 revision。真实快照验收可设置 `NCLR_COMMUNITY_TEST_INDEX` 指向包含 `root.json`、`catalog.json` 与 `revocations.json` 的目录，运行 `cargo test -p hzr-community --lib live_registry_snapshot_verifies_with_the_launcher_trust_anchor -- --ignored`。
 - Registry V2 的依赖与冲突可使用 `projectId: null` 和 Horizon `internalId` 引用社区外的模组。安装检查按内部 ID 查询已启用的本地模组、匹配版本约束，并读取签名撤销清单。回归入口为 `signed_relations_can_reference_local_mods_without_a_project_id`。
+- 下载中心在 `.hmod` 下载完成后刷新一次签名根。已验签根的摘要一致时复用目录与撤销清单，否则并行获取这两份文件，验签通过后才允许安装。Rust 安装器在安装锁内检查本地版本和依赖、复制暂存文件并计算 SHA-256，校验包清单后原子写入。回归入口为 `refresh_reuses_a_verified_snapshot_only_for_the_same_signed_root`。
 - `patches/ios-mod-version-compatibility.patch` 将 Horizon 清单的 API 版本和 iOS WASM 布局指纹作为兼容信息。WASM 仍需链接、导出类型匹配并成功初始化。启动器通过清单 ID 和 WASM 哈希定位运行时布局差异，并通过签名目录中的发行记录检查 NCLR 和 Minecraft 版本。
 
 - WASM 标准库资源由 `ios/wasm-std/manifest.json` 定义，完整构建入口默认强制校验并打包整个兼容集合。`WASM_STD` 继续支持附加旧单文件。

@@ -281,12 +281,15 @@ impl Trust {
         self.root_url.as_str()
     }
 
-    pub fn targets(&self, wire: &str, previous: Option<&Snapshot>) -> Result<Targets, String> {
-        let (root, _) = self.verify_root(wire, previous)?;
-        Ok(Targets {
+    pub fn targets(&self, wire: &str, previous: Option<&Snapshot>) -> Result<Option<Targets>, String> {
+        let (root, digest) = self.verify_root(wire, previous)?;
+        if previous.is_some_and(|snapshot| snapshot.digest == digest) {
+            return Ok(None);
+        }
+        Ok(Some(Targets {
             catalog: root.catalog_json.target(&self.root_url)?,
             revocations: root.revocations.target(&self.root_url)?,
-        })
+        }))
     }
 
     pub fn verify(&self, wire: &Wire, previous: Option<&Snapshot>) -> Result<Snapshot, String> {

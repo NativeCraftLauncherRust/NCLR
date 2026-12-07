@@ -68,6 +68,7 @@ if [ "$COMPILE" = 1 ]; then
     if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRModCommunity[.]h[>"]' "$MAIN_SOURCE"; then
         xcrun nm -U "$OBJECT_DIR/NCLRModCommunity.o" > "$OBJECT_DIR/community-symbols.txt"
         grep -Fq 'NCLRCommunityCoreRequest' "$OBJECT_DIR/community-symbols.txt"
+        grep -Fq 'NCLRCommunityInstallStaged' "$OBJECT_DIR/community-symbols.txt"
         grep -Fq 'NCLRCommunityValidateResourceArchive' "$OBJECT_DIR/community-symbols.txt"
     fi
     printf 'UI object compilation passed: %s\n' "$IOS_TARGET"

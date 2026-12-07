@@ -74,8 +74,7 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
         transfer.body = [NSMutableData data];
     }
     NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-    config.URLCache = NSURLCache.sharedURLCache;
-    config.requestCachePolicy = NSURLRequestUseProtocolCachePolicy;
+    config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     config.HTTPShouldSetCookies = NO;
     config.HTTPCookieStorage = nil;
     config.URLCredentialStorage = nil;
@@ -83,7 +82,8 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
     config.timeoutIntervalForRequest = MIN(15, timeout);
     config.timeoutIntervalForResource = timeout;
     NSMutableURLRequest *request = [NSMutableURLRequest
-        requestWithURL:url cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:MIN(15, timeout)];
+        requestWithURL:url cachePolicy:config.requestCachePolicy timeoutInterval:MIN(15, timeout)];
+    if (!exact && !file) [request setValue:@"no-cache" forHTTPHeaderField:@"Cache-Control"];
     [request setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
     NSString *version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"1.0";
     [request setValue:[NSString stringWithFormat:@"NCLR/%@ (https://nclauncher.top; iOS native)", version]
@@ -154,6 +154,8 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
 + (instancetype)forHome:(NSString *)home;
 - (void)send:(NSDictionary *)request completion:(NCLRCommunityResult)completion;
 - (void)refresh:(NCLRCommunityResult)completion;
+- (void)installStaged:(NSDictionary *)request willInstall:(dispatch_block_t)willInstall
+           completion:(NCLRCommunityResult)completion;
 - (void)install:(NSDictionary *)selection completion:(NCLRCommunityResult)completion;
 @end
 
@@ -242,32 +244,56 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
     self.refreshWaiters = [NSMutableArray arrayWithObject:[completion copy]];
     NSDictionary *root = [self invoke:@{@"op": @"root"}];
     if (root[@"error"]) { [self finishRefresh:root]; return; }
-    NSDictionary *inventory = [self invoke:@{@"op": @"inventory"}];
-    if (inventory[@"error"]) { [self finishRefresh:inventory]; return; }
     [self getText:root[@"value"][@"url"] size:[root[@"value"][@"limit"] unsignedIntegerValue] exact:NO
        completion:^(NSString *envelope, NSString *error) {
         if (error) { [self finishRefresh:@{@"error": error}]; return; }
         NSDictionary *targets = [self invoke:@{@"op": @"targets", @"envelope": envelope}];
         if (targets[@"error"]) { [self finishRefresh:targets]; return; }
+        if ([targets[@"value"][@"unchanged"] boolValue]) { [self finishRefresh:targets]; return; }
         NSDictionary *catalog = targets[@"value"][@"catalog"];
         NSDictionary *revocations = targets[@"value"][@"revocations"];
+        dispatch_group_t artifacts = dispatch_group_create();
+        __block NSString *catalogBody;
+        __block NSString *revocationsBody;
+        __block NSString *failure;
+        dispatch_group_enter(artifacts);
         [self getText:catalog[@"url"] size:[catalog[@"size"] unsignedIntegerValue] exact:YES
-           completion:^(NSString *catalogBody, NSString *error) {
-            if (error) { [self finishRefresh:@{@"error": error}]; return; }
-            [self getText:revocations[@"url"] size:[revocations[@"size"] unsignedIntegerValue] exact:YES
-               completion:^(NSString *revocationBody, NSString *error) {
-                [self finishRefresh:error ? @{@"error": error} : [self invoke:@{
-                    @"op": @"accept", @"envelope": envelope, @"catalog": catalogBody, @"revocations": revocationBody,
-                }]];
-            }];
+           completion:^(NSString *body, NSString *error) {
+            catalogBody = body;
+            failure = failure ?: error;
+            dispatch_group_leave(artifacts);
         }];
+        dispatch_group_enter(artifacts);
+        [self getText:revocations[@"url"] size:[revocations[@"size"] unsignedIntegerValue] exact:YES
+           completion:^(NSString *body, NSString *error) {
+            revocationsBody = body;
+            failure = failure ?: error;
+            dispatch_group_leave(artifacts);
+        }];
+        dispatch_group_notify(artifacts, self.worker, ^{
+            [self finishRefresh:failure ? @{@"error": failure} : [self invoke:@{
+                @"op": @"accept", @"envelope": envelope, @"catalog": catalogBody, @"revocations": revocationsBody,
+            }]];
+        });
     }];
 }
 
 - (void)refresh:(NCLRCommunityResult)completion {
     dispatch_async(self.worker, ^{
         [self refreshOnWorker:^(NSDictionary *value, NSString *error) {
-            dispatch_async(dispatch_get_main_queue(), ^{ completion(value, error); });
+            NSString *failure = error ?: [self invoke:@{@"op": @"inventory"}][@"error"];
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(failure ? nil : value, failure); });
+        }];
+    });
+}
+
+- (void)installStaged:(NSDictionary *)request willInstall:(dispatch_block_t)willInstall
+           completion:(NCLRCommunityResult)completion {
+    dispatch_async(self.worker, ^{
+        [self refreshOnWorker:^(NSDictionary *unused, NSString *error) {
+            if (!error) dispatch_async(dispatch_get_main_queue(), willInstall);
+            NSDictionary *result = error ? @{@"error": error} : [self invoke:request];
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(result[@"value"], result[@"error"]); });
         }];
     });
 }
@@ -320,7 +346,8 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
             dispatch_async(dispatch_get_main_queue(), ^{ completion(value, error); });
         };
         [self refreshOnWorker:^(NSDictionary *unused, NSString *error) {
-            if (error) { finish(nil, error); return; }
+            NSString *failure = error ?: [self invoke:@{@"op": @"inventory"}][@"error"];
+            if (failure) { finish(nil, failure); return; }
             NSDictionary *plan = [self invoke:[self request:@"plan" selection:selection staging:nil]];
             if (plan[@"error"]) { finish(nil, plan[@"error"]); return; }
             [self downloadFrom:plan[@"value"][@"urls"] index:0 size:[plan[@"value"][@"size"] unsignedIntegerValue]
@@ -340,6 +367,14 @@ void NCLRCommunityCoreRequest(NSString *home, NSDictionary *request,
 void NCLRCommunityRefreshCatalog(NSString *home, NCLRCommunityCompletion completion) {
     if (!completion) return;
     [[NCLRCommunityService forHome:home] refresh:completion];
+}
+
+void NCLRCommunityInstallStaged(NSString *home, NSDictionary *request,
+                                dispatch_block_t willInstall, NCLRCommunityCompletion completion) {
+    if (!completion) return;
+    NSMutableDictionary *install = [request mutableCopy];
+    install[@"op"] = @"install";
+    [[NCLRCommunityService forHome:home] installStaged:install willInstall:willInstall completion:completion];
 }
 
 NSDictionary *NCLRLocalModInfo(NSString *path) {
