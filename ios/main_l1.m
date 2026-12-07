@@ -859,6 +859,18 @@ static BOOL NCLRUsesPhoneMouseCapture(void) {
     return NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone;
 }
 
+/// iPadOS 18 and older use the same window-level touch dispatch as an iPhone
+/// of that generation. winit's run loop cannot be entered from inside UIKit's
+/// own touch dispatch, and the transparent overlay must forward a finger
+/// before UIKit delivers it. Pointer lock, hover and the Escape responder
+/// stay on the iPad route.
+static BOOL NCLRLegacyTouchDispatch(void) {
+    NCLRInputRoute route = NCLRCurrentInputRoute();
+    if (route == NCLRInputRouteLegacyPhone) return YES;
+    if (route != NCLRInputRoutePad) return NO;
+    return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion <= 18;
+}
+
 // Modern iPhone input shares the UIKit/GCMouse transport with iPad, while
 // pointer visibility and lock policy are owned by this iPhone-only adapter.
 @interface NCLRModernPhoneInputPolicy : NSObject <UIPointerInteractionDelegate>
@@ -924,7 +936,7 @@ static BOOL NCLRNeedsTouchBridge(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSInteger major = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
-        enabled = NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone || major >= 16;
+        enabled = NCLRLegacyTouchDispatch() || major >= 16;
         if (NCLRFlagFile(@"disable-touch-bridge.txt")) {
             enabled = NO;
         }
@@ -966,6 +978,9 @@ static void NCLRLogLegacyTouchEvent(UIEvent *event, UIWindow *overlay, UIWindow 
 @property (nonatomic, copy) NSSet<UITouch *> *preDispatchedTouches;
 @property (nonatomic, strong) UITouch *mouseContact;
 @property (nonatomic, strong) NSHashTable<UITouch *> *mouseContacts;
+/// The shared mouse-contact table, read here for the iPad route that shares
+/// the window-level dispatch without the legacy phone's event filter.
+@property (nonatomic, strong) NSHashTable<UITouch *> *sharedMouseContacts;
 @property (nonatomic, assign) BOOL loggedLegacyTouch;
 - (void)logLegacyTouchResult:(NSString *)result touch:(UITouch *)touch phase:(NSInteger)phase;
 - (void)dispatchLegacyTouchEvent:(UIEvent *)event;
@@ -984,7 +999,7 @@ static void NCLRLogLegacyTouchEvent(UIEvent *event, UIWindow *overlay, UIWindow 
 }
 
 - (void)logLegacyTouchResult:(NSString *)result touch:(UITouch *)touch phase:(NSInteger)phase {
-    if (phase != 0 || NCLRCurrentInputRoute() != NCLRInputRouteLegacyPhone || !NCLRHardwareGameActive) return;
+    if (phase != 0 || !NCLRLegacyTouchDispatch() || !NCLRHardwareGameActive) return;
     static NSUInteger directLogs, otherLogs;
     NSUInteger *count = touch.type == UITouchTypeDirect ? &directLogs : &otherLogs;
     if (*count >= 24) return;
@@ -1001,12 +1016,16 @@ static void NCLRLogLegacyTouchEvent(UIEvent *event, UIWindow *overlay, UIWindow 
     UIScreen *screen = view.window.screen ?: UIScreen.mainScreen;
     CGFloat scale = screen.scale > 0.0 ? screen.scale : 1.0;
     for (UITouch *touch in touches) {
-        // Indirect pointer clicks are handled by the hardware mouse path.
+        // Indirect pointer clicks are handled by the hardware mouse path. iPadOS
+        // 18 and older on the Pad route share this dispatch without the legacy
+        // phone's `consumePhoneMouseTouchEvent` filter, so a trackpad or mouse
+        // click must not reach the touch layer here.
         if (touch.type != UITouchTypeDirect && touch.type != UITouchTypePencil) {
             [self logLegacyTouchResult:@"indirect contact" touch:touch phase:phase];
             continue;
         }
-        if (touch == self.mouseContact || [self.mouseContacts containsObject:touch]) {
+        if (touch == self.mouseContact || [self.mouseContacts containsObject:touch] ||
+            [self.sharedMouseContacts containsObject:touch]) {
             [self logLegacyTouchResult:@"mouse contact" touch:touch phase:phase];
             continue;
         }
@@ -1045,7 +1064,7 @@ static void NCLRLogLegacyTouchEvent(UIEvent *event, UIWindow *overlay, UIWindow 
                 [self forwardTouches:[NSSet setWithObject:touch] phase:0];
                 if (!self.loggedLegacyTouch && touch.type == UITouchTypeDirect) {
                     self.loggedLegacyTouch = YES;
-                    NCLRLog(@"input: forwarded iPhone legacy overlay touch (key=%d)", gameWindow.isKeyWindow);
+                    NCLRLog(@"input: forwarded legacy overlay touch (key=%d)", gameWindow.isKeyWindow);
                 }
                 break;
             case UITouchPhaseMoved: [self forwardTouches:[NSSet setWithObject:touch] phase:1]; break;
@@ -1692,6 +1711,7 @@ static void NCLRRefreshGamepad(void) {
     NCLRTouchForwarder *forwarder = [[NCLRTouchForwarder alloc] initWithFrame:window.bounds];
     forwarder.gameView = game;
     forwarder.mouseContacts = self.phoneMouseContacts;
+    forwarder.sharedMouseContacts = self.phoneMouseContacts;
     root.view = forwarder;
     overlay.rootViewController = root;
     self.touchOverlayWindow = overlay;
@@ -1701,11 +1721,14 @@ static void NCLRRefreshGamepad(void) {
     game.userInteractionEnabled = YES;
     game.multipleTouchEnabled = YES;
     [self setTouchOverlayEnabled:YES];
+    // A finger that lands while the game window is still not key must make it
+    // key; `horizon_ios_touch` drops the event when winit has no key window.
     if (!window.isKeyWindow) [window makeKeyWindow];
     if (!self.touchBridgeLogged) {
         self.touchBridgeLogged = YES;
-        NCLRLog(@"touch bridge: iOS %ld target=%@(overlay) viewClass=%@ key=%d",
+        NCLRLog(@"touch bridge: iOS %ld legacy=%d target=%@(overlay) viewClass=%@ key=%d",
                 (long)NSProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+                NCLRLegacyTouchDispatch(),
                 NSStringFromClass(overlay.class),
                 NSStringFromClass(game.class), window.isKeyWindow);
     }
@@ -2480,9 +2503,9 @@ static void NCLRRefreshGamepad(void) {
     UIView *game = window.rootViewController.view;
     UIWindowScene *scene = window.windowScene;
     if (!game || !scene) return;
-    BOOL legacyPhone = NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone;
+    BOOL legacyTouch = NCLRLegacyTouchDispatch();
     if (self.touchForwarderWindow == window && self.touchForwarder.gameView == game) {
-        if (legacyPhone) self.touchOverlayWindow.frame = [window convertRect:window.bounds toCoordinateSpace:scene.coordinateSpace];
+        if (legacyTouch) self.touchOverlayWindow.frame = [window convertRect:window.bounds toCoordinateSpace:scene.coordinateSpace];
         return;
     }
 
@@ -2490,12 +2513,13 @@ static void NCLRRefreshGamepad(void) {
     // them in a plain UIKit window and convert to the game view's coordinates.
     [self removeTouchBridge];
     UIWindow *overlay = [[NCLRTouchOverlayWindow alloc] initWithWindowScene:scene];
-    if (legacyPhone) overlay.frame = [window convertRect:window.bounds toCoordinateSpace:scene.coordinateSpace];
+    if (legacyTouch) overlay.frame = [window convertRect:window.bounds toCoordinateSpace:scene.coordinateSpace];
     overlay.windowLevel = UIWindowLevelNormal + 1;
     overlay.backgroundColor = UIColor.clearColor;
     UIViewController *root = [NCLRTouchOverlayController new];
     NCLRTouchForwarder *forwarder = [[NCLRTouchForwarder alloc] initWithFrame:window.bounds];
     forwarder.gameView = game;
+    forwarder.sharedMouseContacts = self.phoneMouseContacts;
     root.view = forwarder;
     overlay.rootViewController = root;
     self.touchOverlayWindow = overlay;
@@ -5448,7 +5472,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 - (void)launchTapped {
     if (self.launchScheduled || NCLRHardwareGameActive ||
         NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
-    if (NCLRCurrentInputRoute() != NCLRInputRouteLegacyPhone) {
+    if (!NCLRLegacyTouchDispatch()) {
         [self launchGameIfReady];
         return;
     }
@@ -5661,7 +5685,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     }
     NCLRLog(@"engine start: resources=%@ display_hdr=%d refresh=%ld",
             resources.lastPathComponent, displayHDR, (long)screenLimit);
-    if (NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone) {
+    if (NCLRLegacyTouchDispatch()) {
         NCLRLog(@"touch diag: engine entry dispatchDepth=%lu", (unsigned long)NCLRLegacyUIKitDispatchDepth);
     }
     int result = horizon_ios_run(resources.UTF8String, game.UTF8String);
@@ -10673,8 +10697,8 @@ static void NCLRWarmUpNetwork(void) {
 @implementation NCLRApplication
 - (void)sendEvent:(UIEvent *)event {
     NCLRHardwareInput *input = NCLRHardwareInput.shared;
-    BOOL legacyPhone = NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone;
-    if (legacyPhone) {
+    BOOL legacyTouch = NCLRLegacyTouchDispatch();
+    if (legacyTouch) {
         NCLRLegacyUIKitDispatchDepth += 1;
         NCLRTouchForwarder *forwarder = input.touchForwarder;
         BOOL logEvent = NO;
@@ -10704,7 +10728,7 @@ static void NCLRWarmUpNetwork(void) {
         [super sendEvent:event];
     }
     [input handlePointerEvent:event];
-    if (legacyPhone) NCLRLegacyUIKitDispatchDepth -= 1;
+    if (legacyTouch) NCLRLegacyUIKitDispatchDepth -= 1;
 }
 @end
 
