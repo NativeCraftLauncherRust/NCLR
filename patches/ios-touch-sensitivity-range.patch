@@ -1,0 +1,36 @@
+--- a/crates/horizon-client-render/src/touch/touchpad.rs
++++ b/crates/horizon-client-render/src/touch/touchpad.rs
+@@ -150,11 +150,11 @@
+     1.0
+ }
+ 
+-/// The launcher's 50%..200% look-drag speed. Missing or bad values keep the
++/// The launcher's 50%..1000% look-drag speed. Missing or bad values keep the
+ /// stock turn, and older files without the field stay at 100%.
+ fn touch_sensitivity(value: f32) -> f32 {
+     if value.is_finite() {
+-        value.clamp(0.5, 2.0)
++        value.clamp(0.5, 10.0)
+     } else {
+         default_touch_sensitivity()
+     }
+@@ -1413,7 +1413,7 @@
+ 
+         // A file saved before the slider existed keeps the stock turn.
+         assert_eq!(touchpad.settings.sensitivity, 1.0);
+-        for (saved, expected) in [("0.2", 0.5), ("1.35", 1.35), ("2.7", 2.0)] {
++        for (saved, expected) in [("0.2", 0.5), ("1.35", 1.35), ("2.7", 2.7), ("10.0", 10.0), ("12.0", 10.0)] {
+             let profile = Profile::parse(
+                 format!(r#"{{"version":1,"sensitivity":{saved},"layouts":{{}}}}"#).as_bytes(),
+             )
+--- a/crates/horizon-client-render/src/touch/layout.rs
++++ b/crates/horizon-client-render/src/touch/layout.rs
+@@ -424,7 +424,7 @@
+             self.sprint_with_joystick = sprint;
+         }
+         if let Some(sensitivity) = json.get("sensitivity").and_then(|v| v.as_f64()) {
+-            self.sensitivity = (sensitivity as f32).clamp(0.5, 2.0);
++            self.sensitivity = (sensitivity as f32).clamp(0.5, 10.0);
+         }
+         if let Some(deadzone) = json.get("joystickDeadzone").and_then(|v| v.as_f64()) {
+             self.joystick_deadzone = (deadzone as f32).clamp(0.05, 0.35);

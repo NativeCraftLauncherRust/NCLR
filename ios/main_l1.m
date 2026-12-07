@@ -3370,7 +3370,7 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size) {
     if ([joystickSprint isKindOfClass:[NSNumber class]]) self.joystickSprint = joystickSprint.boolValue;
     NSNumber *sensitivity = json[@"sensitivity"];
     if ([sensitivity isKindOfClass:[NSNumber class]]) {
-        self.sensitivity = MAX(0.5, MIN(2.0, sensitivity.doubleValue));
+        self.sensitivity = MAX(0.5, MIN(NCLRTouchpadMaximumSensitivity, sensitivity.doubleValue));
     }
     if ([json[@"triggerModes"] isKindOfClass:NSDictionary.class]) {
         self.triggerModes = [json[@"triggerModes"] mutableCopy];
@@ -7794,7 +7794,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
                                       color:NCLRColor(0.94, 0.94, 0.94, 1.0)];
     self.sensitivitySlider = [[UISlider alloc] init];
     self.sensitivitySlider.minimumValue = 0.5f;
-    self.sensitivitySlider.maximumValue = 2.0f;
+    self.sensitivitySlider.maximumValue = NCLRTouchpadMaximumSensitivity;
     self.sensitivitySlider.value = NCLRKeymap.shared.sensitivity;
     self.sensitivitySlider.minimumTrackTintColor = NCLRColor(0.95, 0.95, 0.95, 1.0);
     [self.sensitivitySlider addTarget:self action:@selector(sensitivityChanged:)
@@ -9090,7 +9090,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     sensitivityTitle.isAccessibilityElement = NO;
     self.touchSensitivitySlider = [[UISlider alloc] init];
     self.touchSensitivitySlider.minimumValue = 0.5f;
-    self.touchSensitivitySlider.maximumValue = 2.0f;
+    self.touchSensitivitySlider.maximumValue = NCLRTouchpadMaximumSensitivity;
     self.touchSensitivitySlider.accessibilityLabel = @"触控视角灵敏度";
     self.touchSensitivitySlider.accessibilityIdentifier = @"nclr.touch.sensitivity";
     self.touchSensitivitySlider.minimumTrackTintColor = NCLRColor(0.95, 0.95, 0.95, 1.0);
@@ -9102,14 +9102,14 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     self.touchSensitivityValue = [self label:@"100%" size:11.0 weight:UIFontWeightSemibold
                                        color:NCLRColor(0.95, 0.95, 0.95, 1.0)];
     self.touchSensitivityValue.textAlignment = NSTextAlignmentRight;
-    [self.touchSensitivityValue.widthAnchor constraintEqualToConstant:48.0].active = YES;
+    [self.touchSensitivityValue.widthAnchor constraintEqualToConstant:56.0].active = YES;
     UIStackView *sensitivityRow = [[UIStackView alloc] initWithArrangedSubviews:@[
         self.touchSensitivitySlider, self.touchSensitivityValue
     ]];
     sensitivityRow.axis = UILayoutConstraintAxisHorizontal;
     sensitivityRow.spacing = 10.0;
     sensitivityRow.alignment = UIStackViewAlignmentCenter;
-    UILabel *sensitivityHint = [self label:@"拖动场景时的视角转速，可调 50%～200%；100% 为默认，调低更便于精细瞄准。"
+    UILabel *sensitivityHint = [self label:@"拖动场景时的视角转速，可调 50%～1000%；100% 为默认，调低更便于精细瞄准。"
                                       size:11.0 weight:UIFontWeightRegular
                                      color:NCLRColor(0.58, 0.58, 0.58, 1.0)];
     sensitivityHint.numberOfLines = 0;

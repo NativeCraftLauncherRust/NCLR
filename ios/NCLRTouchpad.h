@@ -2,6 +2,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+FOUNDATION_EXPORT const CGFloat NCLRTouchpadMaximumSensitivity;
+
 @interface NCLRTouchpadProfile : NSObject
 
 @property (nonatomic, copy) NSString *movement;
