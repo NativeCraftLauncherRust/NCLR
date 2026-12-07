@@ -44,7 +44,7 @@ Last reviewed 2026-12-06
 - 启动器通过 `HORIZON_IOS_TOUCH_CONTROLLER` 把当前选择交给引擎。首次启动迁移旧实验开关的选择及移动、交互选项，现有 keypad 布局保留原 JSON。陀螺仪和鼠标偏好迁移至 `NSUserDefaults`。
 - `scripts/prepare-horizon.sh` 使用同一个有序列表应用和反向移除触控补丁。菜单补丁在分场景透明度补丁之前，疾跑补丁在触控配置补丁之后。
 - iOS 基础补丁的菜单退出绘制走 `draw_menu_escape`。触控叠加补丁保留这个回退路径，并按当前键鼠模式控制菜单触控和触摸光标；独立 touchpad 布局由对应场景绘制。
-- `touchpad-input-mode.patch` 将设备连接状态与键鼠模式分开。GameController 的实际输入进入键鼠模式，直接触摸先切换回触控，再执行命中和世界手势；持有的手指离开前禁止键鼠模式切换。UIKit 的间接指针触点由独立的鼠标输入路径处理。
+- `touchpad-input-mode.patch` 将设备连接状态与键鼠模式分开。GameController 的实际输入进入键鼠模式，直接触摸先切换回触控，再执行命中和世界手势；持有的手指离开前禁止键鼠模式切换。UIKit 的间接指针触点由独立的鼠标输入路径处理。`ios-gamepad-touch-visibility.patch` 在连接手柄时隐藏触控层，同时让准心按手柄这一瞄准输入显示；触屏模式自己的准心开关仍生效。
 - `ios/main_l1.m` 的触控桥由透明窗口的根视图直接接收手指和 Pencil 的多点触控。游戏窗口保留键盘焦点。触点按 ID 转发，抬起时移除。应用失去活跃状态、隐藏触控层或退出游戏时，取消仍按住的触点。虚拟鼠标手势同时接收拖动，视图及时收到按下和抬起事件。
 - `NCLRCurrentInputRoute` 按设备与系统版本选择旧版 iPhone、iOS 26 及以上的 iPhone、iPadOS 及其他设备的默认路径。现代 iPhone 的 `NCLRModernPhoneInputPolicy` 独立管理指针锁策略与显示，复用既有 UIKit／GCMouse 传输。用户已验证 iOS 27.2 走 UIKit 路径并关闭「执行触控手势」后可操作游戏，游戏内系统指针仍可见。现代 iPhone 适配器在游戏视图和触控覆盖层安装 `UIPointerInteraction`，视角模式返回 `hiddenPointerStyle`，状态切换时 invalidate，失焦、系统键盘或退出游戏时移除交互并恢复指针。用户真机反馈该方案仍无法隐藏系统光标，隐藏问题继续待修复。
 - 用户要求构建模拟器版本后，使用 Rust 1.100.0 的 `aarch64-apple-ios-sim` 重新编译引擎，并经 `scripts/build-launcher.sh` 导出 arm64 模拟器构建 `202612061542`。`ios/compile-app-icon.sh` 读取现有 `SDK_NAME` 和部署目标参数，模拟器与真机图标编译均通过。产物位于主仓库 `dist/ios186-uikit-simulator-20261206/`，包含 `NCLR.app` 和 `NCLR-iOS186-UIKit-Simulator-20261206.app.zip`。官方源码／WASM／IPA 检查、源文件哈希、Mach-O 模拟器平台 7、签名、输入策略符号、原始 PNG 及 ZIP 内全部 89 个文件字节核对通过。隔离的 iOS 18.6 iPhone 16 Pro 模拟器安装启动后显示首页并持续运行，游戏内鼠标行为待验证。
