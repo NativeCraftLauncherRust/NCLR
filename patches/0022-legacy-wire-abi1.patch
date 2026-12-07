@@ -23107,7 +23107,7 @@
 +  ],
 +  "legacy_payload_projection": {
 +    "layout": "7170628247135325645",
-+    "screen_view": "omit menu_window in 27 screen callbacks",
++    "screen_view": "omit menu_window in 26 callbacks (27 write sites)",
 +    "can_eat": "omit can_always_eat and preserve its native value on return",
 +    "shared_callbacks_verified": 598
 +  }
