@@ -2538,10 +2538,11 @@ private struct NCLRVersionPickerView: View {
     private func versionRow(_ version: NCLRResourceVersion) -> some View {
         let isPreferred = model.preferredVersionID(for: resource) == version.id
         let sizeText = byteCount(version.fileSize)
-        return Button {
+        let choose = {
             confirmationVersion = version
             showingConfirmation = true
-        } label: {
+        }
+        return Button(action: choose) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Text(version.name).font(.headline)
