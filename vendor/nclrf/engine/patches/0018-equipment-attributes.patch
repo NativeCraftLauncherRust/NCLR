@@ -1,0 +1,126 @@
+diff --git a/crates/horizon-client/src/game/entities/player_equip.rs b/crates/horizon-client/src/game/entities/player_equip.rs
+index 7bfa9b4..688480b 100644
+--- a/crates/horizon-client/src/game/entities/player_equip.rs
++++ b/crates/horizon-client/src/game/entities/player_equip.rs
+@@ -3,7 +3,13 @@
+ //! every path that calls it (use, the inventory menu, the creative screen,
+ //! the swap-hands key, dispensers), for the host and for LAN guests.
+ use super::Game;
++use crate::game::api_values::TryIntoEngine;
+ use horizon_client::items::ItemStack;
++use mod_api::{
++    AttachmentAccess, AttachmentHost, Holder, ItemStack as ApiStack,
++    __private::equipment_slot_declarations,
++    equipment_attachment,
++};
+ 
+ /// The equipment slots `onEquipItem` can act on, as `EquipmentSlot` names:
+ /// the armour (`Player.doesEmitEquipEvent`: these emit the game event) and
+@@ -113,8 +119,47 @@ impl Game<'_> {
+             == self.attack_item.as_ref()
+     }
+ 
++    /// The worn stacks of the player's declared equipment slots, with the
++    /// slot id and position a modifier needs for a unique id. Read before
++    /// borrowing the player's attribute map mutably.
++    pub(in crate::game) fn equipment_stacks(&mut self) -> Vec<(String, u32, ItemStack)> {
++        let uuid = self.native_acting_id();
++        let mut api_stacks = Vec::new();
++        let mut base = 0u32;
++        for declaration in equipment_slot_declarations() {
++            let attachment = equipment_attachment(declaration);
++            let holder = Holder::Player(uuid);
++            if let Ok(map) = AttachmentHost::attachments(self, holder, AttachmentAccess::Existing)
++                && let Ok(Some(entry)) = map.entry(attachment.namespace, attachment.name)
++                && let Ok(list) = entry.read(attachment)
++            {
++                for index in 0..usize::from(declaration.spec.count) {
++                    let Some((resource, count)) =
++                        list.get(base as usize + index).and_then(Option::as_ref)
++                    else {
++                        continue;
++                    };
++                    if let Some(stack) = resource.to_stack(*count) {
++                        api_stacks.push((declaration.id.clone(), index as u32, stack));
++                    }
++                }
++            }
++            base += u32::from(declaration.spec.count);
++        }
++        api_stacks
++            .into_iter()
++            .filter_map(|(slot, index, stack): (String, u32, ApiStack)| {
++                stack
++                    .try_into_engine(self.items())
++                    .ok()
++                    .map(|engine| (slot, index, engine))
++            })
++            .collect()
++    }
++
+     /// Equipment attribute modifiers (LivingEntity.collectEquipmentChanges).
+     pub(super) fn apply_equipment(&mut self) {
++        let equipment = self.equipment_stacks();
+         let Some(player) = self.player.as_mut() else {
+             return;
+         };
+@@ -162,6 +207,30 @@ impl Game<'_> {
+                 }
+             }
+         }
++        // Declared equipment slots join the same resolution. Their id carries
++        // the slot and position so two rings cannot overwrite one modifier.
++        for (slot, index, stack) in &equipment {
++            for horizon_items::item_data::ModifierRow {
++                attribute,
++                id,
++                amount,
++                operation: op,
++                slot: group,
++            } in horizon_client::item_attributes::attribute_modifiers(stack, world_items!(self))
++                .iter()
++            {
++                if !horizon_client::living_attributes::modifier_applies(group, slot) {
++                    continue;
++                }
++                let unique = format!("{slot}#{index}:{id}");
++                if player
++                    .set_modifier_unclamped(attribute, &unique, *amount, op, true)
++                    .is_ok()
++                {
++                    self.applied_modifiers.push((attribute.clone(), unique));
++                }
++            }
++        }
+         let _ = player.clamp_health_to_max();
+         self.apply_enchantment_attributes();
+     }
+diff --git a/crates/horizon-client/src/game/network/lan_actions/turns.rs b/crates/horizon-client/src/game/network/lan_actions/turns.rs
+index b89a3d4..47e6187 100644
+--- a/crates/horizon-client/src/game/network/lan_actions/turns.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/turns.rs
+@@ -390,15 +390,23 @@ impl Game<'_> {
+             std::mem::take(&mut play.modifiers),
+         );
+         // Its equipment on its attributes, when it changed (once its tick saw a new hand item).
++        // Declared equipment slots are part of that snapshot: a ring swapped in
++        // a mod menu must change the attribute map on the guest's next turn.
++        let equipment = self.equipment_stacks();
+         let selected_item = self.inventory.get(self.selected).and_then(Option::as_ref);
+         let unchanged = play.equipped.as_deref().is_some_and(|eq| {
+-            eq.len() == self.armor.len() + 1
++            eq.len() == self.armor.len() + 1 + equipment.len()
+                 && eq[..self.armor.len()] == self.armor[..]
+                 && eq[self.armor.len()].as_ref() == selected_item
++                && eq[self.armor.len() + 1..]
++                    .iter()
++                    .zip(&equipment)
++                    .all(|(held, (_, _, stack))| held.as_ref() == Some(stack))
+         });
+         if !unchanged && (play.equipped.is_none() || self.held_item_ticked()) {
+             let mut equipped: Vec<Option<ItemStack>> = self.armor.to_vec();
+             equipped.push(selected_item.cloned());
++            equipped.extend(equipment.iter().map(|(_, _, stack)| Some(stack.clone())));
+             self.apply_equipment();
+             play.equipped = Some(equipped);
+         }

@@ -1,6 +1,6 @@
 # 用户界面功能
 
-Last reviewed 2026-12-06
+Last reviewed 2026-12-07
 
 ## SwiftUI 侧边栏
 
@@ -15,6 +15,7 @@ Last reviewed 2026-12-06
 
 - `ios/NCLRDownloadCenter.swift` 提供模组、光影与资源包浏览、搜索、筛选、详情、版本选择、更新检查和下载任务 UI。侧边栏「下载」位于「资源包」下方；本地模组、光影和资源包页面可直接跳转到对应分类。
 - NCLR 模组通过 `ios/NCLRModCommunity.m` 桥接 `port/hzr-community`：社区签名目录使用 App 内置 Ed25519 信任锚，Rust 核心负责目录、文件哈希、版本、依赖、撤销和安装校验；安装继续调用 Horizon 现有模组包解析、依赖和写入逻辑。
+- 本地模组页和社区版本列表用「版本不一致，可能不兼容」标记与当前 NCLR、Minecraft 或 Horizon API 有差异的模组。社区版可跨版本安装，已启用的模组交给 Horizon 尝试加载。
 - 光影和资源包通过 Modrinth API 按 `shader` 与 `resourcepack` 类型浏览和下载。直接使用平台文件 URL，根据 API 提供的 SHA-1、SHA-256 或 SHA-512 校验；ZIP 导入前检查路径、符号链接、条目数量及展开体积。
 - `NSURLSession` 后台下载任务持久化进度、任务状态和断点数据。App 重启后可恢复排队、校验及安装工作；资源导入按项目和版本记录来源关联，更新仅由用户发起。
 - `scripts/check-launcher-source.sh --compile` 编译 Swift 与 Objective-C 桥接；`scripts/verify-launcher-ipa.sh` 检查下载中心和社区安装符号。`scripts/test-resource-downloads.sh` 回归现有官方资源下载器。

@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+import os, subprocess
+from pathlib import Path
+root = Path(__file__).resolve().parents[1]
+h = Path(os.environ['HORIZON_DIR'])
+compat = root / 'patches/ios-mod-version-compatibility.patch'
+def apply(p, *args):
+    subprocess.run(['git', 'apply', *args, str(p)], cwd=h, check=True)
+# Temporarily restore the shared pre-integration base; reapply every main change below.
+apply(compat, '--reverse')
+import shutil
+shutil.copytree(root/'vendor/nclrf/api/engine-api', h/'nclrf/engine-api', dirs_exist_ok=True)
+series=(root/'vendor/nclrf/engine/series').read_text().splitlines()
+assert '0008-mod-abi.patch' in series
+for name in series:
+    if name:
+        apply(root/'vendor/nclrf/engine/patches'/name)
+        print('Applied '+name, flush=True)
+# Preserve main's non-overlapping changes verbatim, then combine its runtime policy
+# and mismatch tracking with the ABI-aware loader from NclRf 0008.
+text=compat.read_text()
+parts=text.split('diff --git ')
+runtime=next(p for p in parts if p.startswith('a/crates/horizon-mod-wasm/src/runtime.rs '))
+other=''.join('diff --git '+p for p in parts[1:] if p is not runtime)
+temp=h/'nclr-main-integration.patch';temp.write_text(other)
+apply(temp);temp.unlink()
+import re
+chunks=re.split(r'(?m)(?=^@@ )',runtime)
+kept=chunks[0]
+for chunk in chunks[1:]:
+    if chunk.startswith('@@ -955,') or chunk.startswith('@@ -973,'):
+        continue
+    kept+=chunk
+temp.write_text('diff --git '+kept)
+apply(temp);temp.unlink()
+p=h/'crates/horizon-mod-wasm/src/runtime.rs'
+t=p.read_text()
+a='            if layout != *mod_api::wire::LAYOUT {'
+assert a in t
+t=t.replace(a,'            let mut layout_mismatch = layout != *mod_api::wire::LAYOUT;\n            if layout_mismatch {',1)
+t=t.replace('                if abi_compatible {','                if abi_compatible || allow_mismatch {',1)
+a='                if built != mod_points::POINT_LAYOUT {'
+assert a in t
+t=t.replace(a,'                let points_mismatch = built != mod_points::POINT_LAYOUT;\n                layout_mismatch |= points_mismatch;\n                if points_mismatch {',1)
+t=t.replace('                    if abi_compatible {','                    if abi_compatible || allow_mismatch {',1)
+p.write_text(t)
+
+# Keep UI/profile and renderer sensitivity ranges aligned after all vendor patches.
+apply(root / "patches/ios-touch-sensitivity-range.patch")
+
+# Preserve the frozen ABI1 numeric protocol through an explicit per-layout bridge.
+apply(root / "patches/0022-legacy-wire-abi1.patch")

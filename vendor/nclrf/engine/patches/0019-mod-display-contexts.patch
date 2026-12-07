@@ -1,0 +1,860 @@
+--- a/crates/horizon-assets/src/item_model.rs
++++ b/crates/horizon-assets/src/item_model.rs
+@@ -210,8 +210,60 @@
+     /// `ItemDisplayContext.leftHand`.
+     pub fn left_hand(self) -> bool {
+         matches!(self, Self::ThirdPersonLeftHand | Self::FirstPersonLeftHand)
++    }
++}
++
++/// A context a model is drawn in: one of vanilla's ten, or an identifier a data pack names.
++///
++/// NeoForge makes `ItemDisplayContext` extensible (`IExtensibleEnum`), so a mod adds contexts of
++/// its own — Twilight Forest's `twilightforest:jarred` is the item inside one of its masonry jars.
++/// Horizon reads those contexts as data: any identifier a model or an item definition names is a
++/// context, its transforms are the ones authored under that key, and drawing with it is
++/// [`crate::item_bake::BakedItemModel::layer_matrix`]'s job. Only the contexts a model names have
++/// transforms; any other id draws as `none` does.
++#[derive(Clone, Debug, PartialEq, Eq, Hash)]
++pub enum DisplayKey {
++    Vanilla(DisplayContext),
++    /// A context a data pack names, in its canonical `namespace:path` form.
++    Custom(String),
++}
++impl DisplayKey {
++    /// Vanilla's name, or an identifier a mod owns. `None` is a name the engine cannot read: an
++    /// identifier in `minecraft`'s namespace (which vanilla's enum would not hold) or no
++    /// identifier at all.
++    pub fn parse(name: &str) -> Option<Self> {
++        if let Some(context) = DisplayContext::by_name(name) {
++            return Some(Self::Vanilla(context));
++        }
++        mod_properties::is_mod_id(name).then(|| Self::Custom(name.to_owned()))
++    }
++    /// `getSerializedName`.
++    pub fn name(&self) -> &str {
++        match self {
++            Self::Vanilla(context) => context.name(),
++            Self::Custom(name) => name,
++        }
++    }
++    /// The vanilla context this is, `None` for a mod's.
++    pub fn vanilla(&self) -> Option<DisplayContext> {
++        match self {
++            Self::Vanilla(context) => Some(*context),
++            Self::Custom(_) => None,
++        }
++    }
++    pub fn is(&self, context: DisplayContext) -> bool {
++        self.vanilla() == Some(context)
++    }
++    /// `ItemDisplayContext.leftHand`; a mod's context is never a left hand.
++    pub fn left_hand(&self) -> bool {
++        self.vanilla().is_some_and(DisplayContext::left_hand)
+     }
+ }
++impl From<DisplayContext> for DisplayKey {
++    fn from(context: DisplayContext) -> Self {
++        Self::Vanilla(context)
++    }
++}
+ 
+ // ---------------------------------------------------------------------------
+ // Decoding helpers (DataFixerUpper `JsonOps` semantics)
+@@ -868,7 +920,7 @@
+             }
+             Self::DisplayContext => {
+                 let s = string(v)?;
+-                DisplayContext::by_name(&s).ok_or_else(|| err("invalid display context"))?;
++                DisplayKey::parse(&s).ok_or_else(|| err("invalid display context"))?;
+                 Value::String(s)
+             }
+             Self::Component(_) => v.clone(),
+@@ -1135,7 +1187,7 @@
+ /// Everything about the surroundings that is not in the stack.
+ #[derive(Clone, Debug)]
+ pub struct Context<'a> {
+-    pub display: DisplayContext,
++    pub display: DisplayKey,
+     pub owner: Option<&'a OwnerState>,
+     pub level: Option<&'a LevelState>,
+     pub seed: i32,
+@@ -1751,7 +1803,7 @@
+             }
+             ConditionProperty::Carried => owner.is_some_and(|o| o.is_local_player && o.is_carried),
+             ConditionProperty::ExtendedView => {
+-                self.ctx.display == DisplayContext::Gui && self.env.has_shift_down()
++                self.ctx.display.is(DisplayContext::Gui) && self.env.has_shift_down()
+             }
+             ConditionProperty::KeybindDown(key) => self.env.is_keybind_down(key),
+             ConditionProperty::ViewEntity => owner.is_some_and(|o| o.is_view_entity),
+--- a/crates/horizon-assets/src/model.rs
++++ b/crates/horizon-assets/src/model.rs
+@@ -3,6 +3,7 @@
+ //! Absent geometry differs from an explicit empty element list. Explicit null
+ //! elements, faces and display transforms are retained as the native decoder
+ //! does; render preparation must diagnose these before baking.
++use crate::item_model::DisplayKey;
+ use crate::json::*;
+ use serde_json::value::RawValue;
+ use std::{collections::BTreeMap, sync::Arc};
+@@ -218,6 +219,10 @@
+ #[derive(Clone, Debug, PartialEq)]
+ pub struct ItemTransforms {
+     pub contexts: [DisplayTransform; 9],
++    /// The transforms authored under an identifier a mod owns — `twilightforest:jarred` and the
++    /// like. A key present overrides its parent's, and `None` is an authored `null`: no transform,
++    /// as the vanilla contexts read an explicit `null`.
++    pub custom: BTreeMap<String, Option<ItemTransform>>,
+ }
+ 
+ impl CuboidModel {
+@@ -578,6 +583,19 @@
+                 contexts[left] = contexts[right].clone();
+             }
+         }
+-        Ok(Self { contexts })
++        // `ItemDisplayContext.CODEC` is extensible (NeoForge's `IExtensibleEnum`): a key any mod
++        // owns is a context of its own, and a key in `minecraft`'s namespace that vanilla's enum
++        // does not hold is still an error, as it would be in vanilla.
++        let mut custom = BTreeMap::new();
++        for (key, value) in obj.iter() {
++            if DISPLAY_CONTEXTS.contains(&key.as_str()) {
++                continue;
++            }
++            if DisplayKey::parse(key).is_none() {
++                return Err(error("invalid display context"));
++            }
++            custom.insert(key.clone(), nullable(value, ItemTransform::decode)?);
++        }
++        Ok(Self { contexts, custom })
+     }
+ }
+--- a/crates/horizon-assets/src/resolve.rs
++++ b/crates/horizon-assets/src/resolve.rs
+@@ -279,6 +279,19 @@
+             .zip(&names)
+             .find(|(m, name)| m.elements.is_some() || *name == GENERATED_MODEL)
+             .is_some_and(|(_, name)| name == GENERATED_MODEL);
++        // A mod's context inherits down the chain as the vanilla ones do: the nearest model that
++        // names the key decides it, `null` included.
++        let mut custom: BTreeMap<String, Option<ItemTransform>> = BTreeMap::new();
++        for model in chain.iter() {
++            let Some(display) = model.display.as_ref() else {
++                continue;
++            };
++            for (name, transform) in &display.custom {
++                custom
++                    .entry(name.clone())
++                    .or_insert_with(|| transform.clone());
++            }
++        }
+         let display = ItemTransforms {
+             contexts: std::array::from_fn(|index| {
+                 chain
+@@ -289,6 +302,7 @@
+                     .cloned()
+                     .unwrap_or(DisplayTransform::Inherit)
+             }),
++            custom,
+         };
+         // Resolve aliases only after applying every child override. A reference
+         // inherited from a parent binds to the child's final slot definition.
+@@ -524,6 +538,7 @@
+         })]),
+         display: Some(ItemTransforms {
+             contexts: std::array::from_fn(|_| DisplayTransform::Inherit),
++            custom: BTreeMap::new(),
+         }),
+         render_type: None,
+         textures: BTreeMap::from([
+@@ -900,6 +915,39 @@
+         assert_eq!(
+             (down.color, down.block_light, down.sky_light),
+             (Some(-1), Some(15), None)
++        );
++    }
++
++    #[test]
++    fn a_mod_display_context_inherits_down_the_chain() {
++        let library = library(&[
++            (
++                "item/base",
++                r#"{"display":{"example:jarred":{"translation":[0,4,0]}}}"#,
++            ),
++            ("item/inherits", r#"{"parent":"item/base"}"#),
++            (
++                "item/clears",
++                r#"{"parent":"item/base","display":{"example:jarred":null}}"#,
++            ),
++        ]);
++        let jarred = "example:jarred";
++        let inherits = library
++            .resolve_with_textures("item/inherits", &BTreeMap::new())
++            .unwrap();
++        assert_eq!(
++            inherits.display.custom.get(jarred),
++            Some(&Some(ItemTransform {
++                rotation: [0.0; 3],
++                translation: [0.0, 0.25, 0.0],
++                scale: [1.0; 3],
++            }))
+         );
++        // A child's `null` decides the context: no transform, as an authored `null` does for
++        // vanilla's own contexts.
++        let clears = library
++            .resolve_with_textures("item/clears", &BTreeMap::new())
++            .unwrap();
++        assert_eq!(clears.display.custom.get(jarred), Some(&None));
+     }
+ }
+--- a/crates/horizon-assets/src/item_bake.rs
++++ b/crates/horizon-assets/src/item_bake.rs
+@@ -3,7 +3,7 @@
+ //! and render properties a `CuboidItemModelWrapper` keeps.
+ use crate::{
+     bake::{ModelQuad, bake_block_model, bake_flat_face},
+-    item_model::DisplayContext,
++    item_model::{DisplayContext, DisplayKey},
+     json::Result,
+     math::{Mat4, quaternion_xyz},
+     model::{Direction, DisplayTransform, GuiLight, ItemTransform, Material, TextureSlot},
+@@ -63,6 +63,8 @@
+     pub particle: Material,
+     /// By [`crate::model::DISPLAY_CONTEXTS`]; `None` is `NO_TRANSFORM`.
+     pub transforms: [Option<ItemTransform>; 9],
++    /// The transforms authored under an identifier a mod owns; absent ones draw as `none` does.
++    pub custom_transforms: BTreeMap<String, ItemTransform>,
+ }
+ 
+ fn context_index(context: DisplayContext) -> Option<usize> {
+@@ -81,12 +83,17 @@
+ }
+ impl BakedItemModel {
+     /// `ItemTransforms.getTransform`.
+-    pub fn transform(&self, context: DisplayContext) -> Option<&ItemTransform> {
+-        context_index(context).and_then(|i| self.transforms[i].as_ref())
++    pub fn transform(&self, context: &DisplayKey) -> Option<&ItemTransform> {
++        match context {
++            DisplayKey::Vanilla(context) => {
++                context_index(*context).and_then(|i| self.transforms[i].as_ref())
++            }
++            DisplayKey::Custom(name) => self.custom_transforms.get(name),
++        }
+     }
+     /// `LayerRenderState.applyTransform`: the display transform followed by
+     /// the item model's own local transformation.
+-    pub fn layer_matrix(&self, context: DisplayContext, local: &Mat4) -> Mat4 {
++    pub fn layer_matrix(&self, context: &DisplayKey, local: &Mat4) -> Mat4 {
+         item_transform_matrix(self.transform(context), context.left_hand()).mul(local)
+     }
+ }
+@@ -248,11 +255,18 @@
+         DisplayTransform::Explicit(Some(t)) => Some(t.clone()),
+         _ => None,
+     });
++    let custom_transforms = model
++        .display
++        .custom
++        .iter()
++        .filter_map(|(name, transform)| Some((name.clone(), transform.clone()?)))
++        .collect();
+     Ok(BakedItemModel {
+         quads,
+         uses_block_light: model.gui_light == GuiLight::Side,
+         particle,
+         transforms,
++        custom_transforms,
+     })
+ }
+ #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+@@ -859,4 +873,43 @@
+             [[0, 0], [0, 16], [16, 16], [16, 0]],
+         );
+     }
++
++    #[test]
++    fn a_mod_context_draws_in_its_own_transform() {
++        let library = ModelLibrary::with_item_generator(BTreeMap::from([
++            (
++                "item/generated".to_owned(),
++                CuboidModel::from_json(
++                    r#"{"parent":"builtin/generated","display":{"example:jarred":{"translation":[0,4,0],"rotation":[0,180,0]}}}"#,
++                )
++                .unwrap(),
++            ),
++            (
++                "item/trophy".to_owned(),
++                CuboidModel::from_json(r#"{"parent":"item/generated","textures":{"layer0":"item/stick"}}"#)
++                    .unwrap(),
++            ),
++        ]))
++        .unwrap();
++        let baked = bake_item_model(&library, &Sprites, "item/trophy").unwrap();
++        let jarred = DisplayKey::Custom("example:jarred".to_owned());
++        assert_eq!(
++            baked.transform(&jarred).unwrap().translation,
++            [0.0, 0.25, 0.0]
++        );
++        // The same model in the GUI has no authored transform at all.
++        assert!(baked.transform(&DisplayContext::Gui.into()).is_none());
++        // A context the model does not name draws as `none` does, the half-block offset alone.
++        assert_eq!(
++            baked.layer_matrix(
++                &DisplayKey::Custom("example:unknown".to_owned()),
++                &Mat4::IDENTITY
++            ),
++            baked.layer_matrix(&DisplayContext::None.into(), &Mat4::IDENTITY)
++        );
++        assert_ne!(
++            baked.layer_matrix(&jarred, &Mat4::IDENTITY),
++            baked.layer_matrix(&DisplayContext::None.into(), &Mat4::IDENTITY)
++        );
++    }
+ }
+--- a/crates/horizon-assets/src/item_model/tests.rs
++++ b/crates/horizon-assets/src/item_model/tests.rs
+@@ -47,7 +47,7 @@
+         )]),
+     );
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,
+@@ -139,7 +139,7 @@
+         "fallback":{"type":"minecraft:model","model":"rangetest:item/empty"}
+     }}"#;
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,
+@@ -214,7 +214,7 @@
+         .definitions
+         .insert("tinttest:grey".into(), ClientItem::from_json(json).unwrap());
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,
+@@ -274,7 +274,7 @@
+         "fallback":{"type":"minecraft:model","model":"selecttest:item/idle"}
+     }}"#;
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,
+@@ -370,7 +370,7 @@
+             models: &mut Vec<String>,
+         ) {
+             assert_eq!(kind, "nodetest:charge");
+-            if ctx.display == DisplayContext::Ground {
++            if ctx.display.is(DisplayContext::Ground) {
+                 models.push("full".to_owned());
+                 return;
+             }
+@@ -407,7 +407,7 @@
+         .definitions
+         .insert("nodetest:cell".into(), definition);
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,
+@@ -439,7 +439,7 @@
+     assert!(drawn(3, &Env).is_empty(), "a name the node lacks");
+     // The surroundings reach the mod: on the ground the same stack draws `full`.
+     let ground = Context {
+-        display: DisplayContext::Ground,
++        display: DisplayContext::Ground.into(),
+         ..context.clone()
+     };
+     let mut stack = StackView::new("nodetest:cell", 1);
+@@ -536,3 +536,70 @@
+     assert_eq!(last_index_less_or_equal(&zeroes, -0.0), Some(7));
+     assert_eq!(last_index_less_or_equal(&zeroes, 0.0), Some(9));
+ }
++
++#[test]
++fn a_mod_display_context_selects_its_own_case() {
++    let definition = ClientItem::from_json(
++        r#"{"model":{
++        "type":"minecraft:select", "property":"minecraft:display_context",
++        "cases":[
++            {"when":"gui","model":{"type":"minecraft:model","model":"example:item/gui"}},
++            {"when":"example:jarred","model":{"type":"minecraft:model","model":"example:item/jarred"}}
++        ],
++        "fallback":{"type":"minecraft:model","model":"example:item/fallback"}
++    }}"#,
++    )
++    .unwrap();
++    let mut models = ItemModels::default();
++    models
++        .definitions
++        .insert("example:trophy".into(), definition);
++    Arc::make_mut(&mut models.prototypes).insert(
++        "example:trophy".into(),
++        BTreeMap::from([(
++            "minecraft:item_model".into(),
++            Value::String("example:trophy".into()),
++        )]),
++    );
++    let stack = StackView::new("example:trophy", 1);
++    let at = |display: DisplayKey| {
++        let context = Context {
++            display,
++            owner: None,
++            level: None,
++            seed: 0,
++        };
++        let resolved = models.resolve(&stack, &context, &NoEnv);
++        assert_eq!(resolved.layers.len(), 1);
++        let LayerContent::Model { model } = &resolved.layers[0].content else {
++            panic!("expected model leaf, got {:?}", resolved.layers[0].content)
++        };
++        model.clone()
++    };
++    assert_eq!(at(DisplayContext::Gui.into()), "example:item/gui");
++    assert_eq!(
++        at(DisplayKey::parse("example:jarred").unwrap()),
++        "example:item/jarred"
++    );
++    // A context no case names falls back, as vanilla leaves it.
++    assert_eq!(at(DisplayContext::Ground.into()), "example:item/fallback");
++}
++
++#[test]
++fn a_display_context_is_a_mod_id_or_a_vanilla_name() {
++    assert_eq!(
++        DisplayKey::parse("gui"),
++        Some(DisplayKey::Vanilla(DisplayContext::Gui))
++    );
++    assert_eq!(
++        DisplayKey::parse("example:jarred"),
++        Some(DisplayKey::Custom("example:jarred".to_owned()))
++    );
++    // `minecraft`'s namespace is vanilla's own: it may not hold a context the enum lacks.
++    assert_eq!(DisplayKey::parse("minecraft:jarred"), None);
++    assert_eq!(DisplayKey::parse("Jarred"), None);
++    let key = DisplayKey::Custom("example:jarred".to_owned());
++    assert_eq!(key.name(), "example:jarred");
++    assert!(!key.left_hand());
++    assert!(DisplayKey::Vanilla(DisplayContext::FirstPersonLeftHand).left_hand());
++}
+--- a/crates/horizon-assets/examples/item_model_fixture.rs
++++ b/crates/horizon-assets/examples/item_model_fixture.rs
+@@ -315,7 +315,7 @@
+             ..Default::default()
+         });
+         let ctx = Context {
+-            display: context,
++            display: DisplayKey::Vanilla(context),
+             owner: owner.as_ref(),
+             level: level.as_ref(),
+             seed: row["seed"].as_i64().unwrap_or(0) as i32,
+@@ -354,7 +354,7 @@
+                     json!({"special":model.to_json(),"argument":argument}),
+                 ),
+             };
+-            let matrix: Mat4 = baked.layer_matrix(context, &layer.transform);
++            let matrix: Mat4 = baked.layer_matrix(&DisplayKey::Vanilla(context), &layer.transform);
+             let mut value = json!({
+                 "kind":kind,
+                 "tints":layer.tints,
+@@ -362,7 +362,7 @@
+                 "matrix":matrix.rows().iter().flatten().map(|v| bits(*v)).collect::<Vec<_>>(),
+                 "uses_block_light":baked.uses_block_light,
+                 "particle":baked.particle.sprite,
+-                "has_transform":baked.transform(context).is_some(),
++                "has_transform":baked.transform(&DisplayKey::Vanilla(context)).is_some(),
+             });
+             if kind == "model" {
+                 value["quads"] = Value::Array(
+--- a/crates/horizon-client/src/item_render.rs
++++ b/crates/horizon-client/src/item_render.rs
+@@ -28,8 +28,8 @@
+     animation::AnimationMetadata,
+     item_bake::{BakedItemModel, SpriteLookup, SpriteMask, bake_item_model, bake_sprite_layer},
+     item_model::{
+-        ClientItem, Context, DisplayContext, FoilType, ItemEnv, ItemModels, LayerContent,
+-        LevelState, OwnerState, PreparedParts, SpecialModel, StackView,
++        ClientItem, Context, DisplayContext, DisplayKey, FoilType, ItemEnv, ItemModels,
++        LayerContent, LevelState, OwnerState, PreparedParts, SpecialModel, StackView,
+     },
+     model::Direction,
+     palette::PalettedPermutations,
+@@ -206,7 +206,7 @@
+ /// `ItemStackRenderState`.
+ #[derive(Clone, Debug)]
+ pub struct ItemRenderState {
+-    pub display: DisplayContext,
++    pub display: DisplayKey,
+     pub layers: Vec<LayerRender>,
+     pub oversized_in_gui: bool,
+     pub animated: bool,
+@@ -278,7 +278,7 @@
+             let m = pose * layer.matrix;
+             match &layer.geometry {
+                 LayerGeometry::Quads(baked) => {
+-                    submit_quads(renderer, baked, layer, self.display, m, sprites, sink);
++                    submit_quads(renderer, baked, layer, &self.display, m, sprites, sink);
+                 }
+                 LayerGeometry::Special { model, argument } => special::submit(
+                     renderer,
+@@ -441,7 +441,7 @@
+     renderer: &ItemRenderer,
+     baked: &BakedItemModel,
+     layer: &LayerRender,
+-    display: DisplayContext,
++    display: &DisplayKey,
+     m: Mat4,
+     sprites: &HashMap<String, Rect>,
+     sink: &mut dyn ItemSink,
+@@ -461,7 +461,7 @@
+     let mut last: Option<(&str, bool)> = None;
+     let mut last_rect: Option<(&str, Option<Rect>)> = None;
+     // A glint in the GUI follows the quad's sprite in the glint atlas: looked up once a sprite too.
+-    let gui_glint = display == DisplayContext::Gui && foil == Foil::Standard;
++    let gui_glint = display.is(DisplayContext::Gui) && foil == Foil::Standard;
+     let mut last_glint: Option<(&str, Option<Rect>)> = None;
+     for q in &baked.quads {
+         let rect = match last_rect {
+@@ -893,6 +893,7 @@
+                         force_translucent: false,
+                     },
+                     transforms: Default::default(),
++                    custom_transforms: Default::default(),
+                 })
+             });
+         if let Ok(mut cache) = self.baked.lock() {
+@@ -969,7 +970,7 @@
+     fn push_parts(
+         &self,
+         layers: &mut Vec<LayerRender>,
+-        display: DisplayContext,
++        display: &DisplayKey,
+         (foil, transform): (FoilType, horizon_assets::math::Mat4),
+         prepared: &PreparedParts,
+     ) {
+@@ -996,7 +997,7 @@
+     pub fn resolve(
+         &self,
+         stack: &StackView,
+-        display: DisplayContext,
++        display: impl Into<DisplayKey>,
+         owner: Option<&OwnerState>,
+         level: Option<&LevelState>,
+         seed: i32,
+@@ -1011,15 +1012,16 @@
+     pub fn resolve_with_rule(
+         &self,
+         stack: &StackView,
+-        display: DisplayContext,
++        display: impl Into<DisplayKey>,
+         owner: Option<&OwnerState>,
+         level: Option<&LevelState>,
+         seed: i32,
+         env: &dyn ItemEnv,
+         rule: Option<usize>,
+     ) -> ItemRenderState {
++        let display = display.into();
+         let ctx = Context {
+-            display,
++            display: display.clone(),
+             owner,
+             level,
+             seed,
+@@ -1066,7 +1068,7 @@
+                     animated = true;
+                     self.push_parts(
+                         &mut layers,
+-                        display,
++                        &display,
+                         (layer.foil, layer.transform),
+                         &prepared,
+                     );
+@@ -1080,14 +1082,14 @@
+                 geometry,
+                 tints: layer.tints,
+                 foil: layer.foil,
+-                matrix: glam_matrix(&baked.layer_matrix(display, &layer.transform)),
++                matrix: glam_matrix(&baked.layer_matrix(&display, &layer.transform)),
+                 uses_block_light: baked.uses_block_light,
+                 particle: sprite_name(&baked.particle.sprite).to_owned(),
+                 extents,
+             });
+         }
+         ItemRenderState {
+-            display,
++            display: display.clone(),
+             layers,
+             oversized_in_gui: resolved.oversized_in_gui,
+             animated,
+@@ -1607,7 +1609,7 @@
+                 let resolved = models.resolve(
+                     &view,
+                     &Context {
+-                        display: DisplayContext::Gui,
++                        display: DisplayContext::Gui.into(),
+                         owner: None,
+                         level: None,
+                         seed: 0,
+@@ -1634,7 +1636,7 @@
+     #[test]
+     fn posed_item_bounds_include_each_cluster_transform() {
+         let state = ItemRenderState {
+-            display: DisplayContext::Ground,
++            display: DisplayContext::Ground.into(),
+             layers: vec![LayerRender {
+                 geometry: LayerGeometry::Special {
+                     model: SpecialModel {
+@@ -1922,7 +1924,7 @@
+                 let resolved = models.resolve(
+                     &view,
+                     &Context {
+-                        display: DisplayContext::Gui,
++                        display: DisplayContext::Gui.into(),
+                         owner: None,
+                         level: None,
+                         seed: 0,
+--- a/crates/horizon-client/src/game/interface/item_draw.rs
++++ b/crates/horizon-client/src/game/interface/item_draw.rs
+@@ -6,8 +6,8 @@
+ use super::api_values::TryIntoApi;
+ use super::{Dim, Game, entity_culling::EntityCullDecision};
+ use horizon_assets::item_model::{
+-    Components, ComponentsView, DisplayContext, FluidAppearance, GlobalPos, ItemEnv, LevelState,
+-    OwnerState, StackView,
++    Components, ComponentsView, DisplayContext, DisplayKey, FluidAppearance, GlobalPos, ItemEnv,
++    LevelState, OwnerState, StackView,
+ };
+ use horizon_client::{
+     block_entity_render::{diffuse_lights, vertex_light},
+@@ -504,7 +504,7 @@
+     pub(super) fn resolve_item(
+         &self,
+         stack: &ItemStack,
+-        display: DisplayContext,
++        display: impl Into<DisplayKey>,
+         owner: Option<&OwnerState>,
+         seed: i32,
+     ) -> ItemRenderState {
+@@ -526,11 +526,12 @@
+     pub(super) fn resolve_item_in_hand(
+         &self,
+         stack: &ItemStack,
+-        display: DisplayContext,
++        display: impl Into<DisplayKey>,
+         owner: Option<&OwnerState>,
+         seed: i32,
+         hand: CitHand,
+     ) -> ItemRenderState {
++        let display = display.into();
+         let level = self.item_level();
+         let renderer = &self.pack.item_renderer;
+         let (rule, glint) = renderer.cit.as_ref().map_or((None, None), |cit| {
+@@ -548,7 +549,7 @@
+         });
+         let mut state = renderer.resolve_with_rule(
+             &item_render::stack_view(stack),
+-            display,
++            display.clone(),
+             owner,
+             Some(&level),
+             seed,
+@@ -559,7 +560,7 @@
+             // The pack's enchantment rules replace vanilla's glint unless one keeps it, so far
+             // only in the GUI, where their own layers draw: held, dropped and framed items keep
+             // vanilla's until theirs do. The pack's `useGlint=false` removes it everywhere.
+-            let gui = display == DisplayContext::Gui;
++            let gui = display.is(DisplayContext::Gui);
+             let pack_keeps = renderer
+                 .cit
+                 .as_ref()
+@@ -1270,13 +1271,13 @@
+             ..LevelState::default()
+         };
+         let in_screen = Context {
+-            display: DisplayContext::Gui,
++            display: DisplayContext::Gui.into(),
+             owner: None,
+             level: None,
+             seed: 7,
+         };
+         let on_ground = Context {
+-            display: DisplayContext::Ground,
++            display: DisplayContext::Ground.into(),
+             owner: Some(&owner),
+             level: Some(&level),
+             seed: 42,
+--- a/crates/horizon-client/src/game/interface/contained_fluid_tests.rs
++++ b/crates/horizon-client/src/game/interface/contained_fluid_tests.rs
+@@ -118,7 +118,7 @@
+         )]),
+     );
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,
+--- a/crates/horizon-client/src/game/modding/native_block_entity_draw.rs
++++ b/crates/horizon-client/src/game/modding/native_block_entity_draw.rs
+@@ -9,7 +9,7 @@
+ use glam::{DVec3, Mat4, Quat, Vec3};
+ use horizon_assets::{
+     bake::{bake_flat_face, default_uv},
+-    item_model::DisplayContext,
++    item_model::DisplayKey,
+     model::{Direction, Material},
+ };
+ use horizon_client::{
+@@ -1299,7 +1299,7 @@
+         &self,
+         draw: &mut BlockEntityDraw,
+         stack: &ItemStack,
+-        display: DisplayContext,
++        display: DisplayKey,
+         owner_yaw: Option<f32>,
+         seed: i32,
+     ) -> bool {
+--- a/crates/horizon-client/src/game/modding/item_model_context.rs
++++ b/crates/horizon-client/src/game/modding/item_model_context.rs
+@@ -2,7 +2,7 @@
+ //! mod: where the item is drawn, its owner and its level, as `ItemModel.update` reads them.
+ use super::api_values::TryIntoApi;
+ use horizon_assets::item_model::{
+-    DisplayContext, GlobalPos as EngineGlobalPos, LevelState, OwnerState,
++    DisplayContext, DisplayKey, GlobalPos as EngineGlobalPos, LevelState, OwnerState,
+ };
+ use mod_api::{
+     BlockPos, GlobalPos, Identifier, ItemDisplayContext, ItemModelLevel, ItemModelOwner,
+@@ -27,6 +27,22 @@
+     }
+ }
+ 
++/// A context a mod's node type reads back. `ItemDisplayContext` is ABI-fixed to vanilla's ten, so
++/// a mod's own id reads back as `none`; the node's `config` still carries what the definition
++/// named if it needs the id itself.
++impl TryIntoApi for DisplayKey {
++    type Api = ItemDisplayContext;
++    type Error = std::convert::Infallible;
++    fn try_into_api(&self) -> Result<ItemDisplayContext, Self::Error> {
++        Ok(match self {
++            DisplayKey::Vanilla(context) => {
++                context.try_into_api().unwrap_or(ItemDisplayContext::None)
++            }
++            DisplayKey::Custom(_) => ItemDisplayContext::None,
++        })
++    }
++}
++
+ /// A position in a dimension; `None` for a dimension key that isn't an identifier.
+ fn global_pos(pos: &EngineGlobalPos) -> Option<GlobalPos> {
+     let [x, y, z] = pos.pos;
+--- a/crates/horizon-client/src/game/host/draw.rs
++++ b/crates/horizon-client/src/game/host/draw.rs
+@@ -221,8 +221,24 @@
+             return false;
+         };
+         let Ok(display) = display.try_into_engine(self.game.items()) else {
++            return false;
++        };
++        self.game
++            .native_draw_item(&mut *self.surface, &stack, display.into(), owner_yaw, seed)
++    }
++    fn item_with_context(
++        &mut self,
++        stack: &ItemStack,
++        context: &str,
++        owner_yaw: Option<f32>,
++        seed: i32,
++    ) -> bool {
++        let Ok(stack) = crate::game::api_values::stack_value(stack) else {
+             return false;
+         };
++        let Some(display) = horizon_assets::item_model::DisplayKey::parse(context) else {
++            return false;
++        };
+         self.game
+             .native_draw_item(&mut *self.surface, &stack, display, owner_yaw, seed)
+     }
+--- a/crates/horizon-client/examples/probe/stack_foil_fixture.rs
++++ b/crates/horizon-client/examples/probe/stack_foil_fixture.rs
+@@ -30,7 +30,7 @@
+     let resolved = models.resolve(
+         &view,
+         &Context {
+-            display: DisplayContext::Gui,
++            display: DisplayContext::Gui.into(),
+             owner: None,
+             level: None,
+             seed: 0,
+@@ -92,7 +92,7 @@
+         let resolved = models.resolve(
+             &view,
+             &Context {
+-                display: DisplayContext::Gui,
++                display: DisplayContext::Gui.into(),
+                 owner: None,
+                 level: None,
+                 seed: 0,
+--- a/crates/horizon-mod-vocab/src/host/draw.rs
++++ b/crates/horizon-mod-vocab/src/host/draw.rs
+@@ -321,6 +321,23 @@
+     ) -> bool {
+         unimplemented!("BlockEntityDrawContext::draw_item")
+     }
++    /// [`Self::item`] in a display context of the mod's own. NeoForge lets a mod extend
++    /// `ItemDisplayContext` (`IExtensibleEnum`), and the data a mod ships names the context it
++    /// draws in — `twilightforest:jarred` is the trophy inside one of Twilight Forest's masonry
++    /// jars — in its model's `display` and in its item definitions' `minecraft:select` cases.
++    /// `context` is the id the data writes, `mymod:itty_bitty`; a vanilla context's name draws as
++    /// [`Self::item`] would. Drawn in the transform authored under that id, and as `none` does when
++    /// no model names it. False for an empty stack, one with no model, or a `context` that is
++    /// neither vanilla's name nor an identifier.
++    fn item_with_context(
++        &mut self,
++        stack: &ItemStack,
++        context: &str,
++        owner_yaw: Option<f32>,
++        seed: i32,
++    ) -> bool {
++        unimplemented!("BlockEntityDrawContext::draw_item_with_context")
++    }
+     /// What is drawn next turns by itself: `degrees_per_tick` degrees each tick of the
+     /// animation clock (`animation_time`; a shaft at `rpm` turns `rpm * 0.3`), about `axis`
+     /// through `pivot`, both in blocks from the block's corner whatever the pose,
+diff --git a/crates/horizon-assets/src/item_model/fluid_container_tests.rs b/crates/horizon-assets/src/item_model/fluid_container_tests.rs
+index e7e92a4..5c919cb 100644
+--- a/crates/horizon-assets/src/item_model/fluid_container_tests.rs
++++ b/crates/horizon-assets/src/item_model/fluid_container_tests.rs
+@@ -44,7 +44,7 @@ fn layers(definition: &str, env: &dyn ItemEnv) -> Vec<Layer> {
+         )]),
+     );
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,
+diff --git a/crates/horizon-assets/src/item_model/foreign_tests.rs b/crates/horizon-assets/src/item_model/foreign_tests.rs
+index c99d266..5b7d257 100644
+--- a/crates/horizon-assets/src/item_model/foreign_tests.rs
++++ b/crates/horizon-assets/src/item_model/foreign_tests.rs
+@@ -53,7 +53,7 @@ fn condition_property_defaults_to_false_at_draw_time() {
+         )]),
+     );
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,

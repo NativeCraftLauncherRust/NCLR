@@ -1,0 +1,239 @@
+diff --git a/crates/horizon-client/src/game/modding/native_entity_refs.rs b/crates/horizon-client/src/game/modding/native_entity_refs.rs
+index 55e52ee..91c45f6 100644
+--- a/crates/horizon-client/src/game/modding/native_entity_refs.rs
++++ b/crates/horizon-client/src/game/modding/native_entity_refs.rs
+@@ -814,6 +814,20 @@ impl Game<'_> {
+         self.entity_position(entity)
+             .map(|p| p.map(|v| v.floor() as i32))
+     }
++    /// `ItemFrame.getItem`: the stack a frame holds, kept as the frame's own
++    /// `ItemStack.DATA` and drawn by it. A glow frame answers its item too.
++    /// None for another kind, a frame holding nothing, a stale handle, or on a
++    /// client for a frame the server has not told this window of. API 387.
++    pub(super) fn entity_frame_item(&self, entity: EntityRef) -> Option<ItemStack> {
++        let Target::Frame(id) = self.native_entity_read_target(entity)? else {
++            return None;
++        };
++        self.item_frames
++            .iter()
++            .find(|frame| frame.id == id)
++            .and_then(|frame| frame.item.clone())
++            .filter(|stack| stack.count > 0 && &*stack.item != "minecraft:air")
++    }
+     /// The entity's yaw and pitch in degrees (`Entity.getYRot`, `getXRot`); 0
+     /// for the kinds that don't turn. API 373.
+     pub(super) fn entity_rotation(&self, entity: EntityRef) -> Option<[f32; 2]> {
+diff --git a/crates/horizon-client/src/game/modding/native_living_refs.rs b/crates/horizon-client/src/game/modding/native_living_refs.rs
+index 8754cdc..ed102e5 100644
+--- a/crates/horizon-client/src/game/modding/native_living_refs.rs
++++ b/crates/horizon-client/src/game/modding/native_living_refs.rs
+@@ -4,8 +4,8 @@
+ //! is tamed. Reads return `None`, writes false, for a stale handle or on a
+ //! client; the exception is the reads marked side `both` (`living`, `equipment`,
+ //! `hand_item`, `health`, `max_health`, `attribute_value`, `attribute_base`,
+-//! `attributes` and `attribute_modifiers`), which on a client answer for the
+-//! local player from the client's own copy; and `effect`/`effects`.
++//! `attributes` and `attribute_modifiers`), which on a client answer from its
++//! own copy of the entity the server tracks to the window; and `effect`/`effects`.
+ use super::Game;
+ use super::commands::{Target, items::Owner};
+ use super::living_attributes::AttributeWrite;
+@@ -128,31 +128,35 @@ impl Game<'_> {
+     /// player, an armor stand or the dragon), or None for another kind or a
+     /// stale handle.
+     ///
+-    /// On a client, only the local player is one: the client keeps the others'
+-    /// equipment, effects and health only as far as it draws them. API 382.
++    /// On a client every living entity the server tracks to this window is
++    /// one: the client keeps their equipment, effects, health and the
++    /// attribute instances the server synced, as vanilla's `ClientLevel` does.
++    /// API 382.
+     pub(super) fn living(&self, entity: EntityRef) -> Option<LivingRef> {
+         let living = LivingRef::new(entity);
+         self.native_living_read_target(living).map(|_| living)
+     }
+     /// What a living handle names for a read that works on both sides: the
+-    /// server's entity, or on a client the local player (`Minecraft.player`),
+-    /// whose state is the client's copy of what the server sent.
++    /// server's entity, or on a client the entity the server tracks to this
++    /// window (`native_client_entity_target`), whose state is the client's copy
++    /// of what the server sent. API 382.
+     pub(super) fn native_living_read_target(&self, living: LivingRef) -> Option<Target> {
+         if self.is_logical_server() {
+             return self.native_living_target(living);
+         }
+         match self.native_client_entity_target(living.entity())? {
+-            Target::Player => Some(Target::Player),
++            t @ (Target::Player | Target::Mob(_) | Target::Stand(_) | Target::Dragon(_)) => Some(t),
+             _ => None,
+         }
+     }
+     /// The effective value of an attribute on a living entity
+     /// (`AttributeMap.getValue`). None for an unknown or absent attribute, an
+-    /// unavailable entity, a stale handle, or on a client for any entity but
+-    /// the local player, whose copy of the synced instances it reads. A mob,
+-    /// an armor stand and the dragon answer from their live attribute map: the
+-    /// type's defaults, the saved `attributes`, and the modifiers of what they
+-    /// wear or hold.
++    /// unavailable entity or a stale handle. A mob, an armor stand and the
++    /// dragon answer from their live attribute map: the type's defaults, the
++    /// saved `attributes`, and the modifiers of what they wear or hold. On a
++    /// client the map is the client's copy: the instances the server synced
++    /// (`ClientboundUpdateAttributesPacket`), over the type's defaults for the
++    /// attributes it did not.
+     pub(super) fn living_attribute_value(&self, living: LivingRef, id: &str) -> Option<f64> {
+         self.native_living_attribute(
+             living,
+@@ -170,9 +174,7 @@ impl Game<'_> {
+     /// The ids of the attributes the entity's type has
+     /// (`AttributeMap`'s holder's attribute set), in registry order: the same
+     /// set the value and base reads answer for. None for a stale handle or an
+-    /// unavailable entity; on a client, for any entity but the local player
+-    /// (the client keeps no attribute map of another entity's, only the few
+-    /// fields it draws).
++    /// unavailable entity.
+     pub(super) fn living_attributes(&self, living: LivingRef) -> Option<Vec<Identifier>> {
+         let catalog = &self.motion.attributes;
+         let entity = self.native_living_attribute_entity(living)?;
+@@ -190,9 +192,8 @@ impl Game<'_> {
+     /// (`AttributeInstance.getModifiers`), in the order they were added: a
+     /// mod's transient and permanent ones, the saved list's, and what the
+     /// worn and held items grant. An attribute no modifier is on answers an
+-    /// empty list; None for an attribute the entity type does not have, a
+-    /// stale handle, or on a client for any entity but the local player,
+-    /// whose copy of the synced instances it reads.
++    /// empty list; None for an attribute the entity type does not have or a
++    /// stale handle.
+     pub(super) fn living_attribute_modifiers(
+         &self,
+         living: LivingRef,
+@@ -310,8 +311,7 @@ impl Game<'_> {
+     }
+ 
+     /// The entity's type key, for the catalog's attribute defaults: the same
+-    /// set the value and base reads answer for. On a client only the local
+-    /// player resolves (`native_living_read_target`).
++    /// set the value and base reads answer for.
+     fn native_living_attribute_entity(&self, living: LivingRef) -> Option<&str> {
+         match self.native_living_read_target(living)? {
+             Target::Player | Target::Guest(_) => Some("minecraft:player"),
+diff --git a/crates/horizon-client/src/game/modding/native_merchant_refs.rs b/crates/horizon-client/src/game/modding/native_merchant_refs.rs
+index 9c64624..946e205 100644
+--- a/crates/horizon-client/src/game/modding/native_merchant_refs.rs
++++ b/crates/horizon-client/src/game/modding/native_merchant_refs.rs
+@@ -34,7 +34,7 @@ impl Game<'_> {
+             && self.merchant_real(&offer.result)
+     }
+     fn native_merchant_index(&self, merchant: MerchantRef) -> Option<usize> {
+-        let Target::Mob(id) = self.native_entity_target(merchant.entity())? else {
++        let Target::Mob(id) = self.native_entity_read_target(merchant.entity())? else {
+             return None;
+         };
+         self.mobs.iter().position(|m| {
+@@ -154,6 +154,11 @@ impl Game<'_> {
+     /// rolled yet read as empty: they are rolled when a player first trades,
+     /// or by `add_offer`; reading never draws a random.
+     pub(super) fn merchant_offers(&self, merchant: MerchantRef) -> Option<Vec<MerchantOffer>> {
++        // The offers ride a trading screen, not the entity: a client has none
++        // of a merchant nobody trades with in this window.
++        if !self.is_logical_server() {
++            return None;
++        }
+         let index = self.native_merchant_index(merchant)?;
+         Some(self.merchant_read(index, |offers, _, _| offers.to_vec()))
+     }
+@@ -323,6 +328,11 @@ impl Game<'_> {
+ 
+     /// `Villager.getVillagerXp`.
+     pub(super) fn merchant_xp(&self, merchant: MerchantRef) -> Option<i32> {
++        // `VillagerData` carries the type, profession and level, never the
++        // experience: a client has no value to answer.
++        if !self.is_logical_server() {
++            return None;
++        }
+         let index = self.native_villager_index(merchant)?;
+         Some(self.merchant_read(index, |_, xp, _| xp))
+     }
+diff --git a/crates/horizon-mod-vocab/src/host/entities.rs b/crates/horizon-mod-vocab/src/host/entities.rs
+index 6a5dedc..b61a0ec 100644
+--- a/crates/horizon-mod-vocab/src/host/entities.rs
++++ b/crates/horizon-mod-vocab/src/host/entities.rs
+@@ -525,6 +525,13 @@ pub trait EntitiesBackend {
+     /// with no pose stand.
+     #[access(WorldOnly)]
+     fn entity_pose(&self, entity: EntityRef) -> Option<&'static str>;
++    /// Side: both.
++    /// `ItemFrame.getItem`: the stack an item frame or glow item frame holds,
++    /// its components included, as the frame draws it. None for another kind of
++    /// entity, a frame holding nothing, or a stale handle. On a client, the
++    /// stack the server last sent the frame. API 387.
++    #[access(WorldOnly)]
++    fn entity_frame_item(&self, entity: EntityRef) -> Option<ItemStack>;
+ }
+ /// The handles' writes of the `entities` area, implemented by the game and reached through [`BackendMut`].
+ // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait
+diff --git a/crates/horizon-mod-vocab/src/host/merchants.rs b/crates/horizon-mod-vocab/src/host/merchants.rs
+index 80bc381..583245e 100644
+--- a/crates/horizon-mod-vocab/src/host/merchants.rs
++++ b/crates/horizon-mod-vocab/src/host/merchants.rs
+@@ -1,12 +1,13 @@
+ //! Host method declarations; access defaults and game forwarders are generated.
+ #![allow(unused_variables)]
+ use crate::*;
+-/// The server host's methods of the `merchants` area, implemented by the game and reached through [`ServerHost`].
++/// The host's methods both sides share of the `merchants` area, implemented by the game and reached through [`Host`].
+ #[horizon_mod_api_macros::host_area]
+-pub trait MerchantsServerHost {
+-    /// Side: server.
++pub trait MerchantsHost {
++    /// Side: both.
+     /// Narrows an entity to a villager or wandering trader, or None for
+-    /// another kind, a stale handle, or a client.
++    /// another kind or a stale handle. On a client, a merchant the server
++    /// tracks to this window. API 387.
+     #[access(WorldOnly)]
+     fn merchant(&self, entity: EntityRef) -> Option<MerchantRef>;
+ }
+@@ -18,7 +19,8 @@ pub trait MerchantsBackend {
+     /// Side: server.
+     /// `AbstractVillager.getOffers`, as they are now (a copy). Offers not
+     /// rolled yet read as empty: they are rolled when a player first trades,
+-    /// or by `add_offer`; reading never draws a random.
++    /// or by `add_offer`; reading never draws a random. None on a client: the
++    /// offers arrive with a trading screen, not with the entity.
+     #[access(WorldOnly)]
+     fn merchant_offers(&self, merchant: MerchantRef) -> Option<Vec<MerchantOffer>>;
+     /// Side: server.
+@@ -26,21 +28,25 @@ pub trait MerchantsBackend {
+     /// it. None when nobody trades, or the screen is the host window's.
+     #[access(WorldOnly)]
+     fn merchant_trading_player(&self, merchant: MerchantRef) -> Option<PlayerRef>;
+-    /// Side: server.
++    /// Side: both.
+     /// `VillagerData.profession`, a registry id (`minecraft:farmer`; none is
+-    /// `minecraft:none`). None for a wandering trader.
++    /// `minecraft:none`). None for a wandering trader or a stale handle. A
++    /// client answers from the `VillagerData` the server synced. API 387.
+     #[access(WorldOnly)]
+     fn merchant_profession(&self, merchant: MerchantRef) -> Option<String>;
+-    /// Side: server.
+-    /// `VillagerData.level`, at least 1.
++    /// Side: both.
++    /// `VillagerData.level`, at least 1. A client answers from the
++    /// `VillagerData` the server synced. API 387.
+     #[access(WorldOnly)]
+     fn merchant_level(&self, merchant: MerchantRef) -> Option<i32>;
+-    /// Side: server.
+-    /// `VillagerData.type`, a registry id (`minecraft:plains`).
++    /// Side: both.
++    /// `VillagerData.type`, a registry id (`minecraft:plains`). A client
++    /// answers from the `VillagerData` the server synced. API 387.
+     #[access(WorldOnly)]
+     fn merchant_villager_type(&self, merchant: MerchantRef) -> Option<String>;
+     /// Side: server.
+-    /// `Villager.getVillagerXp`.
++    /// `Villager.getVillagerXp`. None on a client: `VillagerData` carries no
++    /// experience, so the client has none to read.
+     #[access(WorldOnly)]
+     fn merchant_xp(&self, merchant: MerchantRef) -> Option<i32>;
+ }

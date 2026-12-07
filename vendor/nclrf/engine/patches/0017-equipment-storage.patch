@@ -1,0 +1,584 @@
+diff --git a/crates/horizon-client/src/game/modding/attachment_sync.rs b/crates/horizon-client/src/game/modding/attachment_sync.rs
+index 0d0b210..cd33efe 100644
+--- a/crates/horizon-client/src/game/modding/attachment_sync.rs
++++ b/crates/horizon-client/src/game/modding/attachment_sync.rs
+@@ -25,7 +25,7 @@ fn reads_attachment_sync(guest: &Guest) -> bool {
+ 
+ /// The guests `holder`'s changes go to: those in the level in place who see it,
+ /// and a player's own wherever they are.
+-fn recipients(hub: &Hub, holder: Holder) -> impl Iterator<Item = &Guest> {
++fn recipients(hub: &Hub, holder: Holder, owner_only: bool) -> impl Iterator<Item = &Guest> {
+     let owner = match holder {
+         Holder::Player(uuid) => hub.holder_guest(uuid, &hub.config.dimension),
+         _ => None,
+@@ -39,6 +39,9 @@ fn recipients(hub: &Hub, holder: Holder) -> impl Iterator<Item = &Guest> {
+         _ => false,
+     };
+     hub.guests.iter().filter(move |g| {
++        if owner_only && matches!(holder, Holder::Player(uuid) if g.uuid != uuid) {
++            return false;
++        }
+         (owner.is_some_and(|o| g.conn == o.conn && g.participates_online())
+             || (hub.here(g) && sees(g)))
+             && reads_attachment_sync(g)
+@@ -46,8 +49,23 @@ fn recipients(hub: &Hub, holder: Holder) -> impl Iterator<Item = &Guest> {
+ }
+ 
+ /// The senders of `holder`'s recipients, taken out of the hub so a send may journal.
+-fn recipient_senders(hub: &Hub, holder: Holder) -> Vec<PlayerSender> {
+-    recipients(hub, holder).map(|g| g.sender.clone()).collect()
++fn recipient_senders(hub: &Hub, holder: Holder, owner_only: bool) -> Vec<PlayerSender> {
++    recipients(hub, holder, owner_only)
++        .map(|g| g.sender.clone())
++        .collect()
++}
++
++/// Worn equipment belongs to the player who wears it: other clients do not
++/// get a copy just because they track that player.
++fn owner_only(message: &Message) -> bool {
++    matches!(message.holder, Holder::Player(_))
++        && message.changes.iter().any(|change| {
++            change.namespace.to_string_lossy() == "horizon"
++                && matches!(
++                    change.name.to_string_lossy().as_str(),
++                    "equipment_slots_keep" | "equipment_slots_drop"
++                )
++        })
+ }
+ 
+ impl Game<'_> {
+@@ -144,11 +162,10 @@ impl Game<'_> {
+         // went with their moving piston's copy.
+         for holder in landings {
+             let messages = self.attachment_snapshot(holder);
+-            let senders = self
+-                .lan
+-                .as_ref()
+-                .map_or_else(Vec::new, |host| recipient_senders(&host.hub, holder));
+             for message in &messages {
++                let senders = self.lan.as_ref().map_or_else(Vec::new, |host| {
++                    recipient_senders(&host.hub, holder, owner_only(message))
++                });
+                 self.send_attachment_sync(&senders, message);
+             }
+         }
+@@ -166,10 +183,9 @@ impl Game<'_> {
+                 replace: false,
+                 changes,
+             };
+-            let senders = self
+-                .lan
+-                .as_ref()
+-                .map_or_else(Vec::new, |host| recipient_senders(&host.hub, holder));
++            let senders = self.lan.as_ref().map_or_else(Vec::new, |host| {
++                recipient_senders(&host.hub, holder, owner_only(&message))
++            });
+             self.send_attachment_sync(&senders, &message);
+         }
+     }
+diff --git a/crates/horizon-client/src/game/modding/native_player_equipment_slots.rs b/crates/horizon-client/src/game/modding/native_player_equipment_slots.rs
+new file mode 100644
+index 0000000..f8b5dd4
+--- /dev/null
++++ b/crates/horizon-client/src/game/modding/native_player_equipment_slots.rs
+@@ -0,0 +1,181 @@
++//! The declared equipment slots a mod wears on a player, kept in the player's
++//! attachments. The flat index comes from the frozen declaration order.
++
++use super::{Game, api_values::{TryIntoApi, TryIntoEngine}, transactions};
++use horizon_client::items::ItemStack;
++use mod_api::{
++    AttachmentAccess, AttachmentHost, EquipmentSlotFilter, Holder, ItemResource, PlayerDataRefusal,
++    PlayerRef, StackList, StackWriteError, StackedResource,
++    __private::{EquipmentSlotDeclaration, equipment_slot_declarations},
++    equipment_attachment, equipment_slot_base, equipment_slot_declaration,
++};
++
++fn flat_index(declaration: &EquipmentSlotDeclaration, slot: &str, index: u32) -> Result<usize, PlayerDataRefusal> {
++    let last = u32::from(declaration.spec.count);
++    if index >= last {
++        return Err(PlayerDataRefusal::EquipmentSlotIndex {
++            slot: slot.to_owned(),
++            index,
++            last: last - 1,
++        });
++    }
++    let at = equipment_slot_declarations()
++        .iter()
++        .position(|known| known.id == slot)
++        .ok_or_else(|| PlayerDataRefusal::UnknownEquipmentSlot {
++            slot: slot.to_owned(),
++        })?;
++    Ok(equipment_slot_base(at) as usize + index as usize)
++}
++
++fn stack_at(
++    game: &mut Game<'_>,
++    player: PlayerRef,
++    declaration: &EquipmentSlotDeclaration,
++    flat: usize,
++) -> Option<ItemStack> {
++    let list: StackList<ItemResource> = equipment_attachment(declaration)
++        .get_existing(game.attachments(), Holder::Player(player.uuid()))
++        .ok()??;
++    let (resource, count) = list.get(flat)?.as_ref()?;
++    resource
++        .to_stack(*count)?
++        .try_into_engine(game.items())
++        .ok()
++}
++
++/// Whether `stack` passes a declared filter in the current world's tags.
++fn accepts(
++    game: &mut Game<'_>,
++    declaration: &EquipmentSlotDeclaration,
++    stack: &ItemStack,
++) -> bool {
++    let id: Option<&str> = Some(stack.item.as_ref());
++    match &declaration.spec.accepts {
++        EquipmentSlotFilter::Tag(tag) => {
++            let Some(id) = id else { return false; };
++            let Some(entry) = game.registry_entry("minecraft:item", id) else {
++                return false;
++            };
++            game.registry_entry_in_tag(&entry, tag.as_str().strip_prefix('#').unwrap_or(tag.as_str())) == Some(true)
++        }
++        EquipmentSlotFilter::Items(items) => id.is_some_and(|id| {
++            items
++                .iter()
++                .any(|candidate| candidate.as_str().strip_prefix('#').unwrap_or(candidate.as_str()) == id)
++        }),
++        _ => false,
++    }
++}
++
++impl Game<'_> {
++    /// `player_equipment_slot`: one declared position of an online player, server-side.
++    pub(super) fn player_equipment_slot(
++        &mut self,
++        player: PlayerRef,
++        slot: &str,
++        index: u32,
++    ) -> Option<Option<ItemStack>> {
++        let declaration = equipment_slot_declaration(slot)?;
++        if mod_api::__private::equipment_caller().as_deref() != Some(declaration.mod_id.as_str()) {
++            return None;
++        }
++        let flat = flat_index(declaration, slot, index).ok()?;
++        Some(stack_at(self, player, declaration, flat))
++    }
++
++    /// `player_set_equipment_slot`: wear a stack, or empty a position, in a declared slot.
++    pub(super) fn player_set_equipment_slot(
++        &mut self,
++        player: PlayerRef,
++        slot: &str,
++        index: u32,
++        stack: Option<ItemStack>,
++    ) -> Result<(), PlayerDataRefusal> {
++        let declaration = equipment_slot_declaration(slot).ok_or_else(|| {
++            PlayerDataRefusal::UnknownEquipmentSlot {
++                slot: slot.to_owned(),
++            }
++        })?;
++        if mod_api::__private::equipment_caller().as_deref() != Some(declaration.mod_id.as_str()) {
++            return Err(PlayerDataRefusal::EquipmentSlotOwner {
++                slot: slot.to_owned(),
++            });
++        }
++        let flat = flat_index(declaration, slot, index)?;
++        self.player_write_gate(player)?;
++        let stack = stack.filter(|stack| stack.count > 0);
++        if let Some(held) = &stack {
++            if !accepts(self, declaration, held) {
++                return Err(PlayerDataRefusal::EquipmentSlotFilter {
++                    slot: slot.to_owned(),
++                });
++            }
++            let api_stack = held
++                .try_into_api()
++                .map_err(|error| PlayerDataRefusal::Stack(error.into_write_error()))?;
++            let resource = ItemResource::of(&api_stack);
++            let host: &mut dyn mod_api::ServerHost = self;
++            let limit = resource.limit(host, held.count);
++            if held.count > limit {
++                return Err(StackWriteError::CountExceeded { maximum: limit }.into());
++            }
++        }
++
++        let attachment = equipment_attachment(declaration);
++        let holder = Holder::Player(player.uuid());
++        let mut list = attachment
++            .get(self.attachments(), holder)
++            .map_err(|_| PlayerDataRefusal::Stale)?;
++        if list.len() <= flat {
++            list.resize(flat + 1, None);
++        }
++        if let Some(held) = &stack {
++            let api_stack = held
++                .try_into_api()
++                .map_err(|error| PlayerDataRefusal::Stack(error.into_write_error()))?;
++            list[flat] = Some((ItemResource::of(&api_stack), held.count));
++        } else {
++            list[flat] = None;
++        }
++        attachment
++            .set(self.attachments(), holder, list)
++            .map_err(|_| PlayerDataRefusal::Stale)?;
++        // The commit fires onEquip / livingEquipmentChange and recomputes the
++        // player's attribute map once, as a vanilla armour swap does.
++        self.after_commit(transactions::After::PlayerEquip(
++            player.uuid(),
++            slot.to_owned(),
++            stack,
++        ));
++        Ok(())
++    }
++
++    /// `client_equipment_slot`: the server's copy for the local player's client.
++    pub(super) fn client_equipment_slot(
++        &mut self,
++        player: PlayerRef,
++        slot: &str,
++        index: u32,
++    ) -> Option<Option<ItemStack>> {
++        // A client can only resolve its own player; other players have no copy.
++        self.player(player.uuid())?;
++        let declaration = equipment_slot_declaration(slot)?;
++        if mod_api::__private::equipment_caller().as_deref() != Some(declaration.mod_id.as_str()) {
++            return None;
++        }
++        let flat = flat_index(declaration, slot, index).ok()?;
++        let holder = Holder::Player(player.uuid());
++        let attachment = equipment_attachment(declaration);
++        let map = AttachmentHost::attachments(self, holder, AttachmentAccess::Existing).ok()?;
++        let entry = map.entry(attachment.namespace, attachment.name).ok()??;
++        let list = entry.read(attachment).ok()?;
++        let (resource, count) = list.get(flat)?.as_ref()?;
++        Some(
++            resource
++                .to_stack(*count)?
++                .try_into_engine(self.items())
++                .ok(),
++        )
++    }
++}
+diff --git a/crates/horizon-mod-api-gen/src/wire/host.rs b/crates/horizon-mod-api-gen/src/wire/host.rs
+index 3b38c2d..581d61b 100644
+--- a/crates/horizon-mod-api-gen/src/wire/host.rs
++++ b/crates/horizon-mod-api-gen/src/wire/host.rs
+@@ -652,14 +652,22 @@ impl Cx {
+         }
+         // Keep decoded values on the selected method's stack, not in the dispatcher's
+         // shared frame: a native import may synchronously re-enter wasm.
++        let caller_check = matches!(m.name.as_str(), "player_equipment_slot" | "player_set_equipment_slot");
+         let prepared_check = if matches!(
+             m.name.as_str(),
+             "attach_item_part" | "attach_item_part_tag"
+         ) {
+             "let module=unsafe { (&*cx).module.as_ref() }.ok_or(ServeError::Missing(\"calling module\"))?; if let Err(reason)=module.check_prepared_hooks(p2.item_subscribed()) { unsafe { (&*cx).frame()?.registrar_mut()? }.registration_refusal(reason); return Ok(()); }"
++        } else if caller_check {
++            "let module=unsafe { (&*cx).module.as_ref() }.ok_or(ServeError::Missing(\"calling module\"))?; let _equipment_caller=mod_api::__private::enter_equipment_caller(module.id());"
+         } else {
+             ""
+         };
++        let answer = if caller_check {
++            format!("drop(_equipment_caller); {answer}")
++        } else {
++            answer
++        };
+         writeln!(code, "{id} => {{ #[inline(never)] unsafe fn invoke(cx: *mut Cx, input: &mut Reader<'_>, out: &mut Writer) -> Result<(), ServeError> {{ {body} if !input.rest().is_empty() {{ return Err(ServeError::Decode(WireError::Tag(u32::MAX))); }} {access} {prepared_check} let receiver = {receiver}; let answer = receiver.{}({}); {answer} Ok(()) }} unsafe {{ invoke(cx, &mut input, out)?; }} }},",m.name,args.join(",")).unwrap();
+     }
+     code.push_str("_ => return Err(ServeError::Unsupported(id)) } Ok(()) }\n");
+diff --git a/crates/horizon-mod-vocab/changes/equipment-slots-storage.toml b/crates/horizon-mod-vocab/changes/equipment-slots-storage.toml
+new file mode 100644
+index 0000000..1e43997
+--- /dev/null
++++ b/crates/horizon-mod-vocab/changes/equipment-slots-storage.toml
+@@ -0,0 +1,2 @@
++ids = ["method:prelude::PlayersServerHost::player_equipment_slot", "method:prelude::PlayersServerHost::player_set_equipment_slot", "method:prelude::PlayersClientHost::client_equipment_slot", "type:PlayerDataRefusal"]
++why = "Add declared equipment slot reads and writes over the player's attachments, an owner-only client read, and named refusals for unknown slots, bad indices, ownership and filters. The new host imports require WebAssembly mods that call them to rebuild; existing hook contracts are unchanged."
+diff --git a/crates/horizon-mod-vocab/src/__private.rs b/crates/horizon-mod-vocab/src/__private.rs
+index 11acfbb..7d777ba 100644
+--- a/crates/horizon-mod-vocab/src/__private.rs
++++ b/crates/horizon-mod-vocab/src/__private.rs
+@@ -2,6 +2,7 @@
+ //! game fills for its hooks (`built`) and what it reads of handles and the API's own types
+ //! (`game`). None of it is part of the API a mod is written against.
+ use crate::*;
++pub use crate::equipment_caller::{enter_equipment_caller, equipment_caller, EquipmentCallerGuard};
+ #[path = "__private/registry_installation.rs"]
+ mod registry_installation;
+ 
+diff --git a/crates/horizon-mod-vocab/src/entity/player_data.rs b/crates/horizon-mod-vocab/src/entity/player_data.rs
+index dbe0d87..05ebf57 100644
+--- a/crates/horizon-mod-vocab/src/entity/player_data.rs
++++ b/crates/horizon-mod-vocab/src/entity/player_data.rs
+@@ -24,6 +24,30 @@ pub enum PlayerDataRefusal {
+     /// The game's item conversion boundary refused the supplied stack: an item the world
+     /// lacks, a count or damage the item does not allow, malformed components.
+     Stack(crate::StackWriteError),
++    /// No mod declared that equipment slot id.
++    UnknownEquipmentSlot {
++        /// The id asked for.
++        slot: String,
++    },
++    /// The position is past the slot's declared `count`.
++    EquipmentSlotIndex {
++        /// The slot asked for.
++        slot: String,
++        /// The position asked for.
++        index: u32,
++        /// The last position of that slot.
++        last: u32,
++    },
++    /// The calling mod does not own the declaration.
++    EquipmentSlotOwner {
++        /// The slot asked for.
++        slot: String,
++    },
++    /// The stack is not one the slot's filter accepts.
++    EquipmentSlotFilter {
++        /// The slot asked for.
++        slot: String,
++    },
+ }
+ 
+ impl From<crate::StackWriteError> for PlayerDataRefusal {
+diff --git a/crates/horizon-mod-vocab/src/equipment_caller.rs b/crates/horizon-mod-vocab/src/equipment_caller.rs
+new file mode 100644
+index 0000000..abe38aa
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/equipment_caller.rs
+@@ -0,0 +1,54 @@
++//! The mod behind an equipment slot host call.
++//!
++//! Native calls already have a dispatch-scope id. Wasm host imports do not,
++//! so the generated import sets this for the two equipment slot methods from
++//! the module whose frame is executing. The guard clears it on unwind too.
++
++use std::cell::RefCell;
++
++thread_local! {
++    static CALLER: RefCell<Option<String>> = const { RefCell::new(None) };
++}
++
++/// Restores the previous caller when an equipment slot host call ends.
++pub struct EquipmentCallerGuard(Option<String>);
++
++impl Drop for EquipmentCallerGuard {
++    fn drop(&mut self) {
++        let previous = self.0.take();
++        CALLER.with(|caller| *caller.borrow_mut() = previous);
++    }
++}
++
++/// Mark the current thread as inside a wasm mod's equipment slot call.
++#[doc(hidden)]
++pub fn enter_equipment_caller(id: &str) -> EquipmentCallerGuard {
++    let previous = CALLER.with(|caller| caller.borrow_mut().replace(id.to_owned()));
++    EquipmentCallerGuard(previous)
++}
++
++/// The mod calling an equipment slot host method, if the engine knows it.
++pub fn equipment_caller() -> Option<String> {
++    CALLER.with(|caller| caller.borrow().clone())
++        .or_else(|| crate::content::crash::current_native_mod().map(str::to_owned))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn wasm_caller_guard_restores_the_previous_mod() {
++        assert_eq!(equipment_caller(), None);
++        {
++            let _first = enter_equipment_caller("first");
++            assert_eq!(equipment_caller().as_deref(), Some("first"));
++            {
++                let _second = enter_equipment_caller("second");
++                assert_eq!(equipment_caller().as_deref(), Some("second"));
++            }
++            assert_eq!(equipment_caller().as_deref(), Some("first"));
++        }
++        assert_eq!(equipment_caller(), None);
++    }
++}
+diff --git a/crates/horizon-mod-vocab/src/exports/equipment_caller.rs b/crates/horizon-mod-vocab/src/exports/equipment_caller.rs
+new file mode 100644
+index 0000000..96c5cc6
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/exports/equipment_caller.rs
+@@ -0,0 +1,3 @@
++mod equipment_caller;
++#[doc(hidden)]
++pub use equipment_caller::{enter_equipment_caller, equipment_caller, EquipmentCallerGuard};
+diff --git a/crates/horizon-mod-vocab/src/exports/parts_equipment_slots.rs b/crates/horizon-mod-vocab/src/exports/parts_equipment_slots.rs
+index 21486bb..c441415 100644
+--- a/crates/horizon-mod-vocab/src/exports/parts_equipment_slots.rs
++++ b/crates/horizon-mod-vocab/src/exports/parts_equipment_slots.rs
+@@ -4,3 +4,7 @@ pub use parts::{EquipmentSlotFilter, EquipmentSlotRegistrationError, EquipmentSl
+ mod __private {
+     pub use crate::parts::{EquipmentSlotDeclaration, equipment_slot_declarations};
+ }
++pub use parts::{
++    EQUIPMENT_SLOTS_DROP, EQUIPMENT_SLOTS_KEEP, equipment_attachment, equipment_slot_base,
++    equipment_slot_declaration,
++};
+diff --git a/crates/horizon-mod-vocab/src/host/players.rs b/crates/horizon-mod-vocab/src/host/players.rs
+index 780a887..aef58b7 100644
+--- a/crates/horizon-mod-vocab/src/host/players.rs
++++ b/crates/horizon-mod-vocab/src/host/players.rs
+@@ -42,6 +42,35 @@ pub trait PlayersServerHost {
+     /// taken: it lets nobody else on.
+     #[access(WorldOnly)]
+     fn server_set_max_players(&mut self, max_players: u32) -> Result<(), PlayerLimitRefusal>;
++    /// Side: server.
++    /// One position of a declared equipment slot: the outer `None` means the
++    /// player is gone, the inner one an empty position. `slot` is a full id a
++    /// mod declared (`example:ring`) and `index` is below its `count`. The
++    /// calling mod must own the declaration.
++    #[access(WorldOnly)]
++    fn player_equipment_slot(
++        &mut self,
++        player: PlayerRef,
++        slot: &str,
++        index: u32,
++    ) -> Option<Option<ItemStack>>;
++    /// Side: server.
++    /// Wear `stack` (None empties the position) in `slot` at `index` of a
++    /// declared equipment slot. The stack must pass the slot's filter and fit
++    /// the item's own stack limit; the calling mod must own the declaration.
++    /// The write is journalled, reaches the owning player's client, and
++    /// recomputes attributes on commit. Refuses with `PlayerDataRefusal`
++    /// (`Stale`, `Client`, `Dead`, `UnknownEquipmentSlot`,
++    /// `EquipmentSlotIndex`, `EquipmentSlotOwner`, `EquipmentSlotFilter`,
++    /// `Stack`) without writing anything.
++    #[access(WorldOnly)]
++    fn player_set_equipment_slot(
++        &mut self,
++        player: PlayerRef,
++        slot: &str,
++        index: u32,
++        stack: Option<ItemStack>,
++    ) -> Result<(), PlayerDataRefusal>;
+ }
+ /// The client host's methods of the `players` area, implemented by the game and reached through [`crate::ClientHost`].
+ #[horizon_mod_api_macros::host_area]
+@@ -94,6 +123,18 @@ pub trait PlayersClientHost {
+     /// came yet.
+     #[access(WorldOnly)]
+     fn last_passage_refusal(&self) -> Option<(PassageId, PassageCrossRefusal)>;
++    /// Side: client.
++    /// One position of a declared equipment slot in the copy the server sent
++    /// this client. Only the local player can be read; another player's worn
++    /// stacks are never sent to a client. The outer `None` means no such
++    /// player or slot, the inner one an empty position.
++    #[access(WorldOnly)]
++    fn client_equipment_slot(
++        &mut self,
++        player: PlayerRef,
++        slot: &str,
++        index: u32,
++    ) -> Option<Option<ItemStack>>;
+ }
+ /// The handles' reads of the `players` area, implemented by the game and reached through [`Backend`].
+ // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait
+diff --git a/crates/horizon-mod-vocab/src/parts/equipment_slots.rs b/crates/horizon-mod-vocab/src/parts/equipment_slots.rs
+index 1c0ab79..3870d57 100644
+--- a/crates/horizon-mod-vocab/src/parts/equipment_slots.rs
++++ b/crates/horizon-mod-vocab/src/parts/equipment_slots.rs
+@@ -1,11 +1,48 @@
+ //! Mod-declared equipment slots (a ring, an amulet, a belt) on a player.
+ //!
+-//! This part is the declaration half only: the engine remembers which slots
+-//! exist and what they accept, but a mod still owns the screen that fills them.
+-//! Storage and attribute resolution come later, over the attachment stack
+-//! store the engine already has.
++//! A mod declares slots here and owns the screen that fills them. The engine
++//! keeps the worn stacks in the player's attachment store and resolves their
++//! attribute modifiers; neither is a container or a vanilla armour slot.
+ 
+ use super::*;
++use crate::content::attached_storage::{StackList, ITEM_STACKS};
++use crate::{AttachmentType, ItemResource};
++
++/// The attachment holding worn stacks that stay with a player on death
++/// (`drop_on_death = false`, a ProjectE ring). Its indices are the flat
++/// declaration order; only the positions belonging to kept slots are used.
++pub static EQUIPMENT_SLOTS_KEEP: AttachmentType<StackList<ItemResource>> = AttachmentType {
++    namespace: "horizon",
++    name: "equipment_slots_keep",
++    default: Vec::new,
++    codec: Some(ITEM_STACKS),
++    copy_on_death: true,
++    sync: true,
++};
++
++/// The attachment holding worn stacks that drop on death
++/// (`drop_on_death = true`). It uses the same flat index layout as
++/// [`EQUIPMENT_SLOTS_KEEP`]; the slot's declaration decides which one a
++/// position lives in.
++pub static EQUIPMENT_SLOTS_DROP: AttachmentType<StackList<ItemResource>> = AttachmentType {
++    namespace: "horizon",
++    name: "equipment_slots_drop",
++    default: Vec::new,
++    codec: Some(ITEM_STACKS),
++    copy_on_death: false,
++    sync: true,
++};
++
++/// The attachment a declaration's worn stacks live in.
++pub fn equipment_attachment(
++    declaration: &EquipmentSlotDeclaration,
++) -> &'static AttachmentType<StackList<ItemResource>> {
++    if declaration.spec.drop_on_death {
++        &EQUIPMENT_SLOTS_DROP
++    } else {
++        &EQUIPMENT_SLOTS_KEEP
++    }
++}
+ 
+ /// The bounds for declared equipment slots, shared by the registrar, the
+ /// later storage/attribute code and the tests.
+@@ -69,6 +106,21 @@ pub fn equipment_slot_declarations() -> &'static [EquipmentSlotDeclaration] {
+     installed().map_or(&[], |installed| &installed.equipment_slots)
+ }
+ 
++/// The one declaration of `id`, if a mod declared it.
++pub fn equipment_slot_declaration(id: &str) -> Option<&'static EquipmentSlotDeclaration> {
++    equipment_slot_declarations().iter().find(|slot| slot.id == id)
++}
++
++/// The first flat index of declaration `at`, counting every position of the
++/// declarations before it. The declaration table is frozen at registration,
++/// so the layout stays stable for the life of the process.
++pub fn equipment_slot_base(at: usize) -> u32 {
++    equipment_slot_declarations()[..at]
++        .iter()
++        .map(|slot| u32::from(slot.spec.count))
++        .sum()
++}
++
+ /// Why a mod's equipment slot declaration was refused
+ /// ([`EquipmentSlotsRegistrar::declare_equipment_slots`]).
+ #[derive(Clone, Debug, PartialEq, Eq)]
+diff --git a/crates/horizon-mod-wasm/src/runtime.rs b/crates/horizon-mod-wasm/src/runtime.rs
+index c8206b2..597f1f4 100644
+--- a/crates/horizon-mod-wasm/src/runtime.rs
++++ b/crates/horizon-mod-wasm/src/runtime.rs
+@@ -427,6 +427,13 @@ pub struct WasmMod {
+     prepared_entries: Arc<std::collections::HashMap<u32, TypedFunc<(), u64>>>,
+     subscriptions: Arc<Mutex<std::collections::HashMap<(Id, u32), &'static [Option<HookId>]>>>,
+ }
++impl WasmMod {
++    /// The mod id of the guest whose import is executing, for host calls that
++    /// must check ownership of a declaration.
++    pub(crate) fn id(&self) -> &str {
++        &self.id
++    }
++}
+ /// A guest object never owns the store that may itself retain that object.
+ #[derive(Clone)]
+ pub(crate) struct WeakWasmMod {

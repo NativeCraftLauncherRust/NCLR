@@ -1,0 +1,460 @@
+diff --git a/crates/horizon-client/Cargo.toml b/crates/horizon-client/Cargo.toml
+index 7b7a557..66b071e 100644
+--- a/crates/horizon-client/Cargo.toml
++++ b/crates/horizon-client/Cargo.toml
+@@ -16,6 +16,7 @@ horizon-mod-api-gen = { path = "../horizon-mod-api-gen" }
+ winresource = "0.1"
+ 
+ [dependencies]
++nclrf-engine-api = { path = "../../nclrf/engine-api" }
+ horizon-guest-stack = { path = "../horizon-guest-stack" }
+ horizon-cosmetics = { path = "../horizon-cosmetics" }
+ horizon-hooks = { path = "../horizon-hooks" }
+diff --git a/crates/horizon-client/src/game/modding/native_dimensions.rs b/crates/horizon-client/src/game/modding/native_dimensions.rs
+index 23deb08..d7a63eb 100644
+--- a/crates/horizon-client/src/game/modding/native_dimensions.rs
++++ b/crates/horizon-client/src/game/modding/native_dimensions.rs
+@@ -59,6 +59,21 @@ fn dimension_type(settings: &DimensionSettings) -> Value {
+     if let Some(height) = settings.cloud_height {
+         attributes.insert("minecraft:visual/cloud_height".into(), json!(height));
+     }
++    if let Some(factor) = settings.sky_light_factor {
++        attributes.insert("minecraft:visual/sky_light_factor".into(), json!(factor));
++    }
++    if let Some(brightness) = settings.star_brightness {
++        attributes.insert("minecraft:visual/star_brightness".into(), json!(brightness));
++    }
++    if let Some(color) = &settings.sky_light_color {
++        attributes.insert("minecraft:visual/sky_light_color".into(), json!(color));
++    }
++    if let Some(color) = &settings.ambient_light_color {
++        attributes.insert("minecraft:visual/ambient_light_color".into(), json!(color));
++    }
++    if let Some(color) = &settings.cloud_color {
++        attributes.insert("minecraft:visual/cloud_color".into(), json!(color));
++    }
+     let (timelines, clock) = match settings.day_cycle.as_str() {
+         "nether" => (json!("#minecraft:in_nether"), None),
+         "end" => (json!("#minecraft:in_end"), Some("minecraft:the_end")),
+@@ -124,7 +139,7 @@ pub(in crate::game) fn valid_shape(settings: &DimensionSettings) -> bool {
+ pub(in crate::game) fn installed_dimensions() -> Vec<ModDimension> {
+     mod_api::__private::dimension_declarations()
+         .into_iter()
+-        .map(|(id, settings)| {
++        .filter_map(|(id, settings)| {
+             let stem = json!({
+                 "type": id,
+                 "generator": {
+@@ -133,12 +148,29 @@ pub(in crate::game) fn installed_dimensions() -> Vec<ModDimension> {
+                     "biome_source": biome_source(&settings),
+                 },
+             });
+-            ModDimension {
++            // Validate through the shared API before registration: a level stem
++            // that is not a JSON object would otherwise fail deep inside world
++            // loading, after the world was already admitted.
++            let declared = nclrf_engine_api::ContentDimension {
++                id: nclrf_engine_api::Identifier::parse(&id).ok()?,
++                level_stem: stem.to_string(),
++                dimension_type: dimension_type(&settings).to_string(),
++                sea_level: settings.sea_level,
++            };
++            if let Err(issue) = declared.validate() {
++                log::warn!(
++                    "Horizon: dimension `{id}` refused: {} ({})",
++                    issue.message,
++                    issue.code
++                );
++                return None;
++            }
++            Some(ModDimension {
+                 id,
+                 stem: stem.to_string(),
+                 dimension_type: dimension_type(&settings).to_string(),
+                 sea_level: settings.sea_level,
+-            }
++            })
+         })
+         .collect()
+ }
+diff --git a/crates/horizon-client/src/game/modding/native_level_refs.rs b/crates/horizon-client/src/game/modding/native_level_refs.rs
+index 5b96312..e6adfb6 100644
+--- a/crates/horizon-client/src/game/modding/native_level_refs.rs
++++ b/crates/horizon-client/src/game/modding/native_level_refs.rs
+@@ -185,6 +185,34 @@ impl Game<'_> {
+             .map(|(structure, position)| mod_api::StructureSearchResult::new(structure, position))
+     }
+ 
++    /// Every structure start of `structure` in this level's resident chunks.
++    /// A pure read of loaded data: no generator search, so a wasm hook can run
++    /// it for a map's markers inside its tick budget.
++    pub(super) fn level_loaded_structure_starts(
++        &self,
++        level: LevelRef,
++        structure: &str,
++    ) -> Option<Vec<[i32; 3]>> {
++        let world = self.native_level_world(level)?;
++        let names = self.structure_names(&normalized_selector(structure));
++        let mut starts = Vec::new();
++        for chunk in world.chunks.values() {
++            for start in &chunk.structure_starts {
++                if !names.iter().any(|name| name == &start.name) {
++                    continue;
++                }
++                let min = start.bounding_box.min;
++                let max = start.bounding_box.max;
++                starts.push([
++                    (min[0] + max[0]) / 2,
++                    (min[1] + max[1]) / 2,
++                    (min[2] + max[2]) / 2,
++                ]);
++            }
++        }
++        Some(starts)
++    }
++
+     /// `LevelReader.getBiome`: the noise cell selected by this level's BiomeManager zoom.
+     /// Unlike a generating server query, an absent selected column returns None.
+     fn native_read_biome(&self, level: LevelRef, pos: [i32; 3]) -> Option<String> {
+diff --git a/crates/horizon-client/src/game/world/integrated.rs b/crates/horizon-client/src/game/world/integrated.rs
+index 0b8e709..421b95f 100644
+--- a/crates/horizon-client/src/game/world/integrated.rs
++++ b/crates/horizon-client/src/game/world/integrated.rs
+@@ -542,6 +542,31 @@ impl Game<'_> {
+             &enabled_features,
+             &self.pack.additional_data,
+         ));
++        // The world's biome registry, over the built-in list: a content mod's
++        // new biomes are past it, and the command argument registry must name
++        // them (the world's chunks and generator already use them).
++        let biome_names: Vec<String> = self
++            .world_biomes
++            .as_ref()
++            .map(|biomes| {
++                biomes
++                    .registry_order()
++                    .into_iter()
++                    .map(str::to_owned)
++                    .collect()
++            })
++            .unwrap_or_default();
++        if !biome_names.is_empty() {
++            self.ui.registries.biomes.clone_from(&biome_names);
++            if let Some(entry) = self
++                .ui
++                .registries
++                .by_registry
++                .get_mut("minecraft:worldgen/biome")
++            {
++                entry.ids.clone_from(&biome_names);
++            }
++        }
+         self.world_biomes_base = self.world_biomes.clone();
+         let (res, pack, settings) = (self.res.clone(), self.pack.clone(), self.settings.clone());
+         horizon_client::parallel::set_setting(settings.horizon.parallel_tick);
+diff --git a/crates/horizon-client/src/game/world/server_travel.rs b/crates/horizon-client/src/game/world/server_travel.rs
+index 16dd68c..2a44d75 100644
+--- a/crates/horizon-client/src/game/world/server_travel.rs
++++ b/crates/horizon-client/src/game/world/server_travel.rs
+@@ -1070,6 +1070,24 @@ impl Game<'_> {
+     /// TeleportTransition.createDefault and missingRespawnBlock: the player
+     /// waits at the world spawn for its chunks, then PlayerSpawnFinder puts
+     /// it on a free column within the respawn radius.
++    /// NclRf private train: a Twilight Forest portal sends the player to the
++    /// Overworld spawn (the Twilight Forest level itself has no world spawn, so
++    /// `world_spawn_trip` cannot be used from there).
++    pub(super) fn tf_portal_return(&mut self, conn: u32) {
++        let at = self.level.world_spawn.map_or(
++            self.spawn.map_or([0.5, 80.0, 0.5], |s| [s.x, s.y, s.z]),
++            |[x, y, z]| [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
++        );
++        self.level_teleports.push(LevelTeleport {
++            conn,
++            dim: Dim::Overworld,
++            at,
++            rotation: None,
++            vehicle: None,
++        });
++        self.run_level_teleports();
++    }
++
+     pub(super) fn world_spawn_trip(&mut self, conn: u32, missing: Option<RespawnConfig>) {
+         let Some([x, y, z]) = self.level.world_spawn else {
+             return;
+diff --git a/crates/horizon-client/src/game/world/tf_portal.rs b/crates/horizon-client/src/game/world/tf_portal.rs
+new file mode 100644
+index 0000000..58ec685
+--- /dev/null
++++ b/crates/horizon-client/src/game/world/tf_portal.rs
+@@ -0,0 +1,215 @@
++//! NclRf private train: the Twilight Forest portal sends a player standing in
++//! `twilightforest:twilight_portal` back to the Overworld spawn, with a short
++//! cooldown so the arrival point cannot bounce the player straight back.
++use super::Game;
++
++impl Game<'_> {
++    pub(crate) fn tick_tf_portal(&mut self) {
++        use std::collections::HashMap;
++        use std::sync::{Mutex, OnceLock};
++        static READY: OnceLock<Mutex<HashMap<u32, u64>>> = OnceLock::new();
++        let ready = READY.get_or_init(Default::default);
++        let now = self.world.game_time as u64;
++        let Some(host) = self.lan.as_ref() else {
++            return;
++        };
++        let players: Vec<(u32, [f64; 3])> =
++            host.hub.guests.iter().map(|g| (g.conn, g.position)).collect();
++        for (conn, p) in players {
++            let (x, y, z) = (p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32);
++            let mut inside = false;
++            for dy in -1..=1 {
++                let name = &self.res.facts().get(self.world.block(x, y + dy, z)).name;
++                if name.as_ref() == "twilightforest:twilight_portal" {
++                    inside = true;
++                    break;
++                }
++            }
++            if !inside {
++                continue;
++            }
++            if let Ok(mut map) = ready.lock() {
++                if map.get(&conn).is_some_and(|&t| t + 40 > now) {
++                    continue;
++                }
++                map.insert(conn, now);
++            }
++            self.tf_portal_return(conn);
++        }
++    }
++}
++
++use horizon_client::items::ItemStack;
++
++impl Game<'_> {
++    /// The jar's ritual: a diamond used on a 2x2 source pool with flowers and
++    /// grass around it turns the water into Twilight Forest portal blocks.
++    pub(crate) fn tf_portal_try_create(&mut self, pos: [i32; 3], stack: &ItemStack) -> bool {
++        if &*stack.item != "minecraft:diamond" {
++            return false;
++        }
++        let is_water = |name: &str| name == "minecraft:water";
++        let mut pool: Option<([(i32, i32); 4], i32)> = None;
++        'outer: for dy in 0..=2 {
++            let y = pos[1] + dy;
++            for ox in -4..=2 {
++                for oz in -4..=2 {
++                    let coords = [
++                        (pos[0] + ox, pos[2] + oz),
++                        (pos[0] + ox + 1, pos[2] + oz),
++                        (pos[0] + ox, pos[2] + oz + 1),
++                        (pos[0] + ox + 1, pos[2] + oz + 1),
++                    ];
++                    let all_water = coords.iter().all(|&(x, z)| {
++                        is_water(&self.res.facts().get(self.world.block(x, y, z)).name)
++                    });
++                    if all_water {
++                        pool = Some((coords, y));
++                        break 'outer;
++                    }
++                }
++            }
++        }
++        let Some((pool, pool_y)) = pool else {
++            return false;
++        };
++        // The pool must sit in a natural spot: flowers or grass around it.
++        let mut natural = 0;
++        let px = pool[0].0.min(pool[3].0);
++        let pz = pool[0].1.min(pool[3].1);
++        for dx in -3..=4 {
++            for dz in -3..=4 {
++                let name = &self
++                    .res
++                    .facts()
++                    .get(self.world.block(px + dx, pool_y, pz + dz))
++                    .name;
++                if name.contains("flower")
++                    || name.contains("dandelion")
++                    || name.contains("poppy")
++                    || name.contains("tulip")
++                    || name.contains("cornflower")
++                    || name.as_ref() == "minecraft:grass_block"
++                    || name.as_ref() == "minecraft:short_grass"
++                    || name.as_ref() == "minecraft:fern"
++                {
++                    natural += 1;
++                }
++            }
++        }
++        if natural < 1 {
++            return false;
++        }
++        for (x, z) in pool {
++            let command = format!(
++                "setblock {} {} {} twilightforest:twilight_portal replace",
++                x, pool_y, z
++            );
++            self.run_command_quietly(&command);
++        }
++        if let Some(held) = self.held_mut().as_mut() {
++            held.count = held.count.saturating_sub(1);
++            if held.count == 0 {
++                *self.held_mut() = None;
++            }
++        }
++        true
++    }
++}
++
++
++impl Game<'_> {
++    /// The jar's ritual, server side: a dropped diamond lying in or next to a
++    /// 2x2 water pool with flowers turns the pool into portal blocks.
++    pub(crate) fn tick_tf_portal_ritual(&mut self) {
++        let now = self.world.game_time;
++        if now % 5 != 0 {
++            return;
++        }
++        let mut hits: Vec<[i32; 3]> = Vec::new();
++        for item in &self.dropped {
++            if &*item.stack.item != "minecraft:diamond" {
++                continue;
++            }
++            let p = [item.position.x, item.position.y, item.position.z];
++            hits.push([
++                p[0].floor() as i32,
++                p[1].floor() as i32,
++                p[2].floor() as i32,
++            ]);
++        }
++        if hits.is_empty() {
++            return;
++        }
++        let is_water = |name: &str| name == "minecraft:water";
++        let mut made: Vec<[i32; 3]> = Vec::new();
++        for at in hits {
++            'pool: for dy in 0..=2 {
++                let y = at[1] + dy;
++                for ox in -3..=1 {
++                    for oz in -3..=1 {
++                        let coords = [
++                            (at[0] + ox, at[2] + oz),
++                            (at[0] + ox + 1, at[2] + oz),
++                            (at[0] + ox, at[2] + oz + 1),
++                            (at[0] + ox + 1, at[2] + oz + 1),
++                        ];
++                        let all = coords.iter().all(|&(x, z)| {
++                            is_water(&self.res.facts().get(self.world.block(x, y, z)).name)
++                        });
++                        if !all {
++                            continue;
++                        }
++                        let mut natural = 0;
++                        let min_x = coords.iter().map(|c| c.0).min().unwrap_or(coords[0].0);
++                        let max_x = coords.iter().map(|c| c.0).max().unwrap_or(coords[0].0);
++                        let min_z = coords.iter().map(|c| c.1).min().unwrap_or(coords[0].1);
++                        let max_z = coords.iter().map(|c| c.1).max().unwrap_or(coords[0].1);
++                        for dx in (min_x - 3)..=(max_x + 3) {
++                            for dz in (min_z - 3)..=(max_z + 3) {
++                                let name = &self
++                                    .res
++                                    .facts()
++                                    .get(self.world.block(dx, y, dz))
++                                    .name;
++                                if name.contains("flower")
++                                    || name.contains("dandelion")
++                                    || name.contains("poppy")
++                                    || name.contains("tulip")
++                                    || name.as_ref() == "minecraft:grass_block"
++                                {
++                                    natural += 1;
++                                }
++                            }
++                        }
++                        if natural < 1 {
++                            continue;
++                        }
++                        for (x, z) in coords {
++                            let command = format!(
++                                "setblock {} {} {} twilightforest:twilight_portal replace",
++                                x, y, z
++                            );
++                            let _ = self.run_command_quietly(&command);
++                        }
++                        made.push([at[0], at[1], at[2]]);
++                        break 'pool;
++                    }
++                }
++            }
++        }
++        if !made.is_empty() {
++            self.dropped.retain(|item| {
++                if &*item.stack.item != "minecraft:diamond" {
++                    return true;
++                }
++                let p = [item.position.x, item.position.y, item.position.z];
++                !made.iter().any(|m| {
++                    (p[0] - f64::from(m[0])).abs() < 3.0
++                        && (p[1] - f64::from(m[1])).abs() < 3.0
++                        && (p[2] - f64::from(m[2])).abs() < 3.0
++                })
++            });
++        }
++    }
++}
+diff --git a/crates/horizon-mod-vocab/src/host/levels.rs b/crates/horizon-mod-vocab/src/host/levels.rs
+index fc87374..3c4c7bd 100644
+--- a/crates/horizon-mod-vocab/src/host/levels.rs
++++ b/crates/horizon-mod-vocab/src/host/levels.rs
+@@ -61,6 +61,18 @@ pub trait LevelsBackend {
+         structure: &str,
+         parameters: StructureSearch,
+     ) -> Option<StructureSearchResult>;
++    /// Side: server.
++    /// Every structure start of `structure` in this level's resident chunks, as
++    /// the start chunk's block position. Unlike [`level_find_nearest_structure`]
++    /// it runs no generator search and loads nothing, so it fits a wasm hook's
++    /// tick budget; a map that marks nearby lairs uses it. None for a stale
++    /// level, a client, or a level that is not loaded.
++    #[access(WorldOnly)]
++    fn level_loaded_structure_starts(
++        &self,
++        level: LevelRef,
++        structure: &str,
++    ) -> Option<Vec<[i32; 3]>>;
+     /// Side: both.
+     /// `Level.getSkyDarken`: the sky-light reduction from dimension, time and weather.
+     /// Reads any loaded server level, including parked levels, or the current client level.
+diff --git a/crates/horizon-mod-vocab/src/world/dimension.rs b/crates/horizon-mod-vocab/src/world/dimension.rs
+index d73a1bc..d148616 100644
+--- a/crates/horizon-mod-vocab/src/world/dimension.rs
++++ b/crates/horizon-mod-vocab/src/world/dimension.rs
+@@ -195,6 +195,16 @@ pub struct DimensionSettings {
+     pub fog_color: Option<String>,
+     /// `minecraft:visual/cloud_height`: the clouds' height in blocks; None is the Overworld's.
+     pub cloud_height: Option<f32>,
++    /// `minecraft:visual/sky_light_factor`: how bright daylight is here (0 to 1); None is the Overworld's.
++    pub sky_light_factor: Option<f32>,
++    /// `minecraft:visual/star_brightness`: how bright the stars are at night (0 to 1); None is the Overworld's.
++    pub star_brightness: Option<f32>,
++    /// `minecraft:visual/sky_light_color` as `#rrggbb`: what daylight tints blocks; None is the Overworld's.
++    pub sky_light_color: Option<String>,
++    /// `minecraft:visual/ambient_light_color` as `#rrggbb`: the ambient light colour; None is the Overworld's.
++    pub ambient_light_color: Option<String>,
++    /// `minecraft:visual/cloud_color` as `#aarrggbb`: the cloud colour (alpha 0 hides clouds); None is the Overworld's.
++    pub cloud_color: Option<String>,
+     /// The timelines and default clock the dimension type names: `overworld` (the day and moon
+     /// cycles, the villagers' schedule and the Overworld's clock), `nether` (the villagers'
+     /// schedule only, no clock), `end` (the End's timeline and clock) or `none`. They set the
+@@ -248,6 +258,11 @@ impl Default for DimensionSettings {
+             sky_color: None,
+             fog_color: None,
+             cloud_height: None,
++            sky_light_factor: None,
++            star_brightness: None,
++            sky_light_color: None,
++            ambient_light_color: None,
++            cloud_color: None,
+             day_cycle: "overworld".into(),
+         }
+     }

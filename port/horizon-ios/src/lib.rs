@@ -16,6 +16,37 @@ use std::sync::OnceLock;
 static DIAGNOSTICS: OnceLock<CString> = OnceLock::new();
 
 #[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_mod_target_versions() -> *mut c_char {
+    CString::new(serde_json::json!({
+        "api": horizon_mod_package::manifest::API,
+        "game": horizon_core::VANILLA_VERSION,
+    }).to_string()).expect("JSON escapes NUL").into_raw()
+}
+
+/// Reads an installed mod's ID and version warning for the launcher list.
+///
+/// # Safety
+/// path is a NUL-terminated UTF-8 string. Free the result with nclr_community_free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn horizon_ios_local_mod_info(path: *const c_char) -> *mut c_char {
+    let info = || {
+        if path.is_null() {
+            return None;
+        }
+        let path = unsafe { CStr::from_ptr(path) }.to_str().ok()?;
+        let manifest = hzr_community::local_mod_manifest(std::path::Path::new(path))?;
+        let version_mismatch = manifest.api != horizon_mod_package::manifest::API
+            || manifest.wasm.as_ref().is_some_and(|wasm| {
+                horizon_mod_wasm::layout_mismatch(&manifest.id, wasm.sha512())
+            });
+        CString::new(serde_json::json!({
+            "id": manifest.id, "versionMismatch": version_mismatch,
+        }).to_string()).ok()
+    };
+    info().map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn horizon_ios_add_motion(x: f64, y: f64) {
     #[cfg(target_os = "ios")]
     horizon_client::entry::add_ios_motion(x, y);

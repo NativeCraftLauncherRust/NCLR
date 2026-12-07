@@ -1,0 +1,454 @@
+diff --git a/crates/horizon-mod-vocab/src/world/datapack_registry.rs b/crates/horizon-mod-vocab/src/world/datapack_registry.rs
+index 42ba188..8d6016b 100644
+--- a/crates/horizon-mod-vocab/src/world/datapack_registry.rs
++++ b/crates/horizon-mod-vocab/src/world/datapack_registry.rs
+@@ -55,6 +55,62 @@ pub enum DatapackFieldKind {
+         /// The registry the id names an entry of (`example:spell`).
+         registry: String,
+     },
++    /// A JSON array of `min_len` to `max_len` values of `element`. One
++    /// dimension only: a list of lists is not a field, and an array of
++    /// objects has no element kind ([`DatapackElement`] is the scalar set).
++    /// A record that needs either splits into more entries or keeps the
++    /// object data in its own file, read through the host's `resource`.
++    List {
++        /// What each element holds.
++        element: DatapackElement,
++        /// The fewest elements an entry may carry.
++        min_len: u32,
++        /// The most elements an entry may carry, at most
++        /// [`MAX_LIST_LEN`](Self::MAX_LIST_LEN).
++        max_len: u32,
++    },
++}
++
++/// A list's element: one of the scalar kinds. The same bounds as the matching
++/// [`DatapackFieldKind`], so an array of ids and a single id read alike.
++// no wire: it travels inside `DatapackFieldKind::List`'s own encoding
++#[derive(Clone, Debug, PartialEq)]
++#[non_exhaustive]
++#[derive(horizon_mod_api_macros::Wire)]
++pub enum DatapackElement {
++    /// `true` or `false`.
++    Bool,
++    /// An integral JSON number in `[min, max]`.
++    Int {
++        /// The lowest accepted value.
++        min: i64,
++        /// The highest accepted value.
++        max: i64,
++    },
++    /// A finite JSON number in `[min, max]`; an integral number is accepted.
++    Float {
++        /// The lowest accepted value.
++        min: f64,
++        /// The highest accepted value.
++        max: f64,
++    },
++    /// A string of at most `max_len` bytes.
++    Text {
++        /// The most bytes accepted.
++        max_len: u32,
++    },
++    /// A resource id (`minecraft:` when it names no namespace).
++    Identifier,
++    /// An id naming an entry of the registry `registry`.
++    Reference {
++        /// The registry the id names an entry of (`example:spell`).
++        registry: String,
++    },
++}
++
++impl DatapackFieldKind {
++    /// The most elements a `List` field may declare.
++    pub const MAX_LIST_LEN: u32 = 4096;
+ }
+ 
+ /// A decoded field value. Ids and references are `Text`, normalised to
+@@ -72,6 +128,9 @@ pub enum DatapackValue {
+     /// A [`DatapackFieldKind::Text`], [`DatapackFieldKind::Identifier`] or
+     /// [`DatapackFieldKind::Reference`].
+     Text(String),
++    /// A [`DatapackFieldKind::List`]: its elements, in file order, each a
++    /// scalar value of the field's element kind.
++    List(Vec<DatapackValue>),
+ }
+ 
+ /// One field of a registry's entry record.
+@@ -231,10 +290,61 @@ impl DatapackFieldKind {
+             Self::Float { min, max } => finite_bounds(*min, *max),
+             Self::Text { max_len } => *max_len > 0,
+             Self::Reference { registry } => valid_namespaced(registry),
++            Self::List {
++                element,
++                min_len,
++                max_len,
++            } => element.check() && min_len <= max_len && (1..=Self::MAX_LIST_LEN).contains(max_len),
+         }
+     }
+ 
+     /// Whether `value` is a value of this kind inside its bounds.
++    pub(super) fn accepts(&self, value: &DatapackValue) -> bool {
++        match (self, value) {
++            (Self::Bool, DatapackValue::Bool(_)) => true,
++            (Self::Int { min, max }, DatapackValue::Int(v)) => (min..=max).contains(&v),
++            (Self::Float { min, max }, DatapackValue::Float(v)) => {
++                v.is_finite() && (min..=max).contains(&v)
++            }
++            (Self::Text { max_len }, DatapackValue::Text(v)) => v.len() <= *max_len as usize,
++            (Self::Identifier | Self::Reference { .. }, DatapackValue::Text(v)) => {
++                Identifier::parse(v).is_ok_and(|id| id.to_string() == *v)
++            }
++            (Self::List { element, min_len, max_len }, DatapackValue::List(values)) => {
++                let len = values.len() as u32;
++                (*min_len..=*max_len).contains(&len)
++                    && values.iter().all(|value| element.accepts(value))
++            }
++            _ => false,
++        }
++    }
++
++    fn expected(&self) -> &'static str {
++        match self {
++            Self::Bool => "boolean",
++            Self::Int { .. } => "integer",
++            Self::Float { .. } => "number",
++            Self::Text { .. } => "string",
++            Self::Identifier | Self::Reference { .. } => "identifier string",
++            Self::List { .. } => "array",
++        }
++    }
++}
++
++impl DatapackElement {
++    /// Whether the element kind itself is usable (`Err` is a
++    /// [`DatapackRegistrationError::InvalidFieldKind`]).
++    fn check(&self) -> bool {
++        match self {
++            Self::Bool | Self::Identifier => true,
++            Self::Int { min, max } => min <= max,
++            Self::Float { min, max } => finite_bounds(*min, *max),
++            Self::Text { max_len } => *max_len > 0,
++            Self::Reference { registry } => valid_namespaced(registry),
++        }
++    }
++
++    /// Whether `value` is a scalar value of this kind inside its bounds.
+     pub(super) fn accepts(&self, value: &DatapackValue) -> bool {
+         match (self, value) {
+             (Self::Bool, DatapackValue::Bool(_)) => true,
+@@ -370,6 +480,71 @@ fn decode_value(field: &DatapackField, json: &Value) -> Result<DatapackValue, Da
+                 .map(|id| DatapackValue::Text(id.to_string()))
+                 .map_err(|_| DatapackDecodeError::InvalidIdentifier { field: name() })
+         }
++        DatapackFieldKind::List {
++            element,
++            min_len,
++            max_len,
++        } => {
++            let array = json.as_array().ok_or_else(wrong)?;
++            let len = array.len() as u32;
++            if len < *min_len || len > *max_len {
++                return Err(DatapackDecodeError::OutOfRange { field: name() });
++            }
++            let mut values = Vec::with_capacity(array.len());
++            for json in array {
++                values.push(decode_element(field, element, json)?);
++            }
++            Ok(DatapackValue::List(values))
++        }
++    }
++}
++
++/// One element of a `List` field's array, decoded as its element kind. A
++/// refusal names the field, not the index: `DatapackDecodeError` speaks in
++/// JSON keys.
++fn decode_element(
++    field: &DatapackField,
++    element: &DatapackElement,
++    json: &Value,
++) -> Result<DatapackValue, DatapackDecodeError> {
++    let name = || field.name.clone();
++    let wrong = || DatapackDecodeError::WrongType {
++        field: name(),
++        expected: element.expected(),
++    };
++    let out_of_range = || DatapackDecodeError::OutOfRange { field: name() };
++    match element {
++        DatapackElement::Bool => json.as_bool().map(DatapackValue::Bool).ok_or_else(wrong),
++        DatapackElement::Int { min, max } => {
++            let v = json.as_i64().ok_or_else(wrong)?;
++            if (min..=max).contains(&&v) {
++                Ok(DatapackValue::Int(v))
++            } else {
++                Err(out_of_range())
++            }
++        }
++        DatapackElement::Float { min, max } => {
++            let v = json.as_f64().filter(|v| v.is_finite()).ok_or_else(wrong)?;
++            if (min..=max).contains(&&v) {
++                Ok(DatapackValue::Float(v))
++            } else {
++                Err(out_of_range())
++            }
++        }
++        DatapackElement::Text { max_len } => {
++            let v = json.as_str().ok_or_else(wrong)?;
++            if v.len() > *max_len as usize {
++                Err(DatapackDecodeError::TooLong { field: name() })
++            } else {
++                Ok(DatapackValue::Text(v.to_owned()))
++            }
++        }
++        DatapackElement::Identifier | DatapackElement::Reference { .. } => {
++            let v = json.as_str().ok_or_else(wrong)?;
++            Identifier::parse(v)
++                .map(|id| DatapackValue::Text(id.to_string()))
++                .map_err(|_| DatapackDecodeError::InvalidIdentifier { field: name() })
++        }
+     }
+ }
+ 
+@@ -623,4 +798,224 @@ mod tests {
+             Err(E::InvalidDefault)
+         );
+     }
++
++    /// `example:ritual`: `{ingredients: [id, 1..4 of them], ticks: integer}`.
++    fn ritual() -> DatapackRegistryDeclaration {
++        DatapackRegistryDeclaration {
++            mod_id: "example".into(),
++            key: "example:ritual".into(),
++            fields: vec![
++                DatapackField::required(
++                    "ingredients",
++                    DatapackFieldKind::List {
++                        element: DatapackElement::Identifier,
++                        min_len: 1,
++                        max_len: 4,
++                    },
++                ),
++                DatapackField::required("ticks", DatapackFieldKind::Int { min: 1, max: 200 }),
++            ],
++            sync: DatapackRegistrySync::ServerOnly,
++        }
++    }
++
++    #[test]
++    fn a_list_field_decodes_its_elements_in_file_order() {
++        let entry = ritual()
++            .decode_entry(r#"{"ingredients": ["minecraft:stone", "ice"], "ticks": 20}"#)
++            .unwrap();
++        assert_eq!(
++            entry.get("ingredients"),
++            Some(&DatapackValue::List(vec![
++                DatapackValue::Text("minecraft:stone".into()),
++                // An id with no namespace is vanilla's, as for a single id.
++                DatapackValue::Text("minecraft:ice".into()),
++            ]))
++        );
++        // The empty array is refused by min_len, an over-long one by max_len.
++        assert_eq!(
++            ritual()
++                .decode_entry(r#"{"ingredients": [], "ticks": 20}"#)
++                .unwrap_err(),
++            DatapackDecodeError::OutOfRange {
++                field: "ingredients".into()
++            }
++        );
++        let five = r#"{"ingredients": ["a:b","a:b","a:b","a:b","a:b"], "ticks": 20}"#;
++        assert_eq!(
++            ritual().decode_entry(five).unwrap_err(),
++            DatapackDecodeError::OutOfRange {
++                field: "ingredients".into()
++            }
++        );
++        // An object where the array belongs is a wrong type, not a decode failure.
++        assert_eq!(
++            ritual()
++                .decode_entry(r#"{"ingredients": "minecraft:stone", "ticks": 20}"#)
++                .unwrap_err(),
++            DatapackDecodeError::WrongType {
++                field: "ingredients".into(),
++                expected: "array"
++            }
++        );
++        // One bad element fails the whole entry and names its field.
++        assert_eq!(
++            ritual()
++                .decode_entry(r#"{"ingredients": ["ok:fine", 7], "ticks": 20}"#)
++                .unwrap_err(),
++            DatapackDecodeError::WrongType {
++                field: "ingredients".into(),
++                expected: "identifier string"
++            }
++        );
++        assert_eq!(
++            ritual()
++                .decode_entry(r#"{"ingredients": ["Not An Id"], "ticks": 20}"#)
++                .unwrap_err(),
++            DatapackDecodeError::InvalidIdentifier {
++                field: "ingredients".into()
++            }
++        );
++    }
++
++    #[test]
++    fn list_elements_obey_their_kind_bounds() {
++        let decl = DatapackRegistryDeclaration {
++            mod_id: "example".into(),
++            key: "example:weights".into(),
++            fields: vec![
++                DatapackField::required(
++                    "weights",
++                    DatapackFieldKind::List {
++                        element: DatapackElement::Int { min: 0, max: 10 },
++                        min_len: 1,
++                        max_len: 8,
++                    },
++                ),
++                DatapackField::required(
++                    "names",
++                    DatapackFieldKind::List {
++                        element: DatapackElement::Text { max_len: 3 },
++                        min_len: 0,
++                        max_len: 8,
++                    },
++                ),
++            ],
++            sync: DatapackRegistrySync::ServerOnly,
++        };
++        assert!(
++            decl.decode_entry(r#"{"weights": [0, 10], "names": []}"#)
++                .is_ok()
++        );
++        assert_eq!(
++            decl.decode_entry(r#"{"weights": [11], "names": []}"#)
++                .unwrap_err(),
++            DatapackDecodeError::OutOfRange {
++                field: "weights".into()
++            }
++        );
++        assert_eq!(
++            decl.decode_entry(r#"{"weights": [1], "names": ["abcd"]}"#)
++                .unwrap_err(),
++            DatapackDecodeError::TooLong {
++                field: "names".into()
++            }
++        );
++        // 3.0 is a float, not the integer the element kind asks for.
++        assert_eq!(
++            decl.decode_entry(r#"{"weights": [3.0], "names": []}"#)
++                .unwrap_err(),
++            DatapackDecodeError::WrongType {
++                field: "weights".into(),
++                expected: "integer"
++            }
++        );
++    }
++
++    #[test]
++    fn list_kinds_are_checked_at_registration() {
++        use DatapackRegistrationError as E;
++        let list = |element, min_len, max_len| {
++            vec![DatapackField::required(
++                "a",
++                DatapackFieldKind::List {
++                    element,
++                    min_len,
++                    max_len,
++                },
++            )]
++        };
++        assert_eq!(
++            check_schema(&list(DatapackElement::Identifier, 1, 4)),
++            Ok(())
++        );
++        assert_eq!(
++            check_schema(&list(DatapackElement::Identifier, 0, 0)),
++            Err(E::InvalidFieldKind)
++        );
++        assert_eq!(
++            check_schema(&list(
++                DatapackElement::Identifier,
++                2,
++                1
++            )),
++            Err(E::InvalidFieldKind)
++        );
++        assert_eq!(
++            check_schema(&list(
++                DatapackElement::Identifier,
++                0,
++                DatapackFieldKind::MAX_LIST_LEN + 1
++            )),
++            Err(E::InvalidFieldKind)
++        );
++        assert_eq!(
++            check_schema(&list(DatapackElement::Text { max_len: 0 }, 0, 4)),
++            Err(E::InvalidFieldKind)
++        );
++        assert_eq!(
++            check_schema(&list(
++                DatapackElement::Reference {
++                    registry: "Bad Key".into()
++                },
++                0,
++                4
++            )),
++            Err(E::InvalidFieldKind)
++        );
++        // A default list must be a list of the element kind, inside its bounds.
++        let default = |value| {
++            vec![DatapackField::with_default(
++                "a",
++                DatapackFieldKind::List {
++                    element: DatapackElement::Int { min: 0, max: 2 },
++                    min_len: 1,
++                    max_len: 2,
++                },
++                value,
++            )]
++        };
++        assert_eq!(
++            check_schema(&default(DatapackValue::List(vec![DatapackValue::Int(2)]))),
++            Ok(())
++        );
++        assert_eq!(
++            check_schema(&default(DatapackValue::List(vec![DatapackValue::Int(3)]))),
++            Err(E::InvalidDefault)
++        );
++        // Bounds count elements too: a default of three fails max_len.
++        assert_eq!(
++            check_schema(&default(DatapackValue::List(vec![
++                DatapackValue::Int(1),
++                DatapackValue::Int(1),
++                DatapackValue::Int(1),
++            ]))),
++            Err(E::InvalidDefault)
++        );
++        // A scalar where the list belongs is not one of its values.
++        assert_eq!(
++            check_schema(&default(DatapackValue::Int(1))),
++            Err(E::InvalidDefault)
++        );
++    }
+ }
+diff --git a/docs/modding/src/how-to/content-mods.md b/docs/modding/src/how-to/content-mods.md
+index 3bd15b9..14ae100 100644
+--- a/docs/modding/src/how-to/content-mods.md
++++ b/docs/modding/src/how-to/content-mods.md
+@@ -690,8 +690,11 @@ world load.
+ A code mod can declare a datapack registry of its own with `Registrar::declare_datapack_registry(path, sync,
+ fields)` (NeoForge's `DataPackRegistryEvent.NewRegistry`).
+ `path` lands in the mod's namespace (`spell` of `example` is `example:spell`), and `fields` is a flat record
+-schema: `Bool`, `Int { min, max }`, `Float { min, max }`, `Text { max_len }`, `Identifier` or `Reference { registry }`,
+-each required or given a default. Entry `addon:fire` is `data/addon/example/spell/fire.json`
++schema: `Bool`, `Int { min, max }`, `Float { min, max }`, `Text { max_len }`, `Identifier`, `Reference { registry }`
++or `List { element, min_len, max_len }`, each required or given a default. A `List` is one dimension deep: its
++`element` is one of the scalar kinds (the same six above, without `List`), so an array of ids or of numbers is a
++field and an array of objects is not — a record needing either splits into one entry per row or keeps that data in
++its own file, read through the host's `resource`. Entry `addon:fire` is `data/addon/example/spell/fire.json`
+ (`DatapackRegistryDeclaration::entry_file`), the registry's namespace being a folder as NeoForge's modded
+ registries have it. The game decodes entries against the schema without running mod code, so native and wasm
+ mods get the same bounds: an undeclared key, a missing required key, a wrong type or an out-of-range value fails

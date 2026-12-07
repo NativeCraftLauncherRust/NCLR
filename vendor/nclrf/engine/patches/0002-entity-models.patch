@@ -1,0 +1,611 @@
+diff --git a/crates/horizon-client/src/mobs.rs b/crates/horizon-client/src/mobs.rs
+index bac3a5d..f78cfc5 100644
+--- a/crates/horizon-client/src/mobs.rs
++++ b/crates/horizon-client/src/mobs.rs
+@@ -206,6 +206,78 @@ pub use flags::Flags;
+ #[cfg(test)]
+ mod powder_snow_move_tests;
+ 
++#[derive(Clone, Debug, serde::Deserialize, Default)]
++/// A content entity's procedural animation: rotations added to named model
++/// parts from the entity's age (NclRf private train, `entity_type.animation`).
++pub struct ContentAnimation {
++    #[serde(default)]
++    pub parts: Vec<ContentPartAnimation>,
++}
++
++#[derive(Clone, Debug, serde::Deserialize)]
++/// One part family of a [`ContentAnimation`]: every part whose name is `name`
++/// or starts with `prefix` gets `base + amplitude * sin(time * frequency +
++/// index * phase_step)` on `axis` (radians).
++pub struct ContentPartAnimation {
++    #[serde(default)]
++    pub prefix: Option<String>,
++    #[serde(default)]
++    pub name: Option<String>,
++    /// `"x"`, `"y"` or `"z"`.
++    #[serde(default = "default_anim_axis")]
++    pub axis: String,
++    #[serde(default)]
++    pub amplitude: f32,
++    #[serde(default)]
++    pub base: f32,
++    /// Radians per tick.
++    #[serde(default)]
++    pub frequency: f32,
++    /// Extra phase per numeric suffix of the part name (tentacle_0, _1, ...).
++    #[serde(default)]
++    pub phase_step: f32,
++    /// Constant phase offset (radians), e.g. `cos` as `sin(x + PI/2)`.
++    #[serde(default)]
++    pub phase: f32,
++    /// Drive the sine from the walk animation position instead of the age.
++    #[serde(default)]
++    pub use_walk: bool,
++    /// Radians the part swings through while the mob is attacking: the
++    /// vanilla humanoid attack curve, applied on top of the sine.
++    #[serde(default)]
++    pub swing: f32,
++}
++
++fn default_anim_axis() -> String {
++    "x".to_owned()
++}
++
++/// Content procedural animations by entity type id, registered as the content
++/// types load (`entity_type.animation`); the renderer asks for one by id.
++static CONTENT_ANIMATIONS: std::sync::OnceLock<
++    std::sync::Mutex<HashMap<String, Arc<ContentAnimation>>>,
++> = std::sync::OnceLock::new();
++
++/// Content entity types whose row names a baked model (`entity_type.model`):
++/// their body draws that model, never the template species' layer entry.
++static CONTENT_MODEL_IDS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
++    std::sync::OnceLock::new();
++
++/// Whether entity type `id` names its own baked body model.
++pub fn is_content_model(id: &str) -> bool {
++    CONTENT_MODEL_IDS
++        .get()
++        .and_then(|ids| ids.lock().ok()?.contains(id).then_some(()))
++        .is_some()
++}
++
++/// The content animation of entity type `id`, when it has one.
++pub fn content_animation(id: &str) -> Option<Arc<ContentAnimation>> {
++    CONTENT_ANIMATIONS
++        .get()
++        .and_then(|table| table.lock().ok()?.get(id).cloned())
++}
++
+ #[derive(Clone, Debug)]
+ pub struct MobType {
+     /// Resolved content renderer shadow; vanilla uses its normal table.
+@@ -462,7 +534,7 @@ impl MobTypes {
+             if t.is_null() {
+                 continue;
+             }
+-            let model_key = format!("minecraft:{}", def.model);
++            let model_key = t["model"].as_str().map(str::to_owned).unwrap_or_else(|| format!("minecraft:{}", def.model));
+             let model = models
+                 .as_ref()
+                 .and_then(|models| models.value().get(&model_key));
+@@ -494,6 +566,22 @@ impl MobTypes {
+                 .is_some_and(|members| members.contains(&id));
+             let passenger_attachments =
+                 riders::parse_passenger_attachments(&t["passenger_attachments"]);
++            if t["model"].is_string() {
++                CONTENT_MODEL_IDS
++                    .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
++                    .lock()
++                    .unwrap_or_else(|e| e.into_inner())
++                    .insert(id.clone());
++            }
++            if let Some(value) = t.get("animation")
++                && let Ok(anim) = serde_json::from_value::<ContentAnimation>(value.clone())
++            {
++                CONTENT_ANIMATIONS
++                    .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
++                    .lock()
++                    .unwrap_or_else(|e| e.into_inner())
++                    .insert(id.clone(), Arc::new(anim));
++            }
+             out.insert(
+                 id.clone(),
+                 MobType {
+@@ -541,7 +629,10 @@ impl MobTypes {
+                         },
+                     ),
+                     layers,
+-                    texture: def.texture.to_owned(),
++                    texture: t["texture"]
++                        .as_str()
++                        .map(str::to_owned)
++                        .unwrap_or_else(|| def.texture.to_owned()),
+                     brain: def.brain(),
+                     anim: def.anim,
+                     sounds: def.sounds,
+@@ -4900,6 +4991,25 @@ impl EntityModelDocument {
+         self.0.get(key).map(|m| Part::parse("root", m))
+     }
+ 
++    /// The document with `rows` (a JSON object of model keys to parts) added
++    /// over its own. NclRf private train: a content mod's converted models
++    /// (`twilightforest:lich#main`) join the game's baked table.
++    pub fn merge(base: Option<Arc<Self>>, rows: Value) -> Option<Arc<Self>> {
++        let Value::Object(extra) = rows else {
++            return base;
++        };
++        let mut root = base.as_ref().map_or_else(
++            || Value::Object(Default::default()),
++            |document| (*document.0).clone(),
++        );
++        if let Some(object) = root.as_object_mut() {
++            for (key, value) in extra {
++                object.insert(key, value);
++            }
++        }
++        Some(Arc::new(Self(Arc::new(root))))
++    }
++
+     pub fn keys(&self) -> impl Iterator<Item = &str> {
+         self.0
+             .as_object()
+diff --git a/crates/horizon-client/src/mobs/anim.rs b/crates/horizon-client/src/mobs/anim.rs
+index 1b0eb18..d78d81a 100644
+--- a/crates/horizon-client/src/mobs/anim.rs
++++ b/crates/horizon-client/src/mobs/anim.rs
+@@ -885,12 +885,107 @@ pub fn setup(
+     p: &mut Poses,
+     w_anims: &HashMap<String, super::keyframes::Animation>,
+ ) {
+-    let Some(over) = &m.emote else {
+-        return vanilla_setup(m, s, p, w_anims);
+-    };
+-    let rest = BODY_PARTS.map(|b| p.has(b).then(|| *p.get(b)));
+-    vanilla_setup(m, s, p, w_anims);
+-    body_pose(&**over, s.age, rest, p);
++    match &m.emote {
++        Some(over) => {
++            let rest = BODY_PARTS.map(|b| p.has(b).then(|| *p.get(b)));
++            vanilla_setup(m, s, p, w_anims);
++            body_pose(&**over, s.age, rest, p);
++        }
++        None => vanilla_setup(m, s, p, w_anims),
++    }
++    if let Some(anim) = crate::mobs::content_animation(&m.kind.id) {
++        content_animation(m, s, p, &anim);
++    }
++}
++
++/// The original content renderer's `setupAnim` for parts the vanilla animation
++/// never touches (tentacles, extra necks, capes): sine sway keyed by part name.
++fn content_animation(
++    m: &Mob,
++    s: &State,
++    p: &mut Poses,
++    anim: &super::ContentAnimation,
++) {
++    fn trailing_index(name: &str) -> f32 {
++        let digits: String = name
++            .chars()
++            .rev()
++            .take_while(char::is_ascii_digit)
++            .collect::<String>()
++            .chars()
++            .rev()
++            .collect();
++        digits.parse().unwrap_or(0.0)
++    }
++    // Every content model's legs walk like the vanilla QuadrupedModel /
++    // AnimalModel legs: a swing from the walk position scaled by the walk
++    // speed, right legs opposite left legs. Explicit rules below may override.
++    fn walk_legs(part: &Part, pos: f32, speed: f32, p: &mut Poses) {
++        let name = part.name.to_ascii_lowercase();
++        if name.contains("leg") {
++            let phase = if name.contains("right") {
++                0.0
++            } else if name.contains("left") {
++                std::f32::consts::PI
++            } else {
++                0.0
++            };
++            p.get(&part.name)[3] = (pos * 0.6662 + phase).cos() * 1.4 * speed.min(1.0);
++        }
++        for child in &part.children {
++            walk_legs(child, pos, speed, p);
++        }
++    }
++    fn walk(
++        part: &Part,
++        anim: &super::ContentAnimation,
++        age: f32,
++        walk_pos: f32,
++        swing_in: f32,
++        p: &mut Poses,
++    ) {
++        for rule in &anim.parts {
++            let matches = rule.name.as_deref().is_some_and(|name| name == part.name)
++                || rule
++                    .prefix
++                    .as_deref()
++                    .is_some_and(|prefix| part.name.starts_with(prefix));
++            if !matches {
++                continue;
++            }
++            let index = trailing_index(&part.name);
++            let time = if rule.use_walk { walk_pos } else { age };
++            // `HumanoidModel.setupAttackAnimation`: while the mob is mid-swing
++            // the arm follows this curve; other parts may use it too (a
++            // hydra's necks dip as it bites).
++            let swing = if rule.swing != 0.0 && swing_in > 0.0 {
++                let f = 1.0 - swing_in;
++                let f = f * f;
++                let f = f * f;
++                let f = 1.0 - f;
++                rule.swing * f * (swing_in * PI).sin()
++            } else {
++                0.0
++            };
++            let value = rule.base
++                + rule.amplitude
++                    * (time * rule.frequency + index * rule.phase_step + rule.phase).sin()
++                - swing;
++            let axis = match rule.axis.as_str() {
++                "y" => 1,
++                "z" => 2,
++                _ => 0,
++            };
++            p.get(&part.name)[3 + axis] = value;
++        }
++        for child in &part.children {
++            walk(child, anim, age, walk_pos, swing_in, p);
++        }
++    }
++    if crate::mobs::is_content_model(&m.kind.id) {
++        walk_legs(&m.kind.model, s.pos, s.speed, p);
++    }
++    walk(&m.kind.model, anim, s.age, m.limb_position, s.swing, p);
+ }
+ 
+ /// Poses the parts `rest` names (those the model has; at rest) as `over` has them at `age`.
+diff --git a/crates/horizon-client/src/mobs/render.rs b/crates/horizon-client/src/mobs/render.rs
+index aaf2c1e..7b0f16d 100644
+--- a/crates/horizon-client/src/mobs/render.rs
++++ b/crates/horizon-client/src/mobs/render.rs
+@@ -2100,7 +2100,13 @@ fn render_visible(
+         None => m
+             .skin_3d
+             .clone()
+-            .or_else(|| m.kind.layer(&model_key).cloned())
++            // A content type that names a baked model draws it, never the
++            // template species layer table entry (ravager#main).
++            .or_else(|| {
++                (!crate::mobs::is_content_model(&m.kind.id))
++                    .then(|| m.kind.layer(&model_key).cloned())
++                    .flatten()
++            })
+             .unwrap_or_else(|| m.kind.model.clone()),
+     };
+     let texture = cem_texture(custom_body, &texture, atlas);
+diff --git a/crates/horizon-client/src/mod_content.rs b/crates/horizon-client/src/mod_content.rs
+index 81990c8..f2c129b 100644
+--- a/crates/horizon-client/src/mod_content.rs
++++ b/crates/horizon-client/src/mod_content.rs
+@@ -808,10 +808,19 @@ struct Plan<'a> {
+ /// Component types present in the vanilla item table.
+ pub fn known_components(base: &Path) -> Result<BTreeSet<String>> {
+     let path = base.join("items.json");
+-    if !path.exists() {
+-        return Ok(BTreeSet::new());
+-    }
+-    Ok(component_types(&read_json(&path)?))
++    let mut known = if path.exists() {
++        component_types(&read_json(&path)?)
++    } else {
++        BTreeSet::new()
++    };
++    // NclRf private train: 26.3's `items.json` has no map id on `filled_map`,
++    // but the engine reads `minecraft:map_id` from a stack's data and the
++    // Twilight Forest maps need it to bind their picture. Accept it.
++    known.insert("minecraft:map_id".into());
++    // NclRf private train: a content bow marks its item with `horizon:bow`
++    // so the engine's bow animation/release path accepts it.
++    known.insert("horizon:bow".into());
++    Ok(known)
+ }
+ 
+ fn component_types(map: &J) -> BTreeSet<String> {
+@@ -1710,11 +1719,18 @@ impl<'a> Plan<'a> {
+     /// Adds each new item's copy of its template's entry to a map by name;
+     /// `components` applies the overrides (items.json).
+     fn items(&self, map: &mut J, components: bool) -> Result<()> {
+-        let known = if components {
++        let mut known = if components {
+             component_types(map)
+         } else {
+             BTreeSet::new()
+         };
++        if components {
++            // NclRf private train: the item table carries no map id on
++            // `filled_map`, yet a content map's `minecraft:map_id` binds the
++            // picture the server sends it.
++            known.insert("minecraft:map_id".into());
++            known.insert("horizon:bow".into());
++        }
+         for i in &self.items {
+             if !components && let Some(block) = &i.block {
+                 map.set(
+diff --git a/crates/horizon-client/src/mod_content/entity_sounds.rs b/crates/horizon-client/src/mod_content/entity_sounds.rs
+index a0be852..5ee4243 100644
+--- a/crates/horizon-client/src/mod_content/entity_sounds.rs
++++ b/crates/horizon-client/src/mod_content/entity_sounds.rs
+@@ -42,6 +42,18 @@ pub(super) fn mod_entity_row(
+         }
+     }
+     fields.insert("template".into(), to_raw_value(&t.template).map_err(fail)?);
++    if let Some(model) = &t.model {
++        fields.insert("model".into(), to_raw_value(model).map_err(fail)?);
++    }
++    if let Some(animation) = &t.animation {
++        fields.insert("animation".into(), to_raw_value(animation).map_err(fail)?);
++    }
++    if t.fire_immune {
++        fields.insert("fire_immune".into(), to_raw_value(&true).map_err(fail)?);
++    }
++    if let Some(texture) = &t.texture {
++        fields.insert("texture".into(), to_raw_value(texture).map_err(fail)?);
++    }
+     if t.sounds != Default::default() {
+         fields.insert("sounds".into(), to_raw_value(&t.sounds).map_err(fail)?);
+     }
+diff --git a/crates/horizon-items/src/items.rs b/crates/horizon-items/src/items.rs
+index 28a3859..10ab59c 100644
+--- a/crates/horizon-items/src/items.rs
++++ b/crates/horizon-items/src/items.rs
+@@ -274,6 +274,13 @@ pub struct ItemInfo {
+     pub jukebox_song: Option<String>,
+     /// `crafting_remainder`: what stays in the grid when the item is used in a recipe.
+     pub crafting_remainder: Option<String>,
++    /// `map_id`: the map a filled map item shows by default (NclRf private
++    /// train: content mods' magic maps carry it as a default component).
++    pub map_id: Option<i32>,
++    /// `horizon:bow`: a content item that behaves as a bow (NclRf private
++    /// train: the original checks `minecraft:bow` by id, which a content item
++    /// cannot carry).
++    pub is_bow: bool,
+     /// `dye`: the dye colour name (dyes, and anything else with the component).
+     pub dye: Option<String>,
+     /// `cushion/color`: the DyeColor name of a cushion item.
+@@ -1015,6 +1022,8 @@ impl Items {
+                         .as_str()
+                         .map(str::to_owned),
+                     jukebox_song: c["minecraft:jukebox_playable"].as_str().map(str::to_owned),
++                    map_id: c["minecraft:map_id"].as_i64().map(|v| v as i32),
++                    is_bow: c.get("horizon:bow").is_some(),
+                     dye: c["minecraft:dye"].as_str().map(str::to_owned),
+                     cushion_color: c["minecraft:cushion/color"].as_str().map(str::to_owned),
+                     block_transformer: c["minecraft:block_transformer"].as_str().map(str::to_owned),
+diff --git a/crates/horizon-mod-package/src/content.rs b/crates/horizon-mod-package/src/content.rs
+index 158b035..47a5adb 100644
+--- a/crates/horizon-mod-package/src/content.rs
++++ b/crates/horizon-mod-package/src/content.rs
+@@ -725,14 +725,96 @@ pub const DYE_COLORS: [&str; 16] = [
+ /// the vanilla entity types a mod's type may copy: thrown item
+ /// projectiles (`ThrowableItemProjectile`), then living mobs
+ /// ([`LIVING_TEMPLATES`]).
+-pub const ENTITY_TEMPLATES: [&str; 7] = [
++///
++/// NclRf private train: the template list was the seven types the first content
++/// mods needed. A Twilight Forest-scale content mod needs the whole vanilla mob
++/// set (its bosses and animals each behave like the closest vanilla family), so
++/// every living vanilla type is offered here; the engine's own mob table
++/// supplies the class and the default attributes for each.
++pub const ENTITY_TEMPLATES: [&str; 83] = [
+     "minecraft:snowball",
++    "minecraft:allay",
++    "minecraft:armadillo",
++    "minecraft:axolotl",
++    "minecraft:bat",
++    "minecraft:bee",
++    "minecraft:blaze",
++    "minecraft:bogged",
++    "minecraft:breeze",
++    "minecraft:camel",
++    "minecraft:camel_husk",
+     "minecraft:cat",
++    "minecraft:cave_spider",
++    "minecraft:chicken",
++    "minecraft:cod",
++    "minecraft:cow",
++    "minecraft:creaking",
++    "minecraft:creeper",
++    "minecraft:dolphin",
++    "minecraft:donkey",
++    "minecraft:drowned",
++    "minecraft:elder_guardian",
++    "minecraft:enderman",
++    "minecraft:endermite",
++    "minecraft:evoker",
++    "minecraft:fox",
++    "minecraft:frog",
++    "minecraft:ghast",
++    "minecraft:giant",
++    "minecraft:glow_squid",
++    "minecraft:goat",
++    "minecraft:guardian",
++    "minecraft:hoglin",
++    "minecraft:horse",
++    "minecraft:husk",
++    "minecraft:illusioner",
++    "minecraft:iron_golem",
++    "minecraft:llama",
++    "minecraft:magma_cube",
++    "minecraft:mooshroom",
++    "minecraft:mule",
++    "minecraft:ocelot",
++    "minecraft:panda",
++    "minecraft:parched",
+     "minecraft:parrot",
++    "minecraft:phantom",
++    "minecraft:pig",
++    "minecraft:piglin",
++    "minecraft:piglin_brute",
++    "minecraft:pillager",
++    "minecraft:polar_bear",
++    "minecraft:pufferfish",
++    "minecraft:rabbit",
++    "minecraft:ravager",
++    "minecraft:salmon",
++    "minecraft:sheep",
++    "minecraft:shulker",
++    "minecraft:silverfish",
++    "minecraft:skeleton",
++    "minecraft:skeleton_horse",
++    "minecraft:slime",
++    "minecraft:sniffer",
++    "minecraft:snow_golem",
++    "minecraft:spider",
++    "minecraft:squid",
++    "minecraft:stray",
++    "minecraft:strider",
++    "minecraft:trader_llama",
++    "minecraft:turtle",
++    "minecraft:vex",
+     "minecraft:villager",
++    "minecraft:vindicator",
+     "minecraft:wandering_trader",
++    "minecraft:warden",
++    "minecraft:witch",
++    "minecraft:wither",
++    "minecraft:wither_skeleton",
+     "minecraft:wolf",
++    "minecraft:zoglin",
+     "minecraft:zombie",
++    "minecraft:zombie_horse",
++    "minecraft:zombie_villager",
++    "minecraft:zombified_piglin",
+ ];
+ 
+ /// the [`ENTITY_TEMPLATES`] that are living mobs: a type copying one is a mob
+@@ -742,13 +824,89 @@ pub const ENTITY_TEMPLATES: [&str; 7] = [
+ /// which a native mod can replace (`register_goals`); a villager's is its
+ /// brain. The cat, the parrot and the wolf are the tameable ones
+ /// (`TamableAnimal`): a type copying one tames, sits and follows its owner.
+-pub const LIVING_TEMPLATES: [&str; 6] = [
++pub const LIVING_TEMPLATES: [&str; 82] = [
++    "minecraft:allay",
++    "minecraft:armadillo",
++    "minecraft:axolotl",
++    "minecraft:bat",
++    "minecraft:bee",
++    "minecraft:blaze",
++    "minecraft:bogged",
++    "minecraft:breeze",
++    "minecraft:camel",
++    "minecraft:camel_husk",
+     "minecraft:cat",
++    "minecraft:cave_spider",
++    "minecraft:chicken",
++    "minecraft:cod",
++    "minecraft:cow",
++    "minecraft:creaking",
++    "minecraft:creeper",
++    "minecraft:dolphin",
++    "minecraft:donkey",
++    "minecraft:drowned",
++    "minecraft:elder_guardian",
++    "minecraft:enderman",
++    "minecraft:endermite",
++    "minecraft:evoker",
++    "minecraft:fox",
++    "minecraft:frog",
++    "minecraft:ghast",
++    "minecraft:giant",
++    "minecraft:glow_squid",
++    "minecraft:goat",
++    "minecraft:guardian",
++    "minecraft:hoglin",
++    "minecraft:horse",
++    "minecraft:husk",
++    "minecraft:illusioner",
++    "minecraft:iron_golem",
++    "minecraft:llama",
++    "minecraft:magma_cube",
++    "minecraft:mooshroom",
++    "minecraft:mule",
++    "minecraft:ocelot",
++    "minecraft:panda",
++    "minecraft:parched",
+     "minecraft:parrot",
++    "minecraft:phantom",
++    "minecraft:pig",
++    "minecraft:piglin",
++    "minecraft:piglin_brute",
++    "minecraft:pillager",
++    "minecraft:polar_bear",
++    "minecraft:pufferfish",
++    "minecraft:rabbit",
++    "minecraft:ravager",
++    "minecraft:salmon",
++    "minecraft:sheep",
++    "minecraft:shulker",
++    "minecraft:silverfish",
++    "minecraft:skeleton",
++    "minecraft:skeleton_horse",
++    "minecraft:slime",
++    "minecraft:sniffer",
++    "minecraft:snow_golem",
++    "minecraft:spider",
++    "minecraft:squid",
++    "minecraft:stray",
++    "minecraft:strider",
++    "minecraft:trader_llama",
++    "minecraft:turtle",
++    "minecraft:vex",
+     "minecraft:villager",
++    "minecraft:vindicator",
+     "minecraft:wandering_trader",
++    "minecraft:warden",
++    "minecraft:witch",
++    "minecraft:wither",
++    "minecraft:wither_skeleton",
+     "minecraft:wolf",
++    "minecraft:zoglin",
+     "minecraft:zombie",
++    "minecraft:zombie_horse",
++    "minecraft:zombie_villager",
++    "minecraft:zombified_piglin",
+ ];
+ 
+ pub mod entity_sounds;
+diff --git a/crates/horizon-mod-package/src/content/entity_type.rs b/crates/horizon-mod-package/src/content/entity_type.rs
+index 60c910c..aa9281e 100644
+--- a/crates/horizon-mod-package/src/content/entity_type.rs
++++ b/crates/horizon-mod-package/src/content/entity_type.rs
+@@ -38,6 +38,25 @@ pub struct EntityType {
+     /// Omitted slots inherit the template selection.
+     #[serde(default)]
+     pub sounds: EntitySounds,
++    /// A baked entity model row (`twilightforest:lich#main`) to draw this type
++    /// with instead of its template's model (NclRf private train: the original's
++    /// Java models are converted to the game's baked Part table).
++    #[serde(default)]
++    pub model: Option<String>,
++    /// A data-driven `setupAnim` for the content model's extra parts: sine
++    /// sway of named part families with the entity's age (NclRf private
++    /// train). The renderer keys it by the entity type id.
++    #[serde(default)]
++    pub animation: Option<serde_json::Value>,
++    /// Whether the type takes no fire damage and does not burn in daylight
++    /// (the original's undead bosses, drawn from a skeleton template).
++    #[serde(default)]
++    pub fire_immune: bool,
++    /// A texture override for the template's model: an atlas sprite id such as
++    /// `twilightforest:entity/wildboar`. The model stays the template's (NclRf
++    /// private train: the original's own model shapes are not carried).
++    #[serde(default)]
++    pub texture: Option<String>,
+ }
+ 
+ fn deserialize_passenger_attachments<'de, D: serde::Deserializer<'de>>(

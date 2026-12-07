@@ -153,12 +153,16 @@ def check_preparation():
             'crates/horizon-client/src/game/interface/inventory_slots.rs',
             'crates/horizon-client/src/game/network/remote/mod.rs',
             'crates/horizon-client/src/game/world/integrated.rs',
+            'crates/horizon-mod-package/src/manifest.rs',
+            'crates/horizon-client/src/mod_registry.rs',
+            'crates/horizon-client/src/game/modding/mods/mod.rs',
         )]
         before = {path: path.read_bytes() for path in paths}
         run(['bash', 'scripts/prepare-horizon.sh'], env=env)
         assert before == {path: path.read_bytes() for path in paths}
         env['GIT_CEILING_DIRECTORIES'] = str(horizon.parent)
-        for patch in ('ios-compact-recipe-book', 'ios-gameplay-controls-and-recipes', 'touchpad-button-modes',
+        for patch in ('ios-mod-version-compatibility', 'ios-compact-recipe-book',
+                      'ios-gameplay-controls-and-recipes', 'touchpad-button-modes',
                       'ios-mouse-cursor-size', 'ios-mouse-cursor-style', 'ios-locked-mouse-cursor', 'ios-yggdrasil', 'ios-gamepad-touch-visibility', 'ios-controller', 'ios-input-audit',
                       'ios-title-touch', 'ios-frame-generation', 'wasm-reservation', 'wasm-memory',
                       'touchpad-sneak', 'touchpad-attack-indicator', 'touchpad-chat-scene', 'touchpad-esc-art',

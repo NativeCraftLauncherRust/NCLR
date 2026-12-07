@@ -30,7 +30,7 @@ static const CGFloat NCLRTouchpadMinSize = 0.045;
 static const CGFloat NCLRTouchpadMaxSize = 0.90;
 static const CGFloat NCLRTouchpadMinimumOpacity = 0.15;
 static const CGFloat NCLRTouchpadMinimumSensitivity = 0.5;
-static const CGFloat NCLRTouchpadMaximumSensitivity = 2.0;
+const CGFloat NCLRTouchpadMaximumSensitivity = 10.0;
 
 static NSArray<NSString *> *NCLRTouchpadScenes(void) {
     return @[NCLRTouchpadWorld, @"inventory", @"pause", NCLRTouchpadChat];

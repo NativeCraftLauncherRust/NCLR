@@ -15,5 +15,7 @@ void NCLRCommunityCoreRequest(NSString *gameHome, NSDictionary *request,
 void NCLRCommunityRefreshCatalog(NSString *gameHome,
                                  NCLRCommunityCompletion completion);
 BOOL NCLRCommunityValidateResourceArchive(NSString *path, NSString * _Nullable * _Nullable error);
+NSDictionary * _Nullable NCLRLocalModInfo(NSString *path);
+NSDictionary *NCLRModTargetVersions(void);
 
 NS_ASSUME_NONNULL_END
