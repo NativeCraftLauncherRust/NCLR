@@ -96,7 +96,7 @@ def main():
                     legacy = json.loads(profile.read_text())
                     mapping = {
                         "schema": 1,
-                        "layout": legacy["layout"],
+                        "layout": str(legacy["layout"]),
                         "imports": sorted((i, str(x[0]), str(x[1])) for i, x in enumerate(legacy["imports"])),
                         "exports": sorted((int(x[0]), str(x[1]), str(x[2])) for x in legacy["exports"]),
                     }
