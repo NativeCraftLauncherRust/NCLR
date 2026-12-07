@@ -1,0 +1,13 @@
+[package]
+name = "nclr-legacy-wire-probe"
+version = "0.1.0"
+edition = "2024"
+[workspace]
+[dependencies]
+horizon-mod-wasm = { path = "../crates/horizon-mod-wasm", features = ["release-verifier"] }
+horizon-mod-package = { path = "../crates/horizon-mod-package", default-features = false }
+horizon-guest-stack = { path = "../crates/horizon-guest-stack" }
+mod_api = { package = "horizon-mod-api", path = "../crates/horizon-mod-api", features = ["testing"] }
+
+
+log="0.4"

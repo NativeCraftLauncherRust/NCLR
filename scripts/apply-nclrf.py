@@ -47,3 +47,6 @@ p.write_text(t)
 
 # Keep UI/profile and renderer sensitivity ranges aligned after all vendor patches.
 apply(root / "patches/ios-touch-sensitivity-range.patch")
+
+# Preserve the frozen ABI1 numeric protocol through an explicit per-layout bridge.
+apply(root / "patches/0022-legacy-wire-abi1.patch")

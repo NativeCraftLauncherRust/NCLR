@@ -65,6 +65,30 @@ jobs:
           HORIZON_DIR="$HORIZON_DIR" TOOL="$HORIZON_DIR/target/fast/cargo-horizon-mod"             bash scripts/build-wasm-smoke.sh
       # Package the manifested compatibility set and verify the final archive
       # with the production Pulley linker, API checks and a smoke package.
+      - name: Regression - frozen SDK real Keystrokes registration
+        env:
+          HORIZON_DIR: ${{ runner.temp }}/horizon
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          probe="$HORIZON_DIR/nclr-legacy-wire-probe"
+          cp -R fixtures/legacy-wire-probe "$probe"
+          cp "$HORIZON_DIR/Cargo.lock" "$probe/Cargo.lock"
+          cargo build --manifest-path "$probe/Cargo.toml" --target-dir "$HORIZON_DIR/target" --profile fast
+          fixture="$root/fixtures/legacy-wire/keystrokes-3.0.1.hmod"
+          executable="$HORIZON_DIR/target/fast/nclr-legacy-wire-probe"
+          export HORIZON_HOME="$RUNNER_TEMP/nclr-compat-home"
+          export HORIZON_LAUNCHER_HOME="$HORIZON_HOME/launcher"
+          export XDG_DATA_HOME="$HORIZON_HOME/data" XDG_CONFIG_HOME="$HORIZON_HOME/config"
+          export HORIZON_NO_AUDIO=1 HORIZON_LAUNCHER_NO_SELF_UPDATE=1
+          mkdir -p "$HORIZON_HOME"
+          cd "$HORIZON_HOME"
+          if NCLR_TEST_DISABLE_LEGACY_IDS=1 "$executable" "$root/ios/wasm-std" "$fixture" > "$RUNNER_TEMP/nclr-compat-before.log" 2>&1; then
+            echo 'Regression fixture did not reproduce the original failure'; exit 1
+          fi
+          grep -F 'Decode(Tag(' "$RUNNER_TEMP/nclr-compat-before.log"
+          "$executable" "$root/ios/wasm-std" "$fixture" > "$RUNNER_TEMP/nclr-compat-after.log" 2>&1
+          cat "$RUNNER_TEMP/nclr-compat-after.log"
       - name: Package NCLR
         env:
           HORIZON_DIR: ${{ runner.temp }}/horizon
@@ -89,4 +113,6 @@ jobs:
           path: |
             dist-nclr/*.ipa
             dist-nclr/*.manifest.json
+            ${{ runner.temp }}/nclr-compat-before.log
+            ${{ runner.temp }}/nclr-compat-after.log
           if-no-files-found: error

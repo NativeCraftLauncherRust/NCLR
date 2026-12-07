@@ -85,6 +85,16 @@ def main():
                 "standard_library": manifest,
                 "legacy_sha256": sha256(Path(args.legacy)) if args.legacy else None,
             }
+            engine_root = os.environ.get("HORIZON_DIR")
+            if engine_root:
+                contract = Path(engine_root) / "abi/nclr-wire-contract.json"
+                profile = Path(engine_root) / "crates/horizon-mod-wasm/src/legacy_abi1.json"
+                if contract.is_file() and profile.is_file():
+                    metadata["wire_protocol"] = {
+                        "host_contract_sha256": sha256(contract),
+                        "legacy_layouts": [str(json.loads(profile.read_text())["layout"])],
+                        "legacy_profile_sha256": sha256(profile),
+                    }
             (args.stage / "nclr-build.json").write_text(json.dumps(metadata, indent=2) + "\n")
     print(f"verified {len(manifest['members'])} standard-library members in {args.directory}")
 
