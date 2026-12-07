@@ -167,16 +167,16 @@ pub extern "C" fn horizon_ios_hardware_mouse_scroll(dx: f64, dy: f64) {
     let _ = (dx, dy);
 }
 
-/// Full state of the current iOS GameController extended gamepad. The bit
-/// positions follow `gamepad::Button` in Horizon.
+/// Reset the iOS gamepad input when the native profile changes or stops.
 #[unsafe(no_mangle)]
-pub extern "C" fn horizon_ios_set_gamepad_attached(attached: i32) {
+pub extern "C" fn horizon_ios_gamepad_device(family: i32) {
     #[cfg(target_os = "ios")]
-    horizon_client::entry::set_ios_gamepad_attached(attached != 0);
+    horizon_client::entry::set_ios_gamepad_device(family);
     #[cfg(not(target_os = "ios"))]
-    let _ = attached;
+    let _ = family;
 }
 
+/// Full state of the current iOS GameController extended gamepad.
 #[unsafe(no_mangle)]
 pub extern "C" fn horizon_ios_gamepad_state(
     buttons: u32,

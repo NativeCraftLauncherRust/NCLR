@@ -96,6 +96,14 @@ nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
 if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
     xcrun nm -m -U "$APP/$APP_NAME" > "$OUT/launcher-symbols.txt"
     grep -Fq 'downloadSourceChanged:' "$OUT/launcher-symbols.txt"
+    if grep -Fq 'horizon_ios_gamepad_state' "$MAIN_SOURCE"; then
+        grep -Fq '_horizon_ios_gamepad_state' "$OUT/launcher-symbols.txt"
+        grep -Fq '_horizon_ios_gamepad_device' "$OUT/launcher-symbols.txt"
+        LC_ALL=C strings -a "$APP/$APP_NAME" > "$OUT/controller-assets-strings.txt"
+        for asset in radial_selected key_pressed gesture_long_hold; do
+            grep -Fq "horizon:gui/controlify/$asset" "$OUT/controller-assets-strings.txt"
+        done
+    fi
     grep -Fq -- '-[NCLRResourceDownloader fetchResource:' "$OUT/launcher-symbols.txt"
     if grep -Fq 'consumePhoneMouseTouchEvent:' "$MAIN_SOURCE"; then
         grep -Fq -- '-[NCLRHardwareInput consumePhoneMouseTouchEvent:]' "$OUT/launcher-symbols.txt"
@@ -142,6 +150,9 @@ fi
 
 cp "$INFO_PLIST" "$APP/Info.plist"
 nclr_stage_touchpad_resources "$MAIN_SOURCE" "$APP"
+if grep -Fq 'horizon_ios_gamepad_state' "$MAIN_SOURCE"; then
+    cp -R "$ROOT/assets/controlify" "$APP/controlify"
+fi
 if grep -q 'NCLRMenuCursor' "$MAIN_SOURCE"; then
     cp -X "$ROOT/assets/cursor/dot.png" "$APP/NCLRMenuCursor.png"
 fi

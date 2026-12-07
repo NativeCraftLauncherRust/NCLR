@@ -1,0 +1,1148 @@
+diff --git a/crates/horizon-client-input/src/gamepad.rs b/crates/horizon-client-input/src/gamepad.rs
+index 8046d6a..5b368e9 100644
+--- a/crates/horizon-client-input/src/gamepad.rs
++++ b/crates/horizon-client-input/src/gamepad.rs
+@@ -258,6 +258,7 @@ pub const HOTBAR_NEXT: &str = "pad.hotbarNext";
+ /// Held, opens the radial menu (`radial.rs`).
+ pub const RADIAL: &str = "pad.radial";
+ 
++pub mod ios;
+ mod radial_file;
+ pub use radial_file::{RadialMode, RadialStick, opener_refused};
+ 
+@@ -465,6 +466,15 @@ impl MenuJob {
+             MenuJob::LeftStick => Button::LeftStick,
+         }
+     }
++    /// The job used for a right click in menus.
++    pub const fn right_click() -> Self {
++        if cfg!(target_os = "ios") { Self::Extra } else { Self::Alternate }
++    }
++
++    pub const fn quick_move() -> Self {
++        if cfg!(target_os = "ios") { Self::Alternate } else { Self::Extra }
++    }
++
+     /// The job a part does in menus.
+     pub fn of(button: Button) -> Option<MenuJob> {
+         Self::ALL.into_iter().find(|job| job.button() == button)
+@@ -656,6 +666,8 @@ pub struct PadSettings {
+     pub lightbar: Lightbar,
+     /// 0..1; 0.5 is the default speed, 1 twice that.
+     pub look_sensitivity: f32,
++    /// An explicit vertical speed. Older profiles use the horizontal speed on both axes.
++    pub look_sensitivity_y: Option<f32>,
+     pub invert_x: bool,
+     pub invert_y: bool,
+     pub move_deadzone: f32,
+@@ -664,6 +676,8 @@ pub struct PadSettings {
+     /// The sneak button flips sneaking (Bedrock's default) instead of
+     /// holding it, unless vanilla's toggle crouch is on already.
+     pub toggle_sneak: bool,
++    pub toggle_sprint: bool,
++    pub hide_touch_controls: bool,
+     /// LT + A on a recipe crafts on every server, not only in single player and on LAN worlds
+     /// found in the server list. Off by default: a server's rules may count a repeated craft as a
+     /// macro.
+@@ -711,15 +725,18 @@ impl Default for PadSettings {
+             split_vibration: true,
+             lightbar: Lightbar::Health,
+             look_sensitivity: 0.5,
++            look_sensitivity_y: None,
+             invert_x: false,
+             invert_y: false,
+             move_deadzone: 0.15,
+             look_deadzone: 0.12,
+             trigger_threshold: 0.4,
+             toggle_sneak: true,
++            toggle_sprint: false,
++            hide_touch_controls: true,
+             craft_on_servers: false,
+             glyphs: GlyphStyle::Auto,
+-            nintendo_letters: cfg!(target_os = "horizon"),
++            nintendo_letters: cfg!(any(target_os = "horizon", target_os = "ios")),
+             keyboard: TextKeyboard::Auto,
+             guide_detail: GuideDetail::Full,
+             pointer_speed: 1.0,
+@@ -794,6 +811,9 @@ impl PadSettings {
+                 "splitVibration" => s.split_vibration = flag(s.split_vibration),
+                 "lightbar" => s.lightbar = Lightbar::parse(value),
+                 "lookSensitivity" => s.look_sensitivity = unit(s.look_sensitivity),
++                "lookSensitivityY" => {
++                    s.look_sensitivity_y = Some(unit(s.look_sensitivity_y.unwrap_or(s.look_sensitivity)))
++                }
+                 "invertX" => s.invert_x = flag(s.invert_x),
+                 "invertY" => s.invert_y = flag(s.invert_y),
+                 "moveDeadzone" => s.move_deadzone = unit(s.move_deadzone).min(0.9),
+@@ -802,6 +822,8 @@ impl PadSettings {
+                     s.trigger_threshold = unit(s.trigger_threshold).clamp(0.1, 0.9)
+                 }
+                 "toggleSneak" => s.toggle_sneak = flag(s.toggle_sneak),
++                "toggleSprint" => s.toggle_sprint = flag(s.toggle_sprint),
++                "hideTouchControls" => s.hide_touch_controls = flag(s.hide_touch_controls),
+                 "craftOnServers" => s.craft_on_servers = flag(s.craft_on_servers),
+                 "glyphs" => s.glyphs = GlyphStyle::parse(value),
+                 "nintendoLetters" => s.nintendo_letters = flag(s.nintendo_letters),
+@@ -867,10 +889,7 @@ impl PadSettings {
+         // a conflict made since stays shown in the binds list.
+         let before_opener = layout.is_none_or(|layout| layout < OPENER_LAYOUT);
+         if !text.is_empty() && (refused_opener || (before_opener && !saved(RADIAL))) {
+-            let default_opener = ACTIONS
+-                .iter()
+-                .find(|(action, _)| *action == RADIAL)
+-                .and_then(|(_, button)| *button);
++            let default_opener = Self::default_of(RADIAL);
+             let taken = s.bindings.iter().any(|(action, button)| {
+                 *action != RADIAL && button.is_some() && *button == default_opener
+             });
+@@ -888,7 +907,7 @@ impl PadSettings {
+         // A file from before these defaults: its player's buttons stay where they were, and
+         // nothing they saved shares a button with the radial menu's opener. They can bind one
+         // in the binds list.
+-        if !text.is_empty() && layout.is_none() {
++        if !cfg!(target_os = "ios") && !text.is_empty() && layout.is_none() {
+             s.bindings.entry(RADIAL).or_insert(None);
+             for (action, button) in [
+                 ("key.drop", Button::East),
+@@ -926,6 +945,14 @@ impl PadSettings {
+             bool_text(self.nintendo_letters),
+             self.keyboard.name(),
+         );
++        if let Some(vertical) = self.look_sensitivity_y {
++            text.push_str(&format!("lookSensitivityY:{vertical}\n"));
++        }
++        text.push_str(&format!(
++            "toggleSprint:{}\nhideTouchControls:{}\n",
++            bool_text(self.toggle_sprint),
++            bool_text(self.hide_touch_controls),
++        ));
+         text.push_str(&format!(
+             "craftOnServers:{}\ngameplayGuide:{}\npointerSpeed:{}\nscrollSpeed:{}\nrepeatDelay:{}\nrepeatInterval:{}\n",
+             bool_text(self.craft_on_servers),
+@@ -964,8 +991,24 @@ impl PadSettings {
+         text
+     }
+     pub fn default_of(action: &str) -> Option<Button> {
++        if cfg!(target_os = "ios") {
++            return Self::ios_default_of(action);
++        }
+         ACTIONS.iter().find(|a| a.0 == action).and_then(|a| a.1)
+     }
++
++    pub fn ios_default_of(action: &str) -> Option<Button> {
++        match action {
++            "key.sneak" => Some(Button::East),
++            "key.pickItem" => Some(Button::RightStick),
++            "key.togglePerspective" => Some(Button::DPadUp),
++            "key.playerlist" => Some(Button::DPadLeft),
++            "key.chat" => Some(Button::DPadRight),
++            RADIAL => None,
++            _ => ACTIONS.iter().find(|a| a.0 == action).and_then(|a| a.1),
++        }
++    }
++
+     /// The button an action is bound to.
+     pub fn binding(&self, action: &str) -> Option<Button> {
+         match self.bindings.get(action) {
+@@ -976,13 +1019,13 @@ impl PadSettings {
+     /// Put `action` on `button`, or unbind it. An unknown action, or a button it can't take
+     /// (`can_bind`), changes nothing.
+     pub fn bind(&mut self, action: &str, button: Option<Button>) {
+-        let Some((name, default)) = ACTIONS.iter().find(|a| a.0 == action) else {
++        let Some((name, _)) = ACTIONS.iter().find(|a| a.0 == action) else {
+             return;
+         };
+         if button.is_some_and(|b| !self.can_bind(action, b)) {
+             return;
+         }
+-        if button == *default {
++        if button == Self::default_of(action) {
+             self.bindings.remove(name);
+         } else {
+             self.bindings.insert(name, button);
+@@ -1104,12 +1147,13 @@ pub fn look_delta(
+     }
+     // The vector already has length `len`: scaling by it squares the tilt.
+     let curve = len;
+-    let speed = settings.look_sensitivity * 2.0 * if scoping { 0.25 } else { 1.0 };
++    let speed = 2.0 * if scoping { 0.25 } else { 1.0 };
++    let vertical = settings.look_sensitivity_y.unwrap_or(settings.look_sensitivity);
+     let x = v[0] * curve * if settings.invert_x { -1.0 } else { 1.0 };
+     let y = v[1] * curve * if settings.invert_y { -1.0 } else { 1.0 };
+     (
+-        x * YAW_SPEED * speed * seconds,
+-        -y * PITCH_SPEED * speed * seconds,
++        x * YAW_SPEED * speed * settings.look_sensitivity * seconds,
++        -y * PITCH_SPEED * speed * vertical * seconds,
+     )
+ }
+ 
+diff --git a/crates/horizon-client-input/src/gamepad/ios.rs b/crates/horizon-client-input/src/gamepad/ios.rs
+new file mode 100644
+index 0000000..da8f7f4
+--- /dev/null
++++ b/crates/horizon-client-input/src/gamepad/ios.rs
+@@ -0,0 +1,201 @@
++//! The GameController bridge uses positional controls and a stable wire mask.
++use super::{Button, GlyphStyle, PadSettings, PadState};
++
++const BUTTONS: [(u32, Button); 14] = [
++    (1 << 0, Button::South),
++    (1 << 1, Button::East),
++    (1 << 2, Button::West),
++    (1 << 3, Button::North),
++    (1 << 4, Button::LeftBumper),
++    (1 << 5, Button::RightBumper),
++    (1 << 8, Button::Select),
++    (1 << 9, Button::Start),
++    (1 << 10, Button::LeftStick),
++    (1 << 11, Button::RightStick),
++    (1 << 12, Button::DPadUp),
++    (1 << 13, Button::DPadDown),
++    (1 << 14, Button::DPadLeft),
++    (1 << 15, Button::DPadRight),
++];
++
++pub fn decode(mask: u32, left: [f32; 2], right: [f32; 2], triggers: [f32; 2]) -> PadState {
++    let axis = |value: f32, min: f32| {
++        if value.is_finite() { value.clamp(min, 1.0) } else { 0.0 }
++    };
++    let mut state = PadState {
++        left: left.map(|value| axis(value, -1.0)),
++        right: right.map(|value| axis(value, -1.0)),
++        triggers: triggers.map(|value| axis(value, 0.0)),
++        ..PadState::default()
++    };
++    for (flag, button) in BUTTONS {
++        state.set(button, mask & flag != 0);
++    }
++    state
++}
++
++#[derive(Clone, Copy, Debug, Default)]
++pub struct Sample {
++    pub generation: u64,
++    pub family: Option<GlyphStyle>,
++    pub state: PadState,
++}
++
++#[derive(Default)]
++pub struct Input {
++    latest: Sample,
++    pressed: u32,
++    trigger_max: [f32; 2],
++}
++
++impl Input {
++    pub fn set_device(&mut self, family: Option<GlyphStyle>) {
++        *self = Self {
++            latest: Sample {
++                generation: self.latest.generation.wrapping_add(1),
++                family,
++                ..Sample::default()
++            },
++            ..Self::default()
++        };
++    }
++
++    pub fn update(&mut self, state: PadState) {
++        if self.latest.family.is_none() {
++            return;
++        }
++        self.pressed |= state.buttons & !self.latest.state.buttons;
++        for (peak, value) in self.trigger_max.iter_mut().zip(state.triggers) {
++            *peak = peak.max(value);
++        }
++        self.latest.state = state;
++    }
++
++    /// Keep a press or trigger squeeze that completed between game polls.
++    pub fn take(&mut self) -> Sample {
++        let mut sample = self.latest;
++        sample.state.buttons |= std::mem::take(&mut self.pressed);
++        for (trigger, peak) in sample.state.triggers.iter_mut().zip(self.trigger_max) {
++            *trigger = trigger.max(peak);
++        }
++        self.trigger_max = [0.0; 2];
++        sample
++    }
++}
++
++/// A stick or button held across a handoff must return to rest before it can
++/// start a new action. A finger always has priority while it is on the screen.
++#[derive(Default)]
++pub struct Handoff {
++    pub generation: u64,
++    held: bool,
++    wait_for_neutral: bool,
++}
++
++impl Handoff {
++    pub fn yield_input(&mut self) {
++        self.wait_for_neutral |= self.held;
++    }
++
++    pub fn filter(&mut self, sample: Sample, available: bool, settings: &PadSettings) -> PadState {
++        let active = sample.state.active(settings);
++        if self.generation != sample.generation {
++            self.generation = sample.generation;
++            self.wait_for_neutral = active;
++        }
++        self.held = active;
++        self.wait_for_neutral = active && (self.wait_for_neutral || !available);
++        if available && !self.wait_for_neutral { sample.state } else { PadState::default() }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::gamepad::{Edges, Route, route};
++    use winit::{event::MouseButton, keyboard::KeyCode};
++
++    #[test]
++    fn ios_defaults_match_the_controller_layout() {
++        use Button::*;
++        for (action, button) in [
++            ("key.jump", South), ("key.sneak", East), ("key.swapOffhand", West),
++            ("key.inventory", North), ("key.use", LeftTrigger), ("key.attack", RightTrigger),
++            ("pad.hotbarPrevious", LeftBumper), ("pad.hotbarNext", RightBumper),
++            ("key.sprint", LeftStick), ("key.pickItem", RightStick),
++            ("key.togglePerspective", DPadUp), ("key.drop", DPadDown),
++            ("key.playerlist", DPadLeft), ("key.chat", DPadRight),
++        ] {
++            assert_eq!(PadSettings::ios_default_of(action), Some(button), "{action}");
++        }
++        assert_eq!(PadSettings::ios_default_of("pad.radial"), None);
++    }
++
++    #[test]
++    fn vertical_sensitivity_is_independent_and_old_settings_keep_their_speed() {
++        use crate::gamepad::look_delta;
++        let old = PadSettings::parse("lookSensitivity:0.6\n");
++        let settings = PadSettings::parse("lookSensitivity:0.6\nlookSensitivityY:0.3\ninvertY:true\ntoggleSprint:true\nhideTouchControls:false\n");
++        let (x, y) = look_delta([0.6, 0.6], &old, 0.1, false);
++        let (new_x, new_y) = look_delta([0.6, 0.6], &settings, 0.1, false);
++        assert_eq!(new_x, x);
++        assert_eq!(new_y, -y / 2.0);
++        assert!(settings.toggle_sprint && !settings.hide_touch_controls);
++        assert_eq!(PadSettings::parse(&settings.serialize()), settings);
++    }
++
++    #[test]
++    fn positional_face_buttons_and_triggers_dispatch_distinct_actions() {
++        let settings = PadSettings::default();
++        let mut edges = Edges::default();
++        let mut check = |mask, triggers, button, action| {
++            let state = decode(mask, [0.0; 2], [0.0; 2], triggers);
++            assert_eq!(edges.update(&state, 0.4), [(button, true)]);
++            assert_eq!(settings.actions_of(button), [action]);
++            assert_eq!(edges.update(&PadState::default(), 0.4), [(button, false)]);
++        };
++        check(1 << 0, [0.0, 0.0], Button::South, "key.jump");
++        check(0, [0.0, 1.0], Button::RightTrigger, "key.attack");
++        check(0, [1.0, 0.0], Button::LeftTrigger, "key.use");
++        assert_eq!(route("key.jump"), Some(Route::Key(KeyCode::Space)));
++        assert_eq!(route("key.attack"), Some(Route::Mouse(MouseButton::Left)));
++        assert_eq!(route("key.use"), Some(Route::Mouse(MouseButton::Right)));
++        assert_eq!(decode(0xffff_ffff, [2.0, f32::NAN], [0.0; 2], [0.0; 2]).left, [1.0, 0.0]);
++    }
++
++    #[test]
++    fn short_taps_survive_one_poll_and_disconnect_clears_the_buffer() {
++        let mut input = Input::default();
++        input.set_device(Some(GlyphStyle::Xbox));
++        let tap = decode(1, [0.0; 2], [0.0; 2], [0.0, 0.8]);
++        input.update(tap);
++        input.update(PadState::default());
++        assert_eq!(input.take().state, tap);
++        assert_eq!(input.take().state, PadState::default());
++        input.update(tap);
++        input.set_device(None);
++        assert_eq!(input.take().state, PadState::default());
++    }
++
++    #[test]
++    fn touch_and_device_handoffs_wait_for_neutral() {
++        let settings = PadSettings::default();
++        let mut input = Input::default();
++        let mut handoff = Handoff::default();
++        input.set_device(Some(GlyphStyle::Xbox));
++        handoff.filter(input.take(), true, &settings);
++        let hold = decode(1, [0.0; 2], [0.5, 0.0], [0.0, 0.8]);
++        input.update(hold);
++        assert_eq!(handoff.filter(input.take(), true, &settings), hold);
++        handoff.yield_input();
++        assert_eq!(handoff.filter(input.take(), false, &settings), PadState::default());
++        assert_eq!(handoff.filter(input.take(), true, &settings), PadState::default());
++        input.update(PadState::default());
++        handoff.filter(input.take(), true, &settings);
++        input.update(hold);
++        assert_eq!(handoff.filter(input.take(), true, &settings), hold);
++        input.set_device(Some(GlyphStyle::PlayStation));
++        input.update(hold);
++        assert_eq!(handoff.filter(input.take(), true, &settings), PadState::default());
++    }
++}
+diff --git a/crates/horizon-client-input/src/gameplay_guide.rs b/crates/horizon-client-input/src/gameplay_guide.rs
+index 8e03705..3eb121c 100644
+--- a/crates/horizon-client-input/src/gameplay_guide.rs
++++ b/crates/horizon-client-input/src/gameplay_guide.rs
+@@ -322,6 +322,8 @@ pub fn resolve_menu(f: &MenuFacts) -> Guide {
+     use MenuJob::{LeftStick, PageNext, PagePrev, View};
+     const TAKE: &str = "horizon.controller.guide.take";
+     const MOVE: &str = "horizon.controller.guide.quick_move";
++    let right_click = MenuJob::right_click();
++    let quick_move = MenuJob::quick_move();
+     let under = match f.under {
+         // A result takes only into empty hands or the same stack.
+         Under::Slot {
+@@ -329,7 +331,7 @@ pub fn resolve_menu(f: &MenuFacts) -> Guide {
+             result: true,
+             same,
+             ..
+-        } if !f.carrying || same => vec![Row::new(Confirm, TAKE), Row::new(Extra, MOVE)],
++        } if !f.carrying || same => vec![Row::new(Confirm, TAKE), Row::new(quick_move, MOVE)],
+         Under::Slot { result: true, .. } => Vec::new(),
+         Under::Slot { accepts: false, .. } if f.carrying => Vec::new(),
+         Under::Slot { item, same, .. } if f.carrying => vec![
+@@ -341,12 +343,12 @@ pub fn resolve_menu(f: &MenuFacts) -> Guide {
+                     "horizon.controller.guide.put"
+                 },
+             ),
+-            Row::new(Alternate, "horizon.controller.guide.put_one"),
++            Row::new(right_click, "horizon.controller.guide.put_one"),
+         ],
+         Under::Slot { item: true, .. } => vec![
+             Row::new(Confirm, TAKE),
+-            Row::new(Alternate, "horizon.controller.guide.take_half"),
+-            Row::new(Extra, MOVE),
++            Row::new(right_click, "horizon.controller.guide.take_half"),
++            Row::new(quick_move, MOVE),
+             Row::new(View, "horizon.controller.guide.drop"),
+             Row::new(LeftStick, "horizon.controller.guide.drop_stack"),
+         ],
+@@ -361,8 +363,8 @@ pub fn resolve_menu(f: &MenuFacts) -> Guide {
+                 Confirm,
+                 "horizon.controller.direct_craft",
+             )),
+-            Some(Row::new(Extra, "horizon.controller.guide.place_recipe_all")),
+-            alternatives.then_some(Row::new(Alternate, "horizon.controller.guide.alternatives")),
++            Some(Row::new(quick_move, "horizon.controller.guide.place_recipe_all")),
++            alternatives.then_some(Row::new(right_click, "horizon.controller.guide.alternatives")),
+         ]
+         .into_iter()
+         .flatten()
+@@ -373,7 +375,11 @@ pub fn resolve_menu(f: &MenuFacts) -> Guide {
+         f.book.then_some(Row::pair(
+             PagePrev,
+             PageNext,
+-            "horizon.controller.guide.pages",
++            if cfg!(target_os = "ios") {
++                "horizon.controller.guide.tabs"
++            } else {
++                "horizon.controller.guide.pages"
++            },
+         )),
+         f.book.then_some(Row::pair(
+             GroupPrev,
+diff --git a/crates/horizon-client-input/src/held.rs b/crates/horizon-client-input/src/held.rs
+index 4f125b7..eed7d07 100644
+--- a/crates/horizon-client-input/src/held.rs
++++ b/crates/horizon-client-input/src/held.rs
+@@ -18,6 +18,8 @@ pub enum Source {
+     TouchJump,
+     /// The on-screen sneak and descend controls own their own hold.
+     TouchSneak,
++    /// The on-screen sprint control, independent of the physical stick click.
++    TouchSprint,
+     /// `horizon-ctl`'s `key` and `mouse` and the agent commands that walk and click.
+     Agent,
+     /// A mod's `set_mapping_down`.
+@@ -34,6 +36,7 @@ impl Source {
+             Source::Touchpad => 16,
+             Source::TouchSneak => 32,
+             Source::TouchJump => 64,
++            Source::TouchSprint => 128,
+         }
+     }
+ }
+diff --git a/crates/horizon-client-input/src/keymapping.rs b/crates/horizon-client-input/src/keymapping.rs
+index 99f1634..6736217 100644
+--- a/crates/horizon-client-input/src/keymapping.rs
++++ b/crates/horizon-client-input/src/keymapping.rs
+@@ -89,6 +89,17 @@ impl KeyState {
+         self.is_down = false;
+         self.pad_toggled = false;
+     }
++    /// A controller stopped driving this mapping. Discard its latch, including
++    /// a latch suspended while a menu is open.
++    pub fn clear_pad_toggle(&mut self) -> bool {
++        if !self.pad_toggled {
++            return false;
++        }
++        self.force_up();
++        self.released_by_screen_when_down = false;
++        true
++    }
++
+     /// `KeyboardHandler.keyPress` for this mapping's key: a release sets it up
+     /// (`KeyMapping.set(key, false)`); a press or a repeat with no screen open
+     /// sets it down and clicks it (`KeyMapping.set(key, true)`, `KeyMapping.click`).
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+index 57db8a2..db2a6f8 100644
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -67,40 +67,33 @@ static IOS_KEYBOARD_MOUSE_ACTIVE: AtomicBool = AtomicBool::new(false);
+ static IOS_HARDWARE_MOUSE: AtomicBool = AtomicBool::new(false);
+ 
+ #[cfg(target_os = "ios")]
+-static IOS_GAMEPAD_ATTACHED: AtomicBool = AtomicBool::new(false);
++static IOS_GAMEPAD: std::sync::LazyLock<std::sync::Mutex<crate::gamepad::ios::Input>> =
++    std::sync::LazyLock::new(Default::default);
+ 
+ #[cfg(target_os = "ios")]
+-static IOS_GAMEPAD: std::sync::Mutex<Option<crate::gamepad::PadState>> =
+-    std::sync::Mutex::new(None);
+-
+-#[cfg(target_os = "ios")]
+-pub fn set_ios_gamepad_attached(attached: bool) {
+-    IOS_GAMEPAD_ATTACHED.store(attached, Ordering::SeqCst);
+-}
+-
+-#[cfg(target_os = "ios")]
+-pub(crate) fn ios_gamepad_attached() -> bool {
+-    IOS_GAMEPAD_ATTACHED.load(Ordering::SeqCst)
++pub fn set_ios_gamepad_device(family: i32) {
++    use crate::gamepad::GlyphStyle;
++    let style = match family {
++        1 => Some(GlyphStyle::Xbox),
++        2 => Some(GlyphStyle::PlayStation),
++        3 => Some(GlyphStyle::Nintendo),
++        _ => None,
++    };
++    if let Ok(mut pad) = IOS_GAMEPAD.lock() {
++        pad.set_device(style);
++    }
+ }
+ 
+ #[cfg(target_os = "ios")]
+ pub fn set_ios_gamepad_state(buttons: u32, left: [f32; 2], right: [f32; 2], triggers: [f32; 2]) {
+-    let axis = |value: f32| if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
+-    let trigger = |value: f32| if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 };
+-    let state = crate::gamepad::PadState {
+-        buttons: buttons & 0xffff,
+-        left: left.map(axis),
+-        right: right.map(axis),
+-        triggers: triggers.map(trigger),
+-    };
+     if let Ok(mut pad) = IOS_GAMEPAD.lock() {
+-        *pad = Some(state);
++        pad.update(crate::gamepad::ios::decode(buttons, left, right, triggers));
+     }
+ }
+ 
+ #[cfg(target_os = "ios")]
+-pub(crate) fn ios_gamepad_state() -> crate::gamepad::PadState {
+-    IOS_GAMEPAD.lock().ok().and_then(|pad| *pad).unwrap_or_default()
++pub(crate) fn take_ios_gamepad_sample() -> crate::gamepad::ios::Sample {
++    IOS_GAMEPAD.lock().map(|mut pad| pad.take()).unwrap_or_default()
+ }
+ 
+ #[cfg(target_os = "ios")]
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index e721e3d..daa632f 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -1205,8 +1205,8 @@ struct Game<'a> {
+     touch_attack_down: bool,
+     /// Whether the player is currently using the iOS keyboard/mouse controls.
+     ios_keyboard_mouse_mode: bool,
+-    /// A connected controller hides the on-screen controls.
+-    ios_gamepad_attached: bool,
++    /// The last input came from the iOS controller.
++    ios_gamepad_active: bool,
+     #[cfg(target_os = "ios")]
+     ios_direct_touches: HashSet<u64>,
+     #[cfg(target_os = "ios")]
+@@ -10371,15 +10371,6 @@ impl Game<'_> {
+                             && self.ios_direct_touches.is_empty()
+                             && crate::entry::ios_keyboard_mouse_active();
+                         self.set_ios_keyboard_mouse_mode(event_loop, keyboard_mouse);
+-                        let gamepad = crate::entry::ios_gamepad_attached();
+-                        if self.ios_gamepad_attached != gamepad {
+-                            self.ios_gamepad_attached = gamepad;
+-                            self.touch.clear();
+-                            self.clear_pixel_touch();
+-                            self.pixel_inventory = None;
+-                            self.pad.inject_state(Default::default());
+-                            self.reset_touchpad_context(event_loop, None);
+-                        }
+                         let mouse = crate::entry::ios_hardware_mouse();
+                         let mouse_look = mouse
+                             && self.keyboard_mouse
+@@ -10890,7 +10881,7 @@ impl<'a> Game<'a> {
+             pixel_touch: Default::default(),
+             pixel_inventory: None,
+             ios_keyboard_mouse_mode: false,
+-            ios_gamepad_attached: false,
++            ios_gamepad_active: false,
+             #[cfg(target_os = "ios")]
+             ios_direct_touches: HashSet::new(),
+             #[cfg(target_os = "ios")]
+diff --git a/crates/horizon-client/src/game/interface/pad/mod.rs b/crates/horizon-client/src/game/interface/pad/mod.rs
+index 9b57ade..ee17b06 100644
+--- a/crates/horizon-client/src/game/interface/pad/mod.rs
++++ b/crates/horizon-client/src/game/interface/pad/mod.rs
+@@ -5,7 +5,6 @@
+ //! injects a virtual pad on top of the real one.
+ use super::event_loop::EventLoopCtl;
+ use super::{Game, Screen};
+-use horizon_client::actions::Action;
+ use horizon_client::held::Source;
+ use horizon_client::{
+     Result,
+@@ -14,7 +13,7 @@ use horizon_client::{
+     gamepad::{
+         self, Button, Edges, GlyphOf, GlyphStyle, HealthWatch, MenuJob, PadState, Route, Rumble,
+     },
+-    keymapping::SNEAK,
++    keymapping::{SNEAK, SPRINT},
+     pad_glyph::{Glyph, Glyphs},
+ };
+ use horizon_client_input::radial;
+@@ -60,8 +59,11 @@ pub(super) struct Pads {
+     touch_input: bool,
+     touch_jump: bool,
+     touch_jump_pressed_at: Option<u64>,
++    touch_sprint: bool,
++    touch_sprint_pressed_at: Option<u64>,
+     /// The on-screen controls have already applied their own sneak trigger modes.
+     touch_sneak: bool,
++    ios_descending: bool,
+     touch_sneak_pressed_at: Option<u64>,
+     /// The virtual pad was in use at the last poll.
+     virtual_input: bool,
+@@ -69,6 +71,8 @@ pub(super) struct Pads {
+     taps: Vec<Button>,
+     pub(super) edges: Edges,
+     activity: gamepad::Activity,
++    #[cfg(target_os = "ios")]
++    ios_handoff: gamepad::ios::Handoff,
+     context: Option<Context>,
+     blocked_sticks: [bool; 2],
+     /// Releases use the action that received the press, even after a rebind.
+@@ -289,6 +293,10 @@ impl Pads {
+         edges
+     }
+ 
++    pub(super) fn ios_descent_held(&self) -> bool {
++        self.ios_descending
++    }
++
+     /// The on-screen touch controls' state, as the virtual pad's.
+     pub(super) fn inject_state(&mut self, mut state: PadState) {
+         self.touch_input = state != PadState::default();
+@@ -296,6 +304,10 @@ impl Pads {
+         self.touch_sneak = state.held(Button::RightStick);
+         state.set(Button::South, false);
+         state.set(Button::RightStick, false);
++        if cfg!(target_os = "ios") {
++            self.touch_sprint = state.held(Button::LeftStick);
++            state.set(Button::LeftStick, false);
++        }
+         self.injected = state;
+     }
+     /// A replay's pad button, in place of `pad`'s line.
+@@ -390,8 +402,55 @@ impl Game<'_> {
+         }
+     }
+ 
++    #[cfg(target_os = "ios")]
++    fn ios_gamepad_input(&mut self, event_loop: &dyn EventLoopCtl) -> PadState {
++        let sample = crate::entry::take_ios_gamepad_sample();
++        if self.pad.ios_handoff.generation != sample.generation {
++            self.yield_ios_gamepad(event_loop);
++            self.pad.style = sample.family.unwrap_or(GlyphStyle::Auto);
++        }
++        let available = self.focused
++            && self.ios_direct_touches.is_empty()
++            && self.settings.controller.enabled
++            && !self.scripted_run();
++        if !available {
++            self.yield_ios_gamepad(event_loop);
++        }
++        let hardware = self.pad.ios_handoff.filter(sample, available, &self.settings.controller);
++        if self.pad.feed.is_none() && hardware.active(&self.settings.controller) && !self.ios_gamepad_active {
++            self.ios_gamepad_active = true;
++            crate::entry::note_ios_touch_input();
++            self.set_ios_keyboard_mouse_mode(event_loop, false);
++            self.reset_touchpad_context(event_loop, None);
++            self.touch.clear();
++            self.clear_pixel_touch();
++            self.pixel_inventory = None;
++            self.pad.inject_state(PadState::default());
++        }
++        hardware
++    }
++
++    #[cfg(target_os = "ios")]
++    pub(super) fn yield_ios_gamepad(&mut self, event_loop: &dyn EventLoopCtl) {
++        self.pad.ios_handoff.yield_input();
++        if self.ios_gamepad_active {
++            self.ios_gamepad_active = false;
++            self.pad.in_use = false;
++            self.pad.keyboard_took_over = true;
++            self.pad_cancel_inputs(event_loop);
++            for slot in [SNEAK, SPRINT] {
++                if self.toggles.0[slot].clear_pad_toggle() {
++                    self.sync_toggle(slot);
++                }
++            }
++            self.ui.options.pad_driving = false;
++        }
++    }
++
+     /// Once per loop iteration: read the pads and act on button changes.
+     pub(super) fn poll_pads(&mut self, event_loop: &dyn EventLoopCtl) {
++        #[cfg(target_os = "ios")]
++        let ios_hardware = self.ios_gamepad_input(event_loop);
+         self.poll_touch_movement();
+         self.pad.virtual_input = self.pad.injected != PadState::default();
+         let context = self.pad_context();
+@@ -423,7 +482,7 @@ impl Game<'_> {
+             _ if self.scripted_run() => PadState::default(),
+             Some(state) => state,
+             #[cfg(target_os = "ios")]
+-            None => crate::entry::ios_gamepad_state(),
++            None => ios_hardware,
+             #[cfg(not(target_os = "ios"))]
+             None => self.pad.read(),
+         };
+@@ -551,6 +610,18 @@ impl Game<'_> {
+                 self.keys.release(&jump, Source::TouchJump);
+             }
+         }
++        let sprint = KeyCode::ControlLeft;
++        if playing && self.pad.touch_sprint {
++            if self.keys.press(sprint, Source::TouchSprint) {
++                self.pad.touch_sprint_pressed_at = Some(self.ticks);
++                if let Err(error) = self.key_pressed(sprint, sprint) {
++                    log::warn!("Horizon: touch sprint: {error}");
++                }
++            }
++        } else if !playing || self.pause || self.pad.touch_sprint_pressed_at != Some(self.ticks) {
++            self.pad.touch_sprint_pressed_at = None;
++            self.keys.release(&sprint, Source::TouchSprint);
++        }
+         let key = KeyCode::ShiftLeft;
+         if playing && self.pad.touch_sneak {
+             if !self.keys.held_by(&key, Source::TouchSneak) {
+@@ -626,6 +697,8 @@ impl Game<'_> {
+     }
+ 
+     pub(super) fn pad_yield_input(&mut self, event_loop: &dyn EventLoopCtl) {
++        #[cfg(target_os = "ios")]
++        self.yield_ios_gamepad(event_loop);
+         if self.pad.in_use {
+             self.pad.in_use = false;
+             self.pad_cancel_inputs(event_loop);
+@@ -693,7 +766,17 @@ impl Game<'_> {
+         // Releases always reach the mappings, so nothing stays held when a
+         // screen opened in between.
+         let actions = if down {
+-            let mut actions = self.settings.controller.actions_of(button);
++            let mut actions = if cfg!(target_os = "ios") && self.pad.touch_input {
++                // The touch profile produces these positional signals for legacy actions.
++                // A physical controller rebind must not change their meaning.
++                match button {
++                    Button::LeftTrigger => vec!["key.use"],
++                    Button::North => vec!["key.inventory"],
++                    _ => Vec::new(),
++                }
++            } else {
++                self.settings.controller.actions_of(button)
++            };
+             // An opener sharing its button (marked in the binds list) has it to
+             // itself wherever it can open, and gives it up elsewhere.
+             if actions.contains(&gamepad::RADIAL) {
+@@ -716,6 +799,21 @@ impl Game<'_> {
+ 
+     /// A bound action: a vanilla mapping acts as its default key or mouse
+     /// button, like a rebound keyboard key.
++    fn toggle_pad_movement(&mut self, slot: usize, key: KeyCode, down: bool) -> Result<()> {
++        if !down {
++            return Ok(());
++        }
++        let screen_open = self.pad_in_menu();
++        let was = self.keys.raw(&key);
++        self.toggles.pad_toggle(slot, screen_open);
++        self.sync_toggle(slot);
++        if !was && self.keys.raw(&key) {
++            self.keys.press(key, Source::Pad);
++            self.keys.release(&key, Source::Keyboard);
++        }
++        self.key_pressed(key, key)
++    }
++
+     fn pad_action(&mut self, action: &str, down: bool) -> Result<()> {
+         let Some(route) = gamepad::route(action) else {
+             log::warn!("Horizon: controller action {action} has no handler");
+@@ -737,24 +835,29 @@ impl Game<'_> {
+                 Ok(())
+             }
+             Route::Sneak
+-                if self.settings.controller.toggle_sneak && !self.settings.toggle_crouch =>
++                if cfg!(target_os = "ios")
++                    && (self.pad.ios_descending
++                        || (down && self.player.as_ref().is_some_and(|player| player.flying))) =>
+             {
+-                // A stick click flips sneaking instead of holding it, as
+-                // vanilla's toggle crouch does: a screen opening releases it
+-                // and closing restores it (ToggleKeyMapping).
+-                if !down {
+-                    return Ok(());
+-                }
+-                let screen_open = self.screen != Screen::Playing || self.title.is_some();
+-                let was = self.keys.held(Action::Sneak);
+-                self.toggles.pad_toggle(SNEAK, screen_open);
+-                self.sync_toggle(SNEAK);
+-                if !was && self.keys.held(Action::Sneak) {
+-                    // The pad's latch: a keyboard handoff leaves it.
++                // Flight descent follows the button even with toggle sneak enabled.
++                self.pad.ios_descending = down;
++                if down {
+                     self.keys.press(KeyCode::ShiftLeft, Source::Pad);
+-                    self.keys.release(&KeyCode::ShiftLeft, Source::Keyboard);
++                } else {
++                    self.keys.release(&KeyCode::ShiftLeft, Source::Pad);
+                 }
+-                self.key_pressed(KeyCode::ShiftLeft, KeyCode::ShiftLeft)
++                Ok(())
++            }
++            Route::Sneak
++                if self.settings.controller.toggle_sneak
++                    && (cfg!(target_os = "ios") || !self.settings.toggle_crouch) =>
++            {
++                self.toggle_pad_movement(SNEAK, KeyCode::ShiftLeft, down)
++            }
++            Route::Key(KeyCode::ControlLeft)
++                if cfg!(target_os = "ios") && self.settings.controller.toggle_sprint =>
++            {
++                self.toggle_pad_movement(SPRINT, KeyCode::ControlLeft, down)
+             }
+             Route::Sneak => self.mapped_key(
+                 KeyCode::ShiftLeft,
+@@ -880,7 +983,12 @@ impl Game<'_> {
+         {
+             return None;
+         }
+-        gamepad::move_vector(self.pad.state.left, settings.move_deadzone)
++        let deadzone = if cfg!(target_os = "ios") && self.pad.touch_input {
++            0.15
++        } else {
++            settings.move_deadzone
++        };
++        gamepad::move_vector(self.pad.state.left, deadzone)
+     }
+ 
+     /// The right stick turns the view, once per frame (`Entity.turn`).
+diff --git a/crates/horizon-client/src/game/interface/pad/parity_tests.rs b/crates/horizon-client/src/game/interface/pad/parity_tests.rs
+index 57a55da..5c01ddc 100644
+--- a/crates/horizon-client/src/game/interface/pad/parity_tests.rs
++++ b/crates/horizon-client/src/game/interface/pad/parity_tests.rs
+@@ -89,6 +89,19 @@ fn pad_release(game: &mut Game, button: Button) {
+     game.pad_button(&NoEventLoop, button, false).unwrap();
+ }
+ 
++#[test]
++#[ignore = "requires HORIZON_TEST_RESOURCES"]
++fn an_idle_touch_frame_keeps_the_controller_attack_held() {
++    playing(|game| {
++        pad_press(game, Button::RightTrigger, "key.attack");
++        assert!(game.left);
++        game.apply_touch_attack(false, false);
++        assert!(game.left, "the trigger still owns attack");
++        pad_release(game, Button::RightTrigger);
++        assert!(!game.left);
++    });
++}
++
+ #[test]
+ #[ignore = "requires HORIZON_TEST_RESOURCES"]
+ fn touch_jump_reaches_gameplay_when_controller_jump_is_disabled() {
+diff --git a/crates/horizon-client/src/game/interface/pad_actions.rs b/crates/horizon-client/src/game/interface/pad_actions.rs
+index 844b80c..a3e89d9 100644
+--- a/crates/horizon-client/src/game/interface/pad_actions.rs
++++ b/crates/horizon-client/src/game/interface/pad_actions.rs
+@@ -27,10 +27,12 @@ fn action_for_job(job: MenuJob, declared: &[DeclaredAction]) -> Option<DeclaredA
+             .or_else(|| find(Action::Done))
+     };
+     match job {
+-        MenuJob::Alternate => find(Action::Apply).or_else(|| find(Action::Options)),
++        MenuJob::Alternate if !cfg!(target_os = "ios") => {
++            find(Action::Apply).or_else(|| find(Action::Options))
++        }
+         MenuJob::Back => leave().or_else(|| find(Action::Exit)),
+         // B is taken by leaving the screen: Y goes to the exit.
+-        MenuJob::Extra => leave().and_then(|_| find(Action::Exit)),
++        MenuJob::Extra if !cfg!(target_os = "ios") => leave().and_then(|_| find(Action::Exit)),
+         _ => None,
+     }
+ }
+diff --git a/crates/horizon-client/src/game/interface/pad_menu.rs b/crates/horizon-client/src/game/interface/pad_menu.rs
+index df497fd..4d72e0f 100644
+--- a/crates/horizon-client/src/game/interface/pad_menu.rs
++++ b/crates/horizon-client/src/game/interface/pad_menu.rs
+@@ -24,7 +24,7 @@ use horizon_client::actions::Action;
+ use horizon_client::{
+     Result,
+     creative::Creative,
+-    gamepad::{self, Button, Rect},
++    gamepad::{self, Button, MenuJob, Rect},
+     hud::HudBatch,
+     options_ui::{Event, Page},
+     osk::{self, Keyboard},
+@@ -148,6 +148,7 @@ pub(super) struct MenuCursor {
+     os_hidden: bool,
+     /// Polls since a menu opened (its widgets are drawn after one frame).
+     open_polls: u32,
++    ios_pointer: bool,
+     /// Focus mode: the focused target as last drawn.
+     pub(super) focus: Option<Target>,
+     /// The left stick's step direction last poll.
+@@ -382,7 +383,7 @@ impl Game<'_> {
+     }
+ 
+     pub(super) fn pad_focus_mode(&self) -> bool {
+-        self.pad.menu.keyboard || self.pad_navigation_mode()
++        self.pad.menu.keyboard || (!self.pad.menu.ios_pointer && self.pad_navigation_mode())
+     }
+ 
+     /// Where focus can land: buttons drawn last frame, every registered
+@@ -758,6 +759,8 @@ impl Game<'_> {
+         button: Button,
+         down: bool,
+     ) -> Result<()> {
++        let right_click = MenuJob::right_click().button();
++        let quick_move = MenuJob::quick_move().button();
+         if !down {
+             match button {
+                 Button::LeftTrigger if self.pad.menu.trigger.is_some() => {
+@@ -775,7 +778,7 @@ impl Game<'_> {
+                 Button::South if self.pad.menu.held[0] => {
+                     self.pad_pointer_button(event_loop, false, false)
+                 }
+-                Button::West if self.pad.menu.held[1] => {
++                b if b == right_click && self.pad.menu.held[1] => {
+                     self.pad_pointer_button(event_loop, true, false)
+                 }
+                 b if self.pad.menu.repeat.is_some_and(|r| r.0 == b) => self.pad.menu.repeat = None,
+@@ -946,9 +949,9 @@ impl Game<'_> {
+             }
+             // A sign has no field to press, so A opens its keyboard from anywhere on it.
+             Button::South if !prompt && self.sign_edit.is_some() => self.pad_open_keyboard(),
+-            Button::South | Button::West => {
++            b if b == Button::South || b == right_click => {
+                 self.pad_take_pointer(event_loop);
+-                self.pad_pointer_button(event_loop, button == Button::West, true);
++                self.pad_pointer_button(event_loop, b == right_click, true);
+                 // A on a text field in pointer mode opens the keyboard, as
+                 // in focus mode (not the right click).
+                 if button == Button::South
+@@ -958,8 +961,8 @@ impl Game<'_> {
+                     self.pad_open_keyboard();
+                 }
+             }
+-            // Y in an inventory: a shift-click (quick move).
+-            Button::North if matches!(self.screen, Screen::Inventory | Screen::Creative) => {
++            // Quick move in an inventory is a shift-click.
++            b if b == quick_move && matches!(self.screen, Screen::Inventory | Screen::Creative) => {
+                 self.pad_take_pointer(event_loop);
+                 let in_keys = self.keys.held(Action::Sneak);
+                 self.keys.insert(KeyCode::ShiftLeft);
+@@ -992,7 +995,9 @@ impl Game<'_> {
+                 self.pad.menu.repeat = Some((button, Instant::now(), false));
+             }
+             // The recipe book open: bumpers turn its pages, triggers change its category.
+-            Button::LeftBumper | Button::RightBumper if self.pad_recipe_book_showing() => {
++            Button::LeftBumper | Button::RightBumper
++                if !cfg!(target_os = "ios") && self.pad_recipe_book_showing() =>
++            {
+                 self.pad_recipe_page(button == Button::RightBumper);
+             }
+             // On the crafting book LT waits for its release, as LT + A crafts there; RT, and
+@@ -1035,6 +1040,9 @@ impl Game<'_> {
+             self.ui.options.split_setup.pad_button(button);
+             return;
+         }
++        if cfg!(target_os = "ios") {
++            self.pad.menu.ios_pointer = false;
++        }
+         if self.pad_focus_mode() {
+             let targets = self.pad_targets();
+             if !targets.is_empty() {
+@@ -1515,6 +1523,16 @@ impl Game<'_> {
+             self.pad_show_os_pointer(true);
+             return;
+         }
++        if cfg!(target_os = "ios")
++            && self.pad.in_use
++            && !self.prompt_open()
++            && self.pad.menu.osk.is_none()
++            && !self.pad_holding_slider()
++            && gamepad::radial(self.pad.state.left, self.settings.controller.move_deadzone) != [0.0; 2]
++        {
++            self.pad.menu.ios_pointer = true;
++            self.pad.menu.focus = None;
++        }
+         let focus_mode = self.pad_focus_mode();
+         let targets = if focus_mode {
+             self.pad_targets()
+@@ -2023,6 +2041,7 @@ impl Game<'_> {
+             }
+         }
+         self.pad.menu.repeat = None;
++        self.pad.menu.ios_pointer = false;
+         self.pad.menu.stick = None;
+         self.pad.menu.wheel = [0.0; 2];
+         self.pad.menu.moving = false;
+diff --git a/crates/horizon-client/src/game/interface/play_input.rs b/crates/horizon-client/src/game/interface/play_input.rs
+index 4f55b46..799d59b 100644
+--- a/crates/horizon-client/src/game/interface/play_input.rs
++++ b/crates/horizon-client/src/game/interface/play_input.rs
+@@ -54,10 +54,13 @@ impl Game<'_> {
+         let key = [KeyCode::ShiftLeft, KeyCode::ControlLeft][slot];
+         if self.toggles.is_down(slot) {
+             self.keys.insert(key);
++        } else if slot == SNEAK && self.pad.ios_descent_held() {
++            self.keys.retain_source(&key, Source::TouchSneak);
++            self.keys.press(key, Source::Pad);
+         } else if slot == SNEAK {
+             self.keys.retain_source(&key, Source::TouchSneak);
+         } else {
+-            self.keys.remove(&key);
++            self.keys.retain_source(&key, Source::TouchSprint);
+         }
+     }
+     /// The touchpad owns its modifier keys independently of the window.
+@@ -178,7 +181,7 @@ impl Game<'_> {
+                     .translate_all(*physical)
+                     .contains(&Ok(key))
+             }),
+-            Source::Agent | Source::Mod | Source::TouchSneak | Source::TouchJump => false,
++            Source::Agent | Source::Mod | Source::TouchSneak | Source::TouchJump | Source::TouchSprint => false,
+         }
+     }
+     /// Apply a physical key to every mapping bound to it.
+@@ -270,6 +273,7 @@ impl Game<'_> {
+             _ => None,
+         };
+         if let Some((slot, option)) = toggle {
++            let option = option && !(cfg!(target_os = "ios") && source == Source::Pad);
+             let action = match (pressed, repeat) {
+                 (false, _) => KeyAction::Release,
+                 (_, false) => KeyAction::Press,
+@@ -332,6 +336,7 @@ impl Game<'_> {
+             self.toggles.screen_opened(options);
+             self.keys.release(&KeyCode::Space, Source::TouchJump);
+             self.keys.release(&KeyCode::ShiftLeft, Source::TouchSneak);
++            self.keys.release(&KeyCode::ControlLeft, Source::TouchSprint);
+         }
+         self.sync_toggle(0);
+         self.sync_toggle(1);
+@@ -422,7 +427,7 @@ impl Game<'_> {
+             return true;
+         }
+         match source {
+-            Source::Keyboard | Source::Agent | Source::Mod | Source::TouchSneak | Source::TouchJump => {
++            Source::Keyboard | Source::Agent | Source::Mod | Source::TouchSneak | Source::TouchJump | Source::TouchSprint => {
+                 self.input_holds(mapping)
+             }
+             Source::Touchpad if self.input_holds(mapping)
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+index 73398df..efc42d5 100644
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -16,9 +16,8 @@ impl Game<'_> {
+         self.keyboard_mouse_mode() && !self.touch.uses_launcher_keypad()
+     }
+ 
+-    /// A connected controller aims like the mouse: the HUD keeps the crosshair.
+     pub(super) fn gamepad_hides_touch(&self) -> bool {
+-        self.ios_gamepad_attached
++        self.ios_gamepad_active && self.settings.controller.hide_touch_controls
+     }
+ 
+     #[cfg(target_os = "ios")]
+@@ -30,6 +29,9 @@ impl Game<'_> {
+         if self.ios_keyboard_mouse_mode == active {
+             return;
+         }
++        if active {
++            self.yield_ios_gamepad(event_loop);
++        }
+         self.ios_keyboard_mouse_mode = active;
+         self.touch.set_touchpad_hardware_mode(active);
+         if self.default_touch_ui_hidden() {
+@@ -51,6 +53,7 @@ impl Game<'_> {
+         use winit::event::TouchPhase;
+         match touch.phase {
+             TouchPhase::Started => {
++                self.yield_ios_gamepad(event_loop);
+                 self.ios_direct_touches.insert(touch.id as u64);
+                 crate::entry::note_ios_touch_input();
+                 self.set_ios_keyboard_mouse_mode(event_loop, false);
+@@ -367,7 +370,9 @@ impl Game<'_> {
+         if held {
+             self.toggles.0[2].set_down(true, false);
+             self.left = self.toggles.is_down(2);
+-        } else if !self.mouse_mapping_held_elsewhere(button, Source::Pad) {
++        } else if !self.input_holds("key.attack")
++            && !self.mouse_mapping_held_elsewhere(button, Source::Pad)
++        {
+             // Releasing is idempotent and must run even when the previous
+             // frame already saw no attack. Otherwise a release that arrives
+             // after a screen transition can leave left stuck down and mine
+diff --git a/crates/horizon-client/src/game/network/remote/pixel_touch_tests.rs b/crates/horizon-client/src/game/network/remote/pixel_touch_tests.rs
+index 83beabe..2cfaff7 100644
+--- a/crates/horizon-client/src/game/network/remote/pixel_touch_tests.rs
++++ b/crates/horizon-client/src/game/network/remote/pixel_touch_tests.rs
+@@ -310,16 +310,19 @@ fn hidden_touch_crosshair_keeps_the_attack_indicator_setting() {
+     });
+ }
+ 
+-/// A connected controller aims like the mouse, so the pixel scheme shows the
+-/// centred crosshair for it as it does for a keyboard and mouse.
++/// Aim follows active input even when the controller is set to keep touch controls visible.
+ #[test]
+-fn connected_gamepad_shows_the_pixel_crosshair() {
++fn active_gamepad_shows_the_pixel_crosshair() {
+     with_pressing_game(|game, _, _| {
+         pixel_game(game);
+         assert!(!game.pixel_touch_crosshair(), "touch alone hides the pixel crosshair");
+-        game.ios_gamepad_attached = true;
++        game.ios_gamepad_active = true;
++        assert!(game.gamepad_hides_touch());
+         assert!(game.pixel_touch_crosshair());
+-        game.ios_gamepad_attached = false;
++        game.settings.controller.hide_touch_controls = false;
++        assert!(!game.gamepad_hides_touch());
++        assert!(game.pixel_touch_crosshair());
++        game.ios_gamepad_active = false;
+         game.ios_keyboard_mouse_mode = true;
+         assert!(game.pixel_touch_crosshair());
+     });
+diff --git a/crates/horizon-client/src/game/runtime/pixel_touch.rs b/crates/horizon-client/src/game/runtime/pixel_touch.rs
+index a8540c9..24c71be 100644
+--- a/crates/horizon-client/src/game/runtime/pixel_touch.rs
++++ b/crates/horizon-client/src/game/runtime/pixel_touch.rs
+@@ -246,7 +246,7 @@ impl Game<'_> {
+     pub(super) fn pixel_touch_crosshair(&self) -> bool {
+         !self.touch.settings.experimental_pixel_touch
+             || self.keyboard_mouse_mode()
+-            || self.gamepad_hides_touch()
++            || self.ios_gamepad_active
+             || self.touch.crosshair()
+     }
+ }

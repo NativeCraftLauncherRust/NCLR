@@ -147,8 +147,24 @@ def check_preparation():
         paths += [horizon / path for path in (
             'crates/horizon-client-render/src/auth.rs',
             'crates/horizon-client-render/src/touch/touchpad.rs',
+            'crates/horizon-client-render/src/controlify_ui.rs',
+            'crates/horizon-client-render/src/pad_glyph.rs',
+            'crates/horizon-client-render/src/hud_kit/hint.rs',
+            'crates/horizon-client/src/game/interface/pad/guide.rs',
+            'crates/horizon-client-render/src/radial_editor.rs',
+            'crates/horizon-client-render/src/controller_ui.rs',
+            'crates/horizon-client-render/src/options_ui.rs',
+            'crates/horizon-client/assets/horizon/lang/zh_cn.json',
+            'crates/horizon-client-render/src/controlify_assets/controller/xb_a.png',
+            'crates/horizon-client-render/src/controlify_assets/ui/virtual_mouse.png',
+            'crates/horizon-client/src/osk.rs',
             'crates/horizon-client/src/game/interface/pointer_capture.rs',
+            'crates/horizon-client/src/entry.rs',
             'crates/horizon-client/src/game/interface/pad/mod.rs',
+            'crates/horizon-client/src/game/interface/pad_menu.rs',
+            'crates/horizon-client/src/game/interface/pad_actions.rs',
+            'crates/horizon-client-input/src/gamepad.rs',
+            'crates/horizon-client-input/src/gamepad/ios.rs',
             'crates/horizon-client/src/game/items/recipe_book.rs',
             'crates/horizon-client/src/game/interface/inventory_slots.rs',
             'crates/horizon-client/src/game/network/remote/mod.rs',
@@ -160,9 +176,10 @@ def check_preparation():
         before = {path: path.read_bytes() for path in paths}
         run(['bash', 'scripts/prepare-horizon.sh'], env=env)
         assert before == {path: path.read_bytes() for path in paths}
+        shutil.rmtree(horizon / 'crates/horizon-client-render/src/controlify_assets')
         env['GIT_CEILING_DIRECTORIES'] = str(horizon.parent)
-        for patch in ('ios-mod-version-compatibility', 'ios-compact-recipe-book',
-                      'ios-gameplay-controls-and-recipes', 'touchpad-button-modes',
+        for patch in ('ios-controller-hint-layout', 'ios-controller-settings-language', 'ios-controlify-ui', 'ios-controller-experience', 'ios-mod-version-compatibility',
+                      'ios-compact-recipe-book', 'ios-gameplay-controls-and-recipes', 'touchpad-button-modes',
                       'ios-mouse-cursor-size', 'ios-mouse-cursor-style', 'ios-locked-mouse-cursor', 'ios-yggdrasil', 'ios-gamepad-touch-visibility', 'ios-controller', 'ios-input-audit',
                       'ios-title-touch', 'ios-frame-generation', 'wasm-reservation', 'wasm-memory',
                       'touchpad-sneak', 'touchpad-attack-indicator', 'touchpad-chat-scene', 'touchpad-esc-art',

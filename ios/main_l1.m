@@ -42,7 +42,7 @@ extern void horizon_ios_hardware_mouse_scroll(double dx, double dy);
 extern void horizon_ios_gamepad_state(uint32_t buttons, float left_x, float left_y,
                                       float right_x, float right_y, float left_trigger,
                                       float right_trigger);
-extern void horizon_ios_set_gamepad_attached(int attached);
+extern void horizon_ios_gamepad_device(int family);
 extern void horizon_ios_text_commit(const char *text);
 extern void horizon_ios_set_text_input_hooks(void (*begin)(void), void (*end)(void));
 extern void horizon_ios_touch(uint64_t touch_id, int phase, double x, double y);
@@ -1125,6 +1125,144 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 - (CGFloat)pixelScaleForView:(UIView *)view;
 @end
 
+// Stable bridge flags. Rust translates these to Horizon's positional buttons.
+typedef NS_OPTIONS(uint32_t, NCLRGamepadButtons) {
+    NCLRGamepadSouth = 1u << 0,
+    NCLRGamepadEast = 1u << 1,
+    NCLRGamepadWest = 1u << 2,
+    NCLRGamepadNorth = 1u << 3,
+    NCLRGamepadLeftBumper = 1u << 4,
+    NCLRGamepadRightBumper = 1u << 5,
+    NCLRGamepadSelect = 1u << 8,
+    NCLRGamepadStart = 1u << 9,
+    NCLRGamepadLeftStick = 1u << 10,
+    NCLRGamepadRightStick = 1u << 11,
+    NCLRGamepadUp = 1u << 12,
+    NCLRGamepadDown = 1u << 13,
+    NCLRGamepadLeft = 1u << 14,
+    NCLRGamepadRight = 1u << 15,
+};
+
+typedef NS_ENUM(int, NCLRGamepadFamily) {
+    NCLRGamepadNone,
+    NCLRGamepadXbox,
+    NCLRGamepadPlayStation,
+    NCLRGamepadNintendo,
+    NCLRGamepadDualShock4,
+    NCLRGamepadDualShock3,
+    NCLRGamepadSteam,
+    NCLRGamepadGeneric,
+};
+
+static GCExtendedGamepad *NCLRGamepadProfile;
+static BOOL NCLRGamepadSuspended;
+
+static NCLRGamepadFamily NCLRGamepadFamilyForProfile(GCExtendedGamepad *profile) {
+    NSString *category = profile.controller.productCategory;
+    NSString *name = profile.controller.vendorName;
+    if ([category isEqualToString:GCProductCategoryDualSense] ||
+        [name localizedCaseInsensitiveContainsString:@"DualSense"]) {
+        return NCLRGamepadPlayStation;
+    }
+    if ([category isEqualToString:GCProductCategoryDualShock4] ||
+        [name localizedCaseInsensitiveContainsString:@"DualShock 4"]) {
+        return NCLRGamepadDualShock4;
+    }
+    if ([name localizedCaseInsensitiveContainsString:@"DualShock 3"] ||
+        [name localizedCaseInsensitiveContainsString:@"PLAYSTATION(R)3"]) {
+        return NCLRGamepadDualShock3;
+    }
+    if ([name localizedCaseInsensitiveContainsString:@"Steam"]) return NCLRGamepadSteam;
+    // Apple names the controls by position. The original symbol exposes the
+    // Nintendo labels without depending on a localized controller name.
+    if ([profile.buttonB.unmappedSfSymbolsName hasPrefix:@"a.circle"] ||
+        [category localizedCaseInsensitiveContainsString:@"Nintendo"] ||
+        [category localizedCaseInsensitiveContainsString:@"Switch"] ||
+        [category localizedCaseInsensitiveContainsString:@"Joy-Con"]) {
+        return NCLRGamepadNintendo;
+    }
+    if ([category isEqualToString:GCProductCategoryXboxOne] ||
+        [name localizedCaseInsensitiveContainsString:@"Xbox"] ||
+        [profile.buttonA.unmappedSfSymbolsName hasPrefix:@"a.circle"]) {
+        return NCLRGamepadXbox;
+    }
+    return NCLRGamepadGeneric;
+}
+
+static uint32_t NCLRGamepadButtonMask(GCExtendedGamepad *pad) {
+    uint32_t buttons = 0;
+    if (pad.buttonA.isPressed) buttons |= NCLRGamepadSouth;
+    if (pad.buttonB.isPressed) buttons |= NCLRGamepadEast;
+    if (pad.buttonX.isPressed) buttons |= NCLRGamepadWest;
+    if (pad.buttonY.isPressed) buttons |= NCLRGamepadNorth;
+    if (pad.leftShoulder.isPressed) buttons |= NCLRGamepadLeftBumper;
+    if (pad.rightShoulder.isPressed) buttons |= NCLRGamepadRightBumper;
+    if (pad.buttonOptions.isPressed) buttons |= NCLRGamepadSelect;
+    if (pad.buttonMenu.isPressed) buttons |= NCLRGamepadStart;
+    if (pad.leftThumbstickButton.isPressed) buttons |= NCLRGamepadLeftStick;
+    if (pad.rightThumbstickButton.isPressed) buttons |= NCLRGamepadRightStick;
+    if (pad.dpad.up.isPressed) buttons |= NCLRGamepadUp;
+    if (pad.dpad.down.isPressed) buttons |= NCLRGamepadDown;
+    if (pad.dpad.left.isPressed) buttons |= NCLRGamepadLeft;
+    if (pad.dpad.right.isPressed) buttons |= NCLRGamepadRight;
+    return buttons;
+}
+
+static void NCLRSampleGamepad(GCExtendedGamepad *pad) {
+    if (!pad || pad != NCLRGamepadProfile || NCLRGamepadSuspended) return;
+    horizon_ios_gamepad_state(NCLRGamepadButtonMask(pad),
+        pad.leftThumbstick.xAxis.value, pad.leftThumbstick.yAxis.value,
+        pad.rightThumbstick.xAxis.value, pad.rightThumbstick.yAxis.value,
+        pad.leftTrigger.value, pad.rightTrigger.value);
+}
+
+static void NCLRStopGamepad(void) {
+    NCLRGamepadSuspended = YES;
+    NCLRGamepadProfile.valueChangedHandler = nil;
+    NCLRGamepadProfile = nil;
+    horizon_ios_gamepad_device(NCLRGamepadNone);
+}
+
+static void NCLRRefreshGamepad(void) {
+    if (NCLRGamepadSuspended ||
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+
+    NSArray<GCController *> *controllers = GCController.controllers;
+    GCController *controller = NCLRGamepadProfile.controller;
+    if (!controller || ![controllers containsObject:controller]) {
+        controller = GCController.current;
+        if (!controller.extendedGamepad || ![controllers containsObject:controller]) {
+            controller = nil;
+            for (GCController *candidate in controllers) {
+                if (candidate.extendedGamepad) {
+                    controller = candidate;
+                    break;
+                }
+            }
+        }
+    }
+
+    GCExtendedGamepad *profile = controller.extendedGamepad;
+    if (NCLRGamepadProfile != profile) {
+        NCLRGamepadProfile.valueChangedHandler = nil;
+        NCLRGamepadProfile = profile;
+        NCLRGamepadFamily family = profile ? NCLRGamepadFamilyForProfile(profile) : NCLRGamepadNone;
+        horizon_ios_gamepad_device(family);
+        if (profile) {
+            NCLRLog(@"gamepad: %@ (%@), iOS remapping %@", controller.vendorName ?: @"Controller",
+                    controller.productCategory, profile.hasRemappedElements ? @"on" : @"off");
+        }
+    }
+    if (profile && !profile.valueChangedHandler) {
+        controller.handlerQueue = dispatch_get_main_queue();
+        profile.valueChangedHandler = ^(GCExtendedGamepad *pad, GCControllerElement *element) {
+            (void)element;
+            NCLRSampleGamepad(pad);
+        };
+    }
+    NCLRSampleGamepad(profile);
+}
+
 // GameController delivers the key to Horizon independently of UIKit. Claim
 // the same Escape in UIKit so it does not reach iPadOS's pointer-release path.
 @interface NCLRPadEscapeResponder : UIView
@@ -1196,7 +1334,6 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 @property (nonatomic) NSUInteger rawMouseButtons;
 @property (nonatomic) NSUInteger rawMouseScrolls;
 @property (nonatomic) NSUInteger gameMouseMoves;
-@property (nonatomic, strong) GCController *gamepad;
 @property (nonatomic, strong) NSMutableSet<NSNumber *> *keysDown;
 @property (nonatomic, assign) BOOL capsLock;
 @property (nonatomic, assign) BOOL running;
@@ -1261,7 +1398,6 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 - (void)releaseAllButtons;
 - (void)refreshPointerLock;
 - (void)requestPointerLock;
-- (void)sampleGamepad;
 - (void)ensureTouchBridge;
 - (void)ensureTouchBridgeOnWindow:(UIWindow *)window;
 - (void)removeTouchBridge;
@@ -1365,6 +1501,7 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     if (self.running) return;
     [self startMouseObservation];
     self.running = YES;
+    NCLRGamepadSuspended = NO;
     self.gameMouseMoves = 0;
     self.loggedPhoneGameClick = NO;
     self.lastPhoneMouseButton = 0;
@@ -1431,10 +1568,7 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     [self removeTouchBridge];
     [NCLRVirtualMouse.shared stop];
     [self detachKeyboard:YES];
-    self.gamepad.extendedGamepad.valueChangedHandler = nil;
-    self.gamepad = nil;
-    horizon_ios_set_gamepad_attached(0);
-    horizon_ios_gamepad_state(0, 0, 0, 0, 0, 0, 0);
+    NCLRStopGamepad();
     [self refreshPointerLock];
     self.imeActive = NO;
     horizon_ios_set_hardware_input(0, 0);
@@ -1455,7 +1589,9 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
             }
         }
         [self.keysDown removeAllObjects];
-        horizon_ios_gamepad_state(0, 0, 0, 0, 0, 0, 0);
+        NCLRStopGamepad();
+    } else if ([note.name isEqualToString:UIApplicationDidBecomeActiveNotification]) {
+        NCLRGamepadSuspended = NO;
     }
     __weak typeof(self) weakSelf = self;
     NCLRRunOnMain(^{ [weakSelf refreshDevices]; });
@@ -1486,62 +1622,12 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
         [self attachKeyboard:wantedKeyboard];
     }
     [self refreshMouseDevice];
-    GCController *pad = GCController.current;
-    if (!pad.extendedGamepad) {
-        pad = nil;
-        for (GCController *candidate in GCController.controllers) {
-            if (candidate.extendedGamepad) { pad = candidate; break; }
-        }
-    }
-    if (pad != self.gamepad) {
-        self.gamepad.extendedGamepad.valueChangedHandler = nil;
-        self.gamepad = pad;
-        if (pad) {
-            pad.handlerQueue = dispatch_get_main_queue();
-            __weak typeof(self) weakSelf = self;
-            pad.extendedGamepad.valueChangedHandler = ^(GCExtendedGamepad *profile, GCControllerElement *element) {
-                (void)profile; (void)element;
-                [weakSelf sampleGamepad];
-            };
-        }
-        [self sampleGamepad];
-    }
-    horizon_ios_set_gamepad_attached(self.gamepad != nil);
+    NCLRRefreshGamepad();
     BOOL hasKeyboard = self.keyboard != nil;
     BOOL hasMouse = self.mouse != nil;
     horizon_ios_set_hardware_input((hasKeyboard || hasMouse) ? 1 : 0, hasMouse ? 1 : 0);
     [self refreshPointerLock];
     [self reconcileButtons];
-    [self sampleGamepad];
-}
-
-- (void)sampleGamepad {
-    GCExtendedGamepad *pad = self.gamepad.extendedGamepad;
-    if (!pad || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
-        horizon_ios_gamepad_state(0, 0, 0, 0, 0, 0, 0);
-        return;
-    }
-    uint32_t buttons = 0;
-#define NCLR_PAD_BIT(index, down) do { if (down) buttons |= (1u << (index)); } while (0)
-    NCLR_PAD_BIT(0, pad.buttonA.isPressed);
-    NCLR_PAD_BIT(1, pad.buttonB.isPressed);
-    NCLR_PAD_BIT(2, pad.buttonX.isPressed);
-    NCLR_PAD_BIT(3, pad.buttonY.isPressed);
-    NCLR_PAD_BIT(4, pad.leftShoulder.isPressed);
-    NCLR_PAD_BIT(5, pad.rightShoulder.isPressed);
-    NCLR_PAD_BIT(8, pad.buttonOptions.isPressed);
-    NCLR_PAD_BIT(9, pad.buttonMenu.isPressed);
-    NCLR_PAD_BIT(10, pad.leftThumbstickButton.isPressed);
-    NCLR_PAD_BIT(11, pad.rightThumbstickButton.isPressed);
-    NCLR_PAD_BIT(12, pad.dpad.up.isPressed);
-    NCLR_PAD_BIT(13, pad.dpad.down.isPressed);
-    NCLR_PAD_BIT(14, pad.dpad.left.isPressed);
-    NCLR_PAD_BIT(15, pad.dpad.right.isPressed);
-#undef NCLR_PAD_BIT
-    horizon_ios_gamepad_state(buttons,
-        pad.leftThumbstick.xAxis.value, pad.leftThumbstick.yAxis.value,
-        pad.rightThumbstick.xAxis.value, pad.rightThumbstick.yAxis.value,
-        pad.leftTrigger.value, pad.rightTrigger.value);
 }
 
 - (UIWindow *)keyWindowForPointer {
@@ -2232,6 +2318,7 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 - (void)start {
     if (self.running) return;
     self.running = YES;
+    NCLRGamepadSuspended = NO;
     self.gameMouseMoves = 0;
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(devicesChanged:)
@@ -2296,10 +2383,7 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
     [NCLRVirtualMouse.shared stop];
     [self detachKeyboard:YES];
     [self detachMouse];
-    self.gamepad.extendedGamepad.valueChangedHandler = nil;
-    self.gamepad = nil;
-    horizon_ios_set_gamepad_attached(0);
-    horizon_ios_gamepad_state(0, 0, 0, 0, 0, 0, 0);
+    NCLRStopGamepad();
     [self refreshPointerLock];
     self.imeActive = NO;
     horizon_ios_set_hardware_input(0, 0);
@@ -2319,7 +2403,9 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
             }
         }
         [self.keysDown removeAllObjects];
-        horizon_ios_gamepad_state(0, 0, 0, 0, 0, 0, 0);
+        NCLRStopGamepad();
+    } else if ([note.name isEqualToString:UIApplicationDidBecomeActiveNotification]) {
+        NCLRGamepadSuspended = NO;
     }
     __weak typeof(self) weakSelf = self;
     NCLRRunOnMain(^{ [weakSelf refreshDevices]; });
@@ -2356,33 +2442,12 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
         self.mouse = wantedMouse;
         [self attachMouse:wantedMouse];
     }
-    GCController *pad = GCController.current;
-    if (!pad.extendedGamepad) {
-        pad = nil;
-        for (GCController *candidate in GCController.controllers) {
-            if (candidate.extendedGamepad) { pad = candidate; break; }
-        }
-    }
-    if (pad != self.gamepad) {
-        self.gamepad.extendedGamepad.valueChangedHandler = nil;
-        self.gamepad = pad;
-        if (pad) {
-            pad.handlerQueue = dispatch_get_main_queue();
-            __weak typeof(self) weakSelf = self;
-            pad.extendedGamepad.valueChangedHandler = ^(GCExtendedGamepad *profile, GCControllerElement *element) {
-                (void)profile; (void)element;
-                [weakSelf sampleGamepad];
-            };
-        }
-        [self sampleGamepad];
-    }
-    horizon_ios_set_gamepad_attached(self.gamepad != nil);
+    NCLRRefreshGamepad();
     BOOL hasKeyboard = self.keyboard != nil;
     BOOL hasMouse = self.mouse != nil;
     horizon_ios_set_hardware_input((hasKeyboard || hasMouse) ? 1 : 0, hasMouse ? 1 : 0);
     [self refreshPointerLock];
     [self reconcileButtons];
-    [self sampleGamepad];
 }
 
 - (void)setTouchOverlayEnabled:(BOOL)enabled {
@@ -7057,6 +7122,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
 @property (nonatomic, strong) UISwitch *keyVisibleSwitch;
 @end
 
+// The launcher and the game read the same controller profile from Documents.
 @interface NCLRSettingsController : NCLRPageController <UIDocumentPickerDelegate>
 @property (nonatomic, strong) UISlider *gyroSlider;
 @property (nonatomic, strong) UISwitch *gyroInvertXSwitch;
@@ -7268,7 +7334,6 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
 
     [self.stack addArrangedSubview:[self gyroCard]];
     [self.stack addArrangedSubview:[self mouseCard]];
-
     UIView *about = [self card];
     UILabel *aboutTitle = [self eyebrow:@"关于"];
     NSString *bundleVersion = [NSBundle mainBundle].infoDictionary[@"NCLRVersionName"] ?: @"V1.1.1";
