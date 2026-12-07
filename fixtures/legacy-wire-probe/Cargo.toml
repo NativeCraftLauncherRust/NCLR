@@ -11,3 +11,9 @@ mod_api = { package = "horizon-mod-api", path = "../crates/horizon-mod-api", fea
 
 
 log="0.4"
+
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
