@@ -24,6 +24,7 @@ Last reviewed 2026-12-07
 - Modrinth 更新判断必须以安装版本的发布时间为基准，只将发布时间较新的可用版本列为更新；项目版本 ID 不在 API 返回列表或缺少可解析发布时间时，不推断存在更新。
 - `scripts/ios-swift-support.sh` 按入口的导入编译 `NCLRModCommunity.m`，并与下载中心 Swift 文件一起链接；修改新桥接文件时同步检查对象编译及最终 IPA 符号。
 - 社区 Registry 生产信任锚当前为 `ios/Info-launcher.plist` 中的 Ed25519 公钥和最低 revision。真实快照验收可设置 `NCLR_COMMUNITY_TEST_INDEX` 指向包含 `root.json`、`catalog.json` 与 `revocations.json` 的目录，运行 `cargo test -p hzr-community --lib live_registry_snapshot_verifies_with_the_launcher_trust_anchor -- --ignored`。
+- Registry V2 的依赖与冲突可使用 `projectId: null` 和 Horizon `internalId` 引用社区外的模组。安装检查按内部 ID 查询已启用的本地模组、匹配版本约束，并读取签名撤销清单。回归入口为 `signed_relations_can_reference_local_mods_without_a_project_id`。
 - `patches/ios-mod-version-compatibility.patch` 将 Horizon 清单的 API 版本和 iOS WASM 布局指纹作为兼容信息。WASM 仍需链接、导出类型匹配并成功初始化。启动器通过清单 ID 和 WASM 哈希定位运行时布局差异，并通过签名目录中的发行记录检查 NCLR 和 Minecraft 版本。
 
 - WASM 标准库资源由 `ios/wasm-std/manifest.json` 定义，完整构建入口默认强制校验并打包整个兼容集合。`WASM_STD` 继续支持附加旧单文件。

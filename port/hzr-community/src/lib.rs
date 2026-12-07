@@ -398,32 +398,49 @@ impl Client {
         let affects_client =
             |relation: &&registry::Relation| relation.side.as_deref() != Some("server");
         let satisfies = |relation: &registry::Relation, include_revoked: bool| {
-            snapshot
-                .project(&relation.project_id)
-                .is_some_and(|target| {
-                    inventory.by_id(&target.internal_id).any(|item| {
-                        let version = &item.manifest.version;
-                        inventory.is_active(item)
-                            && dependencies::parse_version(version).is_ok_and(|v| {
-                                relation
-                                    .version
-                                    .as_ref()
-                                    .unwrap_or(&VersionReq::STAR)
-                                    .matches(&v)
-                            })
-                            && (include_revoked
-                                || (snapshot.revocation(&target.id, version).is_none()
-                                    && !target
-                                        .release(version)
-                                        .is_some_and(|release| release.revoked)))
+            let (internal_id, target) = match relation.project_id.as_deref() {
+                Some(id) => {
+                    let Some(target) = snapshot.project(id) else {
+                        return false;
+                    };
+                    (target.internal_id.as_str(), Some(target))
+                }
+                None => {
+                    let Some(id) = relation.internal_id.as_deref() else {
+                        return false;
+                    };
+                    let target = snapshot
+                        .projects
+                        .iter()
+                        .find(|project| project.internal_id == id);
+                    (id, target)
+                }
+            };
+            inventory.by_id(internal_id).any(|item| {
+                let version = &item.manifest.version;
+                inventory.is_active(item)
+                    && dependencies::parse_version(version).is_ok_and(|v| {
+                        relation
+                            .version
+                            .as_ref()
+                            .unwrap_or(&VersionReq::STAR)
+                            .matches(&v)
                     })
-                })
+                    && (include_revoked
+                        || (!snapshot.revoked.iter().any(|entry| {
+                            (entry.internal_id.as_deref() == Some(internal_id)
+                                || target.is_some_and(|project| entry.project_id == project.id))
+                                && entry.version.as_deref().is_none_or(|v| v == version)
+                        }) && !target
+                            .and_then(|project| project.release(version))
+                            .is_some_and(|release| release.revoked)))
+            })
         };
         for relationship in release.dependencies.iter().filter(affects_client) {
             if relationship.kind.as_deref() != Some("optional") && !satisfies(relationship, false) {
                 return Err(format!(
                     "Install and enable the required mod {} first.",
-                    relationship.project_id
+                    relationship.label()
                 ));
             }
         }
@@ -432,7 +449,7 @@ impl Client {
             {
                 return Err(format!(
                     "Disable the incompatible mod {} before installing.",
-                    relationship.project_id
+                    relationship.label()
                 ));
             }
         }

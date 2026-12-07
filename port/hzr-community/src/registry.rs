@@ -113,6 +113,8 @@ struct Revocations {
 #[serde(rename_all = "camelCase")]
 pub struct Revocation {
     pub project_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub internal_id: Option<String>,
     pub version: Option<String>,
     pub reason: String,
     pub revoked_at: String,
@@ -222,10 +224,20 @@ pub struct Mirror {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Relation {
-    pub project_id: String,
+    pub project_id: Option<String>,
+    pub internal_id: Option<String>,
     pub version: Option<VersionReq>,
     pub kind: Option<String>,
     pub side: Option<String>,
+}
+
+impl Relation {
+    pub fn label(&self) -> &str {
+        self.project_id
+            .as_deref()
+            .or(self.internal_id.as_deref())
+            .unwrap_or_default()
+    }
 }
 
 pub struct Trust {
@@ -293,6 +305,10 @@ impl Trust {
         let mut revoked = HashSet::new();
         for item in &revocations.revocations {
             if !project_id(&item.project_id)
+                || item
+                    .internal_id
+                    .as_deref()
+                    .is_some_and(|id| !internal_id(id))
                 || item.version.as_deref().is_some_and(|v| !valid_version(v))
                 || item.reason.trim().is_empty()
                 || item.revoked_at.trim().is_empty()
@@ -496,16 +512,31 @@ fn validate_catalog(
                             .iter()
                             .any(|(id, hash)| !internal_id(id) || !hex(hash, 128))
                 })
-                || release
-                    .dependencies
-                    .iter()
-                    .chain(&release.conflicts)
-                    .any(|relation| {
-                        !project_id(&relation.project_id) || !valid_side(relation.side.as_deref())
-                    })
             {
                 return Err(format!(
                     "The Registry has invalid metadata for {} {}.",
+                    project.id, release.version
+                ));
+            }
+            if release
+                .dependencies
+                .iter()
+                .chain(&release.conflicts)
+                .any(|relation| {
+                    let has_valid_target = match relation.project_id.as_deref() {
+                        Some(id) => project_id(id),
+                        None => schema_version == 2 && relation.internal_id.is_some(),
+                    };
+                    !has_valid_target
+                        || relation
+                            .internal_id
+                            .as_deref()
+                            .is_some_and(|id| !internal_id(id))
+                        || !valid_side(relation.side.as_deref())
+                })
+            {
+                return Err(format!(
+                    "The Registry has an invalid relation for {} {}.",
                     project.id, release.version
                 ));
             }

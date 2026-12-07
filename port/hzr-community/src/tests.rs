@@ -279,6 +279,57 @@ fn install_command(op: &str, bytes: &[u8], stage: &Path, installed: Option<&str>
 }
 
 #[test]
+fn signed_relations_can_reference_local_mods_without_a_project_id() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = settings(&temp);
+    let stage = config.support.join("staging/example.part");
+    let dependency = config.game_home.join(mod_list::DIR).join("local_mod");
+    let mut client = Client::open(config).unwrap();
+    let bytes = package::test_archive(CONTENT);
+    let mut entry = project(CONTENT, &bytes);
+    let mut relation = json!({
+        "projectId": null, "internalId": "local_mod", "version": "^1", "side": "both",
+        "kind": "optional",
+    });
+    entry["versions"][0]["dependencies"] = json!([relation]);
+    client.accept(snapshot(1, vec![entry.clone()], vec![])).unwrap();
+    client.execute(Command::Inventory).unwrap();
+    let plan = || install_command("plan", &bytes, &stage, None);
+    client.execute(plan()).unwrap();
+
+    relation["kind"] = json!("required");
+    entry["versions"][0]["dependencies"] = json!([relation]);
+    client.accept(snapshot(2, vec![entry.clone()], vec![])).unwrap();
+    assert!(client.execute(plan()).unwrap_err().contains("required mod local_mod"));
+
+    fs::create_dir_all(&dependency).unwrap();
+    fs::write(
+        dependency.join(manifest::MANIFEST),
+        CONTENT.replace("touch_controller", "local_mod"),
+    ).unwrap();
+    let mut mods = mod_list::ModList::default();
+    mods.enabled.insert("local_mod".into());
+    mods.save(&client.settings.game_home);
+    client.execute(Command::Inventory).unwrap();
+    client.execute(plan()).unwrap();
+
+    let mut revoked = revocation();
+    revoked["projectId"] = json!("delisted-local-mod");
+    revoked["internalId"] = json!("local_mod");
+    client.accept(snapshot(3, vec![entry.clone()], vec![revoked.clone()])).unwrap();
+    assert!(client.execute(plan()).unwrap_err().contains("required mod local_mod"));
+
+    relation["kind"] = json!("incompatible");
+    entry["versions"][0]["dependencies"] = json!([]);
+    entry["versions"][0]["conflicts"] = json!([relation]);
+    client.accept(snapshot(4, vec![entry.clone()], vec![revoked.clone()])).unwrap();
+    assert!(client.execute(plan()).unwrap_err().contains("incompatible mod local_mod"));
+
+    entry["versions"][0]["conflicts"][0]["internalId"] = Value::Null;
+    assert!(client.accept(snapshot(5, vec![entry], vec![revoked])).unwrap_err().contains("invalid relation"));
+}
+
+#[test]
 fn installation_requires_fresh_selection_and_hash_and_recognizes_revocation() {
     let temp = tempfile::tempdir().unwrap();
     let config = settings(&temp);
