@@ -47,14 +47,7 @@ jobs:
           HORIZON_DIR: ${{ runner.temp }}/horizon
         run: |
           set -euo pipefail
-          grep -Fx '0008-mod-abi.patch' vendor/nclrf/engine/series
-          mkdir -p "$HORIZON_DIR/nclrf"
-          cp -R vendor/nclrf/api/engine-api "$HORIZON_DIR/nclrf/engine-api"
-          while IFS= read -r patch; do
-            [ -n "$patch" ] || continue
-            git -C "$HORIZON_DIR" apply "$PWD/vendor/nclrf/engine/patches/$patch"
-            echo "Applied $patch"
-          done < vendor/nclrf/engine/series
+          python3 scripts/apply-nclrf.py
       - name: Build iOS static library
         env:
           HORIZON_DIR: ${{ runner.temp }}/horizon
