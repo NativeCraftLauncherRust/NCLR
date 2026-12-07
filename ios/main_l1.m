@@ -3018,7 +3018,6 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 @property (nonatomic, assign) unsigned long long size;
 @property (nonatomic, assign) BOOL enabled;
 @property (nonatomic, assign) BOOL versionMismatch;
-@property (nonatomic, copy) NSString *lastLoadFailure;
 @property (nonatomic, copy) NSString *identifier;
 @end
 
@@ -3867,10 +3866,6 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size) {
         NSDictionary *info = NCLRLocalModInfo(path);
         mod.identifier = NCLRString(info[@"id"]) ?: file.stringByDeletingPathExtension;
         mod.versionMismatch = [info[@"versionMismatch"] boolValue];
-        NSString *failure = NCLRString(info[@"failure"]);
-        NSString *failureKey = [@"NCLRModFailure." stringByAppendingString:mod.identifier];
-        if (failure.length) [NSUserDefaults.standardUserDefaults setObject:failure forKey:failureKey];
-        mod.lastLoadFailure = failure.length ? failure : [NSUserDefaults.standardUserDefaults stringForKey:failureKey];
         NSNumber *gameSwitch = switches[mod.identifier];
         mod.enabled = gameSwitch != nil ? gameSwitch.boolValue : [enabled[file] boolValue];
         [self.mods addObject:mod];
@@ -5481,14 +5476,6 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     // The engine reads the wasm memory limit from horizon-mods.txt when it loads mods.
     NCLRWriteWasmMemoryCap(NCLRWasmMemoryMib());
     NSString *sessionPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"nclr-session.json"];
-    NSMutableArray<NSString *> *forcedIDs = NSMutableArray.array;
-    NSDictionary *forceSettings = [NSUserDefaults.standardUserDefaults dictionaryForKey:@"NCLRForceMods"];
-    for (NCLRMod *mod in NCLRStore.shared.mods) {
-        if (mod.enabled && mod.identifier.length && [forceSettings[mod.identifier] boolValue]) [forcedIDs addObject:mod.identifier];
-    }
-    setenv("NCLR_FORCE_MODS", [forcedIDs componentsJoinedByString:@","].UTF8String, 1);
-    [NSUserDefaults.standardUserDefaults setObject:forcedIDs forKey:@"NCLRPendingForceSession"];
-    [NSUserDefaults.standardUserDefaults synchronize];
     setenv("HORIZON_HOME", game.UTF8String, 1);
     setenv("HORIZON_IOS_TOUCH_CONTROLLER", touchController.UTF8String, 1);
     unsetenv("HORIZON_OFFLINE_SKIN");
@@ -5895,21 +5882,6 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         toggle.on = mod.enabled;
         toggle.tag = [store.mods indexOfObject:mod];
         [toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
-        UIButton *force = [UIButton buttonWithType:UIButtonTypeSystem];
-        BOOL forced = [[NSUserDefaults.standardUserDefaults dictionaryForKey:@"NCLRForceMods"][mod.identifier] boolValue];
-        [force setTitle:forced ? @"强制加载：开（下次启动生效）" : @"强制加载：关" forState:UIControlStateNormal];
-        force.titleLabel.font = [UIFont systemFontOfSize:11.0];
-        force.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-        force.tag = [store.mods indexOfObject:mod];
-        force.enabled = mod.identifier.length > 0;
-        [force addTarget:self action:@selector(forceModTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [text addArrangedSubview:force];
-        if (mod.lastLoadFailure.length) {
-            UILabel *failure = [self label:[@"上次加载失败：" stringByAppendingString:mod.lastLoadFailure]
-                size:11.0 weight:UIFontWeightRegular color:UIColor.systemOrangeColor];
-            failure.numberOfLines = 0;
-            [text addArrangedSubview:failure];
-        }
         [card addSubview:text];
         [card addSubview:toggle];
         [NSLayoutConstraint activateConstraints:@[
@@ -5959,27 +5931,6 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         return;
     }
     if (self.onDataChanged) self.onDataChanged();
-}
-
-- (void)forceModTapped:(UIButton *)sender {
-    if (sender.tag < 0 || sender.tag >= (NSInteger)NCLRStore.shared.mods.count) return;
-    NCLRMod *mod = NCLRStore.shared.mods[sender.tag];
-    if (!mod.identifier.length) return;
-    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-    NSMutableDictionary *values = [[prefs dictionaryForKey:@"NCLRForceMods"] mutableCopy] ?: NSMutableDictionary.dictionary;
-    BOOL enabled = [values[mod.identifier] boolValue];
-    void (^save)(void) = ^{
-        values[mod.identifier] = @(!enabled);
-        [prefs setObject:values forKey:@"NCLRForceMods"];
-        [sender setTitle:!enabled ? @"强制加载：开（下次启动生效）" : @"强制加载：关" forState:UIControlStateNormal];
-    };
-    if (enabled) { save(); return; }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"强制加载此模组？"
-        message:@"将忽略版本、ABI 和布局差异，可能崩溃或损坏游戏数据。缺少 API 或 std 符号仍会失败。请先备份世界。若会话被中断，下次启动会禁用本次强制加载的模组，可手动恢复。"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"强制加载" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) { save(); }]];
-    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)toggleChanged:(UISwitch *)sender {
@@ -10841,27 +10792,6 @@ static void NCLRTextInputEndHook(void) {
 - (BOOL)application:(UIApplication *)application
     didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
     NCLRInstallCrashHandlers();
-    NSArray *pendingForce = [NSUserDefaults.standardUserDefaults arrayForKey:@"NCLRPendingForceSession"];
-    if (pendingForce.count) {
-        [NCLRStore.shared reloadMods];
-        NSMutableDictionary *settings = [[NSUserDefaults.standardUserDefaults dictionaryForKey:@"NCLRForceMods"] mutableCopy] ?: NSMutableDictionary.dictionary;
-        for (NCLRMod *mod in NCLRStore.shared.mods) {
-            if ([pendingForce containsObject:mod.identifier]) {
-                [NCLRStore.shared setMod:mod enabled:NO];
-                settings[mod.identifier] = @NO;
-            }
-        }
-        [NSUserDefaults.standardUserDefaults setObject:settings forKey:@"NCLRForceMods"];
-        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"NCLRPendingForceSession"];
-        NCLRLog(@"Interrupted force-loading session; disabled mods: %@", pendingForce);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"已恢复模组启动"
-                message:@"上次强制加载会话未正常结束（也可能是手动关闭应用）。相关模组已禁用，请在模组页手动恢复；可从日志查看失败信息。"
-                preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-            [self.window.rootViewController presentViewController:alert animated:YES completion:nil];
-        });
-    }
     // Build marker: proves which build is installed (the touch-bridge test
     // builds print this; older builds do not).
     NSOperatingSystemVersion os = NSProcessInfo.processInfo.operatingSystemVersion;

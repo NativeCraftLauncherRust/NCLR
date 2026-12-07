@@ -40,7 +40,6 @@ pub unsafe extern "C" fn horizon_ios_local_mod_info(path: *const c_char) -> *mut
                 horizon_mod_wasm::layout_mismatch(&manifest.id, wasm.sha512())
             });
         CString::new(serde_json::json!({
-            "failure": horizon_mod_wasm::refusal(&manifest.id).map(|why| why.to_string()),
             "id": manifest.id, "versionMismatch": version_mismatch,
         }).to_string()).ok()
     };
