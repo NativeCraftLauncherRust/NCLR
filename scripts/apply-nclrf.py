@@ -44,3 +44,6 @@ assert a in t
 t=t.replace(a,'                let points_mismatch = built != mod_points::POINT_LAYOUT;\n                layout_mismatch |= points_mismatch;\n                if points_mismatch {',1)
 t=t.replace('                    if abi_compatible {','                    if abi_compatible || allow_mismatch {',1)
 p.write_text(t)
+
+# Appended integration patch; published NclRf patches remain unchanged.
+apply(root / "patches/ios-per-mod-force-loading.patch")

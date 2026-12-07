@@ -1,0 +1,46 @@
+--- a/crates/horizon-mod-wasm/src/runtime.rs
++++ b/crates/horizon-mod-wasm/src/runtime.rs
+@@ -923,7 +923,7 @@
+             memory_mib,
+             members,
+             cache,
+-            cfg!(target_os = "ios"),
++            false,
+         )
+     }
+ 
+@@ -986,6 +986,16 @@
+                 .and_then(|abi| abi.call(&mut group.store, ()).ok())
+                 .unwrap_or(1);
+             let abi_compatible = mod_abi == mod_api::MOD_ABI;
++            let force = cfg!(target_os = "ios") && std::env::var("NCLR_FORCE_MODS")
++                .unwrap_or_default().split(',')
++                .any(|id| !id.is_empty() && name == format!("lib{id}.so"));
++            if !abi_compatible && !force {
++                return Err(Refusal::Runtime(format!(
++                    "mod requires ABI {mod_abi}, client is {}; enable force loading to attempt startup",
++                    mod_api::MOD_ABI
++                )));
++            }
++            let allow_mismatch = allow_mismatch || force;
+             let layout = instance
+                 .get_typed_func::<(), u64>(&mut group.store, "horizon_layout")
+                 .map_err(load)?
+@@ -996,7 +1006,7 @@
+                 if abi_compatible || allow_mismatch {
+                     log::warn!(
+                         "wasm mod {name}: layout {layout} differs from this game ({mod_abi}); \
+-                         accepted because the mod ABI matches"
++                         accepted by the configured compatibility policy"
+                     );
+                 } else {
+                     if layout == mod_api::wire_core_layout() {
+@@ -1023,7 +1033,7 @@
+                     if abi_compatible || allow_mismatch {
+                         log::warn!(
+                             "wasm mod {name}: point layout {built} differs from this game ({mod_abi}); \
+-                             accepted because the mod ABI matches"
++                             accepted by the configured compatibility policy"
+                         );
+                     } else {
+                         return Err(Refusal::PointLayout {
