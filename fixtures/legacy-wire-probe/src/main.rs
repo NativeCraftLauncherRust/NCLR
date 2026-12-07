@@ -24,5 +24,8 @@ fn main() {
         assert!(registered.is_ok(),"registration refused: {registered:?}");
         assert!(loaded.stopped_modules().is_empty(),"registration stopped: {:?}",loaded.stopped_modules());
         println!("PASS: unchanged real Keystrokes linked, initialized and registered through production Pulley loader");
+        // The real runtime can retain worker threads after registration. This is a probe,
+        // so report success and terminate instead of depending on process teardown.
+        std::process::exit(0);
     }).unwrap().join().unwrap();
 }
