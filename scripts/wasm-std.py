@@ -90,10 +90,24 @@ def main():
                 contract = Path(engine_root) / "abi/nclr-wire-contract.json"
                 profile = Path(engine_root) / "crates/horizon-mod-wasm/src/legacy_abi1.json"
                 if contract.is_file() and profile.is_file():
+                    frozen = json.loads(contract.read_text())
+                    # Hash the numeric mapping and payload adapter semantically. JSON formatting
+                    # must not hide a changed method or codec behind a fresh file hash.
+                    legacy = json.loads(profile.read_text())
+                    mapping = {
+                        "schema": 1,
+                        "layout": legacy["layout"],
+                        "imports": sorted((i, str(x[0]), str(x[1])) for i, x in enumerate(legacy["imports"])),
+                        "exports": sorted((int(x[0]), str(x[1]), str(x[2])) for x in legacy["exports"]),
+                    }
+                    semantic = lambda value: hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
                     metadata["wire_protocol"] = {
                         "host_contract_sha256": sha256(contract),
                         "legacy_layouts": [str(json.loads(profile.read_text())["layout"])],
                         "legacy_profile_sha256": sha256(profile),
+                        "legacy_profile_contract_sha256": semantic(mapping),
+                        "payload_projection": frozen["legacy_payload_projection"],
+                        "payload_projection_sha256": semantic(frozen["legacy_payload_projection"]),
                     }
             (args.stage / "nclr-build.json").write_text(json.dumps(metadata, indent=2) + "\n")
     print(f"verified {len(manifest['members'])} standard-library members in {args.directory}")

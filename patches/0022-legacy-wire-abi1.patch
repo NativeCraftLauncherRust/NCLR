@@ -26,7 +26,18 @@
      running: Arc<Running>,
      input: TypedFunc<u32, u32>,
      hook: TypedFunc<u32, u64>,
-@@ -459,6 +460,7 @@
+@@ -448,6 +449,10 @@
+     subscriptions: Arc<Mutex<std::collections::HashMap<(Id, u32), &'static [Option<HookId>]>>>,
+ }
+ impl WasmMod {
++    /// Project callbacks to the exact frozen guest codec, retaining the full native API.
++    pub(crate) fn legacy_wire(&self) -> bool {
++        crate::legacy_abi1::legacy(self.wire_layout)
++    }
+     /// The mod id of the guest whose import is executing, for host calls that
+     /// must check ownership of a declaration.
+     pub(crate) fn id(&self) -> &str {
+@@ -459,6 +464,7 @@
  pub(crate) struct WeakWasmMod {
      id: Arc<str>,
      layout_mismatch: bool,
@@ -34,7 +45,7 @@
      running: Weak<Running>,
      input: TypedFunc<u32, u32>,
      hook: TypedFunc<u32, u64>,
-@@ -633,6 +635,7 @@
+@@ -633,6 +639,7 @@
          Some(WasmMod {
              id: self.id.clone(),
              layout_mismatch: self.layout_mismatch,
@@ -42,7 +53,7 @@
              running,
              input: self.input.clone(),
              hook: self.hook.clone(),
-@@ -822,7 +825,10 @@
+@@ -822,7 +829,10 @@
      } else {
          // SAFETY: Cx is boxed and stable; serve must release its frame borrows before
          // invoking native code that can synchronously reenter the guest.
@@ -54,7 +65,7 @@
              .map_err(|e| wasmtime::Error::msg(format!("{e:?}")))
      };
      drop(loan);
-@@ -881,6 +887,7 @@
+@@ -881,6 +891,7 @@
          WeakWasmMod {
              id: self.id.clone(),
              layout_mismatch: self.layout_mismatch,
@@ -62,7 +73,7 @@
              running: Arc::downgrade(&self.running),
              input: self.input.clone(),
              hook: self.hook.clone(),
-@@ -1053,6 +1060,7 @@
+@@ -1053,6 +1064,7 @@
                  hook,
                  Arc::new(prepared_entries),
                  layout_mismatch,
@@ -70,7 +81,7 @@
              ));
          }
          let lending = group.store.data().lending.clone();
-@@ -1071,9 +1079,10 @@
+@@ -1071,9 +1083,10 @@
              .group = Arc::as_ptr(&running) as usize;
          Ok(exports
              .into_iter()
@@ -82,7 +93,7 @@
                  running: running.clone(),
                  input,
                  hook,
-@@ -1399,7 +1408,9 @@
+@@ -1399,7 +1412,9 @@
          let result = if let Some(entry) = self.prepared_entries.get(&id) {
              entry.call(&mut *store, ()).map_err(CallError::Fault)?
          } else {
@@ -121,7 +132,7 @@
 +use std::sync::LazyLock;
 +const LAYOUT: u64 = 7170628247135325645;
 +static PROFILE: LazyLock<serde_json::Value> = LazyLock::new(|| serde_json::from_str(include_str!("legacy_abi1.json")).expect("frozen ABI profile"));
-+fn legacy(layout: u64) -> bool {
++pub(crate) fn legacy(layout: u64) -> bool {
 +    // Developer verifier only: exercise the original failure with the very same engine.
 +    // This branch is absent from the iOS application library.
 +    #[cfg(feature = "release-verifier")]
@@ -10140,12 +10151,39 @@
  
 --- a/crates/horizon-mod-api-gen/src/wire/host.rs
 +++ b/crates/horizon-mod-api-gen/src/wire/host.rs
-@@ -963,7 +963,9 @@
+@@ -957,13 +957,36 @@
+         ))
+ }
+ 
++/// NclRf extended two event payloads without changing MOD_ABI. Old guests still
++/// use the frozen field order. Select their codec per guest; new guests keep all fields.
++fn legacy_abi1_payloads(mut code: String) -> Result<String, String> {
++    for (field, count) in [("p1.screen.menu_window", 26), ("p1.current.menu_window", 1), ("p1.new.menu_window", 1), ("p1.can_always_eat", 1)] {
++        let old = format!("w.put(&{field});");
++        if code.matches(&old).count() != count {
++            return Err(format!("legacy ABI1 codec changed at {field}; review frozen callback compatibility"));
++        }
++        code = code.replace(&old, &format!("if !self.legacy_wire() {{ {old} }}"));
++    }
++    let old = "let b_p1_2: bool = r.take()?;";
++    let callbacks = code.lines().filter(|line| line.starts_with("fn can_eat(")).collect::<Vec<_>>();
++    if callbacks.len() != 1 || callbacks[0].matches(old).count() != 1 {
++        return Err("legacy ABI1 can_eat response codec changed; review frozen callback compatibility".into());
++    }
++    // The legacy guest cannot change this new field. Preserve the native value.
++    let callback = callbacks[0].to_owned();
++    code = code.replace(&callback, &callback.replace(old, "let b_p1_2: bool = if self.legacy_wire() { p1.can_always_eat } else { r.take()? };"));
++    Ok(code)
++}
++
+ /// Generate the host boundary from the same source surface as the guest.
+ pub fn generate_host(root: &std::path::Path) -> Result<String, String> {
+     // The build script that runs this reads the vocabulary's hook declarations, exports and
      // parts and the native hook sources: ask Cargo to rerun it when any of them changes, from the
      // generator's own list of what it reads (a list in the build script would drift).
      crate::build::track(root, false)?;
 -    host_and_coverage(root).map(|(code, _)| code)
-+    let code = host_and_coverage(root)?.0;
++    let code = legacy_abi1_payloads(host_and_coverage(root)?.0)?;
 +    crate::wire_guard::verify(root, &code)?;
 +    Ok(code)
  }
@@ -10188,7 +10226,7 @@
  }
 --- /dev/null
 +++ b/abi/nclr-wire-contract.json
-@@ -0,0 +1,12879 @@
+@@ -0,0 +1,12885 @@
 +{
 +  "schema": 1,
 +  "mod_abi": 1,
@@ -10249,7 +10287,7 @@
 +    "crates/horizon-mod-api-gen/src/wire/append.rs": "699b60fbf2231b7a182f0ee27b6a17ac7a1854d07403e321ef5aad1c0423d2d0",
 +    "crates/horizon-mod-api-gen/src/wire/borrowed.rs": "886d570ad909aad2e890d4d52c82147e63919aeda2a0e142ac7b29bc0578fcca",
 +    "crates/horizon-mod-api-gen/src/wire/calls.rs": "3aead91c6b0f553baad447a05e30998e222fe7c5df16440b7bc8023f38beef0c",
-+    "crates/horizon-mod-api-gen/src/wire/host.rs": "af7d0878f56fd6d81fd9efa2e85d4da5ede8e5685dd11215d644f971a2891ad2",
++    "crates/horizon-mod-api-gen/src/wire/host.rs": "ed3fa349e811bac5400e36282144b6824e6a0e575e540991de87f7ef5868cd48",
 +    "crates/horizon-mod-api-gen/src/wire/mod.rs": "48f2700146ab0aca506744e37562a4193d0c6a6c68a50ad8e19d109106d3ebac",
 +    "crates/horizon-mod-api-gen/src/wire/owner_thread.rs": "40e464978d7e73ba353aa7c5ac83b2ddc1e94fe3ace743c9e376efaaf29a0bb2",
 +    "crates/horizon-mod-api-gen/src/wire/prepared.rs": "48a58291d35673eeef6d26543f57bac13e3dd22ee98a2f6c61e1f2699398d6e4",
@@ -11612,7 +11650,7 @@
 +    "crates/horizon-mod-vocab/src/world/types.rs": "83048106a09c359603a7f8c7e371430cca353c98da851fed158a0251f6b3423f",
 +    "crates/horizon-mod-vocab/src/world/world_fluid.rs": "45982d5584d0a35a5fe82b1be9efd3e41a107acd40a743d46f7a21e16c506e78"
 +  },
-+  "generated_host_sha256": "20c88c173cbc7f7a936a7b2ca616d10e83b66ac2ae201b3aa3451619781963e8",
++  "generated_host_sha256": "38d337feda7216bc8c9fdf5579695609aeb75c4efad22cbbacd732798be70268",
 +  "imports": [
 +    {
 +      "id": 0,
@@ -23066,5 +23104,11 @@
 +      "owner": "ItemPart",
 +      "method": "release_can_equip"
 +    }
-+  ]
++  ],
++  "legacy_payload_projection": {
++    "layout": "7170628247135325645",
++    "screen_view": "omit menu_window in 27 screen callbacks",
++    "can_eat": "omit can_always_eat and preserve its native value on return",
++    "shared_callbacks_verified": 598
++  }
 +}
