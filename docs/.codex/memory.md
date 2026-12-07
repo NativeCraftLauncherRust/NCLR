@@ -45,7 +45,7 @@ Last reviewed 2026-12-07
 - 启动器通过 `HORIZON_IOS_TOUCH_CONTROLLER` 把当前选择交给引擎。首次启动迁移旧实验开关的选择及移动、交互选项，现有 keypad 布局保留原 JSON。陀螺仪和鼠标偏好迁移至 `NSUserDefaults`。
 - `scripts/prepare-horizon.sh` 使用同一个有序列表应用和反向移除触控补丁。菜单补丁在分场景透明度补丁之前，疾跑补丁在触控配置补丁之后。
 - iOS 基础补丁的菜单退出绘制走 `draw_menu_escape`。触控叠加补丁保留这个回退路径，并按当前键鼠模式控制菜单触控和触摸光标；独立 touchpad 布局由对应场景绘制。
-- `touchpad-input-mode.patch` 将设备连接状态与键鼠模式分开。GameController 的实际输入进入键鼠模式，直接触摸先切换回触控，再执行命中和世界手势；持有的手指离开前禁止键鼠模式切换。UIKit 的间接指针触点由独立的鼠标输入路径处理。
+- `touchpad-input-mode.patch` 将设备连接状态与键鼠模式分开。GameController 的实际输入进入键鼠模式，直接触摸先切换回触控，再执行命中和世界手势；持有的手指离开前禁止键鼠模式切换。UIKit 的间接指针触点由独立的鼠标输入路径处理。`ios-controller-experience.patch` 使用实际手柄输入驱动准心和触控显隐。触摸开始时先释放手柄动作，再执行触控命中。在触摸、失焦或切换手柄时已持有的输入需回到中立再触发。GameController 的数字按键和扳机短按跨帧保留一次，断开时清空。触控帧释放攻击时检查扳机仍持有的动作。
 - `ios/main_l1.m` 的触控桥由透明窗口的根视图直接接收手指和 Pencil 的多点触控。游戏窗口保留键盘焦点。触点按 ID 转发，抬起时移除。应用失去活跃状态、隐藏触控层或退出游戏时，取消仍按住的触点。虚拟鼠标手势同时接收拖动，视图及时收到按下和抬起事件。
 - `NCLRCurrentInputRoute` 按设备与系统版本选择旧版 iPhone、iOS 26 及以上的 iPhone、iPadOS 及其他设备的默认路径。现代 iPhone 的 `NCLRModernPhoneInputPolicy` 独立管理指针锁策略与显示，复用既有 UIKit／GCMouse 传输。用户已验证 iOS 27.2 走 UIKit 路径并关闭「执行触控手势」后可操作游戏，游戏内系统指针仍可见。现代 iPhone 适配器在游戏视图和触控覆盖层安装 `UIPointerInteraction`，视角模式返回 `hiddenPointerStyle`，状态切换时 invalidate，失焦、系统键盘或退出游戏时移除交互并恢复指针。用户真机反馈该方案仍无法隐藏系统光标，隐藏问题继续待修复。
 - 用户要求构建模拟器版本后，使用 Rust 1.100.0 的 `aarch64-apple-ios-sim` 重新编译引擎，并经 `scripts/build-launcher.sh` 导出 arm64 模拟器构建 `202612061542`。`ios/compile-app-icon.sh` 读取现有 `SDK_NAME` 和部署目标参数，模拟器与真机图标编译均通过。产物位于主仓库 `dist/ios186-uikit-simulator-20261206/`，包含 `NCLR.app` 和 `NCLR-iOS186-UIKit-Simulator-20261206.app.zip`。官方源码／WASM／IPA 检查、源文件哈希、Mach-O 模拟器平台 7、签名、输入策略符号、原始 PNG 及 ZIP 内全部 89 个文件字节核对通过。隔离的 iOS 18.6 iPhone 16 Pro 模拟器安装启动后显示首页并持续运行，游戏内鼠标行为待验证。
@@ -68,3 +68,13 @@ Last reviewed 2026-12-07
 - 旧版 iPhone 的 `launchTapped` 通过主运行循环默认模式调度 `launchGameIfReady`。启动点击应先退出 UIKit 的事件分发栈，随后才能进入会嵌套调用 `CFRunLoopRun` 的引擎。资源准备和账号校验完成后仍从 `launchTapped` 发起，待调度期间防止重复进入。iOS 18.6 的独立 UIKit 对照验证了这一顺序。真机日志使用 `touch diag: engine entry dispatchDepth=0` 核对启动时机，再用触点的窗口归属和转发记录确认输入已恢复。
 
 - 参考输入适配真机包由 scripts/build-launcher.sh 导出至主仓库 dist/ios18-input-profiles-20261206/NCLR-iOS18-Input-Profiles-20261206-unsigned.ipa，构建号 202612061728，SHA-256 为 9d349fdf4c38aec7140321bac9887201dd94840627e2d5115e0848a65f6b2d69。正式源码／WASM／IPA 校验通过，最终二进制已核对旧版适配类及输入方法、现代指针类、arm64 iOS 平台、最低 iOS 15.0、源码和引擎哈希、原 PNG 字节及 10.8 尺寸标记。包内为 ad-hoc 签名，codesign 深度严格校验通过，真机安装需重签。真机触控与鼠标交互待验收。
+
+- `ios/main_l1.m` 的两条 iOS 输入路径共用 GameController 采样和生命周期管理。桥接按物理位置解码，并从控制器类型选择提示图标。游戏内控制器页面读写 `PadSettings`，保存时保留旧版的显式重绑和其他设置。没有显式重绑的动作使用新的 iOS 默认键位。内建触控的跳跃、潜行、疾跑、使用和背包不受手柄重绑影响。
+
+- Controlify 的原始字形按机型使用对应的 `controller/font_mapping` 查找输入，Xbox 不可按其他机型的码位切图。标准字形使用用户提供的 16×16 整格原始 PNG，其他样式从各自源图集完整切格，生成至 `assets/controlify/controller`。`scripts/prepare-horizon.sh` 编译期嵌入图集资源，复用可覆盖的 `horizon:gui/controller/` ID。IPA 同时保留原图、映射与 LGPL／GPL 许可证。
+
+- `ios-controller-settings-language.patch` 接在 Controlify overlay 后，完整源格等比绘制；后续的 `ios-controller-hint-layout.patch` 将逻辑高度统一为 10 GUI 像素，居中对齐 8 像素文字。游戏内控制器页管理垂直灵敏度、疾跑模式和触控隐藏，同一份 PadSettings 序列化保留旧绑定和未知字段。径向菜单的简体中文词条与 Minecraft 语言切换共用 `lang::Language`，回归覆盖切换语言、页面名、方向、动作和格式化参数。
+
+- 手柄提示行保留 11 GUI 像素高度及 1 像素行间距。图标与轻点／长按标记共用 10 像素高度，标记宽度及重叠按原始 6×16 源格比例计算，测量宽度包含标记外伸。原始 236 个 Controlify 文件逐字节保留，渲染继续使用 HUD 最近邻采样。顶点回归覆盖九种手柄图案、全部按键、五种标记状态、左右对齐及两种视口，核对实际绘制落在布局保留区域内。
+
+- 2026-12-07 手柄图标尺寸修复 IPA 为 `dist/controller-hint-20261207/NCLR-Controller-Hint-20261207-unsigned.ipa`，SHA-256 为 `5f6741e4c905fab4534e221043ccfe49d7f0accdf53ca0ffa64963faab508e86`。干净基线的正序、重复 prepare 和逆序移除通过。宿主机 hint 7、pad 33、HUD kit 47（含 hint，1 项原有忽略）、触控 102 项通过，arm64 iOS 编译、正式 IPA 验证和签名严格校验通过。最终 Mach-O 反汇编核对图标高度 10、坐标偏移 -1 和标记外伸 2.5；包内全部 236 个资源及编译嵌入的 144 张 PNG 与原始文件一致。按用户要求跳过模拟器，真机视觉验收待用户确认。

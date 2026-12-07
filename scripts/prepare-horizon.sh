@@ -114,6 +114,10 @@ touch_patches=(
     ios-gameplay-controls-and-recipes
     ios-compact-recipe-book
     ios-mod-version-compatibility
+    ios-controller-experience
+    ios-controlify-ui
+    ios-controller-settings-language
+    ios-controller-hint-layout
 )
 removed_touch_patches=()
 restore_touch_overlay() {
@@ -160,5 +164,11 @@ done
 # The experimental touch sprites are embedded by the renderer at build time.
 mkdir -p "$HORIZON_DIR/crates/horizon-client-render/src/touch/assets"
 cp -R "$ROOT/assets/bedrock-touch/." "$HORIZON_DIR/crates/horizon-client-render/src/touch/assets/"
+
+# Controller glyphs and UI textures are compiled into the built-in HUD atlas.
+CONTROLIFY_ASSETS="$HORIZON_DIR/crates/horizon-client-render/src/controlify_assets"
+rm -rf "$CONTROLIFY_ASSETS"
+mkdir -p "$CONTROLIFY_ASSETS"
+cp -R "$ROOT/assets/controlify/controller" "$ROOT/assets/controlify/ui" "$CONTROLIFY_ASSETS/"
 
 echo "prepared $HORIZON_DIR at $PIN"

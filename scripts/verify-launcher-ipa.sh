@@ -67,6 +67,17 @@ grep -Fxq 'NCLRResourceDownloadConcurrency' "$UPLOAD/strings.txt"
 grep -Fxq 'NCLRResourceUseBMCLAPI' "$UPLOAD/strings.txt"
 grep -Fxq 'bmclapi2.bangbang93.com' "$UPLOAD/strings.txt"
 
+if grep -Fq 'horizon_ios_gamepad_state' "$SOURCE"; then
+    for symbol in horizon_ios_gamepad_device horizon_ios_gamepad_state; do
+        grep -Eq "[[:space:]]_$symbol$" "$UPLOAD/symbols.txt"
+    done
+    diff -qr "$ROOT/assets/controlify" "$APP/controlify"
+    for asset in radial_selected key_pressed gesture_long_hold; do
+        grep -Fq "horizon:gui/controlify/$asset" "$UPLOAD/strings.txt"
+    done
+    grep -Fq 'lookSensitivityY' "$UPLOAD/strings.txt"
+fi
+
 if nclr_uses_touchpad_layout "$SOURCE"; then
     grep -Fq 'NCLRTouchpadEditorController' "$UPLOAD/symbols.txt"
     cmp "$ROOT/assets/bedrock-touch/custom_button.png" "$APP/touchpad-assets/custom_button.png"

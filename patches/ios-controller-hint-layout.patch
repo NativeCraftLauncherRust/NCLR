@@ -1,0 +1,215 @@
+diff --git a/crates/horizon-client-render/src/hud_kit/hint.rs b/crates/horizon-client-render/src/hud_kit/hint.rs
+index 1cfc6c9..73ffd62 100644
+--- a/crates/horizon-client-render/src/hud_kit/hint.rs
++++ b/crates/horizon-client-render/src/hud_kit/hint.rs
+@@ -86,8 +86,8 @@ pub const PROMPT: Look = Look {
+ /// reaches the plate's other edge.
+ pub const PAD: f32 = 3.0;
+ 
+-/// GUI px from a plated row's top to its text line: a glyph's art reaches 2 px above the line
+-/// (`pad_glyph::rect`), one past the plate, into the gap above it.
++/// GUI px from a plated row's top to its text line. Ten-pixel glyphs start at the plate's
++/// top and fit within the eleven-pixel guide row, including gesture markers.
+ pub const LINE_DROP: f32 = 1.0;
+ 
+ /// Glyphs and what pressing them does.
+@@ -396,6 +396,88 @@ mod tests {
+         assert_eq!(HintRow::new([a], "Type").text(), old);
+     }
+ 
++    #[test]
++    fn guide_icons_and_gestures_stay_inside_adjacent_rows() {
++        use crate::gamepad::{Button, GlyphOf};
++        use crate::pad_glyph::Gesture;
++        use horizon_client_input::gameplay_guide::{self, ROW_HEIGHT};
++
++        let atlas = atlas();
++        let mut settings = PadSettings::default();
++        for family in [
++            GlyphStyle::Xbox,
++            GlyphStyle::PlayStation,
++            GlyphStyle::Nintendo,
++            GlyphStyle::Generic,
++            GlyphStyle::DualShock3,
++            GlyphStyle::DualShock4,
++            GlyphStyle::Steam,
++            GlyphStyle::LegacyXbox,
++            GlyphStyle::LegacyPlayStation,
++        ] {
++            let glyphs = Glyphs::of(&settings, family);
++            for button in Button::ALL {
++                settings.bind("key.jump", Some(button));
++                let key = Glyph::of(GlyphOf::Bound("key.jump"), &settings, glyphs).unwrap();
++                for gesture in [
++                    None,
++                    Some(Gesture::Tap),
++                    Some(Gesture::LongPress),
++                    Some(Gesture::Release),
++                    Some(Gesture::LongHold),
++                ] {
++                    let key = gesture.map_or(key, |gesture| key.with_gesture(gesture));
++                    let row = HintRow::new([key, key], "Break");
++                    for left in [true, false] {
++                        let look = Look {
++                            side: if left { Side::Leading } else { Side::Trailing },
++                            ..GUIDE
++                        };
++                        for view in [[180.0, 120.0], [400.0, 300.0]] {
++                            let widths = vec![plated_width(&atlas, &row, &look); 3];
++                            let places = gameplay_guide::place_column(
++                                view,
++                                left,
++                                &widths,
++                                100.0,
++                                &mut Vec::new(),
++                            );
++                            let mut previous_bottom = 0.0;
++                            for place in places {
++                                let area @ [x, y, w, h] = place.unwrap();
++                                assert_eq!(h, ROW_HEIGHT);
++                                assert!(y > previous_bottom);
++                                let fitted = row.fitted(&atlas, &look, w - PAD);
++                                let mut batch = HudBatch::scratch([view[0] as u32, view[1] as u32]);
++                                draw_plated(
++                                    &mut batch,
++                                    &atlas,
++                                    &fitted,
++                                    &look,
++                                    Plate::Backing { alpha: 102 },
++                                    area,
++                                );
++                                for vertex in &batch.vertices {
++                                    assert!(
++                                        vertex.pos[0] >= x && vertex.pos[0] <= x + w,
++                                        "{family:?} {button:?} {gesture:?} horizontal {:?} {area:?}",
++                                        vertex.pos
++                                    );
++                                    assert!(
++                                        vertex.pos[1] >= y && vertex.pos[1] <= y + h,
++                                        "{family:?} {button:?} {gesture:?} vertical {:?} {area:?}",
++                                        vertex.pos
++                                    );
++                                }
++                                previous_bottom = y + h;
++                            }
++                        }
++                    }
++                }
++            }
++        }
++    }
++
+     #[test]
+     fn a_text_row_names_its_buttons_by_their_print() {
+         let row = HintRow::new([glyph(MenuJob::PagePrev), glyph(MenuJob::Confirm)], "Craft");
+diff --git a/crates/horizon-client-render/src/pad_glyph.rs b/crates/horizon-client-render/src/pad_glyph.rs
+index b81a526..15c340b 100644
+--- a/crates/horizon-client-render/src/pad_glyph.rs
++++ b/crates/horizon-client-render/src/pad_glyph.rs
+@@ -8,8 +8,11 @@ use crate::gamepad::{Button, GlyphOf, GlyphStyle, MenuJob, PadSettings};
+ use crate::hud::{HudAtlas, HudBatch, rgba};
+ use crate::pad_cursor;
+ 
+-/// Complete source font cells occupy 16 GUI pixels, including their transparent edges.
+-const DRAWN_HEIGHT: f32 = 16.0;
++/// Complete source cells fit a ten-pixel HUD row, including their transparent edges.
++const DRAWN_HEIGHT: f32 = 10.0;
++/// The gesture cell is 6 by 16 source pixels and overlaps its button by two source pixels.
++const BADGE_WIDTH: f32 = DRAWN_HEIGHT * 6.0 / 16.0;
++const BADGE_OVERLAP: f32 = DRAWN_HEIGHT * 2.0 / 16.0;
+ /// How tall a glyph shows, centred over an eight-pixel text line.
+ pub const HEIGHT: f32 = DRAWN_HEIGHT;
+ /// Space reserved for a square face-button cell.
+@@ -393,7 +396,12 @@ fn art_width(art: &Art) -> f32 {
+ 
+ /// How wide the glyph shows, in GUI pixels.
+ pub fn width(atlas: &HudAtlas, glyph: Glyph) -> f32 {
+-    button_width(atlas, glyph) + if glyph.badge(atlas).is_some() { 4.0 } else { 0.0 }
++    button_width(atlas, glyph)
++        + if glyph.badge(atlas).is_some() {
++            BADGE_WIDTH - BADGE_OVERLAP
++        } else {
++            0.0
++        }
+ }
+ 
+ fn button_width(atlas: &HudAtlas, glyph: Glyph) -> f32 {
+@@ -405,7 +413,7 @@ fn button_width(atlas: &HudAtlas, glyph: Glyph) -> f32 {
+ 
+ /// What the glyph covers with its label's text at `(x, y)`: `[x, y, w, h]` in GUI pixels.
+ pub fn rect(atlas: &HudAtlas, glyph: Glyph, x: f32, y: f32) -> [f32; 4] {
+-    [x - 1.0, y - 4.0, width(atlas, glyph), HEIGHT]
++    [x - 1.0, y - (HEIGHT - 8.0) / 2.0, width(atlas, glyph), HEIGHT]
+ }
+ 
+ /// Draw the glyph over the 8 pixel text line at `(x, y)`, filling [`rect`]. A dark key backs text
+@@ -429,7 +437,15 @@ pub fn draw(batch: &mut HudBatch, atlas: &HudAtlas, glyph: Glyph, x: f32, y: f32
+         batch.text(atlas, glyph.label(), x + 1.0, y, rgba(r, g, b, 255), false);
+     }
+     if let Some(badge) = glyph.badge(atlas) {
+-        batch.sprite_scaled(atlas, badge, left + wide - 2.0, top, 6.0, 16.0, u32::MAX);
++        batch.sprite_scaled(
++            atlas,
++            badge,
++            left + wide - BADGE_OVERLAP,
++            top,
++            BADGE_WIDTH,
++            HEIGHT,
++            u32::MAX,
++        );
+     }
+ }
+ 
+@@ -624,16 +640,16 @@ mod tests {
+     #[test]
+     fn art_measures_from_its_shape_and_text_from_its_label() {
+         let atlas = atlas();
+-        assert_eq!(width(&atlas, g(Button::South, GlyphStyle::Xbox)), 16.0);
+-        assert_eq!(width(&atlas, g(Button::LeftBumper, GlyphStyle::Xbox)), 16.0);
++        assert_eq!(width(&atlas, g(Button::South, GlyphStyle::Xbox)), 10.0);
++        assert_eq!(width(&atlas, g(Button::LeftBumper, GlyphStyle::Xbox)), 10.0);
+         assert_eq!(
+             width(&atlas, g(Button::LeftBumper, GlyphStyle::PlayStation)),
+-            16.0
++            10.0
+         );
+-        assert_eq!(width(&atlas, g(Button::DPadUp, GlyphStyle::Nintendo)), 16.0);
++        assert_eq!(width(&atlas, g(Button::DPadUp, GlyphStyle::Nintendo)), 10.0);
+         assert_eq!(
+             width(&atlas, g(Button::LeftTrigger, GlyphStyle::Nintendo)),
+-            16.0
++            10.0
+         );
+         let mut no_art = atlas;
+         no_art
+@@ -668,7 +684,7 @@ mod tests {
+             10.0,
+             20.0,
+         );
+-        assert_eq!(quads(&batch), vec![[9.0, 16.0, 25.0, 32.0]]);
++        assert_eq!(quads(&batch), vec![[9.0, 19.0, 19.0, 29.0]]);
+         let mut batch = HudBatch::scratch([640, 480]);
+         draw(
+             &mut batch,
+@@ -677,7 +693,7 @@ mod tests {
+             10.0,
+             20.0,
+         );
+-        assert_eq!(quads(&batch), vec![[9.0, 16.0, 25.0, 32.0]]);
++        assert_eq!(quads(&batch), vec![[9.0, 19.0, 19.0, 29.0]]);
+     }
+ 
+     #[test]
+diff --git a/crates/horizon-client/src/game/interface/pad/guide.rs b/crates/horizon-client/src/game/interface/pad/guide.rs
+index c9ee289..19f465c 100644
+--- a/crates/horizon-client/src/game/interface/pad/guide.rs
++++ b/crates/horizon-client/src/game/interface/pad/guide.rs
+@@ -271,7 +271,7 @@ impl Game<'_> {
+             let [x, y, w, h] = rect;
+             let shown = hint::plated_width(atlas, &line, &look);
+             let x = if left { x } else { x + w - shown };
+-            // The glyphs' art reaches a pixel above its row, into the gap: rows meet, not overlap.
++            // Glyphs and gesture markers fit inside the row reserved by the layout.
+             let plate = Plate::Backing { alpha };
+             hint::draw_plated(batch, atlas, &line, &look, plate, [x, y, shown, h]);
+             widest = widest.max(rect[2]);

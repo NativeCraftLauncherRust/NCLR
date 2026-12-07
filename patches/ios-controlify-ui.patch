@@ -1,0 +1,718 @@
+diff --git a/crates/horizon-client-input/src/gamepad.rs b/crates/horizon-client-input/src/gamepad.rs
+index 5b368e9..81a304f 100644
+--- a/crates/horizon-client-input/src/gamepad.rs
++++ b/crates/horizon-client-input/src/gamepad.rs
+@@ -521,6 +521,12 @@ pub enum GlyphStyle {
+     Xbox,
+     PlayStation,
+     Nintendo,
++    Generic,
++    DualShock3,
++    DualShock4,
++    Steam,
++    LegacyXbox,
++    LegacyPlayStation,
+ }
+ impl GlyphStyle {
+     pub fn name(self) -> &'static str {
+@@ -529,6 +535,12 @@ impl GlyphStyle {
+             GlyphStyle::Xbox => "xbox",
+             GlyphStyle::PlayStation => "playstation",
+             GlyphStyle::Nintendo => "nintendo",
++            GlyphStyle::Generic => "generic",
++            GlyphStyle::DualShock3 => "dualshock3",
++            GlyphStyle::DualShock4 => "dualshock4",
++            GlyphStyle::Steam => "steam",
++            GlyphStyle::LegacyXbox => "legacy_xbox",
++            GlyphStyle::LegacyPlayStation => "legacy_playstation",
+         }
+     }
+     pub fn parse(name: &str) -> Self {
+@@ -536,6 +548,12 @@ impl GlyphStyle {
+             "xbox" => GlyphStyle::Xbox,
+             "playstation" => GlyphStyle::PlayStation,
+             "nintendo" => GlyphStyle::Nintendo,
++            "generic" => GlyphStyle::Generic,
++            "dualshock3" => GlyphStyle::DualShock3,
++            "dualshock4" => GlyphStyle::DualShock4,
++            "steam" => GlyphStyle::Steam,
++            "legacy_xbox" => GlyphStyle::LegacyXbox,
++            "legacy_playstation" => GlyphStyle::LegacyPlayStation,
+             _ => GlyphStyle::Auto,
+         }
+     }
+@@ -549,18 +567,39 @@ impl GlyphStyle {
+             chosen => chosen,
+         }
+     }
+-    pub const ALL: [GlyphStyle; 4] = [
++    pub const ALL: [GlyphStyle; 10] = [
+         GlyphStyle::Auto,
+         GlyphStyle::Xbox,
+         GlyphStyle::PlayStation,
+         GlyphStyle::Nintendo,
++        GlyphStyle::Generic,
++        GlyphStyle::DualShock3,
++        GlyphStyle::DualShock4,
++        GlyphStyle::Steam,
++        GlyphStyle::LegacyXbox,
++        GlyphStyle::LegacyPlayStation,
+     ];
++    pub fn controlify_name(self) -> &'static str {
++        match self {
++            Self::Generic => "Generic",
++            Self::DualShock3 => "DualShock 3",
++            Self::DualShock4 => "DualShock 4",
++            Self::Steam => "Steam",
++            Self::LegacyXbox => "Legacy Xbox",
++            Self::LegacyPlayStation => "Legacy PlayStation",
++            base => base.name(),
++        }
++    }
++
+     /// The style for a pad by its USB ids: Sony's and Nintendo's own, and a few officially licensed
+     /// third-party pads made for their consoles. Microsoft, Valve's Steam Deck and Steam Input's
+     /// virtual pad, and everything else look like Xbox.
+     pub fn of_device(vendor: Option<u16>, product: Option<u16>) -> Self {
+         match (vendor, product) {
++            (Some(0x054c), Some(0x0268)) => GlyphStyle::DualShock3,
++            (Some(0x054c), Some(0x05c4 | 0x09cc)) => GlyphStyle::DualShock4,
+             (Some(0x054c), _) => GlyphStyle::PlayStation,
++            (Some(0x28de), Some(0x1205 | 0x1142)) => GlyphStyle::Steam,
+             (Some(0x057e), _) => GlyphStyle::Nintendo,
+             // HORIPAD 4 FPS and FPS Plus; Razer Raiju; Nacon Revolution Pro.
+             (Some(0x0f0d), Some(0x0055 | 0x0066))
+@@ -1004,7 +1043,7 @@ impl PadSettings {
+             "key.togglePerspective" => Some(Button::DPadUp),
+             "key.playerlist" => Some(Button::DPadLeft),
+             "key.chat" => Some(Button::DPadRight),
+-            RADIAL => None,
++            RADIAL => Some(Button::Select),
+             _ => ACTIONS.iter().find(|a| a.0 == action).and_then(|a| a.1),
+         }
+     }
+diff --git a/crates/horizon-client-input/src/gamepad/ios.rs b/crates/horizon-client-input/src/gamepad/ios.rs
+index da8f7f4..acd9a8a 100644
+--- a/crates/horizon-client-input/src/gamepad/ios.rs
++++ b/crates/horizon-client-input/src/gamepad/ios.rs
+@@ -128,7 +128,7 @@ mod tests {
+         ] {
+             assert_eq!(PadSettings::ios_default_of(action), Some(button), "{action}");
+         }
+-        assert_eq!(PadSettings::ios_default_of("pad.radial"), None);
++        assert_eq!(PadSettings::ios_default_of("pad.radial"), Some(Button::Select));
+     }
+ 
+     #[test]
+diff --git a/crates/horizon-client-input/src/gameplay_guide.rs b/crates/horizon-client-input/src/gameplay_guide.rs
+index 3eb121c..f2c5fd7 100644
+--- a/crates/horizon-client-input/src/gameplay_guide.rs
++++ b/crates/horizon-client-input/src/gameplay_guide.rs
+@@ -179,6 +179,11 @@ pub fn resolve(facts: &Facts, settings: &PadSettings) -> Guide {
+                 "key.drop",
+                 (player && facts.main_hand_item).then_some("horizon.controller.guide.drop"),
+             ),
++            row(
++                "key.drop",
++                (cfg!(target_os = "ios") && player && facts.main_hand_item)
++                    .then_some("horizon.controller.guide.hold_drop_stack"),
++            ),
+             row(
+                 "key.swapOffhand",
+                 (player && any_item).then_some("horizon.controller.guide.swap"),
+diff --git a/crates/horizon-client-render/src/controlify_ui.rs b/crates/horizon-client-render/src/controlify_ui.rs
+new file mode 100644
+index 0000000..99bfc2a
+--- /dev/null
++++ b/crates/horizon-client-render/src/controlify_ui.rs
+@@ -0,0 +1,66 @@
++//! Controlify artwork shared by the HUD, the radial menu and the controller keyboard.
++use crate::hud::{HudAtlas, HudBatch};
++
++macro_rules! sprites {
++    ($( $path:literal => $name:literal ),* $(,)?) => {
++        &[$((concat!("horizon:gui/controlify/", $name),
++            include_bytes!(concat!("controlify_assets/ui/", $path, ".png")))),*]
++    };
++}
++
++static SPRITES: &[(&str, &[u8])] = sprites![
++    "radial_idle" => "radial_idle",
++    "radial_selected" => "radial_selected",
++    "gesture_tap" => "gesture_tap",
++    "gesture_long_press" => "gesture_long_press",
++    "gesture_release" => "gesture_release",
++    "gesture_long_hold" => "gesture_long_hold",
++    "sprites/keyboard/key" => "key",
++    "sprites/keyboard/key_pressed" => "key_pressed",
++    "sprites/controllers/default" => "device_default",
++    "sprites/controllers/xbox" => "device_xbox",
++    "sprites/controllers/dualsense" => "device_dualsense",
++    "sprites/controllers/dualshock3" => "device_dualshock3",
++    "sprites/controllers/dualshock4" => "device_dualshock4",
++    "sprites/controllers/switch" => "device_switch",
++    "sprites/controllers/steam_deck" => "device_steam_deck",
++    "sprites/controllers/steam_controller" => "device_steam_controller",
++    "sprites/controllers/psp" => "device_psp",
++    "sprites/keyboard_mouse" => "device_keyboard_mouse",
++];
++
++pub(crate) fn images() -> impl Iterator<Item = (&'static str, &'static [u8])> {
++    SPRITES.iter().copied()
++}
++
++pub fn radial_tile(selected: bool) -> &'static str {
++    if selected { "horizon:gui/controlify/radial_selected" } else { "horizon:gui/controlify/radial_idle" }
++}
++
++/// Draw the original key art at any width. The border sizes come from the two upstream .mcmeta files.
++pub fn keyboard_key(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], pressed: bool) -> bool {
++    let (name, [left, right, top, bottom]) = if pressed {
++        ("horizon:gui/controlify/key_pressed", [2.0, 2.0, 5.0, 2.0])
++    } else {
++        ("horizon:gui/controlify/key", [1.0, 1.0, 3.0, 3.0])
++    };
++    let Some(rect) = atlas.sprites.get(name).copied() else { return false };
++    let scale = (h / 24.0).min(w / 30.0);
++    let xs = [x, x + left * scale, x + w - right * scale, x + w];
++    let ys = [y, y + top * scale, y + h - bottom * scale, y + h];
++    let us = [0.0, left / 30.0, 1.0 - right / 30.0, 1.0];
++    let vs = [0.0, top / 24.0, 1.0 - bottom / 24.0, 1.0];
++    let u = |f| rect.u0 + (rect.u1 - rect.u0) * f;
++    let v = |f| rect.v0 + (rect.v1 - rect.v0) * f;
++    for row in 0..3 {
++        for col in 0..3 {
++            let mut region = rect;
++            region.u0 = u(us[col]);
++            region.u1 = u(us[col + 1]);
++            region.v0 = v(vs[row]);
++            region.v1 = v(vs[row + 1]);
++            batch.rect_uv(xs[col], ys[row], xs[col + 1] - xs[col], ys[row + 1] - ys[row], region, u32::MAX);
++        }
++    }
++    true
++}
+diff --git a/crates/horizon-client-render/src/controller_ui.rs b/crates/horizon-client-render/src/controller_ui.rs
+index e4d2405..c3dc56e 100644
+--- a/crates/horizon-client-render/src/controller_ui.rs
++++ b/crates/horizon-client-render/src/controller_ui.rs
+@@ -124,6 +124,7 @@ fn choice_description(opt: Opt, pad: &PadSettings) -> Option<&'static str> {
+             GlyphStyle::Xbox => "Always shows Xbox buttons.",
+             GlyphStyle::PlayStation => "Always shows PlayStation buttons.",
+             GlyphStyle::Nintendo => "Always shows Nintendo buttons.",
++            _ => "Uses the selected Controlify controller artwork.",
+         },
+         Opt::PadNintendoButtons => {
+             if pad.nintendo_letters {
+@@ -412,6 +413,7 @@ fn glyphs_name(style: GlyphStyle) -> String {
+         GlyphStyle::Xbox => "horizon.options.glyphs.xbox",
+         GlyphStyle::PlayStation => "horizon.options.glyphs.playstation",
+         GlyphStyle::Nintendo => "horizon.options.glyphs.nintendo",
++        extra => extra.controlify_name(),
+     })
+ }
+ 
+diff --git a/crates/horizon-client-render/src/lib.rs b/crates/horizon-client-render/src/lib.rs
+index 2473580..13195c4 100644
+--- a/crates/horizon-client-render/src/lib.rs
++++ b/crates/horizon-client-render/src/lib.rs
+@@ -39,6 +39,7 @@ pub mod command_block;
+ pub mod connected;
+ pub mod containers;
+ pub mod controller_ui;
++pub mod controlify_ui;
+ pub mod core_shader;
+ pub mod crash;
+ pub mod custom_sky;
+diff --git a/crates/horizon-client-render/src/options_ui.rs b/crates/horizon-client-render/src/options_ui.rs
+index 627aaf3..2d91b54 100644
+--- a/crates/horizon-client-render/src/options_ui.rs
++++ b/crates/horizon-client-render/src/options_ui.rs
+@@ -918,6 +918,7 @@ impl Opt {
+                 GlyphStyle::Xbox => "horizon.options.glyphs.xbox",
+                 GlyphStyle::PlayStation => "horizon.options.glyphs.playstation",
+                 GlyphStyle::Nintendo => "horizon.options.glyphs.nintendo",
++                extra => extra.controlify_name(),
+             }),
+             Opt::PadNintendoButtons => tr(if s.controller.nintendo_letters {
+                 "horizon.options.nintendo_buttons.letter"
+diff --git a/crates/horizon-client-render/src/pad_cursor.rs b/crates/horizon-client-render/src/pad_cursor.rs
+index 25a7e25..f8dabaf 100644
+--- a/crates/horizon-client-render/src/pad_cursor.rs
++++ b/crates/horizon-client-render/src/pad_cursor.rs
+@@ -7,7 +7,7 @@ pub const SPRITE: &str = "horizon:gui/controller/crosshair_inv";
+ pub const DRAWN: f32 = 16.0;
+ 
+ pub(crate) const PNG: &[u8] =
+-    include_bytes!("../../horizon-client/assets/horizon/textures/gui/controller/crosshair_inv.png");
++    include_bytes!("controlify_assets/ui/virtual_mouse.png");
+ 
+ /// Where to draw the cursor (top-left, GUI pixels) so its centre lands on
+ /// the GUI point `at`.
+diff --git a/crates/horizon-client-render/src/pad_glyph.rs b/crates/horizon-client-render/src/pad_glyph.rs
+index e79c734..0692c90 100644
+--- a/crates/horizon-client-render/src/pad_glyph.rs
++++ b/crates/horizon-client-render/src/pad_glyph.rs
+@@ -35,7 +35,7 @@ macro_rules! art {
+             button: Button::$button,
+             sprite: concat!("horizon:gui/controller/", $file),
+             png: include_bytes!(concat!(
+-                "../../horizon-client/assets/horizon/textures/gui/controller/",
++                "controlify_assets/controller/",
+                 $file,
+                 ".png"
+             )),
+@@ -94,6 +94,102 @@ static ART: &[Art] = art![
+     Nintendo DPadDown "nx_down",
+     Nintendo DPadLeft "nx_left",
+     Nintendo DPadRight "nx_right",
++    Generic South "cf_generic_south",
++    Generic East "cf_generic_east",
++    Generic West "cf_generic_west",
++    Generic North "cf_generic_north",
++    Generic LeftBumper "cf_generic_leftbumper",
++    Generic RightBumper "cf_generic_rightbumper",
++    Generic LeftTrigger "cf_generic_lefttrigger",
++    Generic RightTrigger "cf_generic_righttrigger",
++    Generic Select "cf_generic_select",
++    Generic Start "cf_generic_start",
++    Generic LeftStick "cf_generic_leftstick",
++    Generic RightStick "cf_generic_rightstick",
++    Generic DPadUp "cf_generic_dpadup",
++    Generic DPadDown "cf_generic_dpaddown",
++    Generic DPadLeft "cf_generic_dpadleft",
++    Generic DPadRight "cf_generic_dpadright",
++    DualShock3 South "cf_dualshock3_south",
++    DualShock3 East "cf_dualshock3_east",
++    DualShock3 West "cf_dualshock3_west",
++    DualShock3 North "cf_dualshock3_north",
++    DualShock3 LeftBumper "cf_dualshock3_leftbumper",
++    DualShock3 RightBumper "cf_dualshock3_rightbumper",
++    DualShock3 LeftTrigger "cf_dualshock3_lefttrigger",
++    DualShock3 RightTrigger "cf_dualshock3_righttrigger",
++    DualShock3 Select "cf_dualshock3_select",
++    DualShock3 Start "cf_dualshock3_start",
++    DualShock3 LeftStick "cf_dualshock3_leftstick",
++    DualShock3 RightStick "cf_dualshock3_rightstick",
++    DualShock3 DPadUp "cf_dualshock3_dpadup",
++    DualShock3 DPadDown "cf_dualshock3_dpaddown",
++    DualShock3 DPadLeft "cf_dualshock3_dpadleft",
++    DualShock3 DPadRight "cf_dualshock3_dpadright",
++    DualShock4 South "cf_dualshock4_south",
++    DualShock4 East "cf_dualshock4_east",
++    DualShock4 West "cf_dualshock4_west",
++    DualShock4 North "cf_dualshock4_north",
++    DualShock4 LeftBumper "cf_dualshock4_leftbumper",
++    DualShock4 RightBumper "cf_dualshock4_rightbumper",
++    DualShock4 LeftTrigger "cf_dualshock4_lefttrigger",
++    DualShock4 RightTrigger "cf_dualshock4_righttrigger",
++    DualShock4 Select "cf_dualshock4_select",
++    DualShock4 Start "cf_dualshock4_start",
++    DualShock4 LeftStick "cf_dualshock4_leftstick",
++    DualShock4 RightStick "cf_dualshock4_rightstick",
++    DualShock4 DPadUp "cf_dualshock4_dpadup",
++    DualShock4 DPadDown "cf_dualshock4_dpaddown",
++    DualShock4 DPadLeft "cf_dualshock4_dpadleft",
++    DualShock4 DPadRight "cf_dualshock4_dpadright",
++    Steam South "cf_steam_south",
++    Steam East "cf_steam_east",
++    Steam West "cf_steam_west",
++    Steam North "cf_steam_north",
++    Steam LeftBumper "cf_steam_leftbumper",
++    Steam RightBumper "cf_steam_rightbumper",
++    Steam LeftTrigger "cf_steam_lefttrigger",
++    Steam RightTrigger "cf_steam_righttrigger",
++    Steam Select "cf_steam_select",
++    Steam Start "cf_steam_start",
++    Steam LeftStick "cf_steam_leftstick",
++    Steam RightStick "cf_steam_rightstick",
++    Steam DPadUp "cf_steam_dpadup",
++    Steam DPadDown "cf_steam_dpaddown",
++    Steam DPadLeft "cf_steam_dpadleft",
++    Steam DPadRight "cf_steam_dpadright",
++    LegacyXbox South "cf_legacyxbox_south",
++    LegacyXbox East "cf_legacyxbox_east",
++    LegacyXbox West "cf_legacyxbox_west",
++    LegacyXbox North "cf_legacyxbox_north",
++    LegacyXbox LeftBumper "cf_legacyxbox_leftbumper",
++    LegacyXbox RightBumper "cf_legacyxbox_rightbumper",
++    LegacyXbox LeftTrigger "cf_legacyxbox_lefttrigger",
++    LegacyXbox RightTrigger "cf_legacyxbox_righttrigger",
++    LegacyXbox Select "cf_legacyxbox_select",
++    LegacyXbox Start "cf_legacyxbox_start",
++    LegacyXbox LeftStick "cf_legacyxbox_leftstick",
++    LegacyXbox RightStick "cf_legacyxbox_rightstick",
++    LegacyXbox DPadUp "cf_legacyxbox_dpadup",
++    LegacyXbox DPadDown "cf_legacyxbox_dpaddown",
++    LegacyXbox DPadLeft "cf_legacyxbox_dpadleft",
++    LegacyXbox DPadRight "cf_legacyxbox_dpadright",
++    LegacyPlayStation South "cf_legacyplaystation_south",
++    LegacyPlayStation East "cf_legacyplaystation_east",
++    LegacyPlayStation West "cf_legacyplaystation_west",
++    LegacyPlayStation North "cf_legacyplaystation_north",
++    LegacyPlayStation LeftBumper "cf_legacyplaystation_leftbumper",
++    LegacyPlayStation RightBumper "cf_legacyplaystation_rightbumper",
++    LegacyPlayStation LeftTrigger "cf_legacyplaystation_lefttrigger",
++    LegacyPlayStation RightTrigger "cf_legacyplaystation_righttrigger",
++    LegacyPlayStation Select "cf_legacyplaystation_select",
++    LegacyPlayStation Start "cf_legacyplaystation_start",
++    LegacyPlayStation LeftStick "cf_legacyplaystation_leftstick",
++    LegacyPlayStation RightStick "cf_legacyplaystation_rightstick",
++    LegacyPlayStation DPadUp "cf_legacyplaystation_dpadup",
++    LegacyPlayStation DPadDown "cf_legacyplaystation_dpaddown",
++    LegacyPlayStation DPadLeft "cf_legacyplaystation_dpadleft",
++    LegacyPlayStation DPadRight "cf_legacyplaystation_dpadright",
+ ];
+ 
+ /// The glyphs a player sees: a pad family's art, and whether a Nintendo pad goes by its letters.
+@@ -155,21 +251,52 @@ impl Glyphs {
+ pub struct Glyph {
+     part: Button,
+     glyphs: Glyphs,
++    gesture: Option<Gesture>,
++}
++
++/// The optional Controlify marker that says how to operate the pictured key.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Gesture {
++    Tap,
++    LongPress,
++    Release,
++    LongHold,
++}
++
++impl Gesture {
++    fn sprite(self) -> &'static str {
++        match self {
++            Self::Tap => "horizon:gui/controlify/gesture_tap",
++            Self::LongPress => "horizon:gui/controlify/gesture_long_press",
++            Self::Release => "horizon:gui/controlify/gesture_release",
++            Self::LongHold => "horizon:gui/controlify/gesture_long_hold",
++        }
++    }
+ }
+ 
+ impl Glyph {
+     /// The glyph for `of` on these settings, in `glyphs`. None while a gameplay action is unbound.
+     pub fn of(of: GlyphOf, settings: &PadSettings, glyphs: Glyphs) -> Option<Self> {
+         let part = of.button(settings)?;
+-        Some(Self { part, glyphs })
++        Some(Self { part, glyphs, gesture: None })
+     }
+     /// A menu job's glyph: menus aren't rebindable, so it is always there.
+     pub fn menu(job: MenuJob, glyphs: Glyphs) -> Self {
+         Self {
+             part: job.button(),
+             glyphs,
++            gesture: None,
+         }
+     }
++    pub fn with_gesture(mut self, gesture: Gesture) -> Self {
++        self.gesture = Some(gesture);
++        self
++    }
++
++    fn badge(self, atlas: &HudAtlas) -> Option<&'static str> {
++        self.gesture.map(Gesture::sprite).filter(|name| atlas.sprites.contains_key(*name))
++    }
++
+     /// The part this glyph is for (what the pad reads, after any letters), for `pad status`.
+     pub fn part(self) -> Button {
+         self.part
+@@ -195,14 +322,14 @@ impl Glyph {
+ fn printed(button: Button, style: GlyphStyle) -> &'static str {
+     let i = button as usize;
+     match style {
+-        GlyphStyle::PlayStation => [
++        GlyphStyle::PlayStation | GlyphStyle::DualShock3 | GlyphStyle::DualShock4 | GlyphStyle::LegacyPlayStation => [
+             "×", "○", "□", "△", "L1", "R1", "L2", "R2", "Create", "Options", "L3", "R3", "↑", "↓",
+             "←", "→",
+         ][i],
+         GlyphStyle::Nintendo => [
+             "B", "A", "Y", "X", "L", "R", "ZL", "ZR", "−", "+", "LS", "RS", "↑", "↓", "←", "→",
+         ][i],
+-        GlyphStyle::Xbox | GlyphStyle::Auto => [
++        _ => [
+             "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "LS", "RS", "↑", "↓", "←",
+             "→",
+         ][i],
+@@ -219,14 +346,14 @@ fn colour(button: Button, style: GlyphStyle) -> [u8; 3] {
+         _ => return [255, 255, 255],
+     };
+     match style {
+-        GlyphStyle::PlayStation => [
++        GlyphStyle::PlayStation | GlyphStyle::DualShock3 | GlyphStyle::DualShock4 | GlyphStyle::LegacyPlayStation => [
+             [124, 178, 232],
+             [235, 110, 110],
+             [222, 145, 205],
+             [92, 205, 170],
+         ][face],
+         GlyphStyle::Nintendo => [255, 255, 255],
+-        GlyphStyle::Xbox | GlyphStyle::Auto => [
++        _ => [
+             [110, 200, 90],
+             [235, 90, 80],
+             [80, 150, 240],
+@@ -268,6 +395,10 @@ fn art_width(art: &Art) -> f32 {
+ 
+ /// How wide the glyph shows, in GUI pixels.
+ pub fn width(atlas: &HudAtlas, glyph: Glyph) -> f32 {
++    button_width(atlas, glyph) + if glyph.badge(atlas).is_some() { 4.0 } else { 0.0 }
++}
++
++fn button_width(atlas: &HudAtlas, glyph: Glyph) -> f32 {
+     match glyph.art().filter(|a| atlas.sprites.contains_key(a.sprite)) {
+         Some(art) => art_width(art),
+         None => HudBatch::text_width(atlas, glyph.label()).ceil() + 4.0,
+@@ -282,7 +413,8 @@ pub fn rect(atlas: &HudAtlas, glyph: Glyph, x: f32, y: f32) -> [f32; 4] {
+ /// Draw the glyph over the 8 pixel text line at `(x, y)`, filling [`rect`]. A dark key backs text
+ /// only: the art brings its own.
+ pub fn draw(batch: &mut HudBatch, atlas: &HudAtlas, glyph: Glyph, x: f32, y: f32) {
+-    let [left, top, wide, tall] = rect(atlas, glyph, x, y);
++    let [left, top, _, tall] = rect(atlas, glyph, x, y);
++    let wide = button_width(atlas, glyph);
+     if let Some(name) = art(atlas, glyph) {
+         batch.sprite_scaled(
+             atlas,
+@@ -298,6 +430,9 @@ pub fn draw(batch: &mut HudBatch, atlas: &HudAtlas, glyph: Glyph, x: f32, y: f32
+         batch.fill(atlas, left, top, wide, tall, rgba(40, 40, 40, 255));
+         batch.text(atlas, glyph.label(), x + 1.0, y, rgba(r, g, b, 255), false);
+     }
++    if let Some(badge) = glyph.badge(atlas) {
++        batch.sprite_scaled(atlas, badge, left + wide - 2.0, top - 2.0, 6.0, 16.0, u32::MAX);
++    }
+ }
+ 
+ /// Horizon's art for the atlas: each `(sprite, width, height, RGBA texels)`.
+@@ -305,6 +440,7 @@ pub fn images() -> impl Iterator<Item = (String, u32, u32, Vec<u8>)> {
+     ART.iter()
+         .map(|art| (art.sprite, art.png))
+         .chain([(pad_cursor::SPRITE, pad_cursor::PNG)])
++        .chain(crate::controlify_ui::images())
+         .map(|(name, png)| {
+             let (w, h, pixels) = decode(png).expect("Horizon's controller art is PNG");
+             (name.to_owned(), w, h, pixels)
+@@ -354,6 +490,7 @@ mod tests {
+         Glyph {
+             part,
+             glyphs: Glyphs::of(&settings(false), family),
++            gesture: None,
+         }
+     }
+ 
+@@ -440,42 +577,26 @@ mod tests {
+         }
+     }
+ 
+-    /// Each family's art is its own drawing: Nintendo's once was Xbox's files copied (LB for L, a red
+-    /// B), and View, Create and − were one plain minus.
++    /// The same design may be reused across devices, but never for two button positions.
+     #[test]
+-    fn no_two_buttons_share_a_picture_across_families() {
+-        let differs = |a: &Art, b: &Art| a.button == b.button && a.family != b.family;
+-        // The sticks and the d-pad are the same part on every pad, so they may share a picture.
+-        let shared = [
+-            Button::LeftStick,
+-            Button::RightStick,
+-            Button::DPadUp,
+-            Button::DPadDown,
+-            Button::DPadLeft,
+-            Button::DPadRight,
+-        ];
++    fn reused_art_keeps_its_button_position() {
+         for (i, art) in ART.iter().enumerate() {
+-            for other in ART[..i].iter().filter(|o| o.png == art.png) {
+-                assert!(
+-                    differs(art, other) && shared.contains(&art.button),
+-                    "{} is {}",
+-                    art.sprite,
+-                    other.sprite
+-                );
++            for other in ART[..i].iter().filter(|other| other.png == art.png) {
++                assert_eq!(other.button, art.button, "{} is {}", art.sprite, other.sprite);
+             }
+         }
+     }
+ 
+     #[test]
+-    fn every_sprite_has_its_texture_at_twice_gui_size() {
++    fn embedded_controller_sprites_decode_and_keep_their_source_dimensions() {
+         let images: Vec<_> = images().collect();
+-        assert_eq!(images.len(), ART.len() + 1, "the art and the cursor");
++        assert_eq!(images.len(), ART.len() + 1 + crate::controlify_ui::images().count());
+         for (name, w, h, pixels) in &images {
+             assert_eq!(pixels.len(), (w * h * 4) as usize, "{name}");
+-            assert_eq!(*h as f32, DRAWN_HEIGHT * 2.0, "{name}");
+         }
+         for art in ART {
+-            let (_, w, ..) = images.iter().find(|i| i.0 == art.sprite).unwrap();
++            let (_, w, h, _) = images.iter().find(|i| i.0 == art.sprite).unwrap();
++            assert_eq!(*h as f32, DRAWN_HEIGHT * 2.0, "{}", art.sprite);
+             assert_eq!(art_width(art), *w as f32 / 2.0 - 4.0, "{}", art.sprite);
+         }
+     }
+@@ -580,6 +701,7 @@ mod tests {
+             let shown = Glyph {
+                 part: part_read_from(button),
+                 glyphs: letters,
++                gesture: None,
+             };
+             let printed = g(button, GlyphStyle::Nintendo);
+             assert_eq!(shown.label(), printed.label(), "{button:?}");
+diff --git a/crates/horizon-client-render/src/radial_overlay.rs b/crates/horizon-client-render/src/radial_overlay.rs
+index e46d161..a487d71 100644
+--- a/crates/horizon-client-render/src/radial_overlay.rs
++++ b/crates/horizon-client-render/src/radial_overlay.rs
+@@ -777,10 +777,15 @@ fn draw_tiles(
+             lay.tile_rect(slot)
+         };
+         let [x, y, t, _] = rect;
+-        batch.fill(atlas, x, y, t, t, TILE_BACK);
+-        batch.sprite_scaled(atlas, SLOT_SPRITE, x, y, t, t, u32::MAX);
+-        if chosen {
+-            batch.sprite_scaled(atlas, SELECTION_SPRITE, x, y, t, t, u32::MAX);
++        let tile = crate::controlify_ui::radial_tile(chosen);
++        if atlas.sprites.contains_key(tile) {
++            batch.sprite_scaled(atlas, tile, x, y, t, t, u32::MAX);
++        } else {
++            batch.fill(atlas, x, y, t, t, TILE_BACK);
++            batch.sprite_scaled(atlas, SLOT_SPRITE, x, y, t, t, u32::MAX);
++            if chosen {
++                batch.sprite_scaled(atlas, SELECTION_SPRITE, x, y, t, t, u32::MAX);
++            }
+         }
+         if let Some((_, strength)) = flash.filter(|(s, _)| *s == slot) {
+             batch.fill(atlas, x, y, t, t, shapes::faded(FLASH, strength));
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+index db2a6f8..38f917a 100644
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -77,6 +77,10 @@ pub fn set_ios_gamepad_device(family: i32) {
+         1 => Some(GlyphStyle::Xbox),
+         2 => Some(GlyphStyle::PlayStation),
+         3 => Some(GlyphStyle::Nintendo),
++        4 => Some(GlyphStyle::DualShock4),
++        5 => Some(GlyphStyle::DualShock3),
++        6 => Some(GlyphStyle::Steam),
++        7 => Some(GlyphStyle::Generic),
+         _ => None,
+     };
+     if let Ok(mut pad) = IOS_GAMEPAD.lock() {
+diff --git a/crates/horizon-client/src/game/interface/pad/guide.rs b/crates/horizon-client/src/game/interface/pad/guide.rs
+index 19a3924..c9ee289 100644
+--- a/crates/horizon-client/src/game/interface/pad/guide.rs
++++ b/crates/horizon-client/src/game/interface/pad/guide.rs
+@@ -6,7 +6,7 @@ use super::super::{Game, Screen};
+ use horizon_client::actions::Action;
+ use horizon_client::{
+     first_person::Hand,
+-    gamepad::{GuideDetail, Rect},
++    gamepad::{GlyphOf, GuideDetail, Rect},
+     gameplay_guide::{self, Active, Facts, MenuFacts, Row, Target, Under, Verb},
+     hud::HudBatch,
+     hud_kit::hint::{self, HintRow, Look, Side},
+@@ -224,8 +224,22 @@ impl Game<'_> {
+             .iter()
+             .map(|r| {
+                 let with = r.with.and_then(|w| self.glyph(w));
+-                let glyphs = with.into_iter().chain(self.glyph(r.of));
+-                HintRow::new(glyphs, horizon_client::lang::get(r.caption))
++                let key = self.glyph(r.of).map(|glyph| {
++                    use horizon_client::pad_glyph::Gesture;
++                    match (r.of, r.caption) {
++                        (GlyphOf::Bound("key.drop"), "horizon.controller.guide.drop") =>
++                            glyph.with_gesture(Gesture::Tap),
++                        (GlyphOf::Bound("key.drop"), "horizon.controller.guide.hold_drop_stack") =>
++                            glyph.with_gesture(Gesture::LongHold),
++                        _ => glyph,
++                    }
++                });
++                let caption = if r.caption == "horizon.controller.guide.hold_drop_stack" {
++                    horizon_client::lang::get("horizon.controller.guide.drop_stack")
++                } else {
++                    horizon_client::lang::get(r.caption)
++                };
++                HintRow::new(with.into_iter().chain(key), caption)
+             })
+             .collect();
+         // Glyphs against the view's edge, captions towards the middle.
+diff --git a/crates/horizon-client/src/game/interface/pad/hardware/face_buttons.rs b/crates/horizon-client/src/game/interface/pad/hardware/face_buttons.rs
+index fb613cf..090db83 100644
+--- a/crates/horizon-client/src/game/interface/pad/hardware/face_buttons.rs
++++ b/crates/horizon-client/src/game/interface/pad/hardware/face_buttons.rs
+@@ -37,7 +37,7 @@ fn crossed_layout(
+         // The Xbox-style layout has no C or Z, unless HID's numbered buttons name them unused.
+         && (face_buttons == [true, true, true, true, false, false] || numbered_buttons)
+         // These drivers send the same codes for what is really on the north and the west.
+-        && !matches!(style, GlyphStyle::PlayStation | GlyphStyle::Nintendo)
++        && !matches!(style, GlyphStyle::PlayStation | GlyphStyle::DualShock3 | GlyphStyle::DualShock4 | GlyphStyle::Nintendo)
+ }
+ 
+ /// What gilrs calls the button we know as `button`, on a pad that is `crossed` or not.
+diff --git a/crates/horizon-client/src/osk.rs b/crates/horizon-client/src/osk.rs
+index 4af9c1a..fc9d1d5 100644
+--- a/crates/horizon-client/src/osk.rs
++++ b/crates/horizon-client/src/osk.rs
+@@ -436,14 +436,17 @@ impl Keyboard {
+     /// Draw the keyboard across the bottom of the screen, or the top when
+     /// the field it types into is in the lower half.
+     pub fn draw(&self, ui: &mut Ui, at_top: bool, glyphs: Glyphs) {
+-        const UNIT: f32 = 50.0;
+-        const GAP: f32 = 6.0;
+-        const KEY_H: f32 = 38.0;
++        let fit = ((ui.w - 2.0 * PANEL_PAD) / 554.0)
++            .min((ui.h - 2.0 * PANEL_PAD - 64.0) / 214.0)
++            .clamp(0.2, 1.0);
++        let unit = 50.0 * fit;
++        let gap = 6.0 * fit;
++        let key_h = 38.0 * fit;
+         const LABEL_PAD: f32 = 4.0;
+-        let width = 10.0 * UNIT + 9.0 * GAP;
++        let width = 10.0 * unit + 9.0 * gap;
+         let hints = self.hint_lines(ui, glyphs, width);
+         let line_h = HINT_LINE * ui_theme::small();
+-        let keys_h = 5.0 * KEY_H + 4.0 * GAP;
++        let keys_h = 5.0 * key_h + 4.0 * gap;
+         let height = PANEL_PAD + keys_h + HINT_GAP + hints.len() as f32 * line_h + PANEL_PAD;
+         let x0 = ((ui.w - width) / 2.0).round();
+         let y0 = if at_top { 16.0 } else { ui.h - height - 16.0 };
+@@ -464,11 +467,11 @@ impl Keyboard {
+             color::border(),
+         );
+         for (r, row) in self.rows().iter().enumerate() {
+-            let y = y0 + r as f32 * (KEY_H + GAP);
++            let y = y0 + r as f32 * (key_h + gap);
+             for (i, (key, units)) in row.iter().enumerate() {
+                 let (left, _) = Self::span(row, i);
+-                let x = x0 + left * (UNIT + GAP);
+-                let w = units * UNIT + (units - 1.0) * GAP;
++                let x = x0 + left * (unit + gap);
++                let w = units * unit + (units - 1.0) * gap;
+                 let focused = r == self.row && i == self.col;
+                 let lit = matches!(key, Key::Shift) && (self.shift || self.caps)
+                     || matches!(key, Key::Layer) && self.symbols;
+@@ -479,7 +482,14 @@ impl Keyboard {
+                 } else {
+                     (color::raised(), color::text())
+                 };
+-                ui.rounded(x, y, w, KEY_H, ui_theme::radius(), plate);
++                let gui = ui.density / ui.batch.scale;
++                let textured = horizon_client_render::controlify_ui::keyboard_key(
++                    ui.batch, ui.atlas, [x * gui, y * gui, w * gui, key_h * gui], focused || lit,
++                );
++                let ink = if textured { crate::hud::rgba(255, 255, 255, 255) } else { ink };
++                if !textured {
++                    ui.rounded(x, y, w, key_h, ui_theme::radius(), plate);
++                }
+                 let label = match key {
+                     Key::Char(ch) => self.letter(*ch),
+                     Key::Shift if self.caps => "CAPS".into(),
+@@ -498,7 +508,7 @@ impl Keyboard {
+                 ui.text_line(
+                     Face::Medium,
+                     size,
+-                    KEY_H,
++                    key_h,
+                     x + ((w - lw) / 2.0).round(),
+                     y,
+                     ink,
