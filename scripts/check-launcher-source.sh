@@ -17,6 +17,11 @@ source "$ROOT/scripts/ios-swift-support.sh"
 
 test -f "$MAIN_SOURCE"
 
+if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*["]NCLRAuthSession[.]h["]' "$MAIN_SOURCE"; then
+    test -s "$ROOT/ios/NCLRAuthSession.h"
+    test -s "$ROOT/ios/NCLRAuthSession.m"
+fi
+
 grep -q 'initWithConcurrency:concurrency' "$MAIN_SOURCE"
 grep -q 'downloadConcurrencyChanged:' "$MAIN_SOURCE"
 grep -q 'downloadSourceChanged:' "$MAIN_SOURCE"
@@ -63,6 +68,14 @@ if [ "$COMPILE" = 1 ]; then
     OBJECT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nclr-source-check.XXXXXX")"
     trap 'rm -rf "$OBJECT_DIR"' EXIT
     nclr_compile_ios_sources "$MAIN_SOURCE" "$OBJECT_DIR"
+    if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*["]NCLRAuthSession[.]h["]' "$MAIN_SOURCE"; then
+        xcrun nm -m "$OBJECT_DIR/NCLRAuthSession.o" > "$OBJECT_DIR/auth-symbols.txt"
+        grep -Fq -- '-[NCLRAuthSession renewWithRefreshToken:clientId:preserveTokens:completion:]' "$OBJECT_DIR/auth-symbols.txt"
+        grep -Fq -- '-[NCLRAuthSession exchangeMicrosoftAccessToken:completion:]' "$OBJECT_DIR/auth-symbols.txt"
+        xcrun nm -m "$OBJECT_DIR/main.o" > "$OBJECT_DIR/account-symbols.txt"
+        grep -Fq -- '-[NCLRAuth refreshAccount:completion:]' "$OBJECT_DIR/account-symbols.txt"
+        grep -Fq -- '-[NCLRAuth storeSession:refreshToken:]' "$OBJECT_DIR/account-symbols.txt"
+    fi
     if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
         xcrun nm -U "$OBJECT_DIR/NCLRSidebar.o" > "$OBJECT_DIR/swift-symbols.txt"
         grep -Eq '[[:space:]]_OBJC_CLASS_\$_NCLRSidebarController$' "$OBJECT_DIR/swift-symbols.txt"

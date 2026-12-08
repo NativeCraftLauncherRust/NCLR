@@ -142,6 +142,10 @@ if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
         grep -Fq '_horizon_ios_mod_target_versions' "$OUT/launcher-symbols.txt"
     fi
     if grep -Fq 'NCLRCommunityRequest' "$MAIN_SOURCE"; then
+        xcrun nm -m "$OUT/Objects/main.o" > "$OUT/account-symbols.txt"
+        grep -Fq -- '-[NCLRAuth refreshAccount:completion:]' "$OUT/account-symbols.txt"
+        grep -Fq -- '-[NCLRAuth storeSession:refreshToken:]' "$OUT/account-symbols.txt"
+        grep -Fq 'NCLRAuthSessionChanged' "$OUT/launcher-strings.txt"
         grep -Fq -- '-[NCLRAccountController handleWardrobeAction:values:]' "$OUT/launcher-symbols.txt"
         grep -Fq -- '-[NCLRAccountController createOfflineAccount]' "$OUT/launcher-symbols.txt"
         grep -Fq -- '-[NCLRAccountController showSettingsForAccount:' "$OUT/launcher-symbols.txt"
