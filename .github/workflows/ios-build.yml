@@ -65,6 +65,8 @@ jobs:
           HORIZON_DIR="$HORIZON_DIR" TOOL="$HORIZON_DIR/target/fast/cargo-horizon-mod"             bash scripts/build-wasm-smoke.sh
       # Package the manifested compatibility set and verify the final archive
       # with the production Pulley linker, API checks and a smoke package.
+      - name: Regression - Microsoft account renewal
+        run: bash scripts/test-auth-refresh.sh
       - name: Regression - frozen SDK real Keystrokes registration
         env:
           HORIZON_DIR: ${{ runner.temp }}/horizon

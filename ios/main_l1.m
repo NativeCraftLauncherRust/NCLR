@@ -4,6 +4,7 @@
 #import "NCLRSidebar.h"
 #import "NCLRLauncherPageContent.h"
 #import "NCLRAccountSheets.h"
+#import "NCLRAuthSession.h"
 #import "NCLRTouchpad.h"
 #import "NCLRResourceDownloader.h"
 #import "NCLRDownloadCenter.h"
@@ -70,6 +71,7 @@ static NSUInteger NCLRLegacyUIKitDispatchDepth = 0;
 static NSString *const NCLRPrepareProgressNotification = @"NCLRPrepareProgress";
 static NSString *const NCLRPrepareFinishedNotification = @"NCLRPrepareFinished";
 static NSString *const NCLRAvatarUpdatedNotification = @"NCLRAvatarUpdated";
+static NSString *const NCLRAuthSessionChangedNotification = @"NCLRAuthSessionChanged";
 
 static UIVisualEffectView *NCLRAddBlur(UIView *view, BOOL dark) {
     UIBlurEffectStyle style = dark ? UIBlurEffectStyleSystemUltraThinMaterialDark
@@ -363,17 +365,7 @@ static UIColor *NCLRSidebarUnselectedForeground(void) {
 }
 
 static BOOL NCLRTokenExpired(NSString *token) {
-    NSArray<NSString *> *parts = [token componentsSeparatedByString:@"."];
-    if (parts.count != 3) return NO;
-    NSString *payload = [[parts[1] stringByReplacingOccurrencesOfString:@"-" withString:@"+"]
-                                      stringByReplacingOccurrencesOfString:@"_" withString:@"/"];
-    NSUInteger padded = ((payload.length + 3) / 4) * 4;
-    payload = [payload stringByPaddingToLength:padded withString:@"=" startingAtIndex:0];
-    NSData *data = [[NSData alloc] initWithBase64EncodedString:payload options:0];
-    id claims = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    id expiry = [claims isKindOfClass:NSDictionary.class] ? claims[@"exp"] : nil;
-    return [expiry isKindOfClass:NSNumber.class] &&
-        [expiry doubleValue] <= NSDate.date.timeIntervalSince1970 + 60;
+    return [NCLRAuthSession token:token expiresWithin:60.0];
 }
 
 static NSString *NCLRString(id value) {
@@ -555,6 +547,28 @@ static BOOL NCLRWriteAccountSecret(NSString *account, NSString *value) {
         status = SecItemAdd((__bridge CFDictionaryRef)add, NULL);
     }
     return status == errSecSuccess;
+}
+
+static NSString *NCLRAuthRefreshKey(NSString *accountKey) {
+    return [accountKey stringByAppendingString:@":microsoft-refresh"];
+}
+
+static NSString *NCLRAuthRefreshToken(NSString *accountKey) {
+    return NCLRReadAccountSecret(NCLRAuthRefreshKey(accountKey));
+}
+
+static NSString *NCLRAuthCachedMicrosoftKey(NSString *accountKey) {
+    return [accountKey stringByAppendingString:@":microsoft-access"];
+}
+
+static NSString *NCLRAuthCachedMicrosoftToken(NSString *accountKey) {
+    return NCLRReadAccountSecret(NCLRAuthCachedMicrosoftKey(accountKey));
+}
+
+static BOOL NCLRAuthCanRenewAccount(NSString *accountKey) {
+    if (NCLRAuthRefreshToken(accountKey).length) return YES;
+    NSString *microsoftToken = NCLRAuthCachedMicrosoftToken(accountKey);
+    return microsoftToken.length && !NCLRTokenExpired(microsoftToken);
 }
 
 #pragma mark - Models
@@ -4304,7 +4318,10 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
 - (BOOL)hasMicrosoftSession;
 - (BOOL)canUseAlternativeAccounts;
 - (void)selectAccount:(NSDictionary *)account;
-- (void)fetchProfileWithToken:(NSString *)token completion:(NCLRAuthCompletion)completion;
+- (BOOL)storeSession:(NCLRAuthSessionResult *)session refreshToken:(NSString *)refreshToken;
+- (void)refreshAccount:(NSDictionary *)account
+            completion:(void (^)(NSDictionary *renewedAccount, NSError *error))completion;
+- (void)refreshSelectedAccount:(void (^)(NSError *error))completion;
 - (void)refreshAppearance:(void (^)(NSDictionary *profile))completion;
 - (void)uploadSkinData:(NSData *)png
                variant:(NSString *)variant
@@ -4318,6 +4335,9 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
 @property (nonatomic, weak) UIViewController *presenter;
 @property (nonatomic, strong) SFSafariViewController *authSafari;
 @property (nonatomic, copy) void (^progressHandler)(CGFloat fraction, NSString *status);
+@property (nonatomic, strong) NSURLSession *authSession;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray *> *accountRefreshes;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *accountGenerations;
 @end
 
 @implementation NCLRAuth
@@ -4353,6 +4373,9 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
         [NSFileManager.defaultManager removeItemAtPath:
             [NCLRDocuments() stringByAppendingPathComponent:@".nclr-session.json"] error:nil];
         _developerPremium = NO;
+        _authSession = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+        _accountRefreshes = [NSMutableDictionary dictionary];
+        _accountGenerations = [NSMutableDictionary dictionary];
     }
     return self;
 }
@@ -4384,6 +4407,7 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
         if (![profile[@"type"] isEqual:@"msa"]) continue;
         NSString *token = NCLRReadAccountSecret(profile[@"key"]);
         if (token.length && !NCLRTokenExpired(token)) return YES;
+        if (NCLRAuthCanRenewAccount(profile[@"key"])) return YES;
     }
     return NO;
 }
@@ -4402,6 +4426,219 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
     NCLRWriteAccountSecret(kNCLRAccount, self.token);
 }
 
+- (BOOL)storeSession:(NCLRAuthSessionResult *)session refreshToken:(NSString *)refreshToken {
+    if (!session || session.uuid.length == 0 || session.playerName.length == 0 ||
+        session.accessToken.length == 0) return NO;
+    NSString *uuid = session.uuid.lowercaseString;
+    NSString *key = NCLRAccountID(@"msa", uuid);
+    NSMutableDictionary *profile = [NCLRSavedOnlineAccounts()[key] mutableCopy] ?: [NSMutableDictionary dictionary];
+    profile[@"key"] = key;
+    profile[@"type"] = @"msa";
+    profile[@"uuid"] = uuid;
+    profile[@"name"] = session.playerName;
+    // Write the Minecraft token first. A failed Keychain update must not
+    // leave a refresh credential that the provider has already rotated.
+    if (!NCLRWriteAccountSecret(key, session.accessToken)) return NO;
+    if (refreshToken.length && !NCLRWriteAccountSecret(NCLRAuthRefreshKey(key), refreshToken)) return NO;
+    if (session.microsoftAccessToken.length &&
+        !NCLRWriteAccountSecret(NCLRAuthCachedMicrosoftKey(key), session.microsoftAccessToken)) return NO;
+    NCLRSetOnlineAccount(key, profile);
+    NCLRSaveAppearance(session.profile);
+    if ([self.uuid isEqualToString:uuid]) {
+        self.token = session.accessToken;
+        self.name = session.playerName;
+        NCLRWriteAccountSecret(kNCLRAccount, self.token);
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        [defaults setObject:self.uuid forKey:kNCLRAccountUUIDKey];
+        [defaults setObject:self.name forKey:kNCLRAccountNameKey];
+    }
+    return YES;
+}
+
+- (NSUInteger)beginAccountRefresh:(NSString *)key {
+    @synchronized (self.accountGenerations) {
+        NSUInteger generation = self.accountGenerations[key].unsignedIntegerValue + 1;
+        self.accountGenerations[key] = @(generation);
+        return generation;
+    }
+}
+
+- (BOOL)isAccountRefreshCurrent:(NSString *)key generation:(NSUInteger)generation {
+    @synchronized (self.accountGenerations) {
+        return self.accountGenerations[key].unsignedIntegerValue == generation &&
+            NCLRSavedOnlineAccounts()[key] != nil;
+    }
+}
+
+- (BOOL)persistRenewalTokens:(NCLRAuthSessionResult *)result account:(NSDictionary *)account
+                  generation:(NSUInteger)generation {
+    if (!result) return NO;
+    NSString *key = account[@"key"];
+    @synchronized (self.accountGenerations) {
+        if (![self isAccountRefreshCurrent:key generation:generation]) return NO;
+        if (result.refreshToken.length &&
+            !NCLRWriteAccountSecret(NCLRAuthRefreshKey(key), result.refreshToken)) return NO;
+        if (result.microsoftAccessToken.length &&
+            !NCLRWriteAccountSecret(NCLRAuthCachedMicrosoftKey(key), result.microsoftAccessToken)) return NO;
+        return YES;
+    }
+}
+
+- (NSError *)accountChangedError {
+    return [NSError errorWithDomain:NCLRAuthSessionErrorDomain code:NCLRAuthSessionErrorAccountChanged
+        userInfo:@{NSLocalizedDescriptionKey: @"账号已更改，请重新选择账号。"}];
+}
+
+- (NSError *)renewalErrorWithCode:(NCLRAuthSessionErrorCode)code message:(NSString *)message {
+    return [NSError errorWithDomain:NCLRAuthSessionErrorDomain code:code
+        userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
+- (void)completeRenewalFailure:(NSString *)key generation:(NSUInteger)generation error:(NSError *)error {
+    NSArray *waiters;
+    @synchronized (self.accountRefreshes) {
+        if (![self isAccountRefreshCurrent:key generation:generation]) return;
+        waiters = [self.accountRefreshes[key] copy];
+        [self.accountRefreshes removeObjectForKey:key];
+    }
+    if (error.code == NCLRAuthSessionErrorAuthorizationRequired) {
+        NCLRWriteAccountSecret(NCLRAuthRefreshKey(key), nil);
+        NCLRWriteAccountSecret(NCLRAuthCachedMicrosoftKey(key), nil);
+    }
+    for (void (^waiter)(NSDictionary *, NSError *) in waiters) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            waiter(nil, [self isAccountRefreshCurrent:key generation:generation] ? error : [self accountChangedError]);
+        });
+    }
+}
+
+- (void)refreshAccount:(NSDictionary *)account
+            completion:(void (^)(NSDictionary *, NSError *))completion {
+    NSUInteger generation = 0;
+    NSString *key = account[@"key"];
+    if (![account[@"type"] isEqual:@"msa"] || key.length == 0) {
+        completion(nil, [self renewalErrorWithCode:NCLRAuthSessionErrorAuthorizationRequired
+            message:@"当前账号没有可续期的 Microsoft 登录凭据。"]);
+        return;
+    }
+    @synchronized (self.accountRefreshes) {
+        if (!NCLRSavedOnlineAccounts()[key]) {
+            completion(nil, [self accountChangedError]);
+            return;
+        }
+        NSArray *waiters = self.accountRefreshes[key];
+        if (waiters.count) {
+            self.accountRefreshes[key] = [waiters arrayByAddingObject:[completion copy]];
+            return;
+        }
+        self.accountRefreshes[key] = @[[completion copy]];
+        [self beginAccountRefresh:key];
+        generation = self.accountGenerations[key].unsignedIntegerValue;
+    }
+    NSString *refreshToken = NCLRAuthRefreshToken(key);
+    if (refreshToken.length == 0) {
+        NSString *microsoftToken = NCLRAuthCachedMicrosoftToken(key);
+        if (microsoftToken.length == 0 || NCLRTokenExpired(microsoftToken)) {
+            [self completeRenewalFailure:key generation:generation error:[self renewalErrorWithCode:
+                NCLRAuthSessionErrorAuthorizationRequired
+                message:@"保存的 Microsoft 续期凭据不完整，请重新登录。"]];
+            return;
+        }
+        [self exchangeCachedMicrosoftToken:microsoftToken account:account generation:generation];
+        return;
+    }
+    NSString *clientId = NCLRStore.shared.clientId;
+    if (clientId.length == 0) clientId = kNCLRDefaultClientID;
+    NCLRAuthSession *session = [[NCLRAuthSession alloc] initWithURLSession:self.authSession];
+    [session renewWithRefreshToken:refreshToken clientId:clientId preserveTokens:YES
+        completion:^(NCLRAuthSessionResult *result, NSError *error) {
+        if (error) { [self completeRenewalFailure:key generation:generation error:error]; return; }
+        if (result.microsoftAccessToken.length == 0) {
+            [self completeRenewalFailure:key generation:generation error:[self renewalErrorWithCode:
+                NCLRAuthSessionErrorInvalidResponse message:@"Microsoft 续期响应不完整，请稍后重试。"]];
+            return;
+        }
+        if (![self persistRenewalTokens:result account:account generation:generation]) {
+            [self completeRenewalFailure:key generation:generation error:[self isAccountRefreshCurrent:key generation:generation]
+                ? [self renewalErrorWithCode:NCLRAuthSessionErrorServerOrNetwork
+                    message:@"无法保存续期凭据，请稍后重试。"] : [self accountChangedError]];
+            return;
+        }
+        [self exchangeCachedMicrosoftToken:result.microsoftAccessToken account:account generation:generation];
+    }];
+}
+
+- (void)exchangeCachedMicrosoftToken:(NSString *)microsoftToken account:(NSDictionary *)account
+                          generation:(NSUInteger)generation {
+    NCLRAuthSession *session = [[NCLRAuthSession alloc] initWithURLSession:self.authSession];
+    [session exchangeMicrosoftAccessToken:microsoftToken
+        completion:^(NCLRAuthSessionResult *result, NSError *error) {
+        NSString *key = account[@"key"];
+        NSArray *waiters;
+        @synchronized (self.accountRefreshes) {
+            if (![self isAccountRefreshCurrent:key generation:generation]) return;
+            waiters = [self.accountRefreshes[key] copy];
+            [self.accountRefreshes removeObjectForKey:key];
+        }
+        if (!error && ![self isAccountRefreshCurrent:key generation:generation]) {
+            error = [self accountChangedError];
+        }
+        if (!error) result.refreshToken = NCLRAuthRefreshToken(key);
+        [self finishAccountRefresh:account key:key generation:generation result:result error:error waiters:waiters];
+    }];
+}
+
+- (void)finishAccountRefresh:(NSDictionary *)account key:(NSString *)key generation:(NSUInteger)generation
+                     result:(NCLRAuthSessionResult *)result error:(NSError *)error waiters:(NSArray *)waiters {
+    NSDictionary *renewed = nil;
+    if (!error) {
+        @synchronized (self.accountGenerations) {
+            if (![self isAccountRefreshCurrent:key generation:generation]) {
+                error = [self accountChangedError];
+            } else if (![result.uuid.lowercaseString isEqual:account[@"uuid"]]) {
+                error = [self renewalErrorWithCode:NCLRAuthSessionErrorAuthorizationRequired
+                    message:@"续期后返回了另一个 Minecraft 账号，请重新登录。"];
+            } else if ([self storeSession:result refreshToken:result.refreshToken]) {
+                renewed = NCLRSavedOnlineAccounts()[key];
+            } else {
+                error = [self renewalErrorWithCode:NCLRAuthSessionErrorServerOrNetwork
+                    message:@"无法保存续期后的登录凭据，请稍后重试。"];
+            }
+        }
+        if (!error) {
+            [[NSNotificationCenter defaultCenter] postNotificationName:NCLRAuthSessionChangedNotification
+                object:self userInfo:@{@"key": key}];
+        }
+    }
+    for (void (^waiter)(NSDictionary *, NSError *) in waiters) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![self isAccountRefreshCurrent:key generation:generation]) {
+                waiter(nil, [self accountChangedError]);
+            } else {
+                waiter(renewed, error);
+            }
+        });
+    }
+    @synchronized (self.accountRefreshes) {
+        [self.accountRefreshes removeObjectForKey:key];
+    }
+}
+
+- (void)refreshSelectedAccount:(void (^)(NSError *))completion {
+    NSDictionary *account = self.selectedAccount;
+    if (!account || ![account[@"type"] isEqual:@"msa"]) { completion(nil); return; }
+    NSString *token = NCLRReadAccountSecret(account[@"key"]);
+    if (token.length && !NCLRTokenExpired(token)) { completion(nil); return; }
+    [self refreshAccount:account completion:^(NSDictionary *renewed, NSError *error) {
+        if (error) {
+            completion(error);
+            return;
+        }
+        if ([self.selectedAccount[@"key"] isEqual:account[@"key"]]) [self loadMicrosoftAccount:renewed];
+        completion(nil);
+    }];
+}
+
 - (void)selectAccount:(NSDictionary *)account {
     if ([account[@"type"] isEqual:@"msa"]) [self loadMicrosoftAccount:account];
     [NSUserDefaults.standardUserDefaults setObject:account[@"key"] forKey:NCLRSelectedAccountKey];
@@ -4416,11 +4653,33 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
         if (![NSFileManager.defaultManager removeItemAtPath:path error:&error] &&
             !([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileNoSuchFileError)) return NO;
     } else {
-        if (!NCLRWriteAccountSecret(key, nil)) return NO;
+        NSUInteger previousGeneration = self.accountGenerations[key].unsignedIntegerValue;
+        [self beginAccountRefresh:key];
+        NSArray *secretKeys = @[key, NCLRAuthRefreshKey(key), NCLRAuthCachedMicrosoftKey(key)];
+        NSMutableDictionary<NSString *, NSString *> *savedSecrets = [NSMutableDictionary dictionary];
+        for (NSString *secretKey in secretKeys) {
+            NSString *value = NCLRReadAccountSecret(secretKey);
+            if (value.length) savedSecrets[secretKey] = value;
+            if (!NCLRWriteAccountSecret(secretKey, nil)) {
+                self.accountGenerations[key] = @(previousGeneration);
+                for (NSString *restoreKey in savedSecrets) {
+                    NCLRWriteAccountSecret(restoreKey, savedSecrets[restoreKey]);
+                }
+                return NO;
+            }
+        }
         NCLRSetOnlineAccount(key, nil);
         if ([account[@"type"] isEqual:@"msa"] && [self.uuid isEqual:account[@"uuid"]]) {
             [self loadMicrosoftAccount:nil];
         }
+    }
+    NSArray *waiters;
+    @synchronized (self.accountRefreshes) {
+        waiters = [self.accountRefreshes[key] copy];
+        [self.accountRefreshes removeObjectForKey:key];
+    }
+    for (void (^waiter)(NSDictionary *, NSError *) in waiters) {
+        dispatch_async(dispatch_get_main_queue(), ^{ waiter(nil, [self accountChangedError]); });
     }
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     if ([[defaults stringForKey:NCLRSelectedAccountKey] isEqual:key]) {
@@ -4457,34 +4716,6 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
                 return;
             }
             completion(json, nil);
-        }] resume];
-}
-
-- (void)postJSON:(NSString *)urlString
-            body:(NSDictionary *)body
-         headers:(NSDictionary<NSString *, NSString *> *)headers
-      completion:(void (^)(NSDictionary *json, NSInteger status, NSString *error))completion {
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlString]];
-    request.HTTPMethod = @"POST";
-    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
-    for (NSString *key in headers) {
-        [request setValue:headers[key] forHTTPHeaderField:key];
-    }
-    request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
-    [[NSURLSession.sharedSession dataTaskWithRequest:request
-        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            if (error) {
-                completion(nil, 0, error.localizedDescription);
-                return;
-            }
-            NSInteger status = [(NSHTTPURLResponse *)response statusCode];
-            NSDictionary *json = data.length > 0
-                ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-            if (![json isKindOfClass:[NSDictionary class]]) {
-                json = @{};
-            }
-            completion(json, status, nil);
         }] resume];
 }
 
@@ -4573,7 +4804,17 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
                     });
                     return;
                 }
-                [weakSelf exchangeMicrosoftToken:access completion:completion];
+                NSString *refreshToken = NCLRString(json[@"refresh_token"]);
+                if (refreshToken.length == 0) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        completion(nil, nil, @"Microsoft 未返回续期凭据，请重新登录。");
+                    });
+                    return;
+                }
+                NCLRAuthSession *session = [[NCLRAuthSession alloc] initWithURLSession:weakSelf.authSession];
+                [session exchangeMicrosoftAccessToken:access completion:^(NCLRAuthSessionResult *result, NSError *error) {
+                    [weakSelf completeMicrosoftSession:result refreshToken:refreshToken completion:completion];
+                }];
             }];
         }];
     session.presentationContextProvider = self;
@@ -4667,7 +4908,17 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
         }
         NSString *accessToken = NCLRString(json[@"access_token"]);
         if (accessToken.length > 0) {
-            [weakSelf exchangeMicrosoftToken:accessToken completion:completion];
+            NSString *refreshToken = NCLRString(json[@"refresh_token"]);
+            if (refreshToken.length == 0) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    completion(nil, nil, @"Microsoft 未返回续期凭据，请重新登录。");
+                });
+                return;
+            }
+            NCLRAuthSession *session = [[NCLRAuthSession alloc] initWithURLSession:weakSelf.authSession];
+            [session exchangeMicrosoftAccessToken:accessToken completion:^(NCLRAuthSessionResult *result, NSError *error) {
+                [weakSelf completeMicrosoftSession:result refreshToken:refreshToken completion:completion];
+            }];
             return;
         }
         NSString *code = NCLRString(json[@"error"]);
@@ -4692,67 +4943,16 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
     }];
 }
 
-- (void)exchangeMicrosoftToken:(NSString *)microsoftToken completion:(NCLRAuthCompletion)completion {
-    NSDictionary *xblBody = @{
-        @"Properties" : @{
-            @"AuthMethod" : @"RPS",
-            @"SiteName" : @"user.auth.xboxlive.com",
-            @"RpsTicket" : [NSString stringWithFormat:@"d=%@", microsoftToken],
-        },
-        @"RelyingParty" : @"http://auth.xboxlive.com",
-        @"TokenType" : @"JWT",
-    };
-    __weak typeof(self) weakSelf = self;
-    [self reportProgress:0.55 status:@"正在验证 Xbox Live…"];
-    [self postJSON:@"https://user.auth.xboxlive.com/user/authenticate"
-              body:xblBody headers:@{} completion:^(NSDictionary *xbl, NSInteger status, NSString *error) {
-        NSString *xblToken = NCLRString(xbl[@"Token"]);
-        NSArray *xui = xbl[@"DisplayClaims"][@"xui"];
-        NSString *uhs = xui.count > 0 ? NCLRString(xui.firstObject[@"uhs"]) : nil;
-        if (error || xblToken.length == 0 || uhs.length == 0) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                completion(nil, nil, error ?: @"Xbox Live 认证失败");
-            });
-            return;
-        }
-        NSDictionary *xstsBody = @{
-            @"Properties" : @{@"SandboxId" : @"RETAIL", @"UserTokens" : @[xblToken]},
-            @"RelyingParty" : @"rp://api.minecraftservices.com/",
-            @"TokenType" : @"JWT",
-        };
-        [weakSelf reportProgress:0.7 status:@"正在验证 XSTS…"];
-        [weakSelf postJSON:@"https://xsts.auth.xboxlive.com/xsts/authorize"
-                      body:xstsBody headers:@{} completion:^(NSDictionary *xsts, NSInteger xstsStatus, NSString *xstsError) {
-            NSString *xstsToken = NCLRString(xsts[@"Token"]);
-            if (xstsError || xstsToken.length == 0) {
-                NSString *message = xstsError ?: NCLRString(xsts[@"Message"]) ?:
-                    @"XSTS 认证失败（账号可能没有 Minecraft: Java Edition）";
-                dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, nil, message); });
-                return;
-            }
-            NSDictionary *mcBody = @{
-                @"identityToken" : [NSString stringWithFormat:@"XBL3.0 x=%@;%@", uhs, xstsToken],
-            };
-            [weakSelf reportProgress:0.85 status:@"正在登录 Minecraft…"];
-            [weakSelf postJSON:@"https://api.minecraftservices.com/authentication/login_with_xbox"
-                          body:mcBody headers:@{} completion:^(NSDictionary *mc, NSInteger mcStatus, NSString *mcError) {
-                NSString *mcToken = NCLRString(mc[@"access_token"]);
-                if (mcError || mcToken.length == 0) {
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        completion(nil, nil, mcError ?: @"无法换取 Minecraft token");
-                    });
-                    return;
-                }
-                [weakSelf fetchProfileWithToken:mcToken completion:completion];
-            }];
-        }];
-    }];
-}
-
 - (void)refreshAppearance:(void (^)(NSDictionary *))completion {
     NSString *uuid = self.uuid;
     NSString *token = self.token;
-    if (!uuid.length || !token.length || NCLRTokenExpired(token)) return;
+    if (!uuid.length || !token.length) return;
+    if (NCLRTokenExpired(token)) {
+        [self refreshSelectedAccount:^(NSError *error) {
+            if (!error) [self refreshAppearance:completion];
+        }];
+        return;
+    }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:
         [NSURL URLWithString:@"https://api.minecraftservices.com/minecraft/profile"]];
     request.timeoutInterval = 10.0;
@@ -4813,45 +5013,24 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
     }] resume];
 }
 
-- (void)fetchProfileWithToken:(NSString *)token completion:(NCLRAuthCompletion)completion {
-    [self reportProgress:0.95 status:@"正在读取玩家档案…"];
-    __weak typeof(self) weakSelf = self;
-    NSMutableURLRequest *request = [NSMutableURLRequest
-        requestWithURL:[NSURL URLWithString:@"https://api.minecraftservices.com/minecraft/profile"]];
-    [request setValue:[NSString stringWithFormat:@"Bearer %@", token]
-   forHTTPHeaderField:@"Authorization"];
-    [[NSURLSession.sharedSession dataTaskWithRequest:request
-        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-            NSInteger status = [(NSHTTPURLResponse *)response statusCode];
-            id profile = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-            NSString *name = [profile isKindOfClass:NSDictionary.class] ? NCLRString(profile[@"name"]) : nil;
-            NSString *uuid = [profile isKindOfClass:NSDictionary.class] ? NCLRString(profile[@"id"]) : nil;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                NCLRAuth *auth = weakSelf;
-                if (error || status != 200 || !NCLRIsValidPlayerName(name) || uuid.length != 32) {
-                    [auth.authSafari dismissViewControllerAnimated:YES completion:nil];
-                    auth.authSafari = nil;
-                    completion(nil, nil, error.localizedDescription ?: @"无法读取 Minecraft 正版玩家资料");
-                    return;
-                }
-                NSString *canonicalUUID = NCLRCanonicalUUID(uuid);
-                NSString *key = canonicalUUID ? NCLRAccountID(@"msa", canonicalUUID) : nil;
-                if (!key || !NCLRWriteAccountSecret(key, token)) {
-                    [auth.authSafari dismissViewControllerAnimated:YES completion:nil];
-                    auth.authSafari = nil;
-                    completion(nil, nil, @"无法保存 Microsoft 登录凭据。");
-                    return;
-                }
-                NSDictionary *account = @{@"key": key, @"type": @"msa", @"uuid": canonicalUUID, @"name": name};
-                NCLRSaveAppearance(profile);
-                NCLRSetOnlineAccount(key, account);
-                [auth loadMicrosoftAccount:account];
-                [weakSelf.authSafari dismissViewControllerAnimated:YES completion:nil];
-                weakSelf.authSafari = nil;
-                [auth reportProgress:1.0 status:@"登录完成"];
-                completion(token, name, nil);
-            });
-        }] resume];
+- (void)completeMicrosoftSession:(NCLRAuthSessionResult *)result refreshToken:(NSString *)refreshToken
+                     completion:(NCLRAuthCompletion)completion {
+    if (!result) {
+        completion(nil, nil, @"无法完成 Microsoft 登录，请重试。");
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (![self storeSession:result refreshToken:refreshToken]) {
+            completion(nil, nil, @"无法保存 Microsoft 登录凭据。");
+            return;
+        }
+        NSDictionary *account = NCLRSavedOnlineAccounts()[NCLRAccountID(@"msa", result.uuid.lowercaseString)];
+        [self loadMicrosoftAccount:account];
+        [self.authSafari dismissViewControllerAnimated:YES completion:nil];
+        self.authSafari = nil;
+        [self reportProgress:1.0 status:@"登录完成"];
+        completion(result.accessToken, result.playerName, nil);
+    });
 }
 @end
 
@@ -5453,7 +5632,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 - (void)launchGameIfReady {
     if (NCLRHardwareGameActive || NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
     NCLRAuth *auth = NCLRAuth.shared;
-    NSDictionary *account = auth.selectedAccount;
+    __block NSDictionary *account = auth.selectedAccount;
     NSString *type = account[@"type"];
     BOOL microsoft = [type isEqual:@"msa"];
     if (!account) {
@@ -5466,8 +5645,23 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     }
     NSDictionary *offlineProfile = [type isEqual:@"offline"] ? account : nil;
     NSString *token = offlineProfile ? nil : NCLRReadAccountSecret(account[@"key"]);
-    if (!offlineProfile && (!token.length || NCLRTokenExpired(token))) {
-        [self showAccountRequired:@"当前账号的登录已过期，请重新登录。"];
+    if (microsoft && (!token.length || NCLRTokenExpired(token))) {
+        self.checkingAccount = YES;
+        self.prepareStatus = @"正在续期登录…";
+        [self updateLaunchControlsAnimated:YES];
+        [auth refreshAccount:account completion:^(NSDictionary *renewed, NSError *error) {
+            self.checkingAccount = NO;
+            [self updateLaunchControlsAnimated:YES];
+            if (!self.viewIfLoaded.window) return;
+            if (error) {
+                [self showAccountRequired:error.localizedDescription ?: @"登录续期失败，请重新登录。"];
+                return;
+            }
+            if (![auth.selectedAccount[@"key"] isEqual:account[@"key"]]) return;
+            account = renewed;
+            if ([auth.uuid isEqual:account[@"uuid"]]) [auth loadMicrosoftAccount:account];
+            [self launchGameIfReady];
+        }];
         return;
     }
 
@@ -6132,7 +6326,8 @@ static NCLRAccountPalette *NCLRLauncherPalette(void) {
         NSString *token = offline ? nil : NCLRReadAccountSecret(profile[@"key"]);
         BOOL active = [selected[@"key"] isEqual:profile[@"key"]];
         BOOL locked = !microsoft && !alternatives;
-        BOOL expired = !offline && (!token.length || NCLRTokenExpired(token));
+        BOOL recoverable = microsoft && NCLRAuthCanRenewAccount(profile[@"key"]);
+        BOOL expired = !offline && (!token.length || NCLRTokenExpired(token)) && !recoverable;
         NSString *status = locked ? @"需正版" : expired ? @"重新登录" : active ? @"使用中" : @"使用";
         NCLRAccountWardrobePreview *preview = [[NCLRAccountWardrobePreview alloc] initWithFrame:CGRectZero];
         preview.userInteractionEnabled = NO;
@@ -6260,7 +6455,9 @@ static NCLRAccountPalette *NCLRLauncherPalette(void) {
     BOOL offline = [type isEqual:@"offline"];
     BOOL premium = [type isEqual:@"msa"];
     NSString *token = premium ? NCLRReadAccountSecret(profile[@"key"]) : nil;
-    BOOL available = offline ? NCLRAuth.shared.canUseAlternativeAccounts : token.length && !NCLRTokenExpired(token);
+    BOOL canRenew = NCLRAuthCanRenewAccount(profile[@"key"]);
+    BOOL available = offline ? NCLRAuth.shared.canUseAlternativeAccounts :
+        (token.length && !NCLRTokenExpired(token)) || canRenew;
     NSString *custom = NCLRString(profile[@"skin"]);
     NSDictionary *chosen = offline ? NCLRSkinWithId(custom.lastPathComponent) : NCLRActiveSkin();
     BOOL slim = offline ? custom.length && [profile[@"slim"] boolValue] : NCLRSkinIsSlim(chosen);
@@ -6414,8 +6611,19 @@ static NCLRAccountPalette *NCLRLauncherPalette(void) {
 - (void)useAccount:(NSDictionary *)profile {
     if ([profile[@"type"] isEqual:@"msa"]) {
         NSString *token = NCLRReadAccountSecret(profile[@"key"]);
-        if (!token.length || NCLRTokenExpired(token)) [self showMicrosoftLogin];
-        else [self activateAccount:profile];
+        if (token.length && !NCLRTokenExpired(token)) {
+            [self activateAccount:profile];
+            return;
+        }
+        [self showLoginProgress:@"正在续期登录…"];
+        [NCLRAuth.shared refreshAccount:profile completion:^(NSDictionary *renewed, NSError *error) {
+            [self hideLoginProgress];
+            if (error) {
+                [self showAccountMessage:error.localizedDescription ?: @"登录续期失败，请重新登录。"];
+                return;
+            }
+            [self activateAccount:renewed];
+        }];
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -6535,7 +6743,7 @@ static NCLRAccountPalette *NCLRLauncherPalette(void) {
 }
 
 - (void)applyActiveSkin {
-    NSDictionary *account = self.detailAccount;
+    __block NSDictionary *account = self.detailAccount;
     __weak NCLRAccountSheetController *settingsSheet = self.nativeAccountSheet;
     NSDictionary *skin = NCLRActiveSkin();
     NSString *path = NCLRSkinPath(skin);
@@ -6544,22 +6752,29 @@ static NCLRAccountPalette *NCLRLauncherPalette(void) {
         [self showSkinMessage:@"先导入一个皮肤再应用。"];
         return;
     }
-    [NCLRAuth.shared uploadSkinData:png variant:(NCLRSkinIsSlim(skin) ? @"slim" : @"classic")
-                            token:NCLRReadAccountSecret(account[@"key"]) completion:^(NSString *error) {
-        BOOL showingSettings = settingsSheet && settingsSheet == self.nativeAccountSheet &&
-            [self.sheetPage isEqual:@"settings"] && [self.detailAccount[@"key"] isEqual:account[@"key"]];
-        if (error.length > 0) {
-            if (showingSettings) [self showSkinMessage:error];
+    [NCLRAuth.shared refreshAccount:account completion:^(NSDictionary *renewed, NSError *renewError) {
+        if (renewError) {
+            [self showSkinMessage:renewError.localizedDescription ?: @"登录续期失败，请重新登录。"];
             return;
         }
-        NCLRCacheSkinForPremium(account[@"uuid"], skin);
-        [NCLRAccountPreviewCache() removeObjectForKey:account[@"key"]];
-        [[NSNotificationCenter defaultCenter] postNotificationName:NCLRAvatarUpdatedNotification object:self];
-        [self renderAccounts];
-        if (showingSettings) {
-            [self renderSettings];
-            [settingsSheet showMessage:@"已同步到 Microsoft 账号。" error:NO];
-        }
+        account = renewed;
+        [NCLRAuth.shared uploadSkinData:png variant:(NCLRSkinIsSlim(skin) ? @"slim" : @"classic")
+                                token:NCLRReadAccountSecret(account[@"key"]) completion:^(NSString *error) {
+            BOOL showingSettings = settingsSheet && settingsSheet == self.nativeAccountSheet &&
+                [self.sheetPage isEqual:@"settings"] && [self.detailAccount[@"key"] isEqual:account[@"key"]];
+            if (error.length > 0) {
+                if (showingSettings) [self showSkinMessage:error];
+                return;
+            }
+            NCLRCacheSkinForPremium(account[@"uuid"], skin);
+            [NCLRAccountPreviewCache() removeObjectForKey:account[@"key"]];
+            [[NSNotificationCenter defaultCenter] postNotificationName:NCLRAvatarUpdatedNotification object:self];
+            [self renderAccounts];
+            if (showingSettings) {
+                [self renderSettings];
+                [settingsSheet showMessage:@"已同步到 Microsoft 账号。" error:NO];
+            }
+        }];
     }];
 }
 
@@ -6698,85 +6913,31 @@ static NCLRAccountPalette *NCLRLauncherPalette(void) {
 }
 @end
 
-@interface NCLRKeyPickerController : UIViewController
-@property (nonatomic, copy) void (^onPick)(NSString *key);
-+ (void)presentFrom:(UIViewController *)presenter
-              title:(NSString *)title
-             onPick:(void (^)(NSString *key))onPick;
-@end
-
-@implementation NCLRKeyPickerController
-
-+ (void)presentFrom:(UIViewController *)presenter
-              title:(NSString *)title
-             onPick:(void (^)(NSString *key))onPick {
-    NCLRKeyPickerController *picker = [[NCLRKeyPickerController alloc] init];
-    picker.onPick = onPick;
-    picker.title = title;
-    picker.modalPresentationStyle = UIModalPresentationPageSheet;
-    [presenter presentViewController:picker animated:YES completion:nil];
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.view.backgroundColor = NCLRCanvas();
-    NSString *title = self.title.length > 0 ? self.title : @"选择按键";
-    UIView *content = [[UIView alloc] init];
-    content.backgroundColor = self.view.backgroundColor;
-    NSArray<NSArray<NSString *> *> *rows = @[
-        @[@"Esc", @"1", @"2", @"3", @"4", @"5", @"6", @"7", @"8", @"9"],
-        @[@"Tab", @"Q", @"W", @"E", @"R", @"T", @"Y", @"U", @"I", @"O", @"P"],
-        @[@"Shift", @"A", @"S", @"D", @"F", @"G", @"H", @"J", @"K", @"L"],
-        @[@"Ctrl", @"Z", @"X", @"C", @"V", @"B", @"N", @"M"],
-        @[@"键盘", @"Space", @"F1", @"F3", @"F5", @"F"],
-        @[@"MouseLeft", @"MouseRight", @"MouseMiddle"],
-    ];
-    UIStackView *stack = [[UIStackView alloc] init];
-    stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 7.0;
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [content addSubview:stack];
-    for (NSArray<NSString *> *row in rows) {
-        UIStackView *line = [[UIStackView alloc] init];
-        line.axis = UILayoutConstraintAxisHorizontal;
-        line.spacing = 6.0;
-        line.distribution = UIStackViewDistributionFillEqually;
-        line.translatesAutoresizingMaskIntoConstraints = NO;
-        for (NSString *name in row) {
-            UIButton *key = [UIButton buttonWithType:UIButtonTypeSystem];
-            [key setTitle:name forState:UIControlStateNormal];
-            [key setTitleColor:NCLRColor(0.95, 0.95, 0.95, 1.0) forState:UIControlStateNormal];
-            key.titleLabel.font = [UIFont monospacedSystemFontOfSize:13.0 weight:UIFontWeightSemibold];
-            key.backgroundColor = NCLRRaisedSurface();
-            key.layer.cornerRadius = 8.0;
-            [key.heightAnchor constraintEqualToConstant:44.0].active = YES;
-            [key addTarget:self action:@selector(pick:) forControlEvents:UIControlEventTouchUpInside];
-            [line addArrangedSubview:key];
-        }
-        [stack addArrangedSubview:line];
+/// Keypad bindings name one key, and the engine's keypad path only acts on
+/// these values (see `launcher_key` in the touch layout): a single ASCII
+/// letter or digit, the named keys below, and the three mouse buttons.
+static NSSet<NSString *> *NCLRKeypadBindingKeys(void) {
+    NSMutableSet<NSString *> *keys = [NSMutableSet setWithArray:
+        @[@"Esc", @"Tab", @"Shift", @"Ctrl", @"Space", @"F1", @"F3", @"F5",
+          @"MouseLeft", @"MouseRight", @"MouseMiddle",
+          // The system-keyboard control is the built-in `keyboard` overlay,
+          // so it needs no entry in the engine's extra-key list.
+          @"Keyboard"]];
+    for (unichar letter = 'A'; letter <= 'Z'; letter++) {
+        [keys addObject:[NSString stringWithCharacters:&letter length:1]];
     }
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:12.0],
-        [stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-12.0],
-        [stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:14.0],
-    ]];
-    __weak typeof(self) weakSelf = self;
-    NCLRLauncherModalToolbar *pageToolbar = [[NCLRLauncherModalToolbar alloc] initWithTitle:title content:content
-        palette:NCLRLauncherPalette()
-        cancelTitle:@"关闭" confirmTitle:nil confirmIdentifier:nil cancel:^{ [weakSelf close]; } confirm:nil];
-    [pageToolbar attachTo:self];
+    for (unichar digit = '0'; digit <= '9'; digit++) {
+        [keys addObject:[NSString stringWithCharacters:&digit length:1]];
+    }
+    return keys;
 }
 
-- (void)pick:(UIButton *)sender {
-    NSString *key = [sender titleForState:UIControlStateNormal];
-    if (self.onPick != nil) self.onPick(key);
-    [self dismissViewControllerAnimated:YES completion:nil];
+/// Whether a picked key names the system-keyboard control, in any of the
+/// spellings the pickers and saved layouts use for it.
+static BOOL NCLRIsKeyboardKey(NSString *picked) {
+    return [picked.lowercaseString isEqualToString:@"keyboard"] ||
+        [picked isEqualToString:@"键盘"] || [picked isEqualToString:@"系统键盘"];
 }
-
-- (void)close {
-    [self dismissViewControllerAnimated:YES completion:nil];
-}
-@end
 
 @interface NCLRKeymapController : NCLRPageController <UIDocumentPickerDelegate>
 @property (nonatomic, strong) UISlider *sizeSlider;
@@ -8282,9 +8443,13 @@ static NCLRAccountPalette *NCLRLauncherPalette(void) {
 }
 
 - (void)addKeyTapped {
-    [NCLRKeyPickerController presentFrom:self title:@"添加触控键" onPick:^(NSString *picked) {
-        NSString *keyId = [picked isEqualToString:@"键盘"] ? @"keyboard" : picked;
-        NSString *label = [keyId isEqualToString:@"keyboard"] ? @"系统键盘" : picked;
+    NCLRTouchpadKeyPickerController *picker = [self keypadKeyPickerWithTitle:@"添加触控键"];
+    picker.onPick = ^(NSArray<NSString *> *keys, BOOL combination) {
+        NSString *picked = keys.firstObject;
+        if (picked.length == 0) return;
+        BOOL keyboard = NCLRIsKeyboardKey(picked);
+        NSString *keyId = keyboard ? @"keyboard" : picked;
+        NSString *label = keyboard ? @"系统键盘" : picked;
         NSDictionary *before = [self keyLayoutSnapshot];
         NSInteger screen = self.layoutScreenControl.selectedSegmentIndex;
         NSString *selected = keyId;
@@ -8297,7 +8462,21 @@ static NCLRAccountPalette *NCLRLauncherPalette(void) {
         [NCLRKeymap.shared save];
         [self refreshPreviewButtons];
         [self selectKey:selected];
-    }];
+    };
+    [self presentViewController:picker animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+}
+
+/// The shared keyboard picker, restricted to the keys the keypad's engine
+/// path acts on. Keypad bindings hold a single key, so no combination mode.
+- (NCLRTouchpadKeyPickerController *)keypadKeyPickerWithTitle:(NSString *)title {
+    NCLRTouchpadKeyPickerController *picker = [[NCLRTouchpadKeyPickerController alloc] init];
+    picker.pickerTitle = title;
+    picker.allowedKeys = NCLRKeypadBindingKeys();
+    picker.allowsCombination = NO;
+    picker.accentColor = NCLRAccent();
+    picker.palette = NCLRLauncherPalette();
+    picker.modalPresentationStyle = UIModalPresentationFullScreen;
+    return picker;
 }
 - (void)editKey:(UIButton *)sender {
     NSArray<NSString *> *keys = @[@"move", @"jump", @"sneak", @"sprint", @"attack",
@@ -8311,10 +8490,15 @@ static NCLRAccountPalette *NCLRLauncherPalette(void) {
     }
     NSString *key = keys[sender.tag];
     __weak UIButton *weakSender = sender;
-    [NCLRKeyPickerController presentFrom:self title:names[sender.tag] onPick:^(NSString *picked) {
-        NCLRKeymap.shared.bindings[key] = picked;
-        [weakSender setTitle:picked forState:UIControlStateNormal];
-    }];
+    NCLRTouchpadKeyPickerController *picker = [self keypadKeyPickerWithTitle:names[sender.tag]];
+    picker.currentKey = NCLRKeymap.shared.bindings[key];
+    picker.onPick = ^(NSArray<NSString *> *picked, BOOL combination) {
+        NSString *binding = picked.firstObject;
+        if (binding.length == 0) return;
+        NCLRKeymap.shared.bindings[key] = binding;
+        [weakSender setTitle:binding forState:UIControlStateNormal];
+    };
+    [self presentViewController:picker animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
 }
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
@@ -9490,6 +9674,14 @@ static CIContext *NCLRTransitionCIContext(void) {
                                              selector:@selector(refreshAccount)
                                                  name:NCLRAvatarUpdatedNotification
                                                object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(authSessionChanged:)
+                                                 name:NCLRAuthSessionChangedNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(renewAccountOnForeground:)
+                                                 name:UIApplicationDidBecomeActiveNotification
+                                               object:nil];
     self.pageTransitionCoordinator = [[NCLRPageTransitionCoordinator alloc]
         initWithContainerView:self.content];
     [[NSNotificationCenter defaultCenter] addObserver:self
@@ -9511,6 +9703,33 @@ static CIContext *NCLRTransitionCIContext(void) {
     (void)notification;
     [NCLRStore.shared reloadMods];
     if (self.page >= 2 && self.page <= 4) [self reloadCurrentPage];
+}
+
+- (void)authSessionChanged:(NSNotification *)notification {
+    [self refreshAccount];
+    if ([self.currentPageController isKindOfClass:NCLRAccountController.class]) {
+        NCLRAccountController *account = (NCLRAccountController *)self.currentPageController;
+        [account renderAccounts];
+        if (account.nativeAccountSheet && [account.sheetPage isEqualToString:@"settings"]) {
+            [account renderSettings];
+        }
+    }
+}
+
+- (void)renewAccountOnForeground:(NSNotification *)notification {
+    if (NCLRHardwareGameActive) return;
+    [NCLRAuth.shared refreshSelectedAccount:^(NSError *error) {
+        if (!error) return;
+        [self showPage:NCLRAccountPage];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSString *title = error.code == NCLRAuthSessionErrorAuthorizationRequired
+                ? @"登录已过期" : @"登录续期失败";
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+        });
+    }];
 }
 
 - (void)dealloc {
@@ -9739,6 +9958,7 @@ static CIContext *NCLRTransitionCIContext(void) {
     self.currentPageController = controller;
     self.hasDisplayedPage = YES;
     [self updateAccountSidebar];
+    [self renewAccountOnForeground:nil];
     if ((previousPage == NCLRAccountPage) != (page == NCLRAccountPage)) {
         [self updateOrientationsAfterLeavingAccount:page != NCLRAccountPage];
     }

@@ -1085,17 +1085,12 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 }
 @end
 
-@interface NCLRTouchpadKeyPickerController : UIViewController
-@property (nonatomic, copy) NSString *currentKey;
-@property (nonatomic, copy) NSArray<NSString *> *currentCombination;
-@property (nonatomic, copy) void (^onPick)(NSArray<NSString *> *, BOOL);
+@interface NCLRTouchpadKeyPickerController ()
 @property (nonatomic, strong) NSMutableArray<NSString *> *selectedKeys;
 @property (nonatomic, assign) BOOL combinationEnabled;
 @property (nonatomic, strong) NCLRLauncherModalToolbar *pageToolbar;
 @property (nonatomic, strong) UILabel *selectedKeysLabel;
 @property (nonatomic, copy) NSArray<UIButton *> *otherKeys;
-@property (nonatomic, strong) UIColor *accentColor;
-@property (nonatomic, strong) NCLRAccountPalette *palette;
 @property (nonatomic, strong) NCLRTouchpadKeyGrid *keyboard;
 @property (nonatomic, strong) NSLayoutConstraint *keyboardHeight;
 @property (nonatomic, strong) NSMutableArray<UIButton *> *keycaps;
@@ -1105,13 +1100,40 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 
 @implementation NCLRTouchpadKeyPickerController
 
+/// The caller's accepted keys, compared through the picker's alias so
+/// `Esc` and `escape` name the same key. Nil accepts everything.
+- (NSSet<NSString *> *)allowedAliases {
+    if (!self.allowedKeys) return nil;
+    NSMutableSet<NSString *> *aliases = [NSMutableSet setWithCapacity:self.allowedKeys.count];
+    for (NSString *key in self.allowedKeys) {
+        NSString *alias = NCLRKeyAlias(key);
+        if (alias.length) [aliases addObject:alias];
+    }
+    return aliases;
+}
+
+- (BOOL)allowsKey:(NSString *)value {
+    NSSet<NSString *> *allowed = [self allowedAliases];
+    if (!allowed) return YES;
+    NSString *alias = NCLRKeyAlias(value);
+    return alias.length > 0 && [allowed containsObject:alias];
+}
+
+- (BOOL)allowsAnyKeycapIn:(const NCLRKeycap *)caps count:(NSUInteger)count {
+    for (NSUInteger index = 0; index < count; index++) {
+        if ([self allowsKey:NCLRKeycapValue(caps[index])]) return YES;
+    }
+    return NO;
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.tintColor = self.accentColor;
     self.view.backgroundColor = self.palette.canvasColor;
-    self.combinationEnabled = self.currentCombination.count != 0;
-    NSArray<NSString *> *initialKeys = self.combinationEnabled ? self.currentCombination : @[self.currentKey];
-    self.selectedKeys = [initialKeys mutableCopy];
+    self.combinationEnabled = self.allowsCombination && self.currentCombination.count != 0;
+    self.selectedKeys = [NSMutableArray array];
+    if (self.combinationEnabled) [self.selectedKeys addObjectsFromArray:self.currentCombination];
+    else if (self.currentKey.length) [self.selectedKeys addObject:self.currentKey];
 
     UISegmentedControl *layout = [[UISegmentedControl alloc] initWithItems:@[@"75%", @"全尺寸"]];
     layout.selectedSegmentIndex = 0;
@@ -1136,6 +1158,16 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
     combinationRow.alignment = UIStackViewAlignmentCenter;
     combinationRow.spacing = 8;
     [combinationRow.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    combinationRow.hidden = !self.allowsCombination;
+
+    // The two larger layouts only add navigation, editing and numeric-pad
+    // keys. A caller that accepts none of them would get a switch between
+    // two identical keyboards, so it is left out.
+    BOOL largerLayouts = [self allowsAnyKeycapIn:NCLRCompactKeycaps
+                                          count:sizeof NCLRCompactKeycaps / sizeof *NCLRCompactKeycaps] ||
+        [self allowsAnyKeycapIn:NCLRFullKeycaps
+                          count:sizeof NCLRFullKeycaps / sizeof *NCLRFullKeycaps];
+    layout.hidden = !largerLayouts;
 
     UIView *leftSpacer = [[UIView alloc] init];
     UIView *rightSpacer = [[UIView alloc] init];
@@ -1144,6 +1176,7 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
     header.alignment = UIStackViewAlignmentCenter;
     header.spacing = 10;
     [leftSpacer.widthAnchor constraintEqualToAnchor:rightSpacer.widthAnchor].active = YES;
+    header.hidden = !largerLayouts && !self.allowsCombination;
 
     self.keyboard = [[NCLRTouchpadKeyGrid alloc] init];
     self.keyboard.backgroundColor = UIColor.tertiarySystemFillColor;
@@ -1153,6 +1186,7 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 
     NSMutableArray<UIButton *> *otherKeys = [NSMutableArray array];
     for (NSString *key in @[@"MouseLeft", @"MouseMiddle", @"MouseRight", @"Keyboard"]) {
+        if (![self allowsKey:key]) continue;
         UIButton *button = [self buttonForKey:key title:NCLRTouchpadKeyTitle(key)];
         [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
         [otherKeys addObject:button];
@@ -1177,7 +1211,8 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:body];
     __weak typeof(self) weakSelf = self;
-    self.pageToolbar = [[NCLRLauncherModalToolbar alloc] initWithTitle:@"选择键值" content:scroll palette:self.palette
+    self.pageToolbar = [[NCLRLauncherModalToolbar alloc] initWithTitle:self.pickerTitle ?: @"选择键值"
+        content:scroll palette:self.palette
         cancelTitle:@"取消" confirmTitle:@"完成" confirmIdentifier:@"nclr.touchpad.key-done"
         cancel:^{ [weakSelf close]; } confirm:^{ [weakSelf applySelection]; }];
     [self.pageToolbar attachTo:self];
@@ -1233,6 +1268,7 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 - (void)appendKeycaps:(const NCLRKeycap *)caps count:(NSUInteger)count {
     for (NSUInteger index = 0; index < count; index++) {
         NCLRKeycap keycap = caps[index];
+        if (![self allowsKey:NCLRKeycapValue(keycap)]) continue;
         UIButton *button = [self buttonForKey:NCLRKeycapValue(keycap) title:keycap.title];
         [self.keyboard addSubview:button];
         [self.keycaps addObject:button];
@@ -1808,6 +1844,8 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
     NCLRTouchpadKeyPickerController *picker = [[NCLRTouchpadKeyPickerController alloc] init];
     picker.currentKey = record[@"key"];
     picker.currentCombination = record[@"keys"];
+    picker.allowsCombination = YES;
+    picker.pickerTitle = @"选择键值";
     picker.modalPresentationStyle = UIModalPresentationFullScreen;
     picker.accentColor = self.view.tintColor;
     picker.palette = self.palette;

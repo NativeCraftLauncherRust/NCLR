@@ -5,7 +5,8 @@ root = Path(__file__).resolve().parents[1]
 h = Path(os.environ['HORIZON_DIR'])
 compat = root / 'patches/ios-mod-version-compatibility.patch'
 def apply(p, *args):
-    subprocess.run(['git', 'apply', *args, str(p)], cwd=h, check=True)
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(h.resolve().parent))
+    subprocess.run(['git', 'apply', *args, str(p)], cwd=h, env=env, check=True)
 # Temporarily restore the shared pre-integration base; reapply every main change below.
 apply(compat, '--reverse')
 import shutil

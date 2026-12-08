@@ -159,6 +159,7 @@ def check_preparation():
             'crates/horizon-client-render/src/controlify_assets/ui/virtual_mouse.png',
             'crates/horizon-client/src/osk.rs',
             'crates/horizon-client/src/game/interface/pointer_capture.rs',
+            'crates/horizon-client/src/game/interface/menu_clicks.rs',
             'crates/horizon-client/src/entry.rs',
             'crates/horizon-client/src/game/interface/pad/mod.rs',
             'crates/horizon-client/src/game/interface/pad_menu.rs',
@@ -178,7 +179,7 @@ def check_preparation():
         assert before == {path: path.read_bytes() for path in paths}
         shutil.rmtree(horizon / 'crates/horizon-client-render/src/controlify_assets')
         env['GIT_CEILING_DIRECTORIES'] = str(horizon.parent)
-        for patch in ('ios-controller-hint-layout', 'ios-controller-settings-language', 'ios-controlify-ui', 'ios-controller-experience', 'ios-mod-version-compatibility',
+        for patch in ('ios-workbench-right-click', 'ios-gamemode-touchpad', 'ios-controller-hint-layout', 'ios-controller-settings-language', 'ios-controlify-ui', 'ios-controller-experience', 'ios-mod-version-compatibility',
                       'ios-compact-recipe-book', 'ios-gameplay-controls-and-recipes', 'touchpad-button-modes',
                       'ios-mouse-cursor-size', 'ios-mouse-cursor-style', 'ios-locked-mouse-cursor', 'ios-yggdrasil', 'ios-gamepad-touch-visibility', 'ios-controller', 'ios-input-audit',
                       'ios-title-touch', 'ios-frame-generation', 'wasm-reservation', 'wasm-memory',

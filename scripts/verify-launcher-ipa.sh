@@ -63,6 +63,19 @@ grep -Fq -- '-[NCLRResourceDownloader fetchResource:' "$UPLOAD/symbols.txt"
 grep -Fq 'downloadConcurrencyChanged:' "$UPLOAD/symbols.txt"
 # The preference getter may be inlined in the release build.
 strings "$EXECUTABLE" > "$UPLOAD/strings.txt"
+grep -Fq 'offline_access XboxLive.signin' "$UPLOAD/strings.txt"
+grep -Fq ':microsoft-refresh' "$UPLOAD/strings.txt"
+grep -Fq ':microsoft-access' "$UPLOAD/strings.txt"
+grep -Fq 'NCLRAuthSessionChanged' "$UPLOAD/strings.txt"
+python3 - "$EXECUTABLE" <<'PY_AUTH_STRING'
+import sys
+from pathlib import Path
+
+binary = Path(sys.argv[1]).read_bytes()
+message = '正在续期登录…'
+if not any(message.encode(encoding) in binary for encoding in ('utf-8', 'utf-16-le')):
+    raise SystemExit('missing account renewal status message in executable')
+PY_AUTH_STRING
 grep -Fxq 'NCLRResourceDownloadConcurrency' "$UPLOAD/strings.txt"
 grep -Fxq 'NCLRResourceUseBMCLAPI' "$UPLOAD/strings.txt"
 grep -Fxq 'bmclapi2.bangbang93.com' "$UPLOAD/strings.txt"

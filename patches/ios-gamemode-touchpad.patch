@@ -1,0 +1,31 @@
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -878,6 +878,9 @@
+         if self.gamepad_hides_touch() || !self.touch.has_touchpad() || !self.focused {
+             return None;
+         }
++        if self.screen == Screen::GameModeSwitcher && self.touchpad_debug_modifier.is_some() {
++            return Some(TouchpadContext::World);
++        }
+         if self.gui_takes_touch() {
+             self.touchpad_menu_context()
+         } else {
+@@ -914,9 +919,16 @@
+             return None;
+         }
+         let next = self.active_touchpad_context();
+-        if self.touch.touchpad_context() != next || self.touchpad_screen != next.map(|_| self.screen)
++        let continuing_debug_chord = self.screen == Screen::GameModeSwitcher
++            && self.touchpad_debug_modifier.is_some()
++            && self.touch.touchpad_context() == Some(TouchpadContext::World)
++            && next == Some(TouchpadContext::World);
++        if self.touch.touchpad_context() != next
++            || (self.touchpad_screen != next.map(|_| self.screen) && !continuing_debug_chord)
+         {
+             self.reset_touchpad_context(event_loop, next);
++        } else if continuing_debug_chord {
++            self.touchpad_screen = Some(self.screen);
+         }
+         next
+     }
