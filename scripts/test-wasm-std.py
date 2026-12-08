@@ -159,6 +159,7 @@ def check_preparation():
             'crates/horizon-client-render/src/controlify_assets/ui/virtual_mouse.png',
             'crates/horizon-client/src/osk.rs',
             'crates/horizon-client/src/game/interface/pointer_capture.rs',
+            'crates/horizon-client/src/game/interface/menu_clicks.rs',
             'crates/horizon-client/src/entry.rs',
             'crates/horizon-client/src/game/interface/pad/mod.rs',
             'crates/horizon-client/src/game/interface/pad_menu.rs',
