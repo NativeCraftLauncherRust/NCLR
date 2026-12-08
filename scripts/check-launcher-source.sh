@@ -44,6 +44,11 @@ if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRModCommunity[.]
     test -s "$ROOT/ios/NCLRModCommunity.m"
 fi
 
+if nclr_uses_swift_page_content "$MAIN_SOURCE"; then
+    test -s "$ROOT/ios/NCLRLauncherPageContent.h"
+    test -s "$ROOT/ios/NCLRLauncherPageContent.swift"
+fi
+
 if nclr_uses_touchpad_layout "$MAIN_SOURCE"; then
     test -s "$ROOT/ios/NCLRTouchpad.m"
     test -s "$ROOT/ios/NCLRTouchpad.h"
@@ -61,6 +66,10 @@ if [ "$COMPILE" = 1 ]; then
     if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
         xcrun nm -U "$OBJECT_DIR/NCLRSidebar.o" > "$OBJECT_DIR/swift-symbols.txt"
         grep -Eq '[[:space:]]_OBJC_CLASS_\$_NCLRSidebarController$' "$OBJECT_DIR/swift-symbols.txt"
+        if nclr_uses_swift_page_content "$MAIN_SOURCE"; then
+            grep -Fq '_OBJC_CLASS_$_NCLRLauncherPageContent' "$OBJECT_DIR/swift-symbols.txt"
+            grep -Fq '_OBJC_CLASS_$_NCLRLauncherModalToolbar' "$OBJECT_DIR/swift-symbols.txt"
+        fi
         if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRDownloadCenter[.]h[>"]' "$MAIN_SOURCE"; then
             grep -Eq '[[:space:]]_OBJC_CLASS_\$_NCLRDownloadCenterController$' "$OBJECT_DIR/swift-symbols.txt"
         fi

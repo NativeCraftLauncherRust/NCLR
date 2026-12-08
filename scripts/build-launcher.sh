@@ -67,6 +67,7 @@ def git(*args):
 digest = hashlib.sha256(ipa.read_bytes()).hexdigest()
 sources = [
     source, root / "ios/NCLRSidebar.swift", root / "ios/NCLRSidebar.h",
+    root / "ios/NCLRLauncherPageContent.swift", root / "ios/NCLRLauncherPageContent.h",
     root / "ios/NCLRDownloadCenter.swift", root / "ios/NCLRDownloadCenter.h",
     root / "ios/NCLRModCommunity.m", root / "ios/NCLRModCommunity.h",
     root / "ios/NCLRResourceCenter-Bridging.h",

@@ -1,4 +1,6 @@
 #import "NCLRTouchpad.h"
+#import "NCLRAccountSheets.h"
+#import "NCLRLauncherPageContent.h"
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
@@ -1089,10 +1091,11 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 @property (nonatomic, copy) void (^onPick)(NSArray<NSString *> *, BOOL);
 @property (nonatomic, strong) NSMutableArray<NSString *> *selectedKeys;
 @property (nonatomic, assign) BOOL combinationEnabled;
-@property (nonatomic, strong) UIButton *done;
+@property (nonatomic, strong) NCLRLauncherModalToolbar *pageToolbar;
 @property (nonatomic, strong) UILabel *selectedKeysLabel;
 @property (nonatomic, copy) NSArray<UIButton *> *otherKeys;
 @property (nonatomic, strong) UIColor *accentColor;
+@property (nonatomic, strong) NCLRAccountPalette *palette;
 @property (nonatomic, strong) NCLRTouchpadKeyGrid *keyboard;
 @property (nonatomic, strong) NSLayoutConstraint *keyboardHeight;
 @property (nonatomic, strong) NSMutableArray<UIButton *> *keycaps;
@@ -1105,16 +1108,10 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.tintColor = self.accentColor;
-    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.view.backgroundColor = self.palette.canvasColor;
     self.combinationEnabled = self.currentCombination.count != 0;
     NSArray<NSString *> *initialKeys = self.combinationEnabled ? self.currentCombination : @[self.currentKey];
     self.selectedKeys = [initialKeys mutableCopy];
-
-    UILabel *title = [[UILabel alloc] init];
-    title.text = @"选择键值";
-    title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle2];
-    title.adjustsFontForContentSizeCategory = YES;
-    title.accessibilityTraits |= UIAccessibilityTraitHeader;
 
     UISegmentedControl *layout = [[UISegmentedControl alloc] initWithItems:@[@"75%", @"全尺寸"]];
     layout.selectedSegmentIndex = 0;
@@ -1123,12 +1120,6 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
     [layout addTarget:self action:@selector(layoutChanged:) forControlEvents:UIControlEventValueChanged];
     [layout.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
     [layout.widthAnchor constraintGreaterThanOrEqualToConstant:160].active = YES;
-
-    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
-    cancel.configuration = [UIButtonConfiguration tintedButtonConfiguration];
-    [cancel setTitle:@"取消" forState:UIControlStateNormal];
-    [cancel.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-    [cancel addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
 
     UILabel *combinationTitle = [[UILabel alloc] init];
     combinationTitle.text = @"组合键";
@@ -1146,18 +1137,10 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
     combinationRow.spacing = 8;
     [combinationRow.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
 
-    self.done = [UIButton buttonWithType:UIButtonTypeSystem];
-    UIButtonConfiguration *doneStyle = [UIButtonConfiguration filledButtonConfiguration];
-    doneStyle.title = @"完成";
-    self.done.configuration = doneStyle;
-    self.done.accessibilityIdentifier = @"nclr.touchpad.key-done";
-    [self.done.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-    [self.done addTarget:self action:@selector(applySelection) forControlEvents:UIControlEventTouchUpInside];
-
     UIView *leftSpacer = [[UIView alloc] init];
     UIView *rightSpacer = [[UIView alloc] init];
     UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:
-        @[title, leftSpacer, layout, rightSpacer, combinationRow, cancel, self.done]];
+        @[layout, leftSpacer, combinationRow, rightSpacer]];
     header.alignment = UIStackViewAlignmentCenter;
     header.spacing = 10;
     [leftSpacer.widthAnchor constraintEqualToAnchor:rightSpacer.widthAnchor].active = YES;
@@ -1192,14 +1175,13 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
     body.translatesAutoresizingMaskIntoConstraints = NO;
     UIScrollView *scroll = [[UIScrollView alloc] init];
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:scroll];
     [scroll addSubview:body];
-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    __weak typeof(self) weakSelf = self;
+    self.pageToolbar = [[NCLRLauncherModalToolbar alloc] initWithTitle:@"选择键值" content:scroll palette:self.palette
+        cancelTitle:@"取消" confirmTitle:@"完成" confirmIdentifier:@"nclr.touchpad.key-done"
+        cancel:^{ [weakSelf close]; } confirm:^{ [weakSelf applySelection]; }];
+    [self.pageToolbar attachTo:self];
     [NSLayoutConstraint activateConstraints:@[
-        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
         [body.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:12],
         [body.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-12],
         [body.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-24],
@@ -1227,7 +1209,7 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
         return traits.userInterfaceStyle == UIUserInterfaceStyleDark ? UIColor.blackColor : UIColor.whiteColor;
     }];
     [button setTitleColor:selected ? selectedInk : UIColor.labelColor forState:UIControlStateNormal];
-    button.backgroundColor = selected ? self.view.tintColor : UIColor.secondarySystemGroupedBackgroundColor;
+    button.backgroundColor = selected ? self.view.tintColor : self.palette.surfaceColor;
     if (selected) button.accessibilityTraits |= UIAccessibilityTraitSelected;
     else button.accessibilityTraits &= ~UIAccessibilityTraitSelected;
 }
@@ -1310,8 +1292,8 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 }
 
 - (void)refreshSelection {
-    self.done.hidden = !self.combinationEnabled && self.currentCombination.count == 0;
-    self.done.enabled = self.selectedKeys.count != 0;
+    [self.pageToolbar updateConfirmVisible:self.combinationEnabled || self.currentCombination.count != 0
+                                  enabled:self.selectedKeys.count != 0];
     self.selectedKeysLabel.hidden = !self.combinationEnabled;
     self.selectedKeysLabel.text = self.selectedKeys.count ? NCLRTouchpadKeysTitle(self.selectedKeys)
                                                           : @"点选要一起触发的按键";
@@ -1333,6 +1315,7 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 @end
 
 @interface NCLRTouchpadEditorController () <UIDocumentPickerDelegate, UITextFieldDelegate, UIGestureRecognizerDelegate>
+@property (nonatomic, strong) NCLRAccountPalette *palette;
 @property (nonatomic, strong) NCLRTouchpadProfile *profile;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray<NCLRTouchpadRecord *> *> *layouts;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSData *> *importedImages;
@@ -1358,10 +1341,11 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 
 @implementation NCLRTouchpadEditorController
 
-- (instancetype)initWithProfile:(NCLRTouchpadProfile *)profile {
+- (instancetype)initWithProfile:(NCLRTouchpadProfile *)profile palette:(NCLRAccountPalette *)palette {
     self = [super initWithNibName:nil bundle:nil];
     if (!self) return nil;
     _profile = profile;
+    _palette = palette;
     _layouts = [profile.layouts mutableCopy];
     _importedImages = [NSMutableDictionary dictionary];
     _scene = NCLRTouchpadWorld;
@@ -1407,21 +1391,7 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
-
-    UILabel *title = [self label:@"编辑布局" style:UIFontTextStyleTitle2];
-    title.accessibilityTraits |= UIAccessibilityTraitHeader;
-    UIButton *cancel = [self button:@"取消" action:@selector(cancel) primary:NO];
-    UIButton *save = [self button:@"保存" action:@selector(save) primary:YES];
-    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[title, cancel, save]];
-    header.translatesAutoresizingMaskIntoConstraints = NO;
-    header.alignment = UIStackViewAlignmentCenter;
-    header.spacing = 8;
-    [title setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-    [cancel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [save setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [cancel.widthAnchor constraintGreaterThanOrEqualToConstant:60].active = YES;
-    [save.widthAnchor constraintGreaterThanOrEqualToConstant:60].active = YES;
+    self.view.backgroundColor = self.palette.canvasColor;
 
     UISegmentedControl *scenes = [self segments:NCLRTouchpadSceneTitles() label:@"所在场景"
                                           action:@selector(sceneChanged:)];
@@ -1460,7 +1430,7 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
     self.inspector = [self column:@[] spacing:8];
     self.inspector.layoutMarginsRelativeArrangement = YES;
     self.inspector.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(12, 14, 12, 14);
-    self.inspector.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    self.inspector.backgroundColor = self.palette.surfaceColor;
     self.inspector.layer.cornerRadius = 12;
     self.inspectorWidth = [self.inspector.widthAnchor constraintEqualToConstant:290];
     self.workspace = [self column:@[[self column:@[scenes, self.canvas, actions] spacing:10], self.inspector]
@@ -1472,17 +1442,12 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
     scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     [scroll.panGestureRecognizer requireGestureRecognizerToFail:pan];
     [scroll addSubview:self.workspace];
-    [self.view addSubview:header];
-    [self.view addSubview:scroll];
-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    __weak typeof(self) weakSelf = self;
+    NCLRLauncherModalToolbar *pageToolbar = [[NCLRLauncherModalToolbar alloc] initWithTitle:@"编辑布局" content:scroll palette:self.palette
+        cancelTitle:@"取消" confirmTitle:@"保存" confirmIdentifier:nil
+        cancel:^{ [weakSelf cancel]; } confirm:^{ [weakSelf save]; }];
+    [pageToolbar attachTo:self];
     [NSLayoutConstraint activateConstraints:@[
-        [header.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
-        [header.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
-        [header.topAnchor constraintEqualToAnchor:safe.topAnchor constant:6],
-        [scroll.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:8],
-        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
         [self.workspace.leadingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.leadingAnchor constant:16],
         [self.workspace.trailingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.trailingAnchor constant:-16],
         [self.workspace.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
@@ -1845,6 +1810,7 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
     picker.currentCombination = record[@"keys"];
     picker.modalPresentationStyle = UIModalPresentationFullScreen;
     picker.accentColor = self.view.tintColor;
+    picker.palette = self.palette;
     __weak typeof(self) weakSelf = self;
     picker.onPick = ^(NSArray<NSString *> *keys, BOOL combination) {
         NCLRTouchpadEditorController *editor = weakSelf;

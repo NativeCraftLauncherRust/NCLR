@@ -3,22 +3,33 @@ import UIKit
 
 @objc(NCLRAccountPalette)
 final class NCLRAccountPalette: NSObject {
-    let canvasColor: UIColor
-    let surface: Color
+    @objc let canvasColor: UIColor
+    @objc let surfaceColor: UIColor
     let accent: Color
     let foreground: Color
     let secondary: Color
 
     var canvas: Color { Color(uiColor: canvasColor) }
+    var surface: Color { Color(uiColor: surfaceColor) }
 
     @objc(initWithCanvas:surface:accent:foreground:secondary:)
     init(canvas: UIColor, surface: UIColor, accent: UIColor, foreground: UIColor, secondary: UIColor) {
         canvasColor = canvas
-        self.surface = Color(uiColor: surface)
+        surfaceColor = surface
         self.accent = Color(uiColor: accent)
         self.foreground = Color(uiColor: foreground)
         self.secondary = Color(uiColor: secondary)
         super.init()
+    }
+}
+
+extension View {
+    @ViewBuilder func nclrLauncherScrollBackground() -> some View {
+        if #available(iOS 16, *) {
+            scrollContentBackground(.hidden)
+        } else {
+            self
+        }
     }
 }
 
@@ -501,13 +512,14 @@ private struct AccountSheetContent: View {
                         .listRowBackground(palette.surface)
                 }
             case .roles:
-                accountScrollContent(List {
+                List {
                     feedback
                     ForEach(Array((model.values[page]?["roles"] as? [String] ?? []).enumerated()), id: \.offset) { role in
                         Button(role.element) { send("role", ["index": role.offset]) }
                             .listRowBackground(palette.surface)
                     }
-                })
+                }
+                .nclrLauncherScrollBackground()
             }
         }
         .background { palette.canvas.ignoresSafeArea() }
@@ -594,15 +606,7 @@ private struct AccountSheetContent: View {
     }
 
     private func accountForm<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        accountScrollContent(Form(content: content))
-    }
-
-    @ViewBuilder private func accountScrollContent<Content: View>(_ content: Content) -> some View {
-        if #available(iOS 16, *) {
-            content.scrollContentBackground(.hidden)
-        } else {
-            content
-        }
+        Form(content: content).nclrLauncherScrollBackground()
     }
 
     @ViewBuilder private var appearanceSections: some View {
