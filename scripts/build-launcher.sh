@@ -77,6 +77,7 @@ sources = [
     root / "port/hzr-community/Cargo.toml", root / "port/hzr-community/src/lib.rs",
     root / "port/hzr-community/src/registry.rs", root / "port/hzr-community/src/package.rs",
     root / "ios/NCLRAccountSheets.swift", root / "ios/NCLRAccountSheets.h",
+    root / "ios/NCLRAuthSession.m", root / "ios/NCLRAuthSession.h",
     root / "ios/NCLRTouchpad.m", root / "ios/NCLRTouchpad.h",
     root / "ios/NCLRResourceDownloader.m", root / "ios/NCLRResourceDownloader.h",
     root / "assets/bedrock-touch/custom_button.png",

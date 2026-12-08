@@ -82,3 +82,5 @@ Last reviewed 2026-12-08
 - 手柄提示行保留 11 GUI 像素高度及 1 像素行间距。图标与轻点／长按标记共用 10 像素高度，标记宽度及重叠按原始 6×16 源格比例计算，测量宽度包含标记外伸。原始 236 个 Controlify 文件逐字节保留，渲染继续使用 HUD 最近邻采样。顶点回归覆盖九种手柄图案、全部按键、五种标记状态、左右对齐及两种视口，核对实际绘制落在布局保留区域内。
 
 - 2026-12-07 手柄图标尺寸修复 IPA 为 `dist/controller-hint-20261207/NCLR-Controller-Hint-20261207-unsigned.ipa`，SHA-256 为 `5f6741e4c905fab4534e221043ccfe49d7f0accdf53ca0ffa64963faab508e86`。干净基线的正序、重复 prepare 和逆序移除通过。宿主机 hint 7、pad 33、HUD kit 47（含 hint，1 项原有忽略）、触控 102 项通过，arm64 iOS 编译、正式 IPA 验证和签名严格校验通过。最终 Mach-O 反汇编核对图标高度 10、坐标偏移 -1 和标记外伸 2.5；包内全部 236 个资源及编译嵌入的 144 张 PNG 与原始文件一致。按用户要求跳过模拟器，真机视觉验收待用户确认。
+
+- Issue #31（2026-12-08）确认 Microsoft OAuth 虽申请 `offline_access`，旧实现却丢弃 `refresh_token`，只保存短期 Minecraft token。`ios/NCLRAuthSession` 统一交互登录和续期的 OAuth/Xbox/XSTS/Minecraft 交换；`NCLRAuth` 按账号在 Keychain 保存 `:microsoft-refresh` 和 `:microsoft-access`，先保存轮换结果再交换，使用账号 generation 阻止在途续期恢复已删除账号。续期入口为 `refreshAccount:completion:`；启动、账号切换、皮肤设置、首页和前台通知调用它。授权终态错误才清理续期凭据，其他失败保留。`scripts/test-auth-refresh.sh` 用 macOS NSURLProtocol 覆盖 JWT 边界、表单、轮换、完整交换和失败分类；UI 对象编译不编译引擎。游戏内会话仍为启动时固定，运行中替换 token 需要后续引擎侧工作。

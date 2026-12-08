@@ -101,6 +101,14 @@ nclr_compile_ios_sources() {
         IOS_OBJECTS+=("$objects/NCLRTouchpad.o")
     fi
 
+    if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*["]NCLRAuthSession[.]h["]' "$source"; then
+        xcrun --sdk "$SDK_NAME" clang \
+            -target "$IOS_TARGET" -isysroot "$SDK" \
+            -fobjc-arc -O2 -I "$ROOT/ios" \
+            -c "$ROOT/ios/NCLRAuthSession.m" -o "$objects/NCLRAuthSession.o"
+        IOS_OBJECTS+=("$objects/NCLRAuthSession.o")
+    fi
+
     xcrun --sdk "$SDK_NAME" clang \
         -target "$IOS_TARGET" -isysroot "$SDK" \
         -fobjc-arc -O2 -I "$ROOT/ios" \
