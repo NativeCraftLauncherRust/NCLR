@@ -145,7 +145,6 @@ if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
         xcrun nm -m "$OUT/Objects/main.o" > "$OUT/account-symbols.txt"
         grep -Fq -- '-[NCLRAuth refreshAccount:completion:]' "$OUT/account-symbols.txt"
         grep -Fq -- '-[NCLRAuth storeSession:refreshToken:]' "$OUT/account-symbols.txt"
-        grep -Fq 'NCLRAuthSessionChanged' "$OUT/launcher-strings.txt"
         grep -Fq -- '-[NCLRAccountController handleWardrobeAction:values:]' "$OUT/launcher-symbols.txt"
         grep -Fq -- '-[NCLRAccountController createOfflineAccount]' "$OUT/launcher-symbols.txt"
         grep -Fq -- '-[NCLRAccountController showSettingsForAccount:' "$OUT/launcher-symbols.txt"
@@ -154,6 +153,7 @@ if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
         cp "$ROOT/ios/icons/NCLRDefaultSteve.png" "$APP/NCLRDefaultSteve.png"
         grep -Fq -- '-[NCLRAccountController authenticateCommunity:' "$OUT/launcher-symbols.txt"
         LC_ALL=C strings -a "$APP/$APP_NAME" > "$OUT/launcher-strings.txt"
+        grep -Fq 'NCLRAuthSessionChanged' "$OUT/launcher-strings.txt"
         grep -Fq 'account-settings.json' "$OUT/launcher-strings.txt"
         grep -Fq '/sessionserver/session/minecraft/join' "$OUT/launcher-strings.txt"
     fi

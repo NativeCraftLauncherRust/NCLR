@@ -69,7 +69,7 @@ Last reviewed 2026-12-08
 - 首次进入游戏可用手指触控。实体键盘按下或鼠标操作切换到键鼠模式，按键的「键鼠模式显示」决定此时是否绘制并响应。旧版 iPhone 使用 Input Profiles 参考包的触控与鼠标事件分派，iOS 26 及以上的 iPhone 使用独立 UIKit 输入策略。键鼠与触控模式由送入游戏的输入事件切换。
 - 背包和暂停菜单默认各有一个右上角内建 Esc，使用用户提供的 15×15 `native_so/esc.png` 与 `_pressed` 双态图；普通态为浅灰底深色叉，按下态为深灰底白色叉。Esc 可拖动、缩放、调透明度和删除，不再作为带键值的自定义记录保存。恢复当前菜单场景只恢复这个 Esc；删除后显式空布局会保持为空。
 - 普通聊天和 `/` 命令输入共用聊天界面布局，默认在右上区域提供「键盘」和「退出聊天」。两键可编辑键值、图标、位置、尺寸和不透明度，也可删除。游戏内的默认键盘键位于左上安全区内侧，恢复游戏内默认布局时复用该位置，已保存的键盘坐标继续生效。
-- 「对应键值」打开可点选的键盘示意图，默认显示 75% 配列，可切换至带数字小键盘的全尺寸配列。鼠标键和系统键盘在同一页选择。
+- touchpad 与 keypad 共用 `NCLRTouchpadKeyPickerController` 键盘示意选择器。touchpad 默认显示 75% 配列，可切换全尺寸及组合键；keypad 按引擎 `launcher_key` 支持集合过滤，使用单键选择，并保留系统键盘入口和当前绑定高亮。鼠标键和系统键盘在同一页选择。
 - 键值选择页的「组合键」开关允许多选，点「完成」应用。组合按所选触发模式成组按下和释放，修饰键优先按下，最后释放。旧单键布局继续读取原键值。
 - `Documents/touchpad.json` 保存 touchpad v1 布局、模式和 `opacities` 中的 `world`、`inventory`、`pause`、`chat` 四个场景值，每个按键记录保存自己的 `opacity`；`Documents/touchpad-backgrounds/` 保存自定义图片。原 keypad 编辑器继续使用 `Documents/keymap.json`，两份文件同时保留。切换控制器时加载对应配置。
 - 内建按键使用 Bedrock、原生与 Starling 贴图；菜单 Esc 使用 `native_so/esc.png` 和 `native_so/esc_pressed.png`，系统键盘键使用重绘的 `native_so/keyboard.png` 及按下态。新增按键的默认背景为 [custom_button.png](../../assets/bedrock-touch/custom_button.png)，按九宫格缩放。自定义背景导入为 PNG，按图像比例缩放。
@@ -81,6 +81,7 @@ Last reviewed 2026-12-08
 - 快捷栏支持滑动选择和长按 650ms 丢出整组。移出快捷栏、输入被 Mod 接管或物品发生变化会取消待执行的丢弃。
 - iOS 背包与容器支持轻点、拖动搬运、长按 350ms 后水平滑动选择分堆数量，释放提交。分堆前校验原始物品和容器，取消与失焦会清理手势，沿用菜单交易入口。合成结果槽沿用游戏原有输入。
 - 单人及联机的原版工作台通过 `minecraft:crafting` 菜单显示配方书按钮，与背包共享合成配方书。 iOS 上可用界面宽度不足时单独显示配方书，用右下角的书本按钮返回容器。可用宽度足够时，两者并排显示。
+- `ios-gamemode-touchpad.patch` 在 F3 持有期间保持 `GameModeSwitcher` 的世界触控上下文，后续 F4 可继续切换，F3 释放沿用清理路径。`ios-workbench-right-click.patch` 让合成结果槽 200 跳过分堆预读，继续走原有合成点击入口，避免越界访问玩家物品栏。
 - iOS 菜单合成鼠标由单根手指持有，跨界面投递释放，其他手指独立隔离。世界点击和长按沿用此前的攻击释放修复。
 - `patches/pixel-touch-controls.patch` 提供基岩版按键、手势与场景动作，`patches/touchpad-layout.patch` 接入独立配置、自定义按键和背景。触控专项回归使用 `cargo test -p horizon-client-render --lib touch:: --profile fast -- --skip touch::draw::tests`。游戏级联机点击回归需要 `HORIZON_TEST_RESOURCES`。
 

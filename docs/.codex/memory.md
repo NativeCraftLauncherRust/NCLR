@@ -2,6 +2,8 @@
 
 Last reviewed 2026-12-08
 
+- `scripts/apply-nclrf.py` 在 vendor 准备树内调用 Git 时设置 `GIT_CEILING_DIRECTORIES` 为其父目录，避免发现外层 NCLR 仓库后静默跳过补丁。全新准备后运行该入口应用 NclRf 系列及冻结 ABI1 桥接。
+
 - 页面转场只捕获右侧内容区域，快照通过根视图绘制以包含背景。
 - 页面切换模糊开关的新用户默认值为关闭，已有 `NSUserDefaults` 值优先保留。
 - 模糊使用共享 GPU `CIContext`、复用的 `CIAffineClamp` 和 `CIGaussianBlur`，`CADisplayLink` 限制为 60Hz。
