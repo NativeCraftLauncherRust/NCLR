@@ -35,4 +35,29 @@ UIView *NCLRTouchpadPreview(NCLRTouchpadProfile *profile, NSUInteger sceneIndex)
 
 @end
 
+/// The keyboard-shaped key picker both touch controllers share. Touchpad
+/// records may bind any key the picker shows; the keypad layout only accepts
+/// the values its engine path recognises, so callers pass that set to hide
+/// the rest instead of offering keys the game would ignore.
+@interface NCLRTouchpadKeyPickerController : UIViewController
+
+/// The key the control binds now. Shown as the picker's selection.
+@property (nonatomic, copy, nullable) NSString *currentKey;
+/// The combination the control binds now, or nil/empty for a single key.
+@property (nonatomic, copy, nullable) NSArray<NSString *> *currentCombination;
+/// Called with every picked key, combination mode first. The keypad passes
+/// single keys only; touchpad keeps combinations.
+@property (nonatomic, copy, nullable) void (^onPick)(NSArray<NSString *> *keys, BOOL combination);
+@property (nonatomic, strong, nullable) UIColor *accentColor;
+@property (nonatomic, strong, nullable) NCLRAccountPalette *palette;
+/// Keys the caller will accept, compared through the same alias as the
+/// picker. Nil shows every key.
+@property (nonatomic, copy, nullable) NSSet<NSString *> *allowedKeys;
+/// Whether the combination switch is offered. Keypad bindings hold one key.
+@property (nonatomic, assign) BOOL allowsCombination;
+/// The toolbar title.
+@property (nonatomic, copy, nullable) NSString *pickerTitle;
+
+@end
+
 NS_ASSUME_NONNULL_END

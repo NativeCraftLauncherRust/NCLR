@@ -6698,85 +6698,31 @@ static NCLRAccountPalette *NCLRLauncherPalette(void) {
 }
 @end
 
-@interface NCLRKeyPickerController : UIViewController
-@property (nonatomic, copy) void (^onPick)(NSString *key);
-+ (void)presentFrom:(UIViewController *)presenter
-              title:(NSString *)title
-             onPick:(void (^)(NSString *key))onPick;
-@end
-
-@implementation NCLRKeyPickerController
-
-+ (void)presentFrom:(UIViewController *)presenter
-              title:(NSString *)title
-             onPick:(void (^)(NSString *key))onPick {
-    NCLRKeyPickerController *picker = [[NCLRKeyPickerController alloc] init];
-    picker.onPick = onPick;
-    picker.title = title;
-    picker.modalPresentationStyle = UIModalPresentationPageSheet;
-    [presenter presentViewController:picker animated:YES completion:nil];
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.view.backgroundColor = NCLRCanvas();
-    NSString *title = self.title.length > 0 ? self.title : @"选择按键";
-    UIView *content = [[UIView alloc] init];
-    content.backgroundColor = self.view.backgroundColor;
-    NSArray<NSArray<NSString *> *> *rows = @[
-        @[@"Esc", @"1", @"2", @"3", @"4", @"5", @"6", @"7", @"8", @"9"],
-        @[@"Tab", @"Q", @"W", @"E", @"R", @"T", @"Y", @"U", @"I", @"O", @"P"],
-        @[@"Shift", @"A", @"S", @"D", @"F", @"G", @"H", @"J", @"K", @"L"],
-        @[@"Ctrl", @"Z", @"X", @"C", @"V", @"B", @"N", @"M"],
-        @[@"键盘", @"Space", @"F1", @"F3", @"F5", @"F"],
-        @[@"MouseLeft", @"MouseRight", @"MouseMiddle"],
-    ];
-    UIStackView *stack = [[UIStackView alloc] init];
-    stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 7.0;
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [content addSubview:stack];
-    for (NSArray<NSString *> *row in rows) {
-        UIStackView *line = [[UIStackView alloc] init];
-        line.axis = UILayoutConstraintAxisHorizontal;
-        line.spacing = 6.0;
-        line.distribution = UIStackViewDistributionFillEqually;
-        line.translatesAutoresizingMaskIntoConstraints = NO;
-        for (NSString *name in row) {
-            UIButton *key = [UIButton buttonWithType:UIButtonTypeSystem];
-            [key setTitle:name forState:UIControlStateNormal];
-            [key setTitleColor:NCLRColor(0.95, 0.95, 0.95, 1.0) forState:UIControlStateNormal];
-            key.titleLabel.font = [UIFont monospacedSystemFontOfSize:13.0 weight:UIFontWeightSemibold];
-            key.backgroundColor = NCLRRaisedSurface();
-            key.layer.cornerRadius = 8.0;
-            [key.heightAnchor constraintEqualToConstant:44.0].active = YES;
-            [key addTarget:self action:@selector(pick:) forControlEvents:UIControlEventTouchUpInside];
-            [line addArrangedSubview:key];
-        }
-        [stack addArrangedSubview:line];
+/// Keypad bindings name one key, and the engine's keypad path only acts on
+/// these values (see `launcher_key` in the touch layout): a single ASCII
+/// letter or digit, the named keys below, and the three mouse buttons.
+static NSSet<NSString *> *NCLRKeypadBindingKeys(void) {
+    NSMutableSet<NSString *> *keys = [NSMutableSet setWithArray:
+        @[@"Esc", @"Tab", @"Shift", @"Ctrl", @"Space", @"F1", @"F3", @"F5",
+          @"MouseLeft", @"MouseRight", @"MouseMiddle",
+          // The system-keyboard control is the built-in `keyboard` overlay,
+          // so it needs no entry in the engine's extra-key list.
+          @"Keyboard"]];
+    for (unichar letter = 'A'; letter <= 'Z'; letter++) {
+        [keys addObject:[NSString stringWithCharacters:&letter length:1]];
     }
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:12.0],
-        [stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-12.0],
-        [stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:14.0],
-    ]];
-    __weak typeof(self) weakSelf = self;
-    NCLRLauncherModalToolbar *pageToolbar = [[NCLRLauncherModalToolbar alloc] initWithTitle:title content:content
-        palette:NCLRLauncherPalette()
-        cancelTitle:@"关闭" confirmTitle:nil confirmIdentifier:nil cancel:^{ [weakSelf close]; } confirm:nil];
-    [pageToolbar attachTo:self];
+    for (unichar digit = '0'; digit <= '9'; digit++) {
+        [keys addObject:[NSString stringWithCharacters:&digit length:1]];
+    }
+    return keys;
 }
 
-- (void)pick:(UIButton *)sender {
-    NSString *key = [sender titleForState:UIControlStateNormal];
-    if (self.onPick != nil) self.onPick(key);
-    [self dismissViewControllerAnimated:YES completion:nil];
+/// Whether a picked key names the system-keyboard control, in any of the
+/// spellings the pickers and saved layouts use for it.
+static BOOL NCLRIsKeyboardKey(NSString *picked) {
+    return [picked.lowercaseString isEqualToString:@"keyboard"] ||
+        [picked isEqualToString:@"键盘"] || [picked isEqualToString:@"系统键盘"];
 }
-
-- (void)close {
-    [self dismissViewControllerAnimated:YES completion:nil];
-}
-@end
 
 @interface NCLRKeymapController : NCLRPageController <UIDocumentPickerDelegate>
 @property (nonatomic, strong) UISlider *sizeSlider;
@@ -8282,9 +8228,13 @@ static NCLRAccountPalette *NCLRLauncherPalette(void) {
 }
 
 - (void)addKeyTapped {
-    [NCLRKeyPickerController presentFrom:self title:@"添加触控键" onPick:^(NSString *picked) {
-        NSString *keyId = [picked isEqualToString:@"键盘"] ? @"keyboard" : picked;
-        NSString *label = [keyId isEqualToString:@"keyboard"] ? @"系统键盘" : picked;
+    NCLRTouchpadKeyPickerController *picker = [self keypadKeyPickerWithTitle:@"添加触控键"];
+    picker.onPick = ^(NSArray<NSString *> *keys, BOOL combination) {
+        NSString *picked = keys.firstObject;
+        if (picked.length == 0) return;
+        BOOL keyboard = NCLRIsKeyboardKey(picked);
+        NSString *keyId = keyboard ? @"keyboard" : picked;
+        NSString *label = keyboard ? @"系统键盘" : picked;
         NSDictionary *before = [self keyLayoutSnapshot];
         NSInteger screen = self.layoutScreenControl.selectedSegmentIndex;
         NSString *selected = keyId;
@@ -8297,7 +8247,21 @@ static NCLRAccountPalette *NCLRLauncherPalette(void) {
         [NCLRKeymap.shared save];
         [self refreshPreviewButtons];
         [self selectKey:selected];
-    }];
+    };
+    [self presentViewController:picker animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+}
+
+/// The shared keyboard picker, restricted to the keys the keypad's engine
+/// path acts on. Keypad bindings hold a single key, so no combination mode.
+- (NCLRTouchpadKeyPickerController *)keypadKeyPickerWithTitle:(NSString *)title {
+    NCLRTouchpadKeyPickerController *picker = [[NCLRTouchpadKeyPickerController alloc] init];
+    picker.pickerTitle = title;
+    picker.allowedKeys = NCLRKeypadBindingKeys();
+    picker.allowsCombination = NO;
+    picker.accentColor = NCLRAccent();
+    picker.palette = NCLRLauncherPalette();
+    picker.modalPresentationStyle = UIModalPresentationFullScreen;
+    return picker;
 }
 - (void)editKey:(UIButton *)sender {
     NSArray<NSString *> *keys = @[@"move", @"jump", @"sneak", @"sprint", @"attack",
@@ -8311,10 +8275,15 @@ static NCLRAccountPalette *NCLRLauncherPalette(void) {
     }
     NSString *key = keys[sender.tag];
     __weak UIButton *weakSender = sender;
-    [NCLRKeyPickerController presentFrom:self title:names[sender.tag] onPick:^(NSString *picked) {
-        NCLRKeymap.shared.bindings[key] = picked;
-        [weakSender setTitle:picked forState:UIControlStateNormal];
-    }];
+    NCLRTouchpadKeyPickerController *picker = [self keypadKeyPickerWithTitle:names[sender.tag]];
+    picker.currentKey = NCLRKeymap.shared.bindings[key];
+    picker.onPick = ^(NSArray<NSString *> *picked, BOOL combination) {
+        NSString *binding = picked.firstObject;
+        if (binding.length == 0) return;
+        NCLRKeymap.shared.bindings[key] = binding;
+        [weakSender setTitle:binding forState:UIControlStateNormal];
+    };
+    [self presentViewController:picker animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
 }
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];

@@ -118,6 +118,8 @@ touch_patches=(
     ios-controlify-ui
     ios-controller-settings-language
     ios-controller-hint-layout
+    ios-gamemode-touchpad
+    ios-workbench-right-click
 )
 removed_touch_patches=()
 restore_touch_overlay() {

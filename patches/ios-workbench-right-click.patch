@@ -1,0 +1,18 @@
+diff --git a/crates/horizon-client/src/game/interface/menu_clicks.rs b/crates/horizon-client/src/game/interface/menu_clicks.rs
+index 9242d37..ff50701 100644
+--- a/crates/horizon-client/src/game/interface/menu_clicks.rs
++++ b/crates/horizon-client/src/game/interface/menu_clicks.rs
+@@ -121,6 +121,13 @@
+         if self.carried.is_some() {
+             return None;
+         }
++        // The crafting result (slot 200) is computed, never a stored stack:
++        // `slot_mut` has no branch for it and would index the 36-slot player
++        // inventory out of bounds. A right click there takes the whole
++        // crafted stack anyway, so there is no split to watch for.
++        if *slot == 200 {
++            return None;
++        }
+         let stack = self.slot_mut(*slot).clone()?;
+         (stack.count > 1).then(|| (*slot, stack.count, stack.count.div_ceil(2)))
+     }
