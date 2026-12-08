@@ -38,6 +38,10 @@ nclr_uses_swift_sidebar() {
         grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRSidebar[.]h[>"]' "$1"
 }
 
+nclr_uses_swift_page_content() {
+    grep -Fq '#import "NCLRLauncherPageContent.h"' "$1"
+}
+
 nclr_uses_touchpad_layout() {
     grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*[<"]NCLRTouchpad[.]h[>"]' "$1"
 }
@@ -53,6 +57,9 @@ nclr_compile_ios_sources() {
     if nclr_uses_swift_sidebar "$source"; then
         # Library compilation supplies @objc symbols alongside Objective-C main.
         local swift_sources=("$ROOT/ios/NCLRSidebar.swift")
+        if nclr_uses_swift_page_content "$source"; then
+            swift_sources+=("$ROOT/ios/NCLRLauncherPageContent.swift")
+        fi
         if grep -Fq '#import "NCLRAccountSheets.h"' "$source"; then
             swift_sources+=("$ROOT/ios/NCLRAccountSheets.swift")
         fi
@@ -62,6 +69,7 @@ nclr_compile_ios_sources() {
         xcrun --sdk "$SDK_NAME" swiftc \
             -sdk "$SDK" -target "$IOS_TARGET" \
             -swift-version 5 -parse-as-library -module-name NCLRSidebar \
+            -module-cache-path "${NCLR_MODULE_CACHE:-$objects/ModuleCache}" \
             -O -whole-module-optimization -import-objc-header "$ROOT/ios/NCLRResourceCenter-Bridging.h" -emit-object \
             "${swift_sources[@]}" -o "$objects/NCLRSidebar.o"
         IOS_OBJECTS+=("$objects/NCLRSidebar.o")

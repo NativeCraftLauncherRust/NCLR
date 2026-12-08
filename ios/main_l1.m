@@ -2,6 +2,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <ImageIO/ImageIO.h>
 #import "NCLRSidebar.h"
+#import "NCLRLauncherPageContent.h"
 #import "NCLRAccountSheets.h"
 #import "NCLRTouchpad.h"
 #import "NCLRResourceDownloader.h"
@@ -4856,8 +4857,44 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
 
 #pragma mark - UI helpers
 
+static NSDictionary<NSString *, UIColor *> *NCLRLauncherPageColors(void) {
+    return @{
+        @"canvas": NCLRCanvas(), @"surface": NCLRSurface(), @"sunken": NCLRSunkenSurface(),
+        @"raised": NCLRRaisedSurface(), @"accent": NCLRAccent(),
+        @"primaryInk": NCLRDarkMode ? UIColor.blackColor : UIColor.whiteColor,
+        @"title": NCLRColor(1, 1, 1, 1), @"ink": NCLRColor(.94, .94, .94, 1),
+        @"toolbarForeground": NCLRSidebarSelectedForeground(),
+        @"detail": NCLRColor(.62, .62, .62, 1), @"heroDetail": NCLRColor(.64, .64, .64, 1),
+        @"status": NCLRColor(.65, .65, .65, 1), @"note": NCLRColor(.50, .50, .50, 1),
+        @"rowTitle": NCLRColor(.96, .96, .96, 1), @"current": NCLRColor(.95, .95, .95, 1),
+        @"subdued": NCLRColor(.58, .58, .58, 1), @"progressLabel": NCLRColor(.92, .92, .92, 1),
+        @"versionTrack": NCLRColor(.95, .95, .95, .17), @"versionProgress": NCLRColor(.25, .75, .48, 1),
+        @"warningTitle": NCLRColor(.95, .42, .42, 1), @"warningBody": NCLRColor(.78, .62, .62, 1),
+        @"orange": UIColor.systemOrangeColor, @"body": NCLRColor(.70, .70, .70, 1),
+        @"caption": NCLRColor(.76, .76, .76, 1), @"diagnostics": NCLRColor(.85, .85, .85, 1),
+        @"mouseHint": NCLRColor(.66, .66, .66, 1), @"sceneCaption": NCLRColor(.78, .78, .78, 1),
+        @"clearFill": [UIColor colorWithRed:.75 green:.12 blue:.12 alpha:.10],
+        @"clearInk": [UIColor colorWithRed:.75 green:.12 blue:.12 alpha:1],
+    };
+}
+
+static NSArray<NSDictionary *> *NCLRLauncherVersionRows(BOOL home) {
+    NCLRStore *store = NCLRStore.shared;
+    NSMutableArray *rows = [NSMutableArray arrayWithCapacity:store.versions.count];
+    [store.versions enumerateObjectsUsingBlock:^(NCLRVersion *version, NSUInteger index, BOOL *stop) {
+        BOOL current = [version.identifier isEqualToString:store.selectedVersion];
+        NSString *detail = [NSString stringWithFormat:@"%@ · %@", version.gameVersion, version.loader];
+        if (!home) detail = [detail stringByAppendingFormat:@" · %@", version.installed ? @"已安装" : @"仅配置"];
+        NSString *badge = current ? @"当前" : version.installed ? @"已安装" : @"配置";
+        [rows addObject:@{@"id": version.identifier, @"title": version.name, @"detail": detail,
+                          @"index": @(index), @"current": @(current), @"badge": badge}];
+    }];
+    return rows;
+}
+
 @interface NCLRPageController : UIViewController
 @property (nonatomic, strong) UIScrollView *scroll;
+@property (nonatomic, strong) NCLRLauncherPageContent *pageContent;
 @property (nonatomic, strong) UIStackView *stack;
 @property (nonatomic, strong) NSLayoutConstraint *stackLeading;
 @property (nonatomic, strong) NSLayoutConstraint *stackTrailing;
@@ -4865,24 +4902,34 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
 @property (nonatomic, copy) void (^onOpenAccount)(void);
 @property (nonatomic, copy) void (^onOpenDownload)(NSInteger category);
 - (void)setupPage;
+- (void)hostPage:(NSString *)page values:(NSDictionary *)values
+          action:(void (^)(NSString *name, NSDictionary *values))action;
 - (UILabel *)label:(NSString *)text size:(CGFloat)size weight:(UIFontWeight)weight color:(UIColor *)color;
 - (UIView *)card;
 - (UIButton *)button:(NSString *)title action:(SEL)action primary:(BOOL)primary;
 - (UILabel *)eyebrow:(NSString *)text;
-- (UIView *)headerWithTitle:(NSString *)title
-                   subtitle:(NSString *)subtitle
-                actionTitle:(NSString *)actionTitle
-                     action:(SEL)action;
-- (UIView *)headerWithTitle:(NSString *)title
-                   subtitle:(NSString *)subtitle
-                actionTitle:(NSString *)actionTitle
-                     action:(SEL)action
-        secondaryActionTitle:(NSString *)secondaryActionTitle
-            secondaryAction:(SEL)secondaryAction;
 - (UIView *)rowWithTitle:(NSString *)title detail:(NSString *)detail;
 @end
 
 @implementation NCLRPageController
+- (void)hostPage:(NSString *)page values:(NSDictionary *)values
+          action:(void (^)(NSString *, NSDictionary *))action {
+    self.pageContent = [[NCLRLauncherPageContent alloc] initWithPage:page values:values
+                                                             colors:NCLRLauncherPageColors() action:action];
+    UIViewController *child = self.pageContent.controller;
+    [self addChildViewController:child];
+    UIView *content = child.view;
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:content];
+    [NSLayoutConstraint activateConstraints:@[
+        [content.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [content.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [content.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [content.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ]];
+    [child didMoveToParentViewController:self];
+}
+
 - (void)setupPage {
     self.view.backgroundColor = UIColor.clearColor;
     self.scroll = [[UIScrollView alloc] init];
@@ -4967,63 +5014,6 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
     }
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return button;
-}
-
-- (UIView *)headerWithTitle:(NSString *)title
-                   subtitle:(NSString *)subtitle
-                actionTitle:(NSString *)actionTitle
-                     action:(SEL)action {
-    return [self headerWithTitle:title subtitle:subtitle actionTitle:actionTitle action:action
-             secondaryActionTitle:nil secondaryAction:nil];
-}
-
-- (UIView *)headerWithTitle:(NSString *)title
-                   subtitle:(NSString *)subtitle
-                actionTitle:(NSString *)actionTitle
-                     action:(SEL)action
-        secondaryActionTitle:(NSString *)secondaryActionTitle
-            secondaryAction:(SEL)secondaryAction {
-    UIView *header = [[UIView alloc] init];
-    header.translatesAutoresizingMaskIntoConstraints = NO;
-    UILabel *titleLabel = [self label:title size:28.0 weight:UIFontWeightBold
-                                color:NCLRColor(1.0, 1.0, 1.0, 1.0)];
-    UILabel *subtitleLabel = [self label:subtitle size:11.0 weight:UIFontWeightRegular
-                                   color:NCLRColor(0.62, 0.62, 0.62, 1.0)];
-    [header addSubview:titleLabel];
-    [header addSubview:subtitleLabel];
-    [NSLayoutConstraint activateConstraints:@[
-        [titleLabel.leadingAnchor constraintEqualToAnchor:header.leadingAnchor],
-        [titleLabel.topAnchor constraintEqualToAnchor:header.topAnchor],
-        [subtitleLabel.leadingAnchor constraintEqualToAnchor:titleLabel.leadingAnchor],
-        [subtitleLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:4.0],
-        [subtitleLabel.bottomAnchor constraintEqualToAnchor:header.bottomAnchor],
-    ]];
-    if (actionTitle.length > 0 || secondaryActionTitle.length > 0) {
-        NSMutableArray<UIView *> *buttons = [NSMutableArray array];
-        if (actionTitle.length > 0) {
-            [buttons addObject:[self button:actionTitle action:action primary:NO]];
-        }
-        if (secondaryActionTitle.length > 0) {
-            [buttons addObject:[self button:secondaryActionTitle action:secondaryAction primary:NO]];
-        }
-        UIStackView *buttonStack = [[UIStackView alloc] initWithArrangedSubviews:buttons];
-        buttonStack.axis = UILayoutConstraintAxisHorizontal;
-        buttonStack.alignment = UIStackViewAlignmentCenter;
-        buttonStack.spacing = 8.0;
-        buttonStack.translatesAutoresizingMaskIntoConstraints = NO;
-        [header addSubview:buttonStack];
-        for (UIView *button in buttons) {
-            [button.widthAnchor constraintGreaterThanOrEqualToConstant:78.0].active = YES;
-        }
-        [NSLayoutConstraint activateConstraints:@[
-            [buttonStack.trailingAnchor constraintEqualToAnchor:header.trailingAnchor],
-            [buttonStack.centerYAnchor constraintEqualToAnchor:titleLabel.centerYAnchor],
-        ]];
-        [titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:buttonStack.leadingAnchor constant:-12.0].active = YES;
-    } else {
-        [titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:header.trailingAnchor].active = YES;
-    }
-    return header;
 }
 
 - (UIView *)rowWithTitle:(NSString *)title detail:(NSString *)detail {
@@ -5178,11 +5168,115 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 }
 @end
 
+@interface NCLRGameLaunchCoordinator : NSObject
++ (int)runFromWindow:(UIWindow *)launcherWindow resources:(NSString *)resources
+            gameHome:(NSString *)game sessionPath:(NSString *)sessionPath;
+@end
+
+@implementation NCLRGameLaunchCoordinator
++ (int)runFromWindow:(UIWindow *)launcherWindow resources:(NSString *)resources
+            gameHome:(NSString *)game sessionPath:(NSString *)sessionPath {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSInteger screenLimit = launcherWindow.screen.maximumFramesPerSecond;
+    BOOL highRefresh = screenLimit >= 120 && !NSProcessInfo.processInfo.isLowPowerModeEnabled;
+    setenv("HORIZON_IOS_FPS", highRefresh ? "120" : "60", 1);
+    unsetenv("HORIZON_NO_AUDIO");
+    NCLRGameAudioActive = YES;
+    NCLRConfigureAudioSessionForMixing();
+    setenv("HORIZON_NO_DISCORD", "1", 1);
+    // This call starts winit only now. The patched winit attaches to the
+    // already-running UIApplication and drives its loop without a second
+    // UIApplicationMain.
+    launcherWindow.userInteractionEnabled = NO;
+    [launcherWindow resignKeyWindow];
+    launcherWindow.hidden = YES;
+    NCLRDisplayCadence *cadence = [NCLRDisplayCadence new];
+    CADisplayLink *display = [CADisplayLink displayLinkWithTarget:cadence selector:@selector(displayTick:)];
+    display.preferredFrameRateRange = highRefresh ? CAFrameRateRangeMake(80, 120, 120)
+                                                 : CAFrameRateRangeMake(30, 60, 60);
+    [display addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    NCLRInputPreferences *input = NCLRInputPreferences.shared;
+    if (input.gyroEnabled) {
+        [NCLRGyro.shared startWithScene:launcherWindow.windowScene
+                            sensitivity:input.gyroSensitivity
+                                invertX:input.gyroInvertX
+                                invertY:input.gyroInvertY];
+    }
+    // The engine reports load failures on stderr; on a phone that goes to the
+    // system log, which the person cannot read. Keep a copy beside the game
+    // files so a failing world can be diagnosed from the device.
+    NSString *engineLog = [NCLRDocuments() stringByAppendingPathComponent:@"engine.log"];
+    NSString *previousLog = [engineLog stringByAppendingString:@".previous"];
+    fflush(stdout);
+    fflush(stderr);
+    if (rename(engineLog.fileSystemRepresentation, previousLog.fileSystemRepresentation) != 0 &&
+        errno != ENOENT) {
+        NCLRLog(@"engine: could not preserve previous log (errno %d), appending", errno);
+    }
+    int logHandle = open(engineLog.fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (logHandle >= 0) {
+        dup2(logHandle, STDOUT_FILENO);
+        dup2(logHandle, STDERR_FILENO);
+        close(logHandle);
+        fprintf(stderr, "NCLR engine start %s\n", NSDate.date.description.UTF8String);
+        fflush(stderr);
+    }
+    unsetenv("NCLR_MENU_CURSOR_PNG");
+    unsetenv("NCLR_MENU_CURSOR_SIZE_POINTS");
+    if (input.mouseCursorStyle != NCLRMouseCursorSystem) {
+        NSURL *custom = NCLRCustomMouseCursorURL();
+        NSURL *cursor = input.mouseCursorStyle == NCLRMouseCursorCustom && NCLRReadMouseCursorPNG(custom)
+            ? custom : [NSBundle.mainBundle URLForResource:@"NCLRMenuCursor" withExtension:@"png"];
+        if (cursor) {
+            setenv("NCLR_MENU_CURSOR_PNG", cursor.fileSystemRepresentation, 1);
+            if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
+                [cursor.lastPathComponent isEqualToString:@"NCLRMenuCursor.png"]) {
+                setenv("NCLR_MENU_CURSOR_SIZE_POINTS", "10.8", 1);
+            }
+        }
+    }
+    NCLRHardwareGameActive = YES;
+    [[NCLRHardwareInput shared] start];
+    // The engine picks HDR10 whenever the surface's colorspaces list it, and an
+    // SDR panel can still list it; on those screens the HDR10 frame presented
+    // black. "off" matches no HDR output name, so the renderer stays SDR.
+    BOOL displayHDR = NCLRDisplayOffersHDR();
+    if (displayHDR) {
+        unsetenv("HORIZON_HDR_OUTPUT");
+    } else {
+        setenv("HORIZON_HDR_OUTPUT", "off", 1);
+    }
+    NCLRLog(@"engine start: resources=%@ display_hdr=%d refresh=%ld",
+            resources.lastPathComponent, displayHDR, (long)screenLimit);
+    if (NCLRLegacyTouchDispatch()) {
+        NCLRLog(@"touch diag: engine entry dispatchDepth=%lu", (unsigned long)NCLRLegacyUIKitDispatchDepth);
+    }
+    int result = horizon_ios_run(resources.UTF8String, game.UTF8String);
+    unsetenv("NCLR_MENU_CURSOR_PNG");
+    unsetenv("NCLR_MENU_CURSOR_SIZE_POINTS");
+    unsetenv("HORIZON_IOS_TOUCH_CONTROLLER");
+    NCLRLog(@"engine returned %d", result);
+    NCLRHardwareGameActive = NO;
+    [NCLRHardwareInput.shared refreshPointerLock];
+    [NCLRHardwareInput.shared stop];
+    [NCLRGyro.shared stop];
+    [display invalidate];
+    unsetenv("HORIZON_SESSION_FILE");
+    [files removeItemAtPath:sessionPath error:nil];
+    NCLRGameAudioActive = NO;
+    // Hand the output back so a player that was paused by the game (Apple
+    // Music, a picture-in-picture video) can resume the moment it closes.
+    [[AVAudioSession sharedInstance] setActive:NO
+                                   withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+                                         error:nil];
+    launcherWindow.userInteractionEnabled = YES;
+    [launcherWindow makeKeyAndVisible];
+    return result;
+}
+@end
+
 @interface NCLRHomeController : NCLRPageController
-@property (nonatomic, strong) UILabel *prepareStatusLabel;
-@property (nonatomic, strong) UIButton *launchButton;
-@property (nonatomic, strong) UIButton *cancelLaunchDownload;
-@property (nonatomic, strong) UIProgressView *launchProgress;
+@property (nonatomic, copy) NSString *prepareStatus;
 @property (nonatomic) BOOL checkingAccount;
 @property (nonatomic) BOOL launchScheduled;
 @property (nonatomic, copy) NSString *validatedCommunityToken;
@@ -5215,91 +5309,29 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    [self setupPage];
     NCLRStore *store = NCLRStore.shared;
     NCLRVersion *selected = store.selected;
-
-    UIView *hero = [self card];
-    hero.backgroundColor = NCLRSunkenSurface();
-    UILabel *heroEyebrow = [self eyebrow:@"NCLR · 游戏大厅"];
-    heroEyebrow.textColor = NCLRAccent();
-    NSString *heroTitleText = selected.name ?: @"Minecraft 26.3";
-    UILabel *heroTitle = [self label:heroTitleText
-                                size:28.0 weight:UIFontWeightBold
-                               color:NCLRColor(1.0, 1.0, 1.0, 1.0)];
-    NSString *gameText = selected.gameVersion ?: @"26.3";
-    NSString *loaderText = selected.loader ?: @"Vanilla";
-    NSString *stateText = selected.installed ? @"已安装" : @"配置文件";
-    UILabel *heroDetail = [self label:[NSString stringWithFormat:@"%@ · %@ · %@",
-        gameText, loaderText, stateText]
-                                  size:11.0 weight:UIFontWeightRegular
-                                 color:NCLRColor(0.64, 0.64, 0.64, 1.0)];
-    UIButton *launch = [self button:@"启动游戏" action:@selector(launchTapped) primary:YES];
-    launch.titleLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightBold];
-    [launch.heightAnchor constraintEqualToConstant:50.0].active = YES;
-    self.launchButton = launch;
-    self.launchProgress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-    self.launchProgress.progressTintColor = NCLRAccent();
-    self.launchProgress.trackTintColor = NCLRRaisedSurface();
-    self.cancelLaunchDownload = [self button:@"取消下载" action:@selector(cancelLaunchPreparation) primary:NO];
-    UILabel *hint = [self label:NCLRResourcePreparer.shared.lastLine ?: @""
-                           size:12.0 weight:UIFontWeightMedium
-                          color:NCLRColor(0.65, 0.65, 0.65, 1.0)];
-    hint.numberOfLines = 0;
-    self.prepareStatusLabel = hint;
-    hint.hidden = hint.text.length == 0;
-    UIStackView *heroStack = [[UIStackView alloc] initWithArrangedSubviews:
-        @[heroEyebrow, heroTitle, heroDetail, launch, self.launchProgress, hint, self.cancelLaunchDownload]];
-    heroStack.axis = UILayoutConstraintAxisVertical;
-    heroStack.spacing = 8.0;
-    heroStack.translatesAutoresizingMaskIntoConstraints = NO;
-    UIView *stagePanel = [UIView new];
-    stagePanel.translatesAutoresizingMaskIntoConstraints = NO;
-    stagePanel.backgroundColor = NCLRCanvas();
-    stagePanel.layer.cornerRadius = 16;
-    stagePanel.clipsToBounds = YES;
-    UIImageSymbolConfiguration *symbolStyle = [UIImageSymbolConfiguration configurationWithPointSize:108
-                                                                                          weight:UIImageSymbolWeightUltraLight];
-    UIImageView *orbit = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"circle.dotted"
-                                                                   withConfiguration:symbolStyle]];
-    orbit.translatesAutoresizingMaskIntoConstraints = NO;
-    orbit.tintColor = [NCLRAccent() colorWithAlphaComponent:0.26];
-    orbit.contentMode = UIViewContentModeScaleAspectFit;
-    [stagePanel addSubview:orbit];
-    NCLRPlayerStage *stage = [[NCLRPlayerStage alloc] initWithFrame:CGRectZero];
-    stage.translatesAutoresizingMaskIntoConstraints = NO;
-    [stagePanel addSubview:stage];
     NCLRAuth *auth = NCLRAuth.shared;
     NSDictionary *account = auth.selectedAccount;
-    UILabel *player = [self label:account[@"name"] ?: @"访客" size:13 weight:UIFontWeightSemibold
-                             color:NCLRColor(0.94,0.94,0.94,1)];
-    player.textAlignment = NSTextAlignmentCenter;
-    [stagePanel addSubview:player];
-    [hero addSubview:stagePanel];
-    [hero addSubview:heroStack];
-    [NSLayoutConstraint activateConstraints:@[
-        [heroStack.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor constant:20],
-        [heroStack.centerYAnchor constraintEqualToAnchor:hero.centerYAnchor],
-        [heroStack.topAnchor constraintGreaterThanOrEqualToAnchor:hero.topAnchor constant:18],
-        [heroStack.bottomAnchor constraintLessThanOrEqualToAnchor:hero.bottomAnchor constant:-18],
-        [stagePanel.leadingAnchor constraintEqualToAnchor:heroStack.trailingAnchor constant:14],
-        [stagePanel.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor constant:-12],
-        [stagePanel.topAnchor constraintEqualToAnchor:hero.topAnchor constant:12],
-        [stagePanel.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor constant:-12],
-        [stagePanel.widthAnchor constraintEqualToAnchor:hero.widthAnchor multiplier:0.41],
-        [stagePanel.heightAnchor constraintGreaterThanOrEqualToConstant:204],
-        [orbit.centerXAnchor constraintEqualToAnchor:stagePanel.centerXAnchor],
-        [orbit.centerYAnchor constraintEqualToAnchor:stagePanel.centerYAnchor constant:-6],
-        [orbit.widthAnchor constraintEqualToAnchor:stagePanel.widthAnchor multiplier:0.76],
-        [orbit.heightAnchor constraintEqualToAnchor:orbit.widthAnchor],
-        [stage.leadingAnchor constraintEqualToAnchor:stagePanel.leadingAnchor],
-        [stage.trailingAnchor constraintEqualToAnchor:stagePanel.trailingAnchor],
-        [stage.topAnchor constraintEqualToAnchor:stagePanel.topAnchor],
-        [stage.bottomAnchor constraintEqualToAnchor:player.topAnchor],
-        [player.leadingAnchor constraintEqualToAnchor:stagePanel.leadingAnchor constant:8],
-        [player.trailingAnchor constraintEqualToAnchor:stagePanel.trailingAnchor constant:-8],
-        [player.bottomAnchor constraintEqualToAnchor:stagePanel.bottomAnchor constant:-10],
-    ]];
+    NCLRPlayerStage *stage = [[NCLRPlayerStage alloc] initWithFrame:CGRectZero];
+    NSString *game = selected.gameVersion ?: @"26.3";
+    NSString *loader = selected.loader ?: @"Vanilla";
+    NSString *state = selected.installed ? @"已安装" : @"配置文件";
+    self.prepareStatus = NCLRResourcePreparer.shared.lastLine;
+    __weak typeof(self) weakSelf = self;
+    [self hostPage:@"home" values:@{
+        @"title": selected.name ?: @"Minecraft 26.3",
+        @"subtitle": [NSString stringWithFormat:@"%@ · %@ · %@", game, loader, state],
+        @"playerView": stage, @"player": account[@"name"] ?: @"访客",
+        @"accountStatus": account[@"name"] ?: @"未登录",
+        @"versionCount": [NSString stringWithFormat:@"%lu", (unsigned long)store.versions.count],
+        @"modCount": [NSString stringWithFormat:@"%lu", (unsigned long)store.mods.count],
+        @"rows": NCLRLauncherVersionRows(YES),
+    } action:^(NSString *action, NSDictionary *unused) {
+        if ([action isEqual:@"launch"]) [weakSelf launchTapped];
+        else if ([action isEqual:@"cancel"]) [weakSelf cancelLaunchPreparation];
+    }];
+
     if ([account[@"type"] isEqual:@"msa"]) {
         NSDictionary *cached = NCLRReadAppearance(account[@"uuid"]);
         if (cached) [self loadStage:stage appearance:cached];
@@ -5318,66 +5350,6 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         BOOL slim = [NCLRString(account[@"skin"]) length] && [account[@"slim"] boolValue];
         [stage showSkin:skin cape:cape slim:slim];
     }
-    [self.stack addArrangedSubview:hero];
-
-    UIStackView *stats = [[UIStackView alloc] init];
-    stats.axis = UILayoutConstraintAxisHorizontal;
-    stats.spacing = 10.0;
-    stats.distribution = UIStackViewDistributionFillEqually;
-    NSArray *statTitles = @[@"版本", @"模组", @"账号"];
-    NSString *accountText = NCLRAuth.shared.selectedAccount[@"name"] ?: @"未登录";
-    NSArray *statValues = @[
-        [NSString stringWithFormat:@"%lu", (unsigned long)store.versions.count],
-        [NSString stringWithFormat:@"%lu", (unsigned long)store.mods.count],
-        accountText,
-    ];
-    for (NSInteger i = 0; i < statTitles.count; i++) {
-        UIView *card = [self card];
-        UILabel *title = [self eyebrow:statTitles[i]];
-        UILabel *value = [self label:statValues[i] size:20.0 weight:UIFontWeightBold
-                               color:NCLRColor(1.0, 1.0, 1.0, 1.0)];
-        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, value]];
-        stack.axis = UILayoutConstraintAxisVertical;
-        stack.spacing = 5.0;
-        stack.translatesAutoresizingMaskIntoConstraints = NO;
-        [card addSubview:stack];
-        [NSLayoutConstraint activateConstraints:@[
-            [stack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14.0],
-            [stack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14.0],
-            [stack.topAnchor constraintEqualToAnchor:card.topAnchor constant:12.0],
-            [stack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-12.0],
-        ]];
-        [stats addArrangedSubview:card];
-    }
-    [self.stack addArrangedSubview:stats];
-
-    [self.stack addArrangedSubview:[self eyebrow:@"版本库"]];
-    for (NCLRVersion *version in store.versions) {
-        UIView *card = [self card];
-        UIView *row = [self rowWithTitle:version.name
-                                 detail:[NSString stringWithFormat:@"%@ · %@",
-                                    version.gameVersion, version.loader]];
-        NSString *badgeTitle = [version.identifier isEqualToString:store.selectedVersion]
-            ? @"当前" : (version.installed ? @"已安装" : @"配置");
-        UIColor *badgeColor = [version.identifier isEqualToString:store.selectedVersion]
-            ? NCLRColor(0.95, 0.95, 0.95, 1.0)
-            : NCLRColor(0.58, 0.58, 0.58, 1.0);
-        UILabel *badge = [self label:badgeTitle
-                                size:10.0 weight:UIFontWeightSemibold
-                               color:badgeColor];
-        [card addSubview:row];
-        [card addSubview:badge];
-        [NSLayoutConstraint activateConstraints:@[
-            [row.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
-            [row.topAnchor constraintEqualToAnchor:card.topAnchor constant:12.0],
-            [row.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-12.0],
-            [row.trailingAnchor constraintLessThanOrEqualToAnchor:badge.leadingAnchor constant:-12.0],
-            [badge.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
-            [badge.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
-        ]];
-        [self.stack addArrangedSubview:card];
-    }
-
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(prepareProgress:) name:NCLRPrepareProgressNotification object:nil];
     [center addObserver:self selector:@selector(prepareFinished:) name:NCLRPrepareFinishedNotification object:nil];
@@ -5392,31 +5364,17 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         title = preparer.cancelRequested ? @"正在取消…"
             : preparer.cancellable ? @"正在下载游戏资源…" : @"正在组装游戏资源…";
     }
-    [self.launchButton setTitle:title forState:UIControlStateNormal];
-    self.launchButton.enabled = !preparing && !self.checkingAccount && !self.launchScheduled;
     BOOL showProgress = preparing && !preparer.cancelRequested;
-    BOOL showCancel = showProgress && preparer.cancellable;
-    BOOL changed = (self.launchProgress.hidden == showProgress ||
-                    self.cancelLaunchDownload.hidden == showCancel ||
-                    self.prepareStatusLabel.hidden == (self.prepareStatusLabel.text.length > 0));
-    void (^layout)(void) = ^{
-        self.launchProgress.hidden = !showProgress;
-        self.cancelLaunchDownload.hidden = !showCancel;
-        self.prepareStatusLabel.hidden = self.prepareStatusLabel.text.length == 0;
-        [self.view layoutIfNeeded];
-    };
-    if (changed && animated && !UIAccessibilityIsReduceMotionEnabled()) {
-        [UIView animateWithDuration:0.20 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:layout completion:nil];
-    } else if (changed) {
-        layout();
-    }
-    [self.launchProgress setProgress:preparer.progressValue
-                           animated:animated && !UIAccessibilityIsReduceMotionEnabled()];
+    [self.pageContent updateValues:@{
+        @"launchTitle": title, @"launchDisabled": @(preparing || self.checkingAccount || self.launchScheduled),
+        @"progressVisible": @(showProgress), @"cancelVisible": @(showProgress && preparer.cancellable),
+        @"progress": @(preparer.progressValue), @"status": self.prepareStatus ?: @"", @"animate": @(animated),
+    }];
 }
 
 - (void)cancelLaunchPreparation {
     [NCLRResourcePreparer.shared cancel];
-    self.prepareStatusLabel.text = @"正在取消，已下载的资源会保留";
+    self.prepareStatus = @"正在取消，已下载的资源会保留";
     [self updateLaunchControlsAnimated:YES];
 }
 
@@ -5430,7 +5388,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 }
 
 - (void)showLaunchError:(NSString *)message {
-    self.prepareStatusLabel.text = message;
+    self.prepareStatus = message;
     [self updateLaunchControlsAnimated:YES];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"无法启动游戏" message:message
                                                            preferredStyle:UIAlertControllerStyleAlert];
@@ -5613,111 +5571,18 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
             setenv("HORIZON_OFFLINE_CAPE", capePath.UTF8String, 1);
         }
     }
-    NSInteger screenLimit = self.view.window.screen.maximumFramesPerSecond;
-    BOOL highRefresh = screenLimit >= 120 && !NSProcessInfo.processInfo.isLowPowerModeEnabled;
-    setenv("HORIZON_IOS_FPS", highRefresh ? "120" : "60", 1);
-    unsetenv("HORIZON_NO_AUDIO");
-    NCLRGameAudioActive = YES;
-    NCLRConfigureAudioSessionForMixing();
-    setenv("HORIZON_NO_DISCORD", "1", 1);
-    // This call starts winit only now. The patched winit attaches to the
-    // already-running UIApplication and drives its loop without a second
-    // UIApplicationMain.
-    UIWindow *launcherWindow = self.view.window;
-    launcherWindow.userInteractionEnabled = NO;
-    [launcherWindow resignKeyWindow];
-    launcherWindow.hidden = YES;
-    NCLRDisplayCadence *cadence = [NCLRDisplayCadence new];
-    CADisplayLink *display = [CADisplayLink displayLinkWithTarget:cadence selector:@selector(displayTick:)];
-    display.preferredFrameRateRange = highRefresh ? CAFrameRateRangeMake(80, 120, 120)
-                                                 : CAFrameRateRangeMake(30, 60, 60);
-    [display addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    NCLRInputPreferences *input = NCLRInputPreferences.shared;
-    if (input.gyroEnabled) {
-        [NCLRGyro.shared startWithScene:launcherWindow.windowScene
-                            sensitivity:input.gyroSensitivity
-                                invertX:input.gyroInvertX
-                                invertY:input.gyroInvertY];
-    }
-    // The engine reports load failures on stderr; on a phone that goes to the
-    // system log, which the person cannot read. Keep a copy beside the game
-    // files so a failing world can be diagnosed from the device.
-    NSString *engineLog = [NCLRDocuments() stringByAppendingPathComponent:@"engine.log"];
-    NSString *previousLog = [engineLog stringByAppendingString:@".previous"];
-    fflush(stdout);
-    fflush(stderr);
-    if (rename(engineLog.fileSystemRepresentation, previousLog.fileSystemRepresentation) != 0 &&
-        errno != ENOENT) {
-        NCLRLog(@"engine: could not preserve previous log (errno %d), appending", errno);
-    }
-    int logHandle = open(engineLog.fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (logHandle >= 0) {
-        dup2(logHandle, STDOUT_FILENO);
-        dup2(logHandle, STDERR_FILENO);
-        close(logHandle);
-        fprintf(stderr, "NCLR engine start %s\n", NSDate.date.description.UTF8String);
-        fflush(stderr);
-    }
-    unsetenv("NCLR_MENU_CURSOR_PNG");
-    unsetenv("NCLR_MENU_CURSOR_SIZE_POINTS");
-    if (input.mouseCursorStyle != NCLRMouseCursorSystem) {
-        NSURL *custom = NCLRCustomMouseCursorURL();
-        NSURL *cursor = input.mouseCursorStyle == NCLRMouseCursorCustom && NCLRReadMouseCursorPNG(custom)
-            ? custom : [NSBundle.mainBundle URLForResource:@"NCLRMenuCursor" withExtension:@"png"];
-        if (cursor) {
-            setenv("NCLR_MENU_CURSOR_PNG", cursor.fileSystemRepresentation, 1);
-            if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
-                [cursor.lastPathComponent isEqualToString:@"NCLRMenuCursor.png"]) {
-                setenv("NCLR_MENU_CURSOR_SIZE_POINTS", "10.8", 1);
-            }
-        }
-    }
-    NCLRHardwareGameActive = YES;
-    [[NCLRHardwareInput shared] start];
-    // The engine picks HDR10 whenever the surface's colorspaces list it, and an
-    // SDR panel can still list it; on those screens the HDR10 frame presented
-    // black. "off" matches no HDR output name, so the renderer stays SDR.
-    BOOL displayHDR = NCLRDisplayOffersHDR();
-    if (displayHDR) {
-        unsetenv("HORIZON_HDR_OUTPUT");
-    } else {
-        setenv("HORIZON_HDR_OUTPUT", "off", 1);
-    }
-    NCLRLog(@"engine start: resources=%@ display_hdr=%d refresh=%ld",
-            resources.lastPathComponent, displayHDR, (long)screenLimit);
-    if (NCLRLegacyTouchDispatch()) {
-        NCLRLog(@"touch diag: engine entry dispatchDepth=%lu", (unsigned long)NCLRLegacyUIKitDispatchDepth);
-    }
-    int result = horizon_ios_run(resources.UTF8String, game.UTF8String);
-    unsetenv("NCLR_MENU_CURSOR_PNG");
-    unsetenv("NCLR_MENU_CURSOR_SIZE_POINTS");
-    unsetenv("HORIZON_IOS_TOUCH_CONTROLLER");
-    NCLRLog(@"engine returned %d", result);
-    NCLRHardwareGameActive = NO;
-    [NCLRHardwareInput.shared refreshPointerLock];
-    [NCLRHardwareInput.shared stop];
-    [NCLRGyro.shared stop];
-    [display invalidate];
-    unsetenv("HORIZON_SESSION_FILE");
-    [files removeItemAtPath:sessionPath error:nil];
-    NCLRGameAudioActive = NO;
-    // Hand the output back so a player that was paused by the game (Apple
-    // Music, a picture-in-picture video) can resume the moment it closes.
-    [[AVAudioSession sharedInstance] setActive:NO
-                                   withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
-                                         error:nil];
-    launcherWindow.userInteractionEnabled = YES;
-    [launcherWindow makeKeyAndVisible];
+    int result = [NCLRGameLaunchCoordinator runFromWindow:self.view.window resources:resources
+                                                 gameHome:game sessionPath:sessionPath];
     if (result != 0) [self showLaunchError:@"引擎未接受启动请求，请重新登录或重新启动应用。"];
 }
 
 - (void)prepareProgress:(NSNotification *)note {
-    self.prepareStatusLabel.text = note.userInfo[@"line"];
+    self.prepareStatus = note.userInfo[@"line"];
     [self updateLaunchControlsAnimated:YES];
 }
 
 - (void)prepareFinished:(NSNotification *)note {
-    self.prepareStatusLabel.text = note.userInfo[@"status"];
+    self.prepareStatus = note.userInfo[@"status"];
     [self updateLaunchControlsAnimated:YES];
 }
 
@@ -5727,7 +5592,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 
 - (void)prepareResources {
     if (NCLRResourcePreparer.shared.preparing) return;
-    self.prepareStatusLabel.text = @"正在检查游戏资源…";
+    self.prepareStatus = @"正在检查游戏资源…";
     [[NCLRResourcePreparer shared] prepareWithProgress:nil completion:^(NSString *error) {
         if (!self.viewIfLoaded.window || [error isEqualToString:@"下载已取消"]) return;
         if (error.length > 0) {
@@ -5745,110 +5610,37 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 @end
 
 @interface NCLRVersionsController : NCLRPageController
-@property (nonatomic, strong) UIView *prepareCard;
-@property (nonatomic, strong) UIProgressView *prepareBar;
-@property (nonatomic, strong) UILabel *prepareLabel;
-@property (nonatomic, strong) UIButton *cancelPrepare;
 @end
 
 @implementation NCLRVersionsController
 - (void)viewDidLoad {
     [super viewDidLoad];
-    [self setupPage];
-    [self.stack addArrangedSubview:[self headerWithTitle:@"版本"
-                                                subtitle:@"选择、创建和管理游戏配置"
-                                             actionTitle:@"添加版本" action:@selector(addVersion)]];
-    NCLRStore *store = NCLRStore.shared;
-    for (NCLRVersion *version in store.versions) {
-        UIView *card = [self card];
-        UIView *row = [self rowWithTitle:version.name
-                                 detail:[NSString stringWithFormat:@"%@ · %@ · %@",
-                                    version.gameVersion, version.loader,
-                                    version.installed ? @"已安装" : @"仅配置"]];
-        NSString *selectTitle = [version.identifier isEqualToString:store.selectedVersion]
-            ? @"当前" : @"选择";
-        UIButton *select = [self button:selectTitle
-                                     action:@selector(selectTapped:) primary:NO];
-        select.tag = [store.versions indexOfObject:version];
-        [card addSubview:row];
-        [card addSubview:select];
-        [NSLayoutConstraint activateConstraints:@[
-            [row.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
-            [row.topAnchor constraintEqualToAnchor:card.topAnchor constant:14.0],
-            [row.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-14.0],
-            [row.trailingAnchor constraintLessThanOrEqualToAnchor:select.leadingAnchor constant:-12.0],
-            [select.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14.0],
-            [select.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
-            [select.widthAnchor constraintEqualToConstant:80.0],
-        ]];
-        [self.stack addArrangedSubview:card];
-    }
-    UIView *prepare = [self card];
-    prepare.hidden = YES;
-    UILabel *prepareLabel = [self label:@"准备游戏资源"
-                                  size:11.0 weight:UIFontWeightSemibold
-                                 color:NCLRColor(0.92, 0.92, 0.92, 1.0)];
-    prepareLabel.numberOfLines = 0;
-    UIButton *cancelPrepare = [self button:@"取消" action:@selector(cancelPrepareTapped) primary:NO];
-    cancelPrepare.titleLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
-    [prepare addSubview:cancelPrepare];
-    UIProgressView *prepareBar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-    prepareBar.translatesAutoresizingMaskIntoConstraints = NO;
-    prepareBar.progressTintColor = NCLRColor(0.25, 0.75, 0.48, 1.0);
-    prepareBar.trackTintColor = NCLRColor(0.95, 0.95, 0.95, 0.17);
-    [prepare addSubview:prepareLabel];
-    [prepare addSubview:prepareBar];
-    [NSLayoutConstraint activateConstraints:@[
-        [prepareLabel.leadingAnchor constraintEqualToAnchor:prepare.leadingAnchor constant:16.0],
-        [prepareLabel.trailingAnchor constraintEqualToAnchor:cancelPrepare.leadingAnchor constant:-8.0],
-        [cancelPrepare.trailingAnchor constraintEqualToAnchor:prepare.trailingAnchor constant:-14.0],
-        [cancelPrepare.centerYAnchor constraintEqualToAnchor:prepare.centerYAnchor],
-        [cancelPrepare.widthAnchor constraintEqualToConstant:56.0],
-        [cancelPrepare.heightAnchor constraintGreaterThanOrEqualToConstant:44.0],
-        [prepare.heightAnchor constraintGreaterThanOrEqualToConstant:56.0],
-        [prepareLabel.topAnchor constraintEqualToAnchor:prepare.topAnchor constant:13.0],
-        [prepareBar.leadingAnchor constraintEqualToAnchor:prepare.leadingAnchor constant:16.0],
-        [prepareBar.trailingAnchor constraintEqualToAnchor:cancelPrepare.leadingAnchor constant:-8.0],
-        [prepareBar.topAnchor constraintEqualToAnchor:prepareLabel.bottomAnchor constant:9.0],
-        [prepareBar.bottomAnchor constraintEqualToAnchor:prepare.bottomAnchor constant:-14.0],
-    ]];
-    self.prepareCard = prepare;
-    self.prepareLabel = prepareLabel;
-    self.cancelPrepare = cancelPrepare;
-    self.prepareBar = prepareBar;
-    [self.stack addArrangedSubview:prepare];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(prepareProgress:)
-                                                 name:NCLRPrepareProgressNotification
-                                               object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(prepareFinished:)
-                                                 name:NCLRPrepareFinishedNotification
-                                               object:nil];
-    if (NCLRResourcePreparer.shared.preparing) {
-        prepare.hidden = NO;
-        prepareLabel.text = NCLRResourcePreparer.shared.lastLine ?: @"准备游戏资源";
-        prepareBar.progress = NCLRResourcePreparer.shared.progressValue;
-        cancelPrepare.enabled = NCLRResourcePreparer.shared.cancellable && !NCLRResourcePreparer.shared.cancelRequested;
-        prepare.hidden = NCLRResourcePreparer.shared.cancelRequested;
-    }
-
-    UILabel *note = [self label:@"版本配置会保存在本机。实际下载、校验和游戏启动由游戏端完成；启动器不绑定引擎生命周期。"
-                            size:10.0 weight:UIFontWeightRegular
-                           color:NCLRColor(0.50, 0.50, 0.50, 1.0)];
-    [self.stack addArrangedSubview:note];
+    NCLRResourcePreparer *preparer = NCLRResourcePreparer.shared;
+    __weak typeof(self) weakSelf = self;
+    [self hostPage:@"versions" values:@{
+        @"rows": NCLRLauncherVersionRows(NO),
+        @"progressVisible": @(preparer.preparing && !preparer.cancelRequested),
+        @"status": preparer.lastLine ?: @"准备游戏资源", @"progress": @(preparer.progressValue),
+        @"cancelEnabled": @(preparer.cancellable && !preparer.cancelRequested),
+    } action:^(NSString *action, NSDictionary *values) {
+        if ([action isEqual:@"add"]) [weakSelf addVersion];
+        else if ([action isEqual:@"select"]) [weakSelf selectVersionAtIndex:[values[@"index"] integerValue]];
+        else if ([action isEqual:@"cancel"]) [weakSelf cancelPrepareTapped];
+    }];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(prepareProgress:) name:NCLRPrepareProgressNotification object:nil];
+    [center addObserver:self selector:@selector(prepareFinished:) name:NCLRPrepareFinishedNotification object:nil];
 }
 
 - (void)prepareProgress:(NSNotification *)note {
-    self.prepareCard.hidden = NO;
-    self.prepareLabel.text = note.userInfo[@"line"] ?: @"准备游戏资源";
-    self.prepareBar.progress = NCLRResourcePreparer.shared.progressValue;
-    self.cancelPrepare.enabled = NCLRResourcePreparer.shared.cancellable;
+    NCLRResourcePreparer *preparer = NCLRResourcePreparer.shared;
+    [self.pageContent updateValues:@{@"progressVisible": @YES,
+        @"status": note.userInfo[@"line"] ?: @"准备游戏资源", @"progress": @(preparer.progressValue),
+        @"cancelEnabled": @(preparer.cancellable)}];
 }
 
 - (void)prepareFinished:(NSNotification *)note {
-    self.prepareCard.hidden = YES;
-    self.cancelPrepare.enabled = YES;
+    [self.pageContent updateValues:@{@"progressVisible": @NO, @"cancelEnabled": @YES}];
 }
 
 - (void)dealloc {
@@ -5857,8 +5649,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 
 - (void)cancelPrepareTapped {
     [[NCLRResourcePreparer shared] cancel];
-    self.prepareCard.hidden = YES;
-    self.cancelPrepare.enabled = NO;
+    [self.pageContent updateValues:@{@"progressVisible": @NO, @"cancelEnabled": @NO}];
 }
 
 - (void)addVersion {
@@ -5888,112 +5679,56 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)selectTapped:(UIButton *)sender {
-    if (sender.tag < 0 || sender.tag >= (NSInteger)NCLRStore.shared.versions.count) {
+- (void)selectVersionAtIndex:(NSInteger)index {
+    if (index < 0 || index >= (NSInteger)NCLRStore.shared.versions.count) {
         return;
     }
-    [NCLRStore.shared selectVersion:NCLRStore.shared.versions[sender.tag]];
+    [NCLRStore.shared selectVersion:NCLRStore.shared.versions[index]];
     if (self.onDataChanged) self.onDataChanged();
 }
 @end
 
 @interface NCLRModsController : NCLRPageController <UIDocumentPickerDelegate>
+@property (nonatomic, copy) NSSet<NSString *> *versionWarnings;
 @end
 
 @implementation NCLRModsController
 - (void)viewDidLoad {
     [super viewDidLoad];
-    [self setupPage];
-    [self.stack addArrangedSubview:[self headerWithTitle:@"模组"
-                                                subtitle:@"导入、启用和删除本地模组"
-                                             actionTitle:@"导入模组" action:@selector(importTapped)
-                                  secondaryActionTitle:@"下载"
-                                      secondaryAction:@selector(downloadTapped)]];
-    NSString *refusals = NCLRWasmRefusalText();
-    if (refusals.length > 0) {
-        UIView *warning = [self card];
-        UILabel *title = [self label:@"WASM 行为未加载，相关模组内容已禁用"
-                                  size:12.0 weight:UIFontWeightSemibold
-                                 color:NCLRColor(0.95, 0.42, 0.42, 1.0)];
-        UILabel *body = [self label:refusals
-                                size:10.0 weight:UIFontWeightRegular
-                               color:NCLRColor(0.78, 0.62, 0.62, 1.0)];
-        body.numberOfLines = 0;
-        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, body]];
-        stack.axis = UILayoutConstraintAxisVertical;
-        stack.spacing = 5.0;
-        stack.translatesAutoresizingMaskIntoConstraints = NO;
-        [warning addSubview:stack];
-        [NSLayoutConstraint activateConstraints:@[
-            [stack.leadingAnchor constraintEqualToAnchor:warning.leadingAnchor constant:16.0],
-            [stack.trailingAnchor constraintEqualToAnchor:warning.trailingAnchor constant:-16.0],
-            [stack.topAnchor constraintEqualToAnchor:warning.topAnchor constant:14.0],
-            [stack.bottomAnchor constraintEqualToAnchor:warning.bottomAnchor constant:-14.0],
-        ]];
-        [self.stack addArrangedSubview:warning];
-    }
+    [NCLRStore.shared reloadMods];
+    __weak typeof(self) weakSelf = self;
+    [self hostPage:@"mods" values:@{
+        @"title": @"模组",
+        @"empty": @"还没有模组。点击右上角导入 .hmod 文件；Java .jar 不会被 Horizon 加载。",
+        @"refusals": NCLRWasmRefusalText() ?: @"",
+        @"rows": [self modRows],
+    } action:^(NSString *action, NSDictionary *values) {
+        if ([action isEqual:@"import"]) [weakSelf importTapped];
+        else if ([action isEqual:@"download"]) [weakSelf downloadTapped];
+        else if ([action isEqual:@"toggle"]) [weakSelf setModAtIndex:[values[@"index"] integerValue]
+                                                            enabled:[values[@"enabled"] boolValue]];
+    }];
 
-    NCLRStore *store = NCLRStore.shared;
-    [store reloadMods];
-    if (store.mods.count == 0) {
-        UIView *card = [self card];
-        UILabel *empty = [self label:@"还没有模组。点击右上角导入 .hmod 文件；Java .jar 不会被 Horizon 加载。"
-                                size:13.0 weight:UIFontWeightRegular
-                               color:NCLRColor(0.65, 0.65, 0.65, 1.0)];
-        [card addSubview:empty];
-        [NSLayoutConstraint activateConstraints:@[
-            [empty.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
-            [empty.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
-            [empty.topAnchor constraintEqualToAnchor:card.topAnchor constant:18.0],
-            [empty.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0],
-        ]];
-        [self.stack addArrangedSubview:card];
-    }
-    NSMutableDictionary<NSString *, UILabel *> *versionWarnings = [NSMutableDictionary dictionary];
-    for (NCLRMod *mod in store.mods) {
-        UIView *card = [self card];
-        UILabel *name = [self label:mod.name size:14.0 weight:UIFontWeightSemibold
-                              color:NCLRColor(0.96, 0.96, 0.96, 1.0)];
-        UILabel *detail = [self label:[NSString stringWithFormat:@"horizon-mods/%@ · %llu KB", mod.name, mod.size / 1024]
-                                 size:10.0 weight:UIFontWeightRegular
-                                color:NCLRColor(0.62, 0.62, 0.62, 1.0)];
-        UILabel *warning = [self label:@"版本不一致，可能不兼容" size:11.0
-                               weight:UIFontWeightMedium color:UIColor.systemOrangeColor];
-        warning.numberOfLines = 0;
-        warning.hidden = !mod.versionMismatch;
-        versionWarnings[mod.name] = warning;
-        UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[name, detail, warning]];
-        text.axis = UILayoutConstraintAxisVertical;
-        text.spacing = 3.0;
-        text.translatesAutoresizingMaskIntoConstraints = NO;
-        UISwitch *toggle = [[UISwitch alloc] init];
-        toggle.translatesAutoresizingMaskIntoConstraints = NO;
-        toggle.on = mod.enabled;
-        toggle.tag = [store.mods indexOfObject:mod];
-        [toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
-        [card addSubview:text];
-        [card addSubview:toggle];
-        [NSLayoutConstraint activateConstraints:@[
-            [text.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
-            [text.topAnchor constraintEqualToAnchor:card.topAnchor constant:12.0],
-            [text.trailingAnchor constraintLessThanOrEqualToAnchor:toggle.leadingAnchor constant:-12.0],
-            [text.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-12.0],
-            [toggle.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
-            [toggle.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
-        ]];
-        [self.stack addArrangedSubview:card];
-    }
-    if (versionWarnings.count) {
+    if (NCLRStore.shared.mods.count) {
         NCLRCommunityCoreRequest(NCLRDocuments(), @{@"op": @"inventory"}, ^(NSDictionary *result, __unused NSString *error) {
-            for (NSString *file in result[@"versionMismatches"]) {
-                versionWarnings[file].hidden = NO;
-            }
+            NCLRModsController *page = weakSelf;
+            NSArray *names = result[@"versionMismatches"];
+            if (!page || ![names isKindOfClass:NSArray.class]) return;
+            page.versionWarnings = [NSSet setWithArray:names];
+            [page.pageContent updateValues:@{@"rows": [page modRows]}];
         });
     }
-    UILabel *note = [self label:@"导入目录：Documents/horizon-mods。列表显示已导入文件名；实际加载由游戏端完成。"
-                            size:10.0 weight:UIFontWeightRegular
-                           color:NCLRColor(0.50, 0.50, 0.50, 1.0)];
-    [self.stack addArrangedSubview:note];
+}
+
+- (NSArray *)modRows {
+    NSMutableArray *rows = [NSMutableArray array];
+    [NCLRStore.shared.mods enumerateObjectsUsingBlock:^(NCLRMod *mod, NSUInteger index, BOOL *stop) {
+        NSString *detail = [NSString stringWithFormat:@"horizon-mods/%@ · %llu KB", mod.name, mod.size / 1024];
+        BOOL warning = mod.versionMismatch || [self.versionWarnings containsObject:mod.name];
+        [rows addObject:@{@"id": mod.path, @"title": mod.name, @"detail": detail,
+                          @"warning": @(warning), @"index": @(index), @"enabled": @(mod.enabled)}];
+    }];
+    return rows;
 }
 
 - (void)importTapped {
@@ -6022,20 +5757,17 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     if (self.onDataChanged) self.onDataChanged();
 }
 
-- (void)toggleChanged:(UISwitch *)sender {
-    if (sender.tag < 0 || sender.tag >= (NSInteger)NCLRStore.shared.mods.count) {
-        return;
-    }
-    [NCLRStore.shared setMod:NCLRStore.shared.mods[sender.tag] enabled:sender.on];
+- (void)setModAtIndex:(NSInteger)index enabled:(BOOL)enabled {
+    if (index < 0 || index >= (NSInteger)NCLRStore.shared.mods.count) return;
+    [NCLRStore.shared setMod:NCLRStore.shared.mods[index] enabled:enabled];
+    [self.pageContent updateValues:@{@"rows": [self modRows]}];
 }
 @end
 
 @interface NCLRPackController : NCLRPageController <UIDocumentPickerDelegate>
 @property (nonatomic, copy) NSString *pageTitle;
-@property (nonatomic, copy) NSString *pageSubtitle;
 @property (nonatomic, copy) NSString *directoryName;
 @property (nonatomic, copy) NSString *emptyText;
-@property (nonatomic, copy) NSString *noteText;
 @property (nonatomic, copy) NSArray<NSString *> *extensions;
 @property (nonatomic, assign) NSInteger downloadCategory;
 @end
@@ -6059,73 +5791,32 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    [self setupPage];
-    [self.stack addArrangedSubview:[self headerWithTitle:self.pageTitle ?: @"文件"
-                                                subtitle:self.pageSubtitle ?: @"导入本地文件"
-                                             actionTitle:@"导入" action:@selector(importTapped)
-                                  secondaryActionTitle:@"下载"
-                                      secondaryAction:@selector(downloadTapped)]];
-    NSArray<NSString *> *files = [[NSFileManager defaultManager]
-        contentsOfDirectoryAtPath:self.directoryPath error:nil];
-    NSMutableArray<NSString *> *shown = [NSMutableArray array];
+    NSString *directory = self.directoryPath;
+    NSArray<NSString *> *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:directory error:nil];
+    files = [files sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    NSMutableArray *rows = [NSMutableArray arrayWithCapacity:files.count];
     for (NSString *file in files) {
-        if ([file hasPrefix:@"."]) {
-            continue;
-        }
-        NSString *path = [self.directoryPath stringByAppendingPathComponent:file];
-        BOOL directory = NO;
-        [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&directory];
-        NSString *ext = file.pathExtension.lowercaseString;
-        if (!directory && ![self.extensions containsObject:ext]) {
-            continue;
-        }
-        [shown addObject:file];
-    }
-    [shown sortUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
-    if (shown.count == 0) {
-        UIView *card = [self card];
-        UILabel *empty = [self label:self.emptyText ?: @"还没有文件。点击右上角导入。"
-                                size:13.0 weight:UIFontWeightRegular
-                               color:NCLRColor(0.65, 0.65, 0.65, 1.0)];
-        [card addSubview:empty];
-        [NSLayoutConstraint activateConstraints:@[
-            [empty.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
-            [empty.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16.0],
-            [empty.topAnchor constraintEqualToAnchor:card.topAnchor constant:18.0],
-            [empty.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18.0],
-        ]];
-        [self.stack addArrangedSubview:card];
-    }
-    for (NSString *file in shown) {
-        NSString *path = [self.directoryPath stringByAppendingPathComponent:file];
+        if ([file hasPrefix:@"."]) continue;
+        NSString *path = [directory stringByAppendingPathComponent:file];
+        BOOL isDirectory = NO;
+        [[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDirectory];
+        if (!isDirectory && ![self.extensions containsObject:file.pathExtension.lowercaseString]) continue;
         NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
-        unsigned long long size = [attributes[NSFileSize] unsignedLongLongValue];
-        BOOL directory = [attributes[NSFileType] isEqualToString:NSFileTypeDirectory];
-        UIView *card = [self card];
-        UILabel *name = [self label:file size:14.0 weight:UIFontWeightSemibold
-                              color:NCLRColor(0.96, 0.96, 0.96, 1.0)];
-        NSString *detailText = directory
+        NSString *detail = isDirectory
             ? [NSString stringWithFormat:@"%@/%@ · 文件夹", self.directoryName, file]
-            : [NSString stringWithFormat:@"%@/%@ · %llu KB", self.directoryName, file, size / 1024];
-        UILabel *detail = [self label:detailText size:10.0 weight:UIFontWeightRegular
-                                color:NCLRColor(0.62, 0.62, 0.62, 1.0)];
-        [card addSubview:name];
-        [card addSubview:detail];
-        [NSLayoutConstraint activateConstraints:@[
-            [name.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16.0],
-            [name.trailingAnchor constraintLessThanOrEqualToAnchor:card.trailingAnchor constant:-16.0],
-            [name.topAnchor constraintEqualToAnchor:card.topAnchor constant:12.0],
-            [detail.leadingAnchor constraintEqualToAnchor:name.leadingAnchor],
-            [detail.trailingAnchor constraintLessThanOrEqualToAnchor:card.trailingAnchor constant:-16.0],
-            [detail.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:3.0],
-            [detail.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-12.0],
-        ]];
-        [self.stack addArrangedSubview:card];
+            : [NSString stringWithFormat:@"%@/%@ · %llu KB", self.directoryName, file,
+                [attributes[NSFileSize] unsignedLongLongValue] / 1024];
+        [rows addObject:@{@"id": file, @"title": file, @"detail": detail}];
     }
-    UILabel *note = [self label:(self.noteText ?: [NSString stringWithFormat:@"目录：Documents/%@", self.directoryName])
-                            size:10.0 weight:UIFontWeightRegular
-                           color:NCLRColor(0.50, 0.50, 0.50, 1.0)];
-    [self.stack addArrangedSubview:note];
+    __weak typeof(self) weakSelf = self;
+    [self hostPage:@"pack" values:@{
+        @"title": self.pageTitle ?: @"文件",
+        @"empty": self.emptyText ?: @"还没有文件。点击右上角导入。",
+        @"rows": rows,
+    } action:^(NSString *action, NSDictionary *unused) {
+        if ([action isEqual:@"import"]) [weakSelf importTapped];
+        else if ([action isEqual:@"download"]) [weakSelf downloadTapped];
+    }];
 }
 
 - (void)importTapped {
@@ -6356,7 +6047,7 @@ static void NCLRLoadAccountPreview(NSDictionary *account, NCLRAccountPreview dis
 }
 @end
 
-static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
+static NCLRAccountPalette *NCLRLauncherPalette(void) {
     return [[NCLRAccountPalette alloc] initWithCanvas:NCLRCanvas() surface:NCLRSurface()
         accent:NCLRAccent() foreground:NCLRSidebarSelectedForeground() secondary:NCLRSidebarUnselectedForeground()];
 }
@@ -6389,7 +6080,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     __weak typeof(self) weakSelf = self;
-    self.wardrobe = [[NCLRAccountWardrobeController alloc] initWithPalette:NCLRLauncherAccountPalette()
+    self.wardrobe = [[NCLRAccountWardrobeController alloc] initWithPalette:NCLRLauncherPalette()
         actionHandler:^(NSString *action, NSDictionary *values) {
         [weakSelf handleWardrobeAction:action values:values];
     }];
@@ -6505,7 +6196,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     BOOL shouldPresent = sheet == nil;
     if (shouldPresent) {
         __weak typeof(self) weakSelf = self;
-        sheet = [[NCLRAccountSheetController alloc] initWithPalette:NCLRLauncherAccountPalette()
+        sheet = [[NCLRAccountSheetController alloc] initWithPalette:NCLRLauncherPalette()
             actionHandler:^(NSString *action, NSDictionary *payload) {
             [weakSelf handleSheetAction:action values:payload];
         }];
@@ -7022,21 +6713,16 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     NCLRKeyPickerController *picker = [[NCLRKeyPickerController alloc] init];
     picker.onPick = onPick;
     picker.title = title;
-    UINavigationController *navigation =
-        [[UINavigationController alloc] initWithRootViewController:picker];
-    navigation.modalPresentationStyle = UIModalPresentationPageSheet;
-    [presenter presentViewController:navigation animated:YES completion:nil];
+    picker.modalPresentationStyle = UIModalPresentationPageSheet;
+    [presenter presentViewController:picker animated:YES completion:nil];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = NCLRColor(0.04, 0.04, 0.04, 1.0);
-    self.navigationItem.title = self.title.length > 0 ? self.title : @"选择按键";
-    self.navigationItem.rightBarButtonItem =
-        [[UIBarButtonItem alloc] initWithTitle:@"关闭"
-                                         style:UIBarButtonItemStylePlain
-                                        target:self
-                                        action:@selector(close)];
+    self.view.backgroundColor = NCLRCanvas();
+    NSString *title = self.title.length > 0 ? self.title : @"选择按键";
+    UIView *content = [[UIView alloc] init];
+    content.backgroundColor = self.view.backgroundColor;
     NSArray<NSArray<NSString *> *> *rows = @[
         @[@"Esc", @"1", @"2", @"3", @"4", @"5", @"6", @"7", @"8", @"9"],
         @[@"Tab", @"Q", @"W", @"E", @"R", @"T", @"Y", @"U", @"I", @"O", @"P"],
@@ -7049,7 +6735,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 7.0;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:stack];
+    [content addSubview:stack];
     for (NSArray<NSString *> *row in rows) {
         UIStackView *line = [[UIStackView alloc] init];
         line.axis = UILayoutConstraintAxisHorizontal;
@@ -7070,10 +6756,15 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
         [stack addArrangedSubview:line];
     }
     [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:12.0],
-        [stack.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-12.0],
-        [stack.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:14.0],
+        [stack.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:12.0],
+        [stack.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-12.0],
+        [stack.topAnchor constraintEqualToAnchor:content.topAnchor constant:14.0],
     ]];
+    __weak typeof(self) weakSelf = self;
+    NCLRLauncherModalToolbar *pageToolbar = [[NCLRLauncherModalToolbar alloc] initWithTitle:title content:content
+        palette:NCLRLauncherPalette()
+        cancelTitle:@"关闭" confirmTitle:nil confirmIdentifier:nil cancel:^{ [weakSelf close]; } confirm:nil];
+    [pageToolbar attachTo:self];
 }
 
 - (void)pick:(UIButton *)sender {
@@ -7155,14 +6846,9 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
 @property (nonatomic, strong) UISwitch *mouseInvertYSwitch;
 @property (nonatomic, strong) UISwitch *mouseSwapAxesSwitch;
 @property (nonatomic, strong) UISlider *mouseSensitivitySlider;
-@property (nonatomic, strong) UILabel *mouseSensitivityValue;
 @property (nonatomic, strong) UISegmentedControl *mouseCursorStyleControl;
-@property (nonatomic, strong) UIButton *mouseCursorUploadButton;
-@property (nonatomic, strong) UILabel *mouseDiagnosticLabel;
+@property (nonatomic, copy) NSString *lastMouseDiagnostics;
 @property (nonatomic, strong) NSTimer *mouseDiagnosticTimer;
-@property (nonatomic, strong) UILabel *gyroValue;
-@property (nonatomic, strong) UILabel *downloadConcurrencyValue;
-@property (nonatomic, strong) UILabel *wasmMemoryValue;
 @end
 
 @implementation NCLRSettingsController
@@ -7193,259 +6879,101 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
 - (void)updateMouseDiagnostics {
     NCLRHardwareInput *input = NCLRHardwareInput.shared;
     [input refreshMouseDevice];
-    NSString *diagnostics = input.mouseDiagnostics;
-    if (![self.mouseDiagnosticLabel.text isEqualToString:diagnostics]) self.mouseDiagnosticLabel.text = diagnostics;
+    NSString *diagnostics = input.mouseDiagnostics ?: @"";
+    if (![self.lastMouseDiagnostics isEqual:diagnostics]) {
+        self.lastMouseDiagnostics = diagnostics;
+        [self.pageContent updateValues:@{@"diagnostics": diagnostics}];
+    }
+}
+
+- (UISegmentedControl *)segments:(NSArray<NSString *> *)titles index:(NSInteger)index action:(SEL)action {
+    UISegmentedControl *control = [[UISegmentedControl alloc] initWithItems:titles];
+    control.selectedSegmentIndex = index;
+    [control addTarget:self action:action forControlEvents:UIControlEventValueChanged];
+    return control;
+}
+
+- (UISlider *)sliderWithMinimum:(float)minimum maximum:(float)maximum value:(float)value
+                          label:(NSString *)label action:(SEL)action {
+    UISlider *slider = [[UISlider alloc] init];
+    slider.minimumValue = minimum;
+    slider.maximumValue = maximum;
+    slider.value = value;
+    slider.minimumTrackTintColor = NCLRAccent();
+    slider.accessibilityLabel = label;
+    [slider addTarget:self action:action forControlEvents:UIControlEventValueChanged];
+    return slider;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    [self setupPage];
-    [self.stack addArrangedSubview:[self headerWithTitle:@"设置" subtitle:@"外观、输入、下载与内存"
-                                             actionTitle:nil action:nil]];
+    NCLRInputPreferences *preferences = NCLRInputPreferences.shared;
+    UISegmentedControl *theme = [self segments:@[@"跟随系统", @"深色", @"浅色"] index:NCLRThemeModeValue
+                                         action:@selector(themeChanged:)];
+    BOOL mirror = [NSUserDefaults.standardUserDefaults boolForKey:kNCLRResourceMirrorKey];
+    UISegmentedControl *source = [self segments:@[@"官方源", @"国内源"] index:mirror ? 1 : 0
+                                          action:@selector(downloadSourceChanged:)];
+    source.accessibilityLabel = @"资源下载源";
+    source.accessibilityIdentifier = @"nclr.settings.downloadSource";
+    NSInteger concurrency = NCLRResourceDownloadConcurrency();
+    UISlider *downloadConcurrency = [self sliderWithMinimum:1 maximum:64 value:concurrency
+        label:@"资源下载并发数" action:@selector(downloadConcurrencyChanged:)];
+    downloadConcurrency.accessibilityValue = [NSString stringWithFormat:@"%ld", (long)concurrency];
+    NSInteger memory = NCLRWasmMemoryMib();
+    UISlider *wasm = [self sliderWithMinimum:kNCLRWasmMemoryMinimumMib maximum:kNCLRWasmMemoryMaximumMib
+        value:memory label:@"WASM 模组内存上限" action:@selector(wasmMemoryChanged:)];
+    wasm.accessibilityValue = [NSString stringWithFormat:@"%ld MB", (long)memory];
 
-    UIView *theme = [self card];
-    UILabel *themeTitle = [self eyebrow:@"外观"];
-    UILabel *themeText = [self label:@"选择启动器的跟随系统、深色或浅色配色，设置会保存。"
-                                size:12.0 weight:UIFontWeightRegular
-                               color:NCLRColor(0.70, 0.70, 0.70, 1.0)];
-    UISegmentedControl *themeControl = [[UISegmentedControl alloc]
-        initWithItems:@[@"跟随系统", @"深色", @"浅色"]];
-    themeControl.selectedSegmentIndex = NCLRThemeModeValue;
-    [themeControl addTarget:self action:@selector(themeChanged:) forControlEvents:UIControlEventValueChanged];
-    UIStackView *themeStack = [[UIStackView alloc] initWithArrangedSubviews:@[themeTitle, themeText, themeControl]];
-    themeStack.axis = UILayoutConstraintAxisVertical;
-    themeStack.spacing = 8.0;
-    themeStack.translatesAutoresizingMaskIntoConstraints = NO;
-    [theme addSubview:themeStack];
-    [NSLayoutConstraint activateConstraints:@[
-        [themeStack.leadingAnchor constraintEqualToAnchor:theme.leadingAnchor constant:16.0],
-        [themeStack.trailingAnchor constraintEqualToAnchor:theme.trailingAnchor constant:-16.0],
-        [themeStack.topAnchor constraintEqualToAnchor:theme.topAnchor constant:14.0],
-        [themeStack.bottomAnchor constraintEqualToAnchor:theme.bottomAnchor constant:-14.0],
-    ]];
-    [self.stack addArrangedSubview:theme];
+    UISwitch *motion = [[UISwitch alloc] init];
+    motion.on = NCLRPageTransitionBlurEnabled();
+    motion.onTintColor = NCLRAccent();
+    motion.accessibilityLabel = @"页面切换模糊效果";
+    [motion addTarget:self action:@selector(pageBlurChanged:) forControlEvents:UIControlEventValueChanged];
 
-    UIView *downloads = [self card];
-    UILabel *downloadsTitle = [self eyebrow:@"资源下载"];
-    UISegmentedControl *downloadSource = [[UISegmentedControl alloc]
-        initWithItems:@[@"官方源", @"国内源"]];
-    downloadSource.selectedSegmentIndex =
-        [NSUserDefaults.standardUserDefaults boolForKey:kNCLRResourceMirrorKey] ? 1 : 0;
-    downloadSource.accessibilityLabel = @"资源下载源";
-    downloadSource.accessibilityIdentifier = @"nclr.settings.downloadSource";
-    [downloadSource.heightAnchor constraintGreaterThanOrEqualToConstant:44.0].active = YES;
-    [downloadSource addTarget:self action:@selector(downloadSourceChanged:)
-              forControlEvents:UIControlEventValueChanged];
-    UILabel *sourceHint = [self label:@"国内源由 BMCLAPI 提供，失败时自动使用 Mojang 官方源。下次下载生效。"
-                                 size:12.0 weight:UIFontWeightRegular
-                                color:NCLRColor(0.70, 0.70, 0.70, 1.0)];
-    sourceHint.numberOfLines = 0;
-    NSInteger savedConcurrency = NCLRResourceDownloadConcurrency();
-    UILabel *concurrencyValue = [self label:[NSString stringWithFormat:@"%ld 路", (long)savedConcurrency]
-                                       size:12.0 weight:UIFontWeightSemibold
-                                      color:NCLRAccent()];
-    self.downloadConcurrencyValue = concurrencyValue;
-    concurrencyValue.textAlignment = NSTextAlignmentRight;
-    UIStackView *concurrencyHeader = [[UIStackView alloc] initWithArrangedSubviews:@[[self eyebrow:@"下载并发"], concurrencyValue]];
-    concurrencyHeader.axis = UILayoutConstraintAxisHorizontal;
-    concurrencyHeader.alignment = UIStackViewAlignmentCenter;
-    concurrencyHeader.translatesAutoresizingMaskIntoConstraints = NO;
-    UISlider *concurrencySlider = [[UISlider alloc] init];
-    concurrencySlider.minimumValue = 1.0;
-    concurrencySlider.maximumValue = 64.0;
-    concurrencySlider.value = (float)savedConcurrency;
-    concurrencySlider.minimumTrackTintColor = NCLRAccent();
-    concurrencySlider.translatesAutoresizingMaskIntoConstraints = NO;
-    concurrencySlider.accessibilityLabel = @"资源下载并发数";
-    concurrencySlider.accessibilityValue = [NSString stringWithFormat:@"%ld", (long)savedConcurrency];
-    [concurrencySlider addTarget:self action:@selector(downloadConcurrencyChanged:)
-                forControlEvents:UIControlEventValueChanged];
-    UILabel *concurrencyHint = [self label:@"同时下载 1–64 个资源文件，默认 64 路。修改后于下一次资源下载生效。"
-                                      size:11.0 weight:UIFontWeightRegular
-                                     color:NCLRColor(0.58, 0.58, 0.58, 1.0)];
-    UIStackView *downloadsStack = [[UIStackView alloc] initWithArrangedSubviews:
-        @[downloadsTitle, downloadSource, sourceHint, concurrencyHeader, concurrencySlider, concurrencyHint]];
-    downloadsStack.axis = UILayoutConstraintAxisVertical;
-    downloadsStack.spacing = 7.0;
-    downloadsStack.translatesAutoresizingMaskIntoConstraints = NO;
-    [downloads addSubview:downloadsStack];
-    [NSLayoutConstraint activateConstraints:@[
-        [downloadsStack.leadingAnchor constraintEqualToAnchor:downloads.leadingAnchor constant:16.0],
-        [downloadsStack.trailingAnchor constraintEqualToAnchor:downloads.trailingAnchor constant:-16.0],
-        [downloadsStack.topAnchor constraintEqualToAnchor:downloads.topAnchor constant:14.0],
-        [downloadsStack.bottomAnchor constraintEqualToAnchor:downloads.bottomAnchor constant:-14.0],
-    ]];
-    [self.stack addArrangedSubview:downloads];
+    BOOL gyroAvailable = [CMMotionManager new].gyroAvailable;
+    UISwitch *gyroEnabled = [[UISwitch alloc] init];
+    gyroEnabled.onTintColor = NCLRAccent();
+    gyroEnabled.on = preferences.gyroEnabled;
+    gyroEnabled.enabled = gyroAvailable;
+    gyroEnabled.accessibilityLabel = @"启用陀螺仪视角";
+    [gyroEnabled addTarget:self action:@selector(gyroToggled:) forControlEvents:UIControlEventValueChanged];
+    BOOL gyroControlsEnabled = gyroAvailable && gyroEnabled.on;
+    self.gyroSlider = [self sliderWithMinimum:.25 maximum:2.5 value:preferences.gyroSensitivity
+        label:@"陀螺仪灵敏度" action:@selector(gyroSensitivityChanged:)];
+    self.gyroSlider.enabled = gyroControlsEnabled;
+    self.gyroInvertXSwitch = [self gyroAxisSwitch:preferences.gyroInvertX label:@"反转 X 轴（左右）" enabled:gyroControlsEnabled];
+    self.gyroInvertYSwitch = [self gyroAxisSwitch:preferences.gyroInvertY label:@"反转 Y 轴（上下）" enabled:gyroControlsEnabled];
 
-    UIView *wasmMemory = [self card];
-    UILabel *wasmMemoryTitle = [self eyebrow:@"WASM 模组内存"];
-    NSInteger savedWasmMib = NCLRWasmMemoryMib();
-    UILabel *wasmMemoryValue = [self label:[NSString stringWithFormat:@"%ld MB", (long)savedWasmMib]
-                                       size:12.0 weight:UIFontWeightSemibold
-                                      color:NCLRAccent()];
-    self.wasmMemoryValue = wasmMemoryValue;
-    wasmMemoryValue.textAlignment = NSTextAlignmentRight;
-    UIStackView *wasmMemoryHeader = [[UIStackView alloc] initWithArrangedSubviews:@[wasmMemoryTitle, wasmMemoryValue]];
-    wasmMemoryHeader.axis = UILayoutConstraintAxisHorizontal;
-    wasmMemoryHeader.alignment = UIStackViewAlignmentCenter;
-    wasmMemoryHeader.translatesAutoresizingMaskIntoConstraints = NO;
-    UISlider *wasmMemorySlider = [[UISlider alloc] init];
-    wasmMemorySlider.minimumValue = (float)kNCLRWasmMemoryMinimumMib;
-    wasmMemorySlider.maximumValue = (float)kNCLRWasmMemoryMaximumMib;
-    wasmMemorySlider.value = (float)savedWasmMib;
-    wasmMemorySlider.minimumTrackTintColor = NCLRAccent();
-    wasmMemorySlider.translatesAutoresizingMaskIntoConstraints = NO;
-    wasmMemorySlider.accessibilityLabel = @"WASM 模组内存上限";
-    wasmMemorySlider.accessibilityValue = [NSString stringWithFormat:@"%ld MB", (long)savedWasmMib];
-    [wasmMemorySlider addTarget:self action:@selector(wasmMemoryChanged:)
-               forControlEvents:UIControlEventValueChanged];
-    UILabel *wasmMemoryHint = [self label:@"wasm 模组共享的线性内存上限，默认 1024 MB，按 256 MB 调节。设备内存紧张或加载 wasm 模组闪退时调低；调高只放宽上限，不会预占内存。下次启动游戏生效。"
-                                     size:11.0 weight:UIFontWeightRegular
-                                    color:NCLRColor(0.58, 0.58, 0.58, 1.0)];
-    UIStackView *wasmMemoryStack = [[UIStackView alloc] initWithArrangedSubviews:
-        @[wasmMemoryHeader, wasmMemorySlider, wasmMemoryHint]];
-    wasmMemoryStack.axis = UILayoutConstraintAxisVertical;
-    wasmMemoryStack.spacing = 7.0;
-    wasmMemoryStack.translatesAutoresizingMaskIntoConstraints = NO;
-    [wasmMemory addSubview:wasmMemoryStack];
-    [NSLayoutConstraint activateConstraints:@[
-        [wasmMemoryStack.leadingAnchor constraintEqualToAnchor:wasmMemory.leadingAnchor constant:16.0],
-        [wasmMemoryStack.trailingAnchor constraintEqualToAnchor:wasmMemory.trailingAnchor constant:-16.0],
-        [wasmMemoryStack.topAnchor constraintEqualToAnchor:wasmMemory.topAnchor constant:14.0],
-        [wasmMemoryStack.bottomAnchor constraintEqualToAnchor:wasmMemory.bottomAnchor constant:-14.0],
-    ]];
-    [self.stack addArrangedSubview:wasmMemory];
+    self.mouseCursorStyleControl = [self segments:@[@"系统", @"圆点", @"自定义"]
+        index:[NCLRMouseCursorStyleOrder() indexOfObject:@(preferences.mouseCursorStyle)]
+        action:@selector(mouseCursorStyleChanged:)];
+    self.mouseCursorStyleControl.accessibilityLabel = @"光标样式";
+    self.mouseSensitivitySlider = [self sliderWithMinimum:.5 maximum:10 value:preferences.mouseSensitivity
+        label:@"鼠标灵敏度" action:@selector(mouseSensitivityChanged:)];
+    self.mouseInvertXSwitch = [self mouseAxisSwitch:preferences.mouseInvertX label:@"反转 X 轴（左右）"];
+    self.mouseInvertYSwitch = [self mouseAxisSwitch:preferences.mouseInvertY label:@"反转 Y 轴（上下）"];
+    self.mouseSwapAxesSwitch = [self mouseAxisSwitch:preferences.mouseSwapAxes label:@"交换 X / Y 轴"];
 
-    UIView *motion = [self card];
-    UILabel *motionTitle = [self eyebrow:@"界面动效"];
-    UILabel *motionText = [self label:@"开启后，切换页面时使用动态高斯模糊过渡；关闭后保留轻量滑动动画，以降低图形渲染开销。"
-                                 size:12.0 weight:UIFontWeightRegular
-                                color:NCLRColor(0.70, 0.70, 0.70, 1.0)];
-    UISwitch *motionSwitch = [[UISwitch alloc] init];
-    motionSwitch.on = NCLRPageTransitionBlurEnabled();
-    motionSwitch.onTintColor = NCLRAccent();
-    motionSwitch.accessibilityLabel = @"页面切换模糊效果";
-    [motionSwitch addTarget:self action:@selector(pageBlurChanged:)
-            forControlEvents:UIControlEventValueChanged];
-    UIStackView *motionRow = [[UIStackView alloc] initWithArrangedSubviews:@[motionTitle, motionText]];
-    motionRow.axis = UILayoutConstraintAxisVertical;
-    motionRow.spacing = 6.0;
-    motionRow.translatesAutoresizingMaskIntoConstraints = NO;
-    UIView *motionContent = [[UIView alloc] init];
-    motionContent.translatesAutoresizingMaskIntoConstraints = NO;
-    [motionContent addSubview:motionRow];
-    [motionContent addSubview:motionSwitch];
-    motionSwitch.translatesAutoresizingMaskIntoConstraints = NO;
-    [NSLayoutConstraint activateConstraints:@[
-        [motionRow.leadingAnchor constraintEqualToAnchor:motionContent.leadingAnchor],
-        [motionRow.trailingAnchor constraintEqualToAnchor:motionSwitch.leadingAnchor constant:-14.0],
-        [motionRow.topAnchor constraintEqualToAnchor:motionContent.topAnchor],
-        [motionRow.bottomAnchor constraintEqualToAnchor:motionContent.bottomAnchor],
-        [motionSwitch.trailingAnchor constraintEqualToAnchor:motionContent.trailingAnchor],
-        [motionSwitch.centerYAnchor constraintEqualToAnchor:motionContent.centerYAnchor],
-    ]];
-    UIStackView *motionStack = [[UIStackView alloc] initWithArrangedSubviews:@[motionContent]];
-    motionStack.axis = UILayoutConstraintAxisVertical;
-    motionStack.translatesAutoresizingMaskIntoConstraints = NO;
-    [motion addSubview:motionStack];
-    [NSLayoutConstraint activateConstraints:@[
-        [motionStack.leadingAnchor constraintEqualToAnchor:motion.leadingAnchor constant:16.0],
-        [motionStack.trailingAnchor constraintEqualToAnchor:motion.trailingAnchor constant:-16.0],
-        [motionStack.topAnchor constraintEqualToAnchor:motion.topAnchor constant:14.0],
-        [motionStack.bottomAnchor constraintEqualToAnchor:motion.bottomAnchor constant:-14.0],
-    ]];
-    [self.stack addArrangedSubview:motion];
-
-    [self.stack addArrangedSubview:[self gyroCard]];
-    [self.stack addArrangedSubview:[self mouseCard]];
-    UIView *about = [self card];
-    UILabel *aboutTitle = [self eyebrow:@"关于"];
     NSString *bundleVersion = [NSBundle mainBundle].infoDictionary[@"NCLRVersionName"] ?: @"V1.1.1";
-    UILabel *aboutText = [self label:[NSString stringWithFormat:@"NCLR Launcher · %@\n作者 ZRXMAXLNX、可心\nMinecraft 是 Mojang / Microsoft 的产品；本项目不是官方产品。", bundleVersion]
-                                  size:11.0 weight:UIFontWeightRegular
-                                 color:NCLRColor(0.65, 0.65, 0.65, 1.0)];
-    UIStackView *aboutStack = [[UIStackView alloc] initWithArrangedSubviews:@[aboutTitle, aboutText]];
-    aboutStack.axis = UILayoutConstraintAxisVertical;
-    aboutStack.spacing = 6.0;
-    aboutStack.translatesAutoresizingMaskIntoConstraints = NO;
-    [about addSubview:aboutStack];
-    [NSLayoutConstraint activateConstraints:@[
-        [aboutStack.leadingAnchor constraintEqualToAnchor:about.leadingAnchor constant:16.0],
-        [aboutStack.trailingAnchor constraintEqualToAnchor:about.trailingAnchor constant:-16.0],
-        [aboutStack.topAnchor constraintEqualToAnchor:about.topAnchor constant:14.0],
-        [aboutStack.bottomAnchor constraintEqualToAnchor:about.bottomAnchor constant:-14.0],
-    ]];
-    [self.stack addArrangedSubview:about];
-
-    UIButton *clear = [self button:@"清除本地启动器数据" action:@selector(clearData) primary:NO];
-    clear.backgroundColor = [UIColor colorWithRed:0.75 green:0.12 blue:0.12 alpha:0.10];
-    [clear setTitleColor:[UIColor colorWithRed:0.75 green:0.12 blue:0.12 alpha:1.0]
-                forState:UIControlStateNormal];
-    [self.stack addArrangedSubview:clear];
+    __weak typeof(self) weakSelf = self;
+    [self hostPage:@"settings" values:@{
+        @"theme": theme, @"source": source, @"downloadConcurrency": downloadConcurrency, @"wasm": wasm, @"motion": motion,
+        @"gyroEnabled": gyroEnabled, @"gyro": self.gyroSlider,
+        @"gyroAxes": @[self.gyroInvertXSwitch, self.gyroInvertYSwitch], @"gyroAvailable": @(gyroAvailable),
+        @"mouseCursor": self.mouseCursorStyleControl, @"mouse": self.mouseSensitivitySlider,
+        @"mouseAxes": @[self.mouseInvertXSwitch, self.mouseInvertYSwitch, self.mouseSwapAxesSwitch],
+        @"concurrencyValue": [NSString stringWithFormat:@"%ld 路", (long)concurrency],
+        @"wasmValue": wasm.accessibilityValue,
+        @"gyroValue": [NSString stringWithFormat:@"%.2f×", self.gyroSlider.value],
+        @"mouseValue": [NSString stringWithFormat:@"%.2f×", self.mouseSensitivitySlider.value],
+        @"customCursor": @(preferences.mouseCursorStyle == NCLRMouseCursorCustom),
+        @"diagnostics": self.lastMouseDiagnostics ?: @"",
+        @"about": [NSString stringWithFormat:@"NCLR Launcher · %@\n作者 ZRXMAXLNX、可心\nMinecraft 是 Mojang / Microsoft 的产品；本项目不是官方产品。", bundleVersion],
+    } action:^(NSString *action, NSDictionary *unused) {
+        if ([action isEqual:@"cursor"]) [weakSelf pickMouseCursorPNG];
+        else if ([action isEqual:@"clear"]) [weakSelf clearData];
+    }];
 }
-
-- (UIView *)gyroCard {
-    UIView *card = [self card];
-    UILabel *title = [self label:@"陀螺仪视角" size:15 weight:UIFontWeightSemibold
-                            color:NCLRColor(0.94, 0.94, 0.94, 1)];
-    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"gyroscope"]];
-    icon.tintColor = NCLRAccent();
-    icon.contentMode = UIViewContentModeScaleAspectFit;
-    UISwitch *enabled = [[UISwitch alloc] init];
-    enabled.onTintColor = NCLRAccent();
-    enabled.on = NCLRInputPreferences.shared.gyroEnabled;
-    enabled.accessibilityLabel = @"启用陀螺仪视角";
-    [enabled addTarget:self action:@selector(gyroToggled:) forControlEvents:UIControlEventValueChanged];
-    UIView *spacer = [UIView new];
-    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[icon, title, spacer, enabled]];
-    header.alignment = UIStackViewAlignmentCenter;
-    header.spacing = 10;
-    self.gyroSlider = [[UISlider alloc] init];
-    self.gyroSlider.minimumValue = 0.25;
-    self.gyroSlider.maximumValue = 2.5;
-    self.gyroSlider.value = NCLRInputPreferences.shared.gyroSensitivity;
-    self.gyroSlider.enabled = enabled.on;
-    self.gyroSlider.minimumTrackTintColor = NCLRAccent();
-    self.gyroSlider.accessibilityLabel = @"陀螺仪灵敏度";
-    [self.gyroSlider addTarget:self action:@selector(gyroSensitivityChanged:) forControlEvents:UIControlEventValueChanged];
-    UILabel *caption = [self label:@"灵敏度" size:12 weight:UIFontWeightMedium color:NCLRColor(0.76,0.76,0.76,1)];
-    self.gyroValue = [self label:[NSString stringWithFormat:@"%.2f×", self.gyroSlider.value]
-                           size:12 weight:UIFontWeightSemibold color:NCLRAccent()];
-    self.gyroValue.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightSemibold];
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[caption, self.gyroSlider, self.gyroValue]];
-    row.alignment = UIStackViewAlignmentCenter;
-    row.spacing = 10;
-    self.gyroInvertXSwitch = [self gyroAxisSwitch:NCLRInputPreferences.shared.gyroInvertX
-                                          label:@"反转 X 轴（左右）" enabled:enabled.on];
-    self.gyroInvertYSwitch = [self gyroAxisSwitch:NCLRInputPreferences.shared.gyroInvertY
-                                          label:@"反转 Y 轴（上下）" enabled:enabled.on];
-    UIStackView *invertXRow = [self gyroAxisRow:self.gyroInvertXSwitch];
-    UIStackView *invertYRow = [self gyroAxisRow:self.gyroInvertYSwitch];
-    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[header, row, invertXRow, invertYRow]];
-    content.axis = UILayoutConstraintAxisVertical;
-    content.spacing = 5;
-    content.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:content];
-    [NSLayoutConstraint activateConstraints:@[
-        [icon.widthAnchor constraintEqualToConstant:22],
-        [icon.heightAnchor constraintEqualToConstant:22],
-        [self.gyroValue.widthAnchor constraintEqualToConstant:42],
-        [content.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
-        [content.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
-        [content.topAnchor constraintEqualToAnchor:card.topAnchor constant:10],
-        [content.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-10],
-    ]];
-    CMMotionManager *motion = [CMMotionManager new];
-    if (!motion.gyroAvailable) {
-        enabled.enabled = NO;
-        self.gyroSlider.enabled = NO;
-        self.gyroInvertXSwitch.enabled = NO;
-        self.gyroInvertYSwitch.enabled = NO;
-        title.text = @"此设备不支持陀螺仪";
-    }
-    return card;
-}
-
 - (UISwitch *)gyroAxisSwitch:(BOOL)on label:(NSString *)label enabled:(BOOL)enabled {
     UISwitch *toggle = [[UISwitch alloc] init];
     toggle.on = on;
@@ -7456,112 +6984,11 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     return toggle;
 }
 
-- (UIStackView *)gyroAxisRow:(UISwitch *)toggle {
-    UILabel *label = [self label:toggle.accessibilityLabel size:12 weight:UIFontWeightMedium
-                            color:NCLRColor(0.76, 0.76, 0.76, 1)];
-    label.isAccessibilityElement = NO;
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[label, [UIView new], toggle]];
-    row.alignment = UIStackViewAlignmentCenter;
-    row.spacing = 10;
-    return row;
-}
-
 - (void)gyroAxesChanged {
     NCLRInputPreferences *input = NCLRInputPreferences.shared;
     input.gyroInvertX = self.gyroInvertXSwitch.on;
     input.gyroInvertY = self.gyroInvertYSwitch.on;
     [input save];
-}
-
-- (UIView *)mouseCard {
-    UIView *card = [self card];
-    UILabel *title = [self label:@"外接鼠标" size:15 weight:UIFontWeightSemibold
-                            color:NCLRColor(0.94, 0.94, 0.94, 1)];
-    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"computermouse"]];
-    icon.tintColor = NCLRAccent();
-    icon.contentMode = UIViewContentModeScaleAspectFit;
-    UIView *spacer = [UIView new];
-    UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[icon, title, spacer]];
-    header.alignment = UIStackViewAlignmentCenter;
-    header.spacing = 10;
-    UILabel *hint = [self label:@"键鼠接入时触控键自动隐藏。视角方向不合适时在这里校正，设置会保存。"
-                            size:11 weight:UIFontWeightRegular
-                           color:NCLRColor(0.66, 0.66, 0.66, 1)];
-    hint.numberOfLines = 0;
-    self.mouseDiagnosticLabel = [self label:@"" size:12 weight:UIFontWeightMedium
-                                      color:NCLRColor(0.85, 0.85, 0.85, 1)];
-    self.mouseDiagnosticLabel.numberOfLines = 0;
-    self.mouseDiagnosticLabel.accessibilityIdentifier = @"nclr.settings.rawMouseDiagnostics";
-    UILabel *cursorCaption = [self label:@"光标样式" size:12 weight:UIFontWeightMedium
-                                   color:NCLRColor(0.76, 0.76, 0.76, 1)];
-    self.mouseCursorStyleControl = [[UISegmentedControl alloc] initWithItems:@[@"系统", @"圆点", @"自定义"]];
-    self.mouseCursorStyleControl.accessibilityLabel = cursorCaption.text;
-    cursorCaption.isAccessibilityElement = NO;
-    [self.mouseCursorStyleControl.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-    [self.mouseCursorStyleControl addTarget:self action:@selector(mouseCursorStyleChanged:)
-                         forControlEvents:UIControlEventValueChanged];
-    self.mouseCursorUploadButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.mouseCursorUploadButton.tintColor = NCLRAccent();
-    [self.mouseCursorUploadButton setTitle:@"选择光标 PNG" forState:UIControlStateNormal];
-    NSLayoutConstraint *uploadHeight = [self.mouseCursorUploadButton.heightAnchor
-        constraintGreaterThanOrEqualToConstant:44];
-    uploadHeight.priority = UILayoutPriorityDefaultHigh;
-    uploadHeight.active = YES;
-    [self.mouseCursorUploadButton addTarget:self action:@selector(pickMouseCursorPNG)
-                          forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *cursorOptions = [[UIStackView alloc] initWithArrangedSubviews:
-        @[cursorCaption, self.mouseCursorStyleControl, self.mouseCursorUploadButton]];
-    cursorOptions.axis = UILayoutConstraintAxisVertical;
-    cursorOptions.spacing = 5;
-    [self refreshMouseCursorStyleControl];
-    self.mouseSensitivitySlider = [[UISlider alloc] init];
-    self.mouseSensitivitySlider.minimumValue = 0.5;
-    self.mouseSensitivitySlider.maximumValue = 10.0;
-    self.mouseSensitivitySlider.value = NCLRInputPreferences.shared.mouseSensitivity;
-    self.mouseSensitivitySlider.minimumTrackTintColor = NCLRAccent();
-    self.mouseSensitivitySlider.accessibilityLabel = @"鼠标灵敏度";
-    [self.mouseSensitivitySlider addTarget:self
-                                    action:@selector(mouseSensitivityChanged:)
-                          forControlEvents:UIControlEventValueChanged];
-    UILabel *sensCaption = [self label:@"灵敏度" size:12 weight:UIFontWeightMedium
-                                color:NCLRColor(0.76, 0.76, 0.76, 1)];
-    self.mouseSensitivityValue = [self label:[NSString stringWithFormat:@"%.2f×", self.mouseSensitivitySlider.value]
-                                        size:12 weight:UIFontWeightSemibold color:NCLRAccent()];
-    self.mouseSensitivityValue.font = [UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightSemibold];
-    UIStackView *sensRow = [[UIStackView alloc] initWithArrangedSubviews:
-        @[sensCaption, self.mouseSensitivitySlider, self.mouseSensitivityValue]];
-    sensRow.alignment = UIStackViewAlignmentCenter;
-    sensRow.spacing = 10;
-    self.mouseInvertXSwitch = [self mouseAxisSwitch:NCLRInputPreferences.shared.mouseInvertX
-                                             label:@"反转 X 轴（左右）"];
-    self.mouseInvertYSwitch = [self mouseAxisSwitch:NCLRInputPreferences.shared.mouseInvertY
-                                             label:@"反转 Y 轴（上下）"];
-    self.mouseSwapAxesSwitch = [self mouseAxisSwitch:NCLRInputPreferences.shared.mouseSwapAxes
-                                              label:@"交换 X / Y 轴"];
-    UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[
-        header,
-        hint,
-        self.mouseDiagnosticLabel,
-        cursorOptions,
-        sensRow,
-        [self mouseAxisRow:self.mouseInvertXSwitch],
-        [self mouseAxisRow:self.mouseInvertYSwitch],
-        [self mouseAxisRow:self.mouseSwapAxesSwitch],
-    ]];
-    content.axis = UILayoutConstraintAxisVertical;
-    content.spacing = 5;
-    content.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:content];
-    [NSLayoutConstraint activateConstraints:@[
-        [icon.widthAnchor constraintEqualToConstant:22],
-        [icon.heightAnchor constraintEqualToConstant:22],
-        [self.mouseSensitivityValue.widthAnchor constraintEqualToConstant:46],
-        [content.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
-        [content.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
-        [content.topAnchor constraintEqualToAnchor:card.topAnchor constant:10],
-        [content.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-10],
-    ]];
-    return card;
 }
 
 - (UISwitch *)mouseAxisSwitch:(BOOL)on label:(NSString *)label {
@@ -7577,7 +7004,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     NSArray<NSNumber *> *styles = NCLRMouseCursorStyleOrder();
     NCLRMouseCursorStyle style = NCLRInputPreferences.shared.mouseCursorStyle;
     self.mouseCursorStyleControl.selectedSegmentIndex = [styles indexOfObject:@(style)];
-    self.mouseCursorUploadButton.hidden = style != NCLRMouseCursorCustom;
+    [self.pageContent updateValues:@{@"customCursor": @(style == NCLRMouseCursorCustom)}];
 }
 
 - (void)mouseCursorStyleChanged:(UISegmentedControl *)sender {
@@ -7623,16 +7050,6 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (UIStackView *)mouseAxisRow:(UISwitch *)toggle {
-    UILabel *label = [self label:toggle.accessibilityLabel size:12 weight:UIFontWeightMedium
-                            color:NCLRColor(0.76, 0.76, 0.76, 1)];
-    label.isAccessibilityElement = NO;
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[label, [UIView new], toggle]];
-    row.alignment = UIStackViewAlignmentCenter;
-    row.spacing = 10;
-    return row;
-}
-
 - (void)mouseAxesChanged {
     NCLRInputPreferences *input = NCLRInputPreferences.shared;
     input.mouseInvertX = self.mouseInvertXSwitch.on;
@@ -7642,7 +7059,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
 }
 
 - (void)mouseSensitivityChanged:(UISlider *)sender {
-    self.mouseSensitivityValue.text = [NSString stringWithFormat:@"%.2f×", sender.value];
+    [self.pageContent updateValues:@{@"mouseValue": [NSString stringWithFormat:@"%.2f×", sender.value]}];
     NCLRInputPreferences.shared.mouseSensitivity = sender.value;
     [NCLRInputPreferences.shared save];
 }
@@ -7656,7 +7073,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
 }
 
 - (void)gyroSensitivityChanged:(UISlider *)sender {
-    self.gyroValue.text = [NSString stringWithFormat:@"%.2f×", sender.value];
+    [self.pageContent updateValues:@{@"gyroValue": [NSString stringWithFormat:@"%.2f×", sender.value]}];
     NCLRInputPreferences.shared.gyroSensitivity = sender.value;
     [NCLRInputPreferences.shared save];
 }
@@ -7679,7 +7096,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     sender.value = (float)value;
     [[NSUserDefaults standardUserDefaults] setInteger:value forKey:kNCLRResourceConcurrencyKey];
     sender.accessibilityValue = [NSString stringWithFormat:@"%ld", (long)value];
-    self.downloadConcurrencyValue.text = [NSString stringWithFormat:@"%ld 路", (long)value];
+    [self.pageContent updateValues:@{@"concurrencyValue": [NSString stringWithFormat:@"%ld 路", (long)value]}];
 }
 
 - (void)wasmMemoryChanged:(UISlider *)sender {
@@ -7689,7 +7106,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     [[NSUserDefaults standardUserDefaults] setInteger:value forKey:kNCLRWasmMemoryMibKey];
     NCLRWriteWasmMemoryCap(value);
     sender.accessibilityValue = [NSString stringWithFormat:@"%ld MB", (long)value];
-    self.wasmMemoryValue.text = [NSString stringWithFormat:@"%ld MB", (long)value];
+    [self.pageContent updateValues:@{@"wasmValue": [NSString stringWithFormat:@"%ld MB", (long)value]}];
 }
 
 - (void)themeChanged:(UISegmentedControl *)control {
@@ -7777,9 +7194,10 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     [self setupPage];
     self.view.backgroundColor = NCLRCanvas();
     self.stack.spacing = 12;
-    [self.stack addArrangedSubview:[self headerWithTitle:@"触控编辑"
-                                                subtitle:@"拖动按键调整位置，接入键鼠时自动隐藏触控键"
-                                             actionTitle:nil action:nil]];
+    UILabel *title = [self label:@"触控编辑" size:28.0 weight:UIFontWeightBold
+                            color:NCLRColor(1.0, 1.0, 1.0, 1.0)];
+    title.accessibilityTraits |= UIAccessibilityTraitHeader;
+    [self.stack addArrangedSubview:title];
 
     UIView *menu = [self card];
     self.menuToggle = [self button:@"触控设置  ▾" action:@selector(toggleMenu) primary:NO];
@@ -9057,170 +8475,70 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
 @property (nonatomic, strong) UISegmentedControl *movementControl;
 @property (nonatomic, strong) UISegmentedControl *interactionControl;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, UISlider *> *touchpadOpacitySliders;
-@property (nonatomic, strong) NSMutableDictionary<NSString *, UILabel *> *touchpadOpacityValues;
 @property (nonatomic, strong) UISlider *touchSensitivitySlider;
-@property (nonatomic, strong) UILabel *touchSensitivityValue;
 @property (nonatomic, assign) CGFloat savedTouchSensitivity;
-@property (nonatomic, strong) UIStackView *sensitivityOptions;
 /// The opacity each scene had when it was last shown, so a failed save rolls
 /// that scene back without touching the others.
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *savedSceneOpacities;
-@property (nonatomic, strong) UIStackView *controllerOptions;
-@property (nonatomic, strong) UIStackView *modeOptions;
-@property (nonatomic, strong) UIStackView *touchWorkspace;
-@property (nonatomic, strong) NSLayoutConstraint *controllerCardWidth;
 @property (nonatomic, strong) UISegmentedControl *previewSceneControl;
-@property (nonatomic, strong) UIView *previewSlot;
-@property (nonatomic, strong) NSLayoutConstraint *previewHeightLimit;
 @property (nonatomic, strong) UIView *layoutPreview;
-@property (nonatomic, strong) UIStackView *touchpadOpacityOptions;
 @end
 
 @implementation NCLRTouchPageController
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    [self setupPage];
-    UILabel *title = [self label:@"触控" size:28.0 weight:UIFontWeightBold
-                           color:NCLRColor(1.0, 1.0, 1.0, 1.0)];
-    title.accessibilityTraits |= UIAccessibilityTraitHeader;
-    [self.stack addArrangedSubview:title];
-
     self.controllerControl = [self selectorWithItems:@[@"touchpad（推荐）", @"keypad"]
-                                               label:@"触控控制器" action:@selector(controllerChanged:)];
+        label:@"触控控制器" action:@selector(controllerChanged:)];
     self.controllerControl.apportionsSegmentWidthsByContent = YES;
     self.movementControl = [self selectorWithItems:@[@"摇杆", @"十字键"]
-                                             label:@"移动方式" action:@selector(touchpadModeChanged:)];
+        label:@"移动方式" action:@selector(touchpadModeChanged:)];
     self.interactionControl = [self selectorWithItems:@[@"准心", @"触摸"]
-                                                label:@"交互方式" action:@selector(touchpadModeChanged:)];
-    self.modeOptions = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self selectorGroup:self.movementControl], [self selectorGroup:self.interactionControl]
-    ]];
-    self.modeOptions.axis = UILayoutConstraintAxisHorizontal;
-    self.modeOptions.spacing = 12;
-    self.modeOptions.distribution = UIStackViewDistributionFillEqually;
-    self.controllerOptions = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self selectorGroup:self.controllerControl]
-    ]];
-    self.controllerOptions.axis = UILayoutConstraintAxisVertical;
-    self.controllerOptions.spacing = 10;
-    UIView *controllerCard = [self touchCardWithContents:@[self.controllerOptions]];
+        label:@"交互方式" action:@selector(touchpadModeChanged:)];
+    self.previewSceneControl = [self selectorWithItems:NCLRTouchpadSceneTitles()
+        label:@"预览场景" action:@selector(previewSceneChanged)];
+    self.previewSceneControl.selectedSegmentIndex = 0;
 
-    self.previewSlot = [[UIView alloc] init];
-    self.previewSlot.translatesAutoresizingMaskIntoConstraints = NO;
-    NSLayoutConstraint *aspect = [self.previewSlot.heightAnchor constraintEqualToAnchor:
-        self.previewSlot.widthAnchor multiplier:9.0 / 16.0];
-    aspect.priority = UILayoutPriorityDefaultHigh;
-    self.previewHeightLimit = [self.previewSlot.heightAnchor constraintLessThanOrEqualToConstant:240.0];
-    [NSLayoutConstraint activateConstraints:@[
-        aspect,
-        self.previewHeightLimit,
-    ]];
-    UILabel *previewTitle = [self label:@"当前布局" size:15.0 weight:UIFontWeightSemibold
-                                 color:NCLRColor(0.94, 0.94, 0.94, 1.0)];
-    UIButton *edit = [self button:@"编辑布局" action:@selector(openLayoutEditor) primary:YES];
-    [edit.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-    [edit.widthAnchor constraintGreaterThanOrEqualToConstant:108].active = YES;
-    [edit setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView *previewHeader = [[UIStackView alloc] initWithArrangedSubviews:@[previewTitle, edit]];
-    previewHeader.alignment = UIStackViewAlignmentCenter;
-    previewHeader.spacing = 12;
-    // One slider per scene: changing the menus cannot silently retarget the
-    // in-game value, and every scene stays visible and editable on its own.
     self.touchpadOpacitySliders = [NSMutableDictionary dictionary];
-    self.touchpadOpacityValues = [NSMutableDictionary dictionary];
-    NSMutableArray<UIView *> *opacityOptions = [NSMutableArray array];
-    [opacityOptions addObject:[self label:@"场景不透明度" size:14.0 weight:UIFontWeightSemibold
-                                   color:NCLRColor(0.94, 0.94, 0.94, 1.0)]];
-    NSArray<NSString *> *sceneTitles = NCLRTouchpadSceneTitles();
-    NSArray<NSString *> *sceneIdentifiers = NCLRTouchpadSceneIdentifiers();
-    for (NSUInteger index = 0; index < sceneIdentifiers.count; index++) {
-        NSString *scene = sceneIdentifiers[index];
+    NSMutableArray<NSDictionary *> *controls = [NSMutableArray array];
+    NSArray<NSString *> *identifiers = NCLRTouchpadSceneIdentifiers();
+    NSArray<NSString *> *titles = NCLRTouchpadSceneTitles();
+    for (NSUInteger index = 0; index < identifiers.count; index++) {
+        NSString *scene = identifiers[index];
+        NSString *title = index < titles.count ? titles[index] : scene;
         UISlider *slider = [[UISlider alloc] init];
         slider.minimumValue = 0.15f;
         slider.maximumValue = 1.0f;
         slider.tag = (NSInteger)index;
         slider.accessibilityIdentifier = [NSString stringWithFormat:@"nclr.touchpad.opacity.%@", scene];
-        slider.accessibilityLabel = [NSString stringWithFormat:@"%@触控不透明度",
-                                      index < sceneTitles.count ? sceneTitles[index] : scene];
-        slider.minimumTrackTintColor = NCLRColor(0.95, 0.95, 0.95, 1.0);
-        [slider addTarget:self action:@selector(touchpadOpacityChanged:)
-         forControlEvents:UIControlEventValueChanged];
+        slider.accessibilityLabel = [title stringByAppendingString:@"触控不透明度"];
+        slider.minimumTrackTintColor = NCLRColor(.95, .95, .95, 1);
+        [slider addTarget:self action:@selector(touchpadOpacityChanged:) forControlEvents:UIControlEventValueChanged];
         [slider addTarget:self action:@selector(commitTouchpadOpacity:)
          forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
-        [slider.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-        UILabel *value = [self label:@"100%" size:11.0 weight:UIFontWeightSemibold
-                               color:NCLRColor(0.95, 0.95, 0.95, 1.0)];
-        value.textAlignment = NSTextAlignmentRight;
-        value.accessibilityLabel = [NSString stringWithFormat:@"%@不透明度百分比",
-                                     index < sceneTitles.count ? sceneTitles[index] : scene];
-        [value.widthAnchor constraintEqualToConstant:48.0].active = YES;
         self.touchpadOpacitySliders[scene] = slider;
-        self.touchpadOpacityValues[scene] = value;
-        UILabel *title = [self label:index < sceneTitles.count ? sceneTitles[index] : scene
-                                size:13.0 weight:UIFontWeightRegular
-                               color:NCLRColor(0.78, 0.78, 0.78, 1.0)];
-        title.isAccessibilityElement = NO;
-        UIStackView *sliderRow = [[UIStackView alloc] initWithArrangedSubviews:@[slider, value]];
-        sliderRow.axis = UILayoutConstraintAxisHorizontal;
-        sliderRow.spacing = 10.0;
-        sliderRow.alignment = UIStackViewAlignmentCenter;
-        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[title, sliderRow]];
-        row.axis = UILayoutConstraintAxisVertical;
-        row.spacing = 2;
-        [opacityOptions addObject:row];
+        [controls addObject:@{@"id": scene, @"title": title, @"slider": slider}];
     }
-    UIStackView *opacityGroup = [[UIStackView alloc] initWithArrangedSubviews:opacityOptions];
-    opacityGroup.axis = UILayoutConstraintAxisVertical;
-    opacityGroup.spacing = 6;
-    self.touchpadOpacityOptions = opacityGroup;
-    UILabel *sensitivityTitle = [self label:@"视角灵敏度" size:14.0 weight:UIFontWeightSemibold
-                                      color:NCLRColor(0.94, 0.94, 0.94, 1.0)];
-    sensitivityTitle.isAccessibilityElement = NO;
+
     self.touchSensitivitySlider = [[UISlider alloc] init];
     self.touchSensitivitySlider.minimumValue = 0.5f;
     self.touchSensitivitySlider.maximumValue = NCLRTouchpadMaximumSensitivity;
     self.touchSensitivitySlider.accessibilityLabel = @"触控视角灵敏度";
     self.touchSensitivitySlider.accessibilityIdentifier = @"nclr.touch.sensitivity";
-    self.touchSensitivitySlider.minimumTrackTintColor = NCLRColor(0.95, 0.95, 0.95, 1.0);
+    self.touchSensitivitySlider.minimumTrackTintColor = NCLRColor(.95, .95, .95, 1);
     [self.touchSensitivitySlider addTarget:self action:@selector(touchSensitivityChanged:)
                           forControlEvents:UIControlEventValueChanged];
     [self.touchSensitivitySlider addTarget:self action:@selector(commitTouchSensitivity:)
                           forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
-    [self.touchSensitivitySlider.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
-    self.touchSensitivityValue = [self label:@"100%" size:11.0 weight:UIFontWeightSemibold
-                                       color:NCLRColor(0.95, 0.95, 0.95, 1.0)];
-    self.touchSensitivityValue.textAlignment = NSTextAlignmentRight;
-    [self.touchSensitivityValue.widthAnchor constraintEqualToConstant:56.0].active = YES;
-    UIStackView *sensitivityRow = [[UIStackView alloc] initWithArrangedSubviews:@[
-        self.touchSensitivitySlider, self.touchSensitivityValue
-    ]];
-    sensitivityRow.axis = UILayoutConstraintAxisHorizontal;
-    sensitivityRow.spacing = 10.0;
-    sensitivityRow.alignment = UIStackViewAlignmentCenter;
-    UILabel *sensitivityHint = [self label:@"拖动场景时的视角转速，可调 50%～1000%；100% 为默认，调低更便于精细瞄准。"
-                                      size:11.0 weight:UIFontWeightRegular
-                                     color:NCLRColor(0.58, 0.58, 0.58, 1.0)];
-    sensitivityHint.numberOfLines = 0;
-    UIStackView *sensitivityOptions = [[UIStackView alloc] initWithArrangedSubviews:@[
-        sensitivityTitle, sensitivityRow, sensitivityHint
-    ]];
-    sensitivityOptions.axis = UILayoutConstraintAxisVertical;
-    sensitivityOptions.spacing = 4;
-    self.sensitivityOptions = sensitivityOptions;
-    [self.controllerOptions addArrangedSubview:sensitivityOptions];
-    self.previewSceneControl = [self selectorWithItems:NCLRTouchpadSceneTitles()
-                                                 label:@"预览场景" action:@selector(previewSceneChanged)];
-    self.previewSceneControl.selectedSegmentIndex = 0;
-    UIView *previewCard = [self touchCardWithContents:@[
-        previewHeader, self.previewSceneControl, self.previewSlot, self.touchpadOpacityOptions
-    ]];
-    self.touchWorkspace = [[UIStackView alloc] initWithArrangedSubviews:@[controllerCard, previewCard]];
-    self.touchWorkspace.axis = UILayoutConstraintAxisVertical;
-    self.touchWorkspace.spacing = 12;
-    self.controllerCardWidth = [controllerCard.widthAnchor constraintEqualToConstant:228];
-    [self.stack addArrangedSubview:self.touchWorkspace];
 
+    __weak typeof(self) weakSelf = self;
+    [self hostPage:@"touch" values:@{
+        @"controller": self.controllerControl, @"movement": self.movementControl,
+        @"interaction": self.interactionControl, @"scene": self.previewSceneControl,
+        @"sensitivity": self.touchSensitivitySlider, @"opacityControls": controls,
+    } action:^(NSString *action, NSDictionary *unused) {
+        if ([action isEqual:@"edit"]) [weakSelf openLayoutEditor];
+    }];
     [self loadController:NCLRActiveTouchController()];
 }
 
@@ -9229,56 +8547,11 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     if (self.controllerName) [self updatePreview];
 }
 
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    CGFloat width = CGRectGetWidth(self.view.bounds);
-    CGFloat height = CGRectGetHeight(self.view.bounds);
-    BOOL sideBySide = width >= 510 && height < 560;
-    UILayoutConstraintAxis axis = sideBySide ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
-    if (self.touchWorkspace.axis != axis) {
-        self.controllerCardWidth.active = NO;
-        self.touchWorkspace.axis = axis;
-        self.touchWorkspace.alignment = sideBySide ? UIStackViewAlignmentTop : UIStackViewAlignmentFill;
-        self.controllerCardWidth.active = sideBySide;
-    }
-    BOOL stackedOptions = sideBySide || width < 330;
-    self.modeOptions.axis = stackedOptions ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
-    self.modeOptions.distribution = stackedOptions ? UIStackViewDistributionFill : UIStackViewDistributionFillEqually;
-    self.previewHeightLimit.constant = MAX(120.0, MIN(240.0, height * 0.48));
-}
-
 - (UISegmentedControl *)selectorWithItems:(NSArray<NSString *> *)items label:(NSString *)label action:(SEL)action {
     UISegmentedControl *control = [[UISegmentedControl alloc] initWithItems:items];
     control.accessibilityLabel = label;
     [control addTarget:self action:action forControlEvents:UIControlEventValueChanged];
-    [control.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
     return control;
-}
-
-- (UIStackView *)selectorGroup:(UISegmentedControl *)control {
-    UILabel *caption = [self label:control.accessibilityLabel size:14.0 weight:UIFontWeightSemibold
-                             color:NCLRColor(0.94, 0.94, 0.94, 1.0)];
-    caption.isAccessibilityElement = NO;
-    UIStackView *group = [[UIStackView alloc] initWithArrangedSubviews:@[caption, control]];
-    group.axis = UILayoutConstraintAxisVertical;
-    group.spacing = 5;
-    return group;
-}
-
-- (UIView *)touchCardWithContents:(NSArray<UIView *> *)contents {
-    UIView *card = [self card];
-    UIStackView *body = [[UIStackView alloc] initWithArrangedSubviews:contents];
-    body.axis = UILayoutConstraintAxisVertical;
-    body.spacing = 10;
-    body.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:body];
-    [NSLayoutConstraint activateConstraints:@[
-        [body.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
-        [body.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
-        [body.topAnchor constraintEqualToAnchor:card.topAnchor constant:12],
-        [body.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-12],
-    ]];
-    return card;
 }
 
 - (void)loadController:(NSString *)name {
@@ -9293,15 +8566,6 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
         [NCLRKeymap.shared load];
     }
     self.controllerControl.selectedSegmentIndex = isTouchpad ? 0 : 1;
-    if (isTouchpad && self.modeOptions.superview == nil) {
-        // Keep the controller choices, movement options and sensitivity
-        // together in the left card, above the slider.
-        NSUInteger index = [self.controllerOptions.arrangedSubviews indexOfObject:self.sensitivityOptions];
-        if (index == NSNotFound) index = self.controllerOptions.arrangedSubviews.count;
-        [self.controllerOptions insertArrangedSubview:self.modeOptions atIndex:index];
-    } else if (!isTouchpad) {
-        [self.modeOptions removeFromSuperview];
-    }
     [self syncTouchSensitivity];
     [self updatePreview];
 }
@@ -9312,14 +8576,12 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
         CGFloat opacity = self.touchpad ? [self.touchpad opacityForScene:scene] : 1.0;
         self.savedSceneOpacities[scene] = @(opacity);
         UISlider *slider = self.touchpadOpacitySliders[scene];
-        UILabel *value = self.touchpadOpacityValues[scene];
         if (!slider) continue;
         slider.value = opacity;
         NSString *text = [NSString stringWithFormat:@"%.0f%%", opacity * 100.0];
         slider.accessibilityValue = text;
-        value.text = text;
+        [self.pageContent updateValues:@{scene: text}];
     }
-    self.touchpadOpacityOptions.hidden = self.touchpad == nil;
 }
 
 - (NSString *)opacitySceneForSlider:(UISlider *)slider {
@@ -9339,8 +8601,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     self.savedTouchSensitivity = sensitivity;
     self.touchSensitivitySlider.value = sensitivity;
     self.touchSensitivitySlider.accessibilityValue = [NSString stringWithFormat:@"%.0f%%", sensitivity * 100.0];
-    self.touchSensitivityValue.text = self.touchSensitivitySlider.accessibilityValue;
-    self.sensitivityOptions.hidden = self.controllerName.length == 0;
+    [self.pageContent updateValues:@{@"sensitivityValue": self.touchSensitivitySlider.accessibilityValue}];
 }
 
 - (void)touchSensitivityChanged:(UISlider *)sender {
@@ -9352,8 +8613,8 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
         return;
     }
     CGFloat sensitivity = [self currentTouchSensitivity];
-    self.touchSensitivityValue.text = [NSString stringWithFormat:@"%.0f%%", sensitivity * 100.0];
-    sender.accessibilityValue = self.touchSensitivityValue.text;
+    sender.accessibilityValue = [NSString stringWithFormat:@"%.0f%%", sensitivity * 100.0];
+    [self.pageContent updateValues:@{@"sensitivityValue": sender.accessibilityValue}];
 }
 
 - (BOOL)saveTouchSensitivity:(BOOL)showError {
@@ -9391,7 +8652,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     [self.touchpad setOpacity:sender.value forScene:scene];
     CGFloat opacity = [self.touchpad opacityForScene:scene];
     NSString *text = [NSString stringWithFormat:@"%.0f%%", opacity * 100.0];
-    self.touchpadOpacityValues[scene].text = text;
+    [self.pageContent updateValues:@{scene: text}];
     sender.accessibilityValue = text;
     // The canvas observes NCLRTouchpadChanged; redraw at once instead of
     // waiting for the view to be rebuilt.
@@ -9448,8 +8709,6 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
 }
 
 - (void)updatePreview {
-    self.previewSceneControl.hidden = self.touchpad == nil;
-    [self.layoutPreview removeFromSuperview];
     UIView *preview;
     if (self.touchpad) {
         self.movementControl.selectedSegmentIndex = [self.touchpad.movement isEqualToString:@"joystick"] ? 0 : 1;
@@ -9457,7 +8716,6 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
         [self syncTouchpadOpacity];
         preview = NCLRTouchpadPreview(self.touchpad, self.previewSceneControl.selectedSegmentIndex);
     } else {
-        self.touchpadOpacityOptions.hidden = YES;
         preview = [[NCLRKeypadPreview alloc] init];
         preview.contentMode = UIViewContentModeRedraw;
         preview.backgroundColor = NCLRSunkenSurface();
@@ -9469,18 +8727,8 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
     preview.backgroundColor = NCLRSunkenSurface();
     preview.layer.cornerRadius = 10;
     preview.clipsToBounds = YES;
-    preview.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.previewSlot addSubview:preview];
-    NSLayoutConstraint *width = [preview.widthAnchor constraintEqualToAnchor:preview.heightAnchor multiplier:16.0 / 9.0];
-    width.priority = UILayoutPriorityDefaultHigh;
-    [NSLayoutConstraint activateConstraints:@[
-        [preview.centerXAnchor constraintEqualToAnchor:self.previewSlot.centerXAnchor],
-        [preview.widthAnchor constraintLessThanOrEqualToAnchor:self.previewSlot.widthAnchor],
-        [preview.topAnchor constraintEqualToAnchor:self.previewSlot.topAnchor],
-        [preview.bottomAnchor constraintEqualToAnchor:self.previewSlot.bottomAnchor],
-        width,
-    ]];
     self.layoutPreview = preview;
+    [self.pageContent updateValues:@{@"preview": preview, @"touchpad": @(self.touchpad != nil)}];
 }
 
 - (void)showTouchError:(NSError *)error {
@@ -9527,7 +8775,7 @@ static NCLRAccountPalette *NCLRLauncherAccountPalette(void) {
 
 - (void)openLayoutEditor {
     UIViewController *editor = self.touchpad
-        ? [[NCLRTouchpadEditorController alloc] initWithProfile:self.touchpad]
+        ? [[NCLRTouchpadEditorController alloc] initWithProfile:self.touchpad palette:NCLRLauncherPalette()]
         : [[NCLRKeymapController alloc] init];
     editor.view.tintColor = NCLRAccent();
     editor.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -10396,24 +9644,20 @@ static CIContext *NCLRTransitionCIContext(void) {
         case 3: {
             NCLRPackController *c = [[NCLRPackController alloc] init];
             c.pageTitle = @"光影包";
-            c.pageSubtitle = @"导入和管理本地光影包";
             c.downloadCategory = 1;
             c.directoryName = @"shaderpacks";
             c.emptyText = @"还没有光影包。点击右上角导入 .zip / .hshader，或直接放入 shaderpacks 文件夹。";
             c.extensions = @[@"zip", @"hshader"];
-            c.noteText = @"目录：Documents/shaderpacks。经典 shaders/ 文件夹、.zip 或 .hshader 都可被 Horizon 读取。";
             controller = c;
             break;
         }
         case 4: {
             NCLRPackController *c = [[NCLRPackController alloc] init];
             c.pageTitle = @"资源包";
-            c.pageSubtitle = @"导入和管理本地资源包";
             c.downloadCategory = 2;
             c.directoryName = @"resourcepacks";
             c.emptyText = @"还没有资源包。点击右上角导入 .zip，或直接放入 resourcepacks 文件夹。";
             c.extensions = @[@"zip"];
-            c.noteText = @"目录：Documents/resourcepacks。导入后在游戏内资源包页面启用。";
             controller = c;
             break;
         }
@@ -10423,7 +9667,8 @@ static CIContext *NCLRTransitionCIContext(void) {
                 initWithGameHome:NCLRDocuments()
                       gameVersion:gameVersion
                   initialCategory:self.pendingDownloadCategory
-                             route:self.pendingDownloadRoute];
+                             route:self.pendingDownloadRoute
+                           palette:NCLRLauncherPalette()];
             controller = download;
             self.pendingDownloadCategory = 0;
             self.pendingDownloadRoute = nil;

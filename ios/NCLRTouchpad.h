@@ -25,9 +25,11 @@ NSArray<NSString *> *NCLRTouchpadSceneTitles(void);
 NSArray<NSString *> *NCLRTouchpadSceneIdentifiers(void);
 UIView *NCLRTouchpadPreview(NCLRTouchpadProfile *profile, NSUInteger sceneIndex);
 
+@class NCLRAccountPalette;
+
 @interface NCLRTouchpadEditorController : UIViewController
 
-- (instancetype)initWithProfile:(NCLRTouchpadProfile *)profile;
+- (instancetype)initWithProfile:(NCLRTouchpadProfile *)profile palette:(NCLRAccountPalette *)palette;
 - (instancetype)initWithNibName:(nullable NSString *)nibNameOrNil bundle:(nullable NSBundle *)nibBundleOrNil NS_UNAVAILABLE;
 - (instancetype)initWithCoder:(NSCoder *)coder NS_UNAVAILABLE;
 

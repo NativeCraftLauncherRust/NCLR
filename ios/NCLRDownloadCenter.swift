@@ -1927,9 +1927,12 @@ private final class NCLRDownloadCenterModel: ObservableObject {
 @objc(NCLRDownloadCenterController)
 final class NCLRDownloadCenterController: UIViewController {
     private let model = NCLRDownloadCenterModel.shared
+    private let palette: NCLRAccountPalette
 
-    @objc(initWithGameHome:gameVersion:initialCategory:route:)
-    init(gameHome: String, gameVersion: String, initialCategory: Int, route: NSDictionary?) {
+    @objc(initWithGameHome:gameVersion:initialCategory:route:palette:)
+    init(gameHome: String, gameVersion: String, initialCategory: Int, route: NSDictionary?,
+         palette: NCLRAccountPalette) {
+        self.palette = palette
         super.init(nibName: nil, bundle: nil)
         model.configure(gameHome: gameHome, gameVersion: gameVersion,
                         initialCategory: initialCategory, route: route as? [String: Any])
@@ -1940,9 +1943,13 @@ final class NCLRDownloadCenterController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .clear
-        let hosting = UIHostingController(rootView: NCLRDownloadCenterView(model: model))
-        hosting.view.backgroundColor = .clear
+        if #unavailable(iOS 16) {
+            UITableView.appearance(whenContainedInInstancesOf: [NCLRDownloadCenterController.self])
+                .backgroundColor = palette.canvasColor
+        }
+        view.backgroundColor = palette.canvasColor
+        let hosting = UIHostingController(rootView: NCLRDownloadCenterView(model: model, palette: palette))
+        hosting.view.backgroundColor = palette.canvasColor
         addChild(hosting)
         hosting.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hosting.view)
@@ -1964,60 +1971,15 @@ final class NCLRDownloadCenterController: UIViewController {
 
 private struct NCLRDownloadCenterView: View {
     @ObservedObject var model: NCLRDownloadCenterModel
+    let palette: NCLRAccountPalette
     @ObservedObject private var taskStore = NCLRDownloadTaskStore.shared
     @State private var routeActive = false
 
     var body: some View {
-        NavigationView {
-            VStack(spacing: 10) {
-                Picker("资源类型", selection: Binding(
-                    get: { model.kind }, set: { model.selectKind($0) })) {
-                    ForEach(NCLRResourceKind.allCases) { kind in
-                        Text(kind.title).tag(kind)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .accessibilityLabel("资源类型")
-
-                filterMenus
-                    .padding(.horizontal, 16)
-
-                resourceList
-            }
-            .navigationTitle("下载")
-            .navigationBarTitleDisplayMode(.large)
-            .searchable(text: Binding(get: { model.searchText },
-                                      set: { model.searchTextChanged($0) }),
-                        prompt: "搜索名称、作者或标签")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    NavigationLink(destination: NCLRDownloadTasksView(model: model)) {
-                        Image(systemName: "arrow.down.to.line.compact")
-                    }
-                    .accessibilityLabel("下载任务")
-                    .overlay(alignment: .topTrailing) {
-                        if taskStore.jobs.contains(where: { !$0.state.isTerminal }) {
-                            Circle().fill(Color.accentColor).frame(width: 7, height: 7)
-                                .offset(x: 1, y: -1).accessibilityHidden(true)
-                        }
-                    }
-                }
-            }
-            .background {
-                NavigationLink(destination: Group {
-                    if let resource = model.routeResource {
-                        NCLRResourceDetailView(resource: resource, model: model)
-                    } else {
-                        ProgressView()
-                    }
-                }, isActive: $routeActive) { EmptyView() }
-                    .frame(width: 0, height: 0).hidden()
-            }
-        }
-        .navigationViewStyle(StackNavigationViewStyle())
+        navigation
+        .tint(palette.accent)
         .sheet(item: $model.versionPickerResource) { resource in
-            NCLRVersionPickerView(resource: resource, model: model)
+            NCLRVersionPickerView(resource: resource, model: model, palette: palette)
         }
         .alert(isPresented: Binding(get: { model.presentationError != nil },
                                     set: { if !$0 { model.presentationError = nil } })) {
@@ -2037,95 +1999,193 @@ private struct NCLRDownloadCenterView: View {
         }
     }
 
-    private var filterMenus: some View {
-        HStack(spacing: 8) {
-            Menu {
-                Button("全部分类") { model.selectFilter(nil) }
-                ForEach(model.filters) { filter in
-                    Button(filter.name) { model.selectFilter(filter.id) }
-                }
-            } label: {
-                Label(model.filters.first(where: { $0.id == model.categoryID })?.name ?? "分类",
-                      systemImage: "line.3.horizontal.decrease.circle")
-                    .lineLimit(1)
+    @ViewBuilder private var navigation: some View {
+        if #available(iOS 16, *) {
+            NavigationStack {
+                browser
+                    .navigationDestination(isPresented: $routeActive) { routedDetail }
             }
-
-            Menu {
-                Button("全部版本") { model.selectGameVersion(nil) }
-                ForEach(model.gameVersions.prefix(80), id: \.self) { version in
-                    Button(version) { model.selectGameVersion(version) }
+        } else {
+            NavigationView {
+                browser.background {
+                    NavigationLink(destination: routedDetail, isActive: $routeActive) { EmptyView() }
+                        .frame(width: 0, height: 0)
+                        .hidden()
                 }
-            } label: {
-                Label(model.gameVersionFilter ?? "游戏版本", systemImage: "gamecontroller")
-                    .lineLimit(1)
             }
-
-            Menu {
-                ForEach(model.availableSorts) { sort in
-                    Button(sort.title) { model.selectSort(sort) }
-                }
-            } label: {
-                Label(model.sort.title, systemImage: "arrow.up.arrow.down")
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
+            .navigationViewStyle(.stack)
         }
-        .font(.subheadline)
-        .buttonStyle(.borderless)
-        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var browser: some View {
+        if #available(iOS 27.1, *) {
+            resourceBrowser.toolbarVerticalBehavior(.disabled)
+        } else {
+            resourceBrowser
+        }
+    }
+
+    private var searchPlacement: SearchFieldPlacement {
+        if #available(iOS 26, *) { return .toolbar }
+        return .navigationBarDrawer(displayMode: .automatic)
+    }
+
+    private var resourceBrowser: some View {
+        resourceList
+        .background { palette.canvas.ignoresSafeArea() }
+        .navigationTitle("下载")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: Binding(get: { model.searchText }, set: model.searchTextChanged),
+                    placement: searchPlacement,
+                    prompt: "搜索名称、作者或标签")
+        .toolbar {
+            let title = ToolbarItem(placement: .navigationBarLeading) {
+                Text("下载")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            if #available(iOS 26, *) {
+                title.sharedBackgroundVisibility(.hidden)
+            } else {
+                title
+            }
+            ToolbarItem(placement: .principal) {
+                Picker("资源类型", selection: Binding(get: { model.kind }, set: model.selectKind)) {
+                    ForEach(NCLRResourceKind.allCases) { kind in
+                        Text(kind.title).tag(kind)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                filterMenu
+                NavigationLink(destination: NCLRDownloadTasksView(model: model, palette: palette)) {
+                    Image(systemName: "arrow.down.to.line.compact")
+                }
+                .accessibilityLabel("下载任务")
+                .tint(palette.foreground)
+                .overlay(alignment: .topTrailing) {
+                    if taskStore.jobs.contains(where: { !$0.state.isTerminal }) {
+                        Circle().fill(palette.accent).frame(width: 7, height: 7)
+                            .offset(x: 1, y: -1).accessibilityHidden(true)
+                    }
+                }
+            }
+            if #available(iOS 26, *) {
+                DefaultToolbarItem(kind: .search, placement: .bottomBar)
+            }
+        }
+    }
+
+    @ViewBuilder private var routedDetail: some View {
+        if let resource = model.routeResource {
+            NCLRResourceDetailView(resource: resource, model: model, palette: palette)
+        }
+    }
+
+    private var filterMenu: some View {
+        let selectedCategory = model.filters.first { $0.id == model.categoryID }?.name
+        let versions = model.gameVersions.prefix(80)
+        let hasFilters = model.categoryID != nil || model.gameVersionFilter != nil || model.sort != .downloads
+
+        return Menu {
+            Picker("分类", selection: Binding(get: { model.categoryID }, set: model.selectFilter)) {
+                Text("全部分类").tag(nil as String?)
+                if let category = model.categoryID, selectedCategory == nil {
+                    Text(category).tag(Optional(category))
+                }
+                ForEach(model.filters) { filter in
+                    Text(filter.name).tag(Optional(filter.id))
+                }
+            }
+            Picker("游戏版本", selection: Binding(get: { model.gameVersionFilter }, set: model.selectGameVersion)) {
+                Text("全部版本").tag(nil as String?)
+                if let version = model.gameVersionFilter, !versions.contains(version) {
+                    Text(version).tag(Optional(version))
+                }
+                ForEach(versions, id: \.self) { version in
+                    Text(version).tag(Optional(version))
+                }
+            }
+            Picker("排序", selection: Binding(get: { model.sort }, set: model.selectSort)) {
+                ForEach(model.availableSorts) { sort in
+                    Text(sort.title).tag(sort)
+                }
+            }
+        } label: {
+            Label("筛选与排序", systemImage: "line.3.horizontal.decrease.circle")
+                .labelStyle(.iconOnly)
+        }
+        .pickerStyle(.menu)
+        .tint(hasFilters ? palette.accent : palette.foreground)
+        .accessibilityValue([
+            selectedCategory ?? model.categoryID ?? "全部分类",
+            model.gameVersionFilter ?? "全部版本",
+            model.sort.title,
+        ].joined(separator: "，"))
     }
 
     private var resourceList: some View {
-        List {
-            if model.isLoading && model.items.isEmpty {
-                HStack { Spacer(); ProgressView("正在加载资源…"); Spacer() }
-                    .listRowSeparator(.hidden)
-            }
-            if let error = model.errorMessage, model.items.isEmpty {
-                VStack(spacing: 12) {
-                    Text(error).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Button("重试") { model.retrySearch() }.buttonStyle(.borderedProminent)
+        let paginationIDs = Set(model.items.suffix(5).map(\.id))
+        return List {
+            Section {
+                if model.isLoading && model.items.isEmpty {
+                    HStack { Spacer(); ProgressView("正在加载资源…"); Spacer() }
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(palette.surface)
                 }
-                .frame(maxWidth: .infinity).padding(.vertical, 30)
-                .listRowSeparator(.hidden)
-            }
-            if !model.isLoading && model.items.isEmpty && model.errorMessage == nil {
-                Text("没有找到资源。")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 28)
-                    .listRowSeparator(.hidden)
-            }
-            ForEach(model.items.indices, id: \.self) { index in
-                let resource = model.items[index]
-                NCLRResourceRow(resource: resource,
-                    installedText: model.installedSummary(for: resource),
-                    onOpen: { resource in model.openResource(resource) },
-                    onDownload: { model.showVersions(for: resource) })
-                    .id(resource.id)
-                    .onAppear {
-                        model.rememberVisible(resource)
-                        if index >= model.items.count - 5 { model.loadMore() }
+                if let error = model.errorMessage, model.items.isEmpty {
+                    VStack(spacing: 12) {
+                        Text(error).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button("重试") { model.retrySearch() }.buttonStyle(.borderedProminent)
                     }
-            }
-            if let error = model.errorMessage, !model.items.isEmpty {
-                HStack {
-                    Text(error).font(.footnote).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("重试") { model.retrySearch() }
-                }
-            }
-            if model.isLoading && !model.items.isEmpty {
-                HStack { Spacer(); ProgressView(); Spacer() }.listRowSeparator(.hidden)
-            }
-            if !model.hasMore && !model.items.isEmpty {
-                Text("已显示全部结果")
-                    .font(.footnote).foregroundStyle(.tertiary)
-                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity).padding(.vertical, 30)
                     .listRowSeparator(.hidden)
+                    .listRowBackground(palette.surface)
+                }
+                if !model.isLoading && model.items.isEmpty && model.errorMessage == nil {
+                    Text("没有找到资源。")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 28)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(palette.surface)
+                }
+                ForEach(model.items) { resource in
+                    NCLRResourceRow(
+                        resource: resource, installedText: model.installedSummary(for: resource),
+                        palette: palette, onOpen: { model.openResource(resource) },
+                        onDownload: { model.showVersions(for: resource) }
+                    )
+                        .listRowBackground(palette.surface)
+                        .onAppear {
+                            model.rememberVisible(resource)
+                            if paginationIDs.contains(resource.id) { model.loadMore() }
+                        }
+                }
+                if let error = model.errorMessage, !model.items.isEmpty {
+                    HStack {
+                        Text(error).font(.footnote).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("重试") { model.retrySearch() }
+                    }
+                    .listRowBackground(palette.surface)
+                }
+                if model.isLoading && !model.items.isEmpty {
+                    HStack { Spacer(); ProgressView(); Spacer() }.listRowSeparator(.hidden)
+                        .listRowBackground(palette.surface)
+                }
+                if !model.hasMore && !model.items.isEmpty {
+                    Text("已显示全部结果")
+                        .font(.footnote).foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity).padding(.vertical, 8)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(palette.surface)
+                }
             }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
+        .nclrLauncherScrollBackground()
         .refreshable { await model.refreshCurrentPage() }
     }
 }
@@ -2133,48 +2193,72 @@ private struct NCLRDownloadCenterView: View {
 private struct NCLRResourceRow: View {
     let resource: NCLRResource
     let installedText: String?
-    let onOpen: (NCLRResource) -> Void
+    let palette: NCLRAccountPalette
+    let onOpen: () -> Void
     let onDownload: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         HStack(spacing: 10) {
-            Button { onOpen(resource) } label: {
-                HStack(alignment: .top, spacing: 12) {
-                    NCLRResourceIcon(resource: resource, size: 48)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(resource.name).font(.headline).lineLimit(2)
+            Button(action: onOpen) {
+                HStack(spacing: 10) {
+                    NCLRResourceIcon(resource: resource, size: 36)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(resource.name)
+                            .font(.headline)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                         if !resource.summary.isEmpty {
                             Text(resource.summary).font(.subheadline).foregroundStyle(.secondary)
-                                .lineLimit(2)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                         }
-                        HStack(spacing: 8) {
-                            if let author = resource.author { Text(author).lineLimit(1) }
-                            if let downloads = resource.downloads {
-                                Label(downloadCount(downloads), systemImage: "arrow.down")
-                                    .labelStyle(.titleAndIcon)
-                            }
-                        }
-                        .font(.caption).foregroundStyle(.secondary)
-                        if let installedText {
-                            Text(installedText).font(.caption.weight(.semibold))
-                                .foregroundStyle(installedText.hasPrefix("可更新") ? .orange : .accentColor)
-                        }
+                        metadata
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
             Button(action: onDownload) {
-                Image(systemName: "arrow.down.circle.fill")
-                    .font(.system(size: 22, weight: .semibold))
-                    .frame(width: 44, height: 44)
+                Image(systemName: "arrow.down.circle")
+                    .imageScale(.large)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderless)
+            .tint(palette.foreground)
             .accessibilityLabel("选择版本并安装 \(resource.name)")
         }
-        .padding(.vertical, 5)
+    }
+
+    @ViewBuilder private var metadata: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 3) { metadataItems }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } else {
+            HStack(spacing: 8) { metadataItems }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder private var metadataItems: some View {
+        if let author = resource.author {
+            Text(author)
+        }
+        if let downloads = resource.downloads {
+            Label(downloadCount(downloads), systemImage: "arrow.down")
+                .accessibilityLabel("下载 \(downloadCount(downloads)) 次")
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        if let installedText {
+            Text(installedText)
+                .fontWeight(.semibold)
+                .foregroundStyle(installedText.hasPrefix("可更新") ? .orange : palette.accent)
+                .layoutPriority(1)
+        }
     }
 }
 
@@ -2210,6 +2294,7 @@ private struct NCLRResourceIcon: View {
 
 private struct NCLRDownloadTasksView: View {
     @ObservedObject var model: NCLRDownloadCenterModel
+    let palette: NCLRAccountPalette
     @ObservedObject private var taskStore = NCLRDownloadTaskStore.shared
 
     var body: some View {
@@ -2225,8 +2310,10 @@ private struct NCLRDownloadTasksView: View {
                     }
                 }
                 .disabled(model.isCheckingUpdates)
+                .listRowBackground(palette.surface)
                 if let message = model.updateCheckMessage {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
+                        .listRowBackground(palette.surface)
                 }
             }
 
@@ -2236,6 +2323,7 @@ private struct NCLRDownloadTasksView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 30)
                     .listRowSeparator(.hidden)
+                    .listRowBackground(palette.canvas)
             }
 
             ForEach(taskStore.jobs) { job in
@@ -2272,9 +2360,12 @@ private struct NCLRDownloadTasksView: View {
                     }
                 }
                 .padding(.vertical, 5)
+                .listRowBackground(palette.surface)
             }
         }
         .listStyle(.insetGrouped)
+        .nclrLauncherScrollBackground()
+        .background { palette.canvas.ignoresSafeArea() }
         .navigationTitle("下载任务")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -2283,6 +2374,7 @@ private struct NCLRDownloadTasksView: View {
 private struct NCLRResourceDetailView: View {
     let resource: NCLRResource
     @ObservedObject var model: NCLRDownloadCenterModel
+    let palette: NCLRAccountPalette
     @State private var confirmationVersion: NCLRResourceVersion?
     @State private var showingConfirmation = false
 
@@ -2303,14 +2395,16 @@ private struct NCLRResourceDetailView: View {
                 .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .background { palette.canvas.ignoresSafeArea() }
         .navigationTitle(resource.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
-                NavigationLink(destination: NCLRDownloadTasksView(model: model)) {
+                NavigationLink(destination: NCLRDownloadTasksView(model: model, palette: palette)) {
                     Image(systemName: "arrow.down.to.line.compact")
                 }
                 .accessibilityLabel("下载任务")
+                .tint(palette.foreground)
             }
         }
         .task { await model.loadDetails(for: resource) }
@@ -2464,7 +2558,7 @@ private struct NCLRResourceDetailView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func confirmationText(_ version: NCLRResourceVersion) -> String {
@@ -2483,6 +2577,7 @@ private struct NCLRResourceDetailView: View {
 private struct NCLRVersionPickerView: View {
     let resource: NCLRResource
     @ObservedObject var model: NCLRDownloadCenterModel
+    let palette: NCLRAccountPalette
     @Environment(\.dismiss) private var dismiss
     @State private var confirmationVersion: NCLRResourceVersion?
     @State private var showingConfirmation = false
@@ -2494,7 +2589,8 @@ private struct NCLRVersionPickerView: View {
             Group {
                 if let details {
                     List { ForEach(details.versions) { version in versionRow(version) } }
-                    .listStyle(.plain)
+                        .listStyle(.plain)
+                        .nclrLauncherScrollBackground()
                 } else if model.detailLoading.contains(resource.id) {
                     ProgressView("正在读取版本…")
                 } else {
@@ -2506,11 +2602,14 @@ private struct NCLRVersionPickerView: View {
                     .padding()
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { palette.canvas.ignoresSafeArea() }
             .navigationTitle("选择版本")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("关闭") { dismiss() }
+                        .tint(palette.foreground)
                 }
             }
         }
@@ -2547,7 +2646,7 @@ private struct NCLRVersionPickerView: View {
                     Text(version.name).font(.headline)
                     Spacer()
                     if isPreferred {
-                        Text("推荐").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+                        Text("推荐").font(.caption.weight(.semibold)).foregroundStyle(palette.accent)
                     }
                 }
                 Text("\(version.version) · \(sizeText)")
@@ -2566,6 +2665,7 @@ private struct NCLRVersionPickerView: View {
         }
         .buttonStyle(.plain)
         .disabled(!version.available)
+        .listRowBackground(palette.surface)
     }
 }
 

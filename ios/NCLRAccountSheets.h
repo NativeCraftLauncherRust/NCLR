@@ -3,6 +3,8 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface NCLRAccountPalette : NSObject
+@property (nonatomic, readonly) UIColor *canvasColor;
+@property (nonatomic, readonly) UIColor *surfaceColor;
 - (instancetype)initWithCanvas:(UIColor *)canvas surface:(UIColor *)surface
                          accent:(UIColor *)accent foreground:(UIColor *)foreground secondary:(UIColor *)secondary;
 @end
