@@ -90,3 +90,10 @@ Last reviewed 2026-12-09
 - 2026-12-07 手柄图标尺寸修复 IPA 为 `dist/controller-hint-20261207/NCLR-Controller-Hint-20261207-unsigned.ipa`，SHA-256 为 `5f6741e4c905fab4534e221043ccfe49d7f0accdf53ca0ffa64963faab508e86`。干净基线的正序、重复 prepare 和逆序移除通过。宿主机 hint 7、pad 33、HUD kit 47（含 hint，1 项原有忽略）、触控 102 项通过，arm64 iOS 编译、正式 IPA 验证和签名严格校验通过。最终 Mach-O 反汇编核对图标高度 10、坐标偏移 -1 和标记外伸 2.5；包内全部 236 个资源及编译嵌入的 144 张 PNG 与原始文件一致。按用户要求跳过模拟器，真机视觉验收待用户确认。
 
 - Issue #31（2026-12-08）确认 Microsoft OAuth 虽申请 `offline_access`，旧实现却丢弃 `refresh_token`，只保存短期 Minecraft token。`ios/NCLRAuthSession` 统一交互登录和续期的 OAuth/Xbox/XSTS/Minecraft 交换；`NCLRAuth` 按账号在 Keychain 保存 `:microsoft-refresh` 和 `:microsoft-access`，先保存轮换结果再交换，使用账号 generation 阻止在途续期恢复已删除账号。续期入口为 `refreshAccount:completion:`；启动、账号切换、皮肤设置、首页和前台通知调用它。授权终态错误才清理续期凭据，其他失败保留。`scripts/test-auth-refresh.sh` 用 macOS NSURLProtocol 覆盖 JWT 边界、表单、轮换、完整交换和失败分类；UI 对象编译不编译引擎。游戏内会话仍为启动时固定，运行中替换 token 需要后续引擎侧工作。
+
+## Java 模组导入边界（2026-12-10）
+
+- JAR 导入使用 ios/NCLRJavaMods.m，UIKit 导入回调在后台执行 ZIP 校验，再回主线程刷新列表。HMOD 导入继续在主线程更新 Store。
+- HMOD 使用 horizon-mods.txt 的开关，Java 模组使用独立的 NCLRJavaModsEnabled，避免相同 ID 混写。JAR 导入成功重置该 ID 为关闭状态。
+- 导入阶段未修改 Rust 引擎和 Horizon overlay。正式 Fabric Loader、JVM 生命周期和 Rust 游戏事件桥接仍待实现，JAR 识别成功不可记录为游戏兼容成功。
+- 导入回归执行 python3 scripts/test-java-import.py，IPA 验证还需 scripts/verify-launcher-ipa.sh。用户要求继续暂停真机测试。

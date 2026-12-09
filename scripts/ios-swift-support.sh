@@ -93,6 +93,15 @@ nclr_compile_ios_sources() {
         IOS_OBJECTS+=("$objects/NCLRModCommunity.o")
     fi
 
+    if grep -Fq '#import "NCLRJavaMods.h"' "$source"; then
+        xcrun --sdk "$SDK_NAME" clang \
+            -target "$IOS_TARGET" -isysroot "$SDK" \
+            -fobjc-arc -O2 -I "$ROOT/ios" \
+            -c "$ROOT/ios/NCLRJavaMods.m" -o "$objects/NCLRJavaMods.o"
+        IOS_OBJECTS+=("$objects/NCLRJavaMods.o")
+        IOS_LINKER+=(-lz)
+    fi
+
     if nclr_uses_touchpad_layout "$source"; then
         xcrun --sdk "$SDK_NAME" clang \
             -target "$IOS_TARGET" -isysroot "$SDK" \

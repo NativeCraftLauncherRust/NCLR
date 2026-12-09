@@ -9,6 +9,7 @@
 #import "NCLRResourceDownloader.h"
 #import "NCLRDownloadCenter.h"
 #import "NCLRModCommunity.h"
+#import "NCLRJavaMods.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMotion/CoreMotion.h>
 #import <CoreImage/CoreImage.h>
@@ -3123,6 +3124,8 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 @property (nonatomic, assign) BOOL enabled;
 @property (nonatomic, assign) BOOL versionMismatch;
 @property (nonatomic, copy) NSString *identifier;
+@property (nonatomic, copy) NSDictionary *javaMetadata;
+@property (nonatomic, copy) NSString *loadError;
 @end
 
 @implementation NCLRMod
@@ -3804,6 +3807,7 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size) {
 - (void)setMod:(NCLRMod *)mod enabled:(BOOL)enabled;
 - (NSString *)versionsDirectory;
 - (NSString *)modsDirectory;
+- (NSString *)javaModsDirectory;
 - (NSString *)configPath;
 @end
 
@@ -3835,6 +3839,12 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size) {
     // Horizon reads content mods from `horizon-mods`, not the old `mods`
     // folder. Keep the launcher's import destination in sync with the engine.
     NSString *path = [NCLRDocuments() stringByAppendingPathComponent:@"horizon-mods"];
+    NCLRCreateDirectory(path);
+    return path;
+}
+
+- (NSString *)javaModsDirectory {
+    NSString *path = [NCLRDocuments() stringByAppendingPathComponent:@"mods-java"];
     NCLRCreateDirectory(path);
     return path;
 }
@@ -3974,15 +3984,41 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size) {
         mod.enabled = gameSwitch != nil ? gameSwitch.boolValue : [enabled[file] boolValue];
         [self.mods addObject:mod];
     }
+    NSDictionary *javaEnabled = [NSUserDefaults.standardUserDefaults dictionaryForKey:@"NCLRJavaModsEnabled"] ?: @{};
+    for (NSString *file in [NSFileManager.defaultManager contentsOfDirectoryAtPath:self.javaModsDirectory error:nil]) {
+        if (![file.pathExtension.lowercaseString isEqual:@"jar"]) continue;
+        NCLRMod *mod = [NCLRMod new];
+        mod.name = file;
+        mod.path = [self.javaModsDirectory stringByAppendingPathComponent:file];
+        NSError *problem = nil;
+        mod.javaMetadata = NCLRJavaModInspect(mod.path, &problem);
+        mod.loadError = problem.localizedDescription;
+        mod.identifier = mod.javaMetadata[@"id"] ?: file;
+        mod.size = [[NSFileManager.defaultManager attributesOfItemAtPath:mod.path error:nil][NSFileSize] unsignedLongLongValue];
+        mod.enabled = [javaEnabled[mod.identifier] boolValue];
+        [self.mods addObject:mod];
+    }
     [self.mods sortUsingComparator:^NSComparisonResult(NCLRMod *a, NCLRMod *b) {
         return [a.name localizedCaseInsensitiveCompare:b.name];
     }];
 }
 
 - (BOOL)importModAtURL:(NSURL *)url error:(NSString **)error {
+    if ([url.pathExtension.lowercaseString isEqualToString:@"jar"]) {
+        NSError *problem = nil;
+        NSDictionary *info = NCLRJavaModImport(url, self.javaModsDirectory, &problem);
+        if (!info && error) *error = problem.localizedDescription ?: @"无法导入 JAR。";
+        if (info) {
+            NSMutableDictionary *states = [[NSUserDefaults.standardUserDefaults dictionaryForKey:@"NCLRJavaModsEnabled"] mutableCopy]
+                ?: [NSMutableDictionary dictionary];
+            states[info[@"id"]] = @NO;
+            [NSUserDefaults.standardUserDefaults setObject:states forKey:@"NCLRJavaModsEnabled"];
+        }
+        return info != nil;
+    }
     if (![url.pathExtension.lowercaseString isEqualToString:@"hmod"]) {
         if (error) {
-            *error = @"Horizon 只加载 .hmod 模组；Java .jar 需要先用 horizon-port-pack 移植。";
+            *error = @"请选择 .hmod 或 Fabric .jar 模组。";
         }
         return NO;
     }
@@ -4011,12 +4047,20 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size) {
 }
 
 - (void)deleteMod:(NCLRMod *)mod {
-    NCLRWriteModSwitch(mod.identifier, NO, YES);
+    if (![mod.path.pathExtension.lowercaseString isEqual:@"jar"]) NCLRWriteModSwitch(mod.identifier, NO, YES);
     [[NSFileManager defaultManager] removeItemAtPath:mod.path error:nil];
     [self reloadMods];
 }
 
 - (void)setMod:(NCLRMod *)mod enabled:(BOOL)enabled {
+    if ([mod.path.pathExtension.lowercaseString isEqual:@"jar"]) {
+        NSMutableDictionary *states = [[NSUserDefaults.standardUserDefaults dictionaryForKey:@"NCLRJavaModsEnabled"] mutableCopy]
+            ?: [NSMutableDictionary dictionary];
+        states[mod.identifier] = @(enabled);
+        [NSUserDefaults.standardUserDefaults setObject:states forKey:@"NCLRJavaModsEnabled"];
+        mod.enabled = enabled;
+        return;
+    }
     NSMutableDictionary *values = [[[NSUserDefaults standardUserDefaults]
         dictionaryForKey:@"NCLRModsEnabled"] mutableCopy] ?: [NSMutableDictionary dictionary];
     values[mod.name] = @(enabled);
@@ -5631,6 +5675,14 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 
 - (void)launchGameIfReady {
     if (NCLRHardwareGameActive || NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
+    [NCLRStore.shared reloadMods];
+    for (NCLRMod *mod in NCLRStore.shared.mods) {
+        if ([mod.path.pathExtension.lowercaseString isEqual:@"jar"] && mod.enabled) {
+            [self showLaunchError:[NSString stringWithFormat:
+                @"已选择 Java 模组 %@。当前构建已实现 JAR 导入管理，Fabric 游戏运行桥接仍在开发。请在模组页关闭 Java 模组后启动游戏。", mod.name]];
+            return;
+        }
+    }
     NCLRAuth *auth = NCLRAuth.shared;
     __block NSDictionary *account = auth.selectedAccount;
     NSString *type = account[@"type"];
@@ -5884,6 +5936,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 
 @interface NCLRModsController : NCLRPageController <UIDocumentPickerDelegate>
 @property (nonatomic, copy) NSSet<NSString *> *versionWarnings;
+@property (nonatomic) BOOL importing;
 @end
 
 @implementation NCLRModsController
@@ -5893,12 +5946,14 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     __weak typeof(self) weakSelf = self;
     [self hostPage:@"mods" values:@{
         @"title": @"模组",
-        @"empty": @"还没有模组。点击右上角导入 .hmod 文件；Java .jar 不会被 Horizon 加载。",
+        @"empty": @"还没有模组。点击右上角导入 .hmod 或 Fabric .jar 文件。",
         @"refusals": NCLRWasmRefusalText() ?: @"",
         @"rows": [self modRows],
     } action:^(NSString *action, NSDictionary *values) {
         if ([action isEqual:@"import"]) [weakSelf importTapped];
         else if ([action isEqual:@"download"]) [weakSelf downloadTapped];
+        else if ([action isEqual:@"details"]) [weakSelf showModAtIndex:[values[@"index"] integerValue]];
+        else if ([action isEqual:@"delete"]) [weakSelf confirmDeleteAtIndex:[values[@"index"] integerValue]];
         else if ([action isEqual:@"toggle"]) [weakSelf setModAtIndex:[values[@"index"] integerValue]
                                                             enabled:[values[@"enabled"] boolValue]];
     }];
@@ -5918,14 +5973,19 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     NSMutableArray *rows = [NSMutableArray array];
     [NCLRStore.shared.mods enumerateObjectsUsingBlock:^(NCLRMod *mod, NSUInteger index, BOOL *stop) {
         NSString *detail = [NSString stringWithFormat:@"horizon-mods/%@ · %llu KB", mod.name, mod.size / 1024];
+        BOOL java = [mod.path.pathExtension.lowercaseString isEqual:@"jar"];
+        if (java) detail = [NSString stringWithFormat:@"Fabric · %@ · %@ · %llu KB\n%@",
+            mod.javaMetadata[@"version"] ?: @"未知版本", mod.identifier, mod.size / 1024,
+            mod.loadError ?: @"已识别 · 运行桥接待完成"];
         BOOL warning = mod.versionMismatch || [self.versionWarnings containsObject:mod.name];
-        [rows addObject:@{@"id": mod.path, @"title": mod.name, @"detail": detail,
+        [rows addObject:@{@"id": mod.path, @"title": mod.javaMetadata[@"name"] ?: mod.name, @"detail": detail,
                           @"warning": @(warning), @"index": @(index), @"enabled": @(mod.enabled)}];
     }];
     return rows;
 }
 
 - (void)importTapped {
+    if (self.importing) return;
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
         initWithDocumentTypes:@[@"public.data"] inMode:UIDocumentPickerModeImport];
     picker.delegate = self;
@@ -5939,16 +5999,66 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller
     didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    NSString *error = nil;
-    if (![NCLRStore.shared importModAtURL:urls.firstObject error:&error]) {
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"导入失败"
-                                                                       message:error ?: @"无法导入"
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-        [self presentViewController:alert animated:YES completion:nil];
-        return;
+    if (self.importing || !urls.count) return;
+    self.importing = YES;
+    [self.pageContent updateValues:@{@"importing": @YES}];
+    NSURL *url = urls.firstObject;
+    // ZIP validation can read many entries. Keep the file picker and launcher responsive.
+    void (^importFile)(void) = ^{
+        NSString *problem = nil;
+        BOOL imported = [NCLRStore.shared importModAtURL:url error:&problem];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.importing = NO;
+            [NCLRStore.shared reloadMods];
+            [self.pageContent updateValues:@{@"importing": @NO, @"rows": [self modRows]}];
+            if (!imported) {
+                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"导入失败"
+                    message:problem ?: @"无法导入" preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+                [self presentViewController:alert animated:YES completion:nil];
+                return;
+            }
+            if (self.onDataChanged) self.onDataChanged();
+        });
+    };
+    if ([url.pathExtension.lowercaseString isEqual:@"jar"]) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), importFile);
+    } else {
+        importFile();
     }
-    if (self.onDataChanged) self.onDataChanged();
+}
+
+- (void)showModAtIndex:(NSInteger)index {
+    if (index < 0 || index >= (NSInteger)NCLRStore.shared.mods.count) return;
+    NCLRMod *mod = NCLRStore.shared.mods[index];
+    NSString *details = mod.javaMetadata ? NCLRJavaModDetails(mod.javaMetadata) : mod.loadError ?: mod.name;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:mod.javaMetadata[@"name"] ?: mod.name
+        message:details preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)confirmDeleteAtIndex:(NSInteger)index {
+    if (index < 0 || index >= (NSInteger)NCLRStore.shared.mods.count) return;
+    NCLRMod *mod = NCLRStore.shared.mods[index];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"删除模组？"
+        message:[NSString stringWithFormat:@"%@\n移除模组可能导致相关存档内容丢失，请先备份存档。", mod.name]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"删除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        NSError *problem = nil;
+        if (![NSFileManager.defaultManager removeItemAtPath:mod.path error:&problem]) {
+            UIAlertController *failure = [UIAlertController alertControllerWithTitle:@"删除失败"
+                message:problem.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+            [failure addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:failure animated:YES completion:nil];
+            return;
+        }
+        [NCLRStore.shared deleteMod:mod];
+        [self.pageContent updateValues:@{@"rows": [self modRows]}];
+        if (self.onDataChanged) self.onDataChanged();
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)setModAtIndex:(NSInteger)index enabled:(BOOL)enabled {

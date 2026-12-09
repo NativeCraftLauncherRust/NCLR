@@ -145,6 +145,15 @@ if grep -Fq 'NCLRLocalModInfo(' "$SOURCE"; then
     grep -Fq '_horizon_ios_mod_target_versions' "$UPLOAD/symbols.txt"
 fi
 
+if grep -Fq '#import "NCLRJavaMods.h"' "$SOURCE"; then
+    for symbol in NCLRJavaModInspect NCLRJavaModImport NCLRJavaModDetails; do
+        grep -Eq "[[:space:]]_$symbol$" "$UPLOAD/symbols.txt"
+    done
+    grep -Fxq 'fabric.mod.json' "$UPLOAD/strings.txt"
+    grep -Fxq 'mods-java' "$UPLOAD/strings.txt"
+    grep -Fxq 'NCLRJavaModsEnabled' "$UPLOAD/strings.txt"
+fi
+
 SHA256="$(shasum -a 256 "$IPA" | awk '{print $1}')"
 printf 'ipa: %s\n' "$IPA"
 printf 'source: %s\n' "$SOURCE"

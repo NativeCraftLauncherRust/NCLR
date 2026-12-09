@@ -78,6 +78,7 @@ sources = [
     root / "port/hzr-community/src/registry.rs", root / "port/hzr-community/src/package.rs",
     root / "ios/NCLRAccountSheets.swift", root / "ios/NCLRAccountSheets.h",
     root / "ios/NCLRAuthSession.m", root / "ios/NCLRAuthSession.h",
+    root / "ios/NCLRJavaMods.m", root / "ios/NCLRJavaMods.h",
     root / "ios/NCLRTouchpad.m", root / "ios/NCLRTouchpad.h",
     root / "patches/ios-gamemode-touchpad.patch",
     root / "patches/ios-workbench-right-click.patch",

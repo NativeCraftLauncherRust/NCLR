@@ -26,6 +26,13 @@ grep -q 'initWithConcurrency:concurrency' "$MAIN_SOURCE"
 grep -q 'downloadConcurrencyChanged:' "$MAIN_SOURCE"
 grep -q 'downloadSourceChanged:' "$MAIN_SOURCE"
 
+if grep -Fq '#import "NCLRJavaMods.h"' "$MAIN_SOURCE"; then
+    test -s "$ROOT/ios/NCLRJavaMods.h"
+    test -s "$ROOT/ios/NCLRJavaMods.m"
+    grep -Fq 'NCLRJavaModImport(url' "$MAIN_SOURCE"
+    grep -Fq 'mods-java' "$MAIN_SOURCE"
+fi
+
 if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
     test -s "$ROOT/ios/NCLRSidebar.swift"
     test -s "$ROOT/ios/NCLRSidebar.h"

@@ -1,6 +1,6 @@
 # 用户界面功能
 
-Last reviewed 2026-12-08
+Last reviewed 2026-12-10
 
 ## SwiftUI 侧边栏
 
@@ -96,3 +96,13 @@ Last reviewed 2026-12-08
 - Microsoft 登录同时保存 Minecraft 访问令牌、Microsoft 续期令牌和短期 Microsoft 访问令牌。启动、切换账号、应用皮肤及回到启动器前台时自动续期，续期凭据轮换先写入 Keychain；同一账号的并发续期合并。授权被拒绝时提示重新登录，断网、5xx 和异常响应保留凭据供下次重试。旧版本已过期且没有续期凭据的账号仍需重新登录。
 - 续期覆盖启动器侧会话。引擎在 `NCLRGameLaunchCoordinator` 启动时读取一次性 session 文件，运行期间没有会话替换接口；游戏内联机令牌失效仍需退出后重新启动。
 - 创建离线账号时可导入 64×64 或 64×32 PNG。登录表单和设置浮窗的内容使用 SwiftUI。创建时可以选择手臂模型和设置披风。未选择皮肤时自动显示史蒂夫，头像与角色使用像素采样。账号详情可换皮肤、调整手臂模型、设置披风和恢复默认。游戏大厅预览与引擎启动使用同一皮肤。默认皮肤为用户提供的原始 PNG，打包时保留原始字节。
+
+## Fabric JAR 导入管理
+
+- 原有模组页接受 HMOD 与 Fabric JAR，JAR 保存在 Documents/mods-java。NCLRJavaMods.m 校验 ZIP 目录、本地条目、CRC、路径、符号链接和原生动态库，并读取 fabric.mod.json 及声明的嵌套 JAR。
+- JAR 上限 256 MB，所有层合计最多 50000 条目、1 GiB 展开内容，元数据上限 1 MiB，嵌套最多四层、单个嵌套 JAR 上限 64 MiB。分卷和 ZIP64 会显示明确错误。
+- 导入使用同目录 staging 和原子移动，保留原始文件字节。重复顶层模组 ID、同名目标和损坏输入会返回错误，现有文件保留。
+- 同一列表展示名称、类型、版本、ID 和实际识别状态。系统菜单提供详情及删除，删除前提示存档影响。详情展示作者、描述、依赖和直接嵌套模组。
+- 新导入 JAR 默认关闭。选择状态保存于 NCLRJavaModsEnabled。当前产品的 Fabric 运行桥接仍待实现，选择 Java 模组后启动会明确提示返回模组页关闭该选择。识别状态与依赖、功能验收分开显示。
+- scripts/test-java-import.py 用生产 Objective-C 实现执行 38 项宿主机检查，启用 AddressSanitizer 和 UndefinedBehaviorSanitizer。官方 Fabric API 0.165.0+26.3 的原始 JAR 及其 44 个内嵌 JAR 另经宿主机导入验证。游戏加载、Mixin、Java 游戏事件和存档互通仍待实现与验证。
+- scripts/ios-swift-support.sh 编译导入模块并链接系统 zlib，scripts/verify-launcher-ipa.sh 验证最终二进制中的导入函数和元数据字符串。此阶段复用现有引擎静态库。真机和模拟器交互验证尚未执行。

@@ -1,6 +1,6 @@
 # NCLR 项目上下文
 
-Last reviewed 2026-12-08
+Last reviewed 2026-12-10
 
 - [features.md](features.md) 记录 SwiftUI 侧边栏、原生资源下载中心、页面转场、动效开关与触控控制器。
 - [memory.md](memory.md) 记录实现稳定性、后台下载恢复和构建约束。
