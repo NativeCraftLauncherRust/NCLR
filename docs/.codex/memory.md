@@ -1,6 +1,10 @@
 # 实现记忆
 
-Last reviewed 2026-12-08
+Last reviewed 2026-12-09
+
+- 独立 Java 运行时验证入口是 `tests/java-runtime/main.m`，构建入口是 `tests/java-runtime/build.py`，使用现有 Zero 静态库。`ProbeSceneDelegate` 与场景清单共同负责窗口启动，App delegate 持有验证控制器以复用进程内 JVM。
+- Zero iOS 验证包必须保留并导出 java、zip、net、nio、jimage 静态库入口，HotSpot 使用 `dlsym` 查找它们。当前上游从可执行文件所在目录加 `lib` 推导 Java home，解包类库与配置分别位于该目录的 `modules/java.base`、`conf` 和 `lib`。标准类库资源通过 OpenJDK 的 `java.base-copy java.base-gendata` 生成。
+- 2026-12-09 的独立验证包在 iPadOS 27.2.1 真机上脱离调试器通过 11 项检查，涵盖 Java 26 类文件、反射、Lambda、MethodHandle、线程、JNI、动态 JAR、ZIP、文件及异常。VM 自报 28-internal。构建细节见 `tests/java-runtime/README.md`，最低 iOS 15 真机与 Fabric 集成验收待完成。
 
 - `scripts/apply-nclrf.py` 在 vendor 准备树内调用 Git 时设置 `GIT_CEILING_DIRECTORIES` 为其父目录，避免发现外层 NCLR 仓库后静默跳过补丁。全新准备后运行该入口应用 NclRf 系列及冻结 ABI1 桥接。
 
