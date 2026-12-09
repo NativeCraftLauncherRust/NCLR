@@ -1,0 +1,154 @@
+diff --git a/crates/horizon-client-core/src/block_entity_nbt.rs b/crates/horizon-client-core/src/block_entity_nbt.rs
+index 538f67a..259ce99 100644
+--- a/crates/horizon-client-core/src/block_entity_nbt.rs
++++ b/crates/horizon-client-core/src/block_entity_nbt.rs
+@@ -217,7 +217,7 @@ pub fn component(tag: &Tag) -> Option<Tag> {
+     }
+ }
+ 
+-/// `ItemStack.CODEC`: `id`, `count` (1..=99, default 1) and a non-empty `components`
++/// `ItemStack.CODEC`: `id`, `count` (1..=`MAX_STACK_COUNT`, default 1) and a non-empty `components`
+ /// patch kept as loaded. None for the empty stack and for invalid stacks.
+ pub fn stack(tag: &Tag) -> Option<Tag> {
+     let id = text(tag.get("id"))?;
+@@ -225,7 +225,7 @@ pub fn stack(tag: &Tag) -> Option<Tag> {
+         return None;
+     }
+     let count = int(tag.get("count")).unwrap_or(1);
+-    if !(1..=99).contains(&count) {
++    if !(1..=crate::MAX_STACK_COUNT).contains(&count) {
+         return None;
+     }
+     let mut out = vec![("id", string(&id)), ("count", Tag::Int(count))];
+diff --git a/crates/horizon-client-core/src/lib.rs b/crates/horizon-client-core/src/lib.rs
+index fe29bd4..64f1f74 100644
+--- a/crates/horizon-client-core/src/lib.rs
++++ b/crates/horizon-client-core/src/lib.rs
+@@ -28,3 +28,12 @@ pub mod text;
+ pub mod uuid;
+ pub mod who;
+ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
++
++/// Upper bound for the `count` of an item stack in this engine's decoders.
++///
++/// Vanilla's `ItemStack.CODEC` uses `ExtraCodecs.intRange(1, 99)`, so every
++/// decoder, codec and container below repeats that 99. A mod that raises
++/// `minecraft:max_stack_size` above 99 needs one number to change: with the
++/// vanilla range a stored stack is rejected, or falls back to the field's
++/// default of one, the next time the world loads.
++pub const MAX_STACK_COUNT: i32 = 9_999;
+diff --git a/crates/horizon-client/src/game/blocks/machines/mod.rs b/crates/horizon-client/src/game/blocks/machines/mod.rs
+index 6e376ca..c987e12 100644
+--- a/crates/horizon-client/src/game/blocks/machines/mod.rs
++++ b/crates/horizon-client/src/game/blocks/machines/mod.rs
+@@ -177,7 +177,7 @@ impl View {
+     fn slot_limit(&self) -> u32 {
+         match self.kind {
+             Kind::Bookshelf | Kind::Jukebox | Kind::Composter(_) => 1,
+-            _ => 99,
++            _ => horizon_client_core::MAX_STACK_COUNT as u32,
+         }
+     }
+     pub(super) fn slots_to_add_iter(&self, face: Option<Direction>) -> Slots<'_> {
+@@ -298,7 +298,7 @@ impl Containers<'_> {
+     fn max_stack_in(&self, view: &View, stack: &ItemStack) -> u32 {
+         let container = match view.kind {
+             Kind::Composter(0..=6) | Kind::Composter(8) | Kind::Jukebox | Kind::Bookshelf => 1,
+-            _ => 99,
++            _ => horizon_client_core::MAX_STACK_COUNT as u32,
+         };
+         container.min(self.max_stack(stack))
+     }
+diff --git a/crates/horizon-client/src/game/blocks/machines/native_items.rs b/crates/horizon-client/src/game/blocks/machines/native_items.rs
+index a658ace..ce10b1f 100644
+--- a/crates/horizon-client/src/game/blocks/machines/native_items.rs
++++ b/crates/horizon-client/src/game/blocks/machines/native_items.rs
+@@ -157,7 +157,7 @@ impl Game<'_> {
+         if !self.transaction_holds(tx) {
+             return false;
+         }
+-        if !(1..=99).contains(&limit) {
++        if !(1..=horizon_client_core::MAX_STACK_COUNT as u32).contains(&limit) {
+             return false;
+         }
+         let Some(view) = self.capability_view(at) else {
+diff --git a/crates/horizon-client/src/hotbar.rs b/crates/horizon-client/src/hotbar.rs
+index 19046d5..09c8dec 100644
+--- a/crates/horizon-client/src/hotbar.rs
++++ b/crates/horizon-client/src/hotbar.rs
+@@ -45,7 +45,7 @@ fn stack(tag: &Tag, known: &dyn Fn(&str) -> bool) -> Option<ItemStack> {
+         _ => 1,
+     };
+     Some(ItemStack {
+-        count: if (1..=99).contains(&count) {
++        count: if (1..=horizon_client_core::MAX_STACK_COUNT).contains(&count) {
+             count as u32
+         } else {
+             1
+diff --git a/crates/horizon-client/src/menu.rs b/crates/horizon-client/src/menu.rs
+index eed86de..f70cdf8 100644
+--- a/crates/horizon-client/src/menu.rs
++++ b/crates/horizon-client/src/menu.rs
+@@ -434,7 +434,7 @@ pub(crate) const MAIN: usize = 1;
+ const GRID: usize = 2;
+ const RESULT: usize = 3;
+ /// `Container.getMaxStackSize`.
+-const CONTAINER_MAX: u32 = 99;
++const CONTAINER_MAX: u32 = horizon_client_core::MAX_STACK_COUNT as u32;
+ const OFFHAND: usize = 40;
+ 
+ pub struct Menu {
+@@ -2185,7 +2185,11 @@ pub fn item_max_stack(items: &Items, stack: &ItemStack) -> u32 {
+             return Some(1);
+         }
+         match d.other("minecraft:max_stack_size") {
+-            Some(horizon_core::nbt::Tag::Int(n)) if (1..=99).contains(n) => Some(*n as u32),
++            Some(horizon_core::nbt::Tag::Int(n))
++                if (1..=horizon_client_core::MAX_STACK_COUNT).contains(n) =>
++            {
++                Some(*n as u32)
++            }
+             _ => None,
+         }
+     });
+diff --git a/crates/horizon-items/src/item_data.rs b/crates/horizon-items/src/item_data.rs
+index 0d96d06..a927998 100644
+--- a/crates/horizon-items/src/item_data.rs
++++ b/crates/horizon-items/src/item_data.rs
+@@ -1129,10 +1129,10 @@ fn template_from(tag: &Tag) -> Option<ItemStack> {
+         Tag::String(id) => Some(ItemStack::new(&id.to_string_lossy(), 1)),
+         _ => {
+             let id = tag.get("id").and_then(string)?;
+-            // `ItemStackTemplate.CODEC`: `count` is `ExtraCodecs.intRange(1, 99)`, so a
++            // `ItemStackTemplate.CODEC`: `count` is `ExtraCodecs.intRange(1, 99)` in vanilla, so a
+             // template outside it does not decode.
+             let count = tag.get("count").and_then(int).unwrap_or(1);
+-            if !(1..=99).contains(&count) {
++            if !(1..=horizon_client_core::MAX_STACK_COUNT as i64).contains(&count) {
+                 return None;
+             }
+             let (damage, extra) = decode_components(tag.get("components"));
+diff --git a/crates/horizon-items/src/item_nbt.rs b/crates/horizon-items/src/item_nbt.rs
+index 57e9f69..150b5d0 100644
+--- a/crates/horizon-items/src/item_nbt.rs
++++ b/crates/horizon-items/src/item_nbt.rs
+@@ -84,7 +84,9 @@ pub fn item_to_nbt_with_items(stack: &crate::items::ItemStack, items: &crate::it
+     }
+     Tag::compound(entries)
+ }
+-/// ItemStack.CODEC's count range is independent of the item's stack limit;
++/// ItemStack.CODEC's count range is independent of the item's stack limit and
++/// bounded by `MAX_STACK_COUNT`; vanilla's 99 is not enough for a mod that
++/// raises `max_stack_size`, whose stored stacks would then load as one;
+ /// an out-of-range count uses the field's default of one. The id is read as an
+ /// `Identifier`: `stone` is `minecraft:stone` (a summoned display's or a
+ /// command's NBT often leaves the namespace out), and an id that is no valid
+@@ -97,7 +99,7 @@ pub fn item_from_nbt(tag: &Tag) -> Option<crate::items::ItemStack> {
+     }
+     let count = number(tag.get("count"))
+         .or_else(|| number(tag.get("Count")))
+-        .filter(|count| (1..=99).contains(count))
++        .filter(|count| (1..=horizon_client_core::MAX_STACK_COUNT as i64).contains(count))
+         .unwrap_or(1) as u32;
+     let (damage, extra) = crate::item_data::decode_components(tag.get("components"));
+     Some(crate::items::ItemStack {

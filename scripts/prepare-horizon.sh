@@ -120,6 +120,7 @@ touch_patches=(
     ios-controller-hint-layout
     ios-gamemode-touchpad
     ios-workbench-right-click
+    stack-count-ceiling
 )
 removed_touch_patches=()
 restore_touch_overlay() {
