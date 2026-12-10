@@ -272,6 +272,72 @@ impl Game<'_> {
                 };
                 let _ = self.player_set_inventory_slot(player, slot as u32, stack);
             }
+            JavaAction::SetFood {
+                uuid,
+                food,
+                saturation,
+            } => {
+                if let Some(player) = self.java_player(&uuid) {
+                    self.player_set_food_level(player, food);
+                    self.player_set_saturation(player, saturation);
+                }
+            }
+            JavaAction::SetAbilities {
+                uuid,
+                game_mode,
+                flags,
+                flying_speed,
+                walking_speed,
+            } => {
+                if let Some(player) = self.java_player(&uuid) {
+                    let abilities = mod_api::__private::built::PlayerAbilities {
+                        invulnerable: flags & 1 != 0,
+                        flying: flags & 2 != 0,
+                        may_fly: flags & 4 != 0,
+                        instabuild: flags & 8 != 0,
+                        may_build: matches!(game_mode, 0 | 1),
+                        fly_speed: flying_speed,
+                        walk_speed: walking_speed,
+                    };
+                    self.player_set_abilities(player, abilities.into());
+                }
+            }
+            JavaAction::GameRule { id, value } => {
+                let id = id.strip_prefix("minecraft:").unwrap_or(&id);
+                if let Some(rule) = self.ui.rules.rule(id).cloned() {
+                    let value = match value.as_str() {
+                        "true" => Some(horizon_client::gamerules::Value::Bool(true)),
+                        "false" => Some(horizon_client::gamerules::Value::Bool(false)),
+                        number => number
+                            .parse()
+                            .ok()
+                            .map(horizon_client::gamerules::Value::Int),
+                    };
+                    if let Some(value) = value {
+                        self.set_game_rule(&rule, value, None);
+                    }
+                }
+            }
+            JavaAction::WorldSpawn {
+                dimension,
+                position,
+                yaw,
+                pitch,
+            } => {
+                if let Some(level) = self.level(&dimension) {
+                    self.level_set_respawn_data(level, position, yaw, pitch);
+                }
+            }
+            JavaAction::LevelEvent {
+                dimension,
+                id,
+                position,
+                data,
+            } => {
+                if let Some(level) = self.level(&dimension) {
+                    self.level_level_event(level, id, position, data);
+                }
+            }
         }
     }
 

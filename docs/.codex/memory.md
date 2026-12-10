@@ -110,7 +110,7 @@ Last reviewed 2026-12-09
 - Fabric Loader 0.20.1、Mixin、ASM 打包在 `java-runtime/lib`，默认 Fabric API 在 `java-runtime/fabric-api`。Fabric 的目录发现指向空目录，带入本次启用的 JAR。启用单独导入的 Fabric API 时使用该版本。
 - `scripts/java-mod-libraries.py` 从官方 26.3 元数据固定客户端与 54 个 Java 库。已有原版资源可独立补齐 Java 依赖。完整缓存经 SHA-1 和大小校验后支持离线加载。设备下载的客户端 JAR 不随 IPA 分发。运行 `bash scripts/test-resource-downloads.sh` 验证升级缓存、离线重用与损坏修复。
 - 服务器 tick 协议通过 `horizon-client::java_server_tick` 传入在线玩家、加入离开和已发送聊天。广播、个人消息与动作栏文本在桥接锁外投递。仅 Java 启动模式启用事件通路；启动阶段写入 `Documents/logs/nclr-java.log`。
-- 世界协议还传入玩家的 41 槽背包快照、破坏事件，并提供只读方块/光照/区块修订/区段状态。Java 返回的 SetBlock、DropItem 和 SetSlot 在桥接锁外交给现有引擎写入和库存路径。破坏前回调会立刻应用模组动作，只有回调仍允许时引擎才继续破坏。
+- 世界协议还传入玩家的 41 槽背包快照、破坏事件，并提供只读方块/光照/区块修订/区段状态。Java 返回的方块、掉落物、库存、饱食度、能力、规则、出生点和等级事件在桥接锁外交给现有引擎路径。破坏前回调会立刻应用模组动作，只有回调仍允许时引擎才继续破坏。
 - 2026-12-10 的宿主机回归使用 Timber 1.0.19 原始 JAR。破坏一根原木后，模组读到测试树，请求移除上方 4 根原木并生成 4 个原木掉落；共 36 个动作。该证据来自 Mac 宿主机的真实 26.3 客户端和 Fabric，不构成设备或完整游戏验收。
 - 尚缺：设备上 Fabric 在 Zero 解释执行下的实际启动结果；模组方块/物品/传送/菜单/GUI 尚未接回引擎；平台模组中依赖 LWJGL 的路径未在 iOS 验证。
 - `tests/java/nclr-smoke` 与 `tests/java/build-smoke.py` 生成一个冒烟模组，世界打开时在聊天输出一行，用来在设备上一眼判断桥接是否打通。

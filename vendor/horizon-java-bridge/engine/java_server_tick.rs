@@ -88,9 +88,15 @@ pub enum JavaAction {
     /// A system line in every player's chat.
     Broadcast(String),
     /// A system line in one player's chat.
-    Tell { uuid: String, text: String },
+    Tell {
+        uuid: String,
+        text: String,
+    },
     /// A line over one player's hotbar.
-    Overlay { uuid: String, text: String },
+    Overlay {
+        uuid: String,
+        text: String,
+    },
     SetBlock {
         dimension: String,
         position: [i32; 3],
@@ -107,6 +113,34 @@ pub enum JavaAction {
         uuid: String,
         slot: usize,
         item: Option<String>,
+    },
+    SetFood {
+        uuid: String,
+        food: i32,
+        saturation: f32,
+    },
+    SetAbilities {
+        uuid: String,
+        game_mode: i32,
+        flags: i8,
+        flying_speed: f32,
+        walking_speed: f32,
+    },
+    GameRule {
+        id: String,
+        value: String,
+    },
+    WorldSpawn {
+        dimension: String,
+        position: [i32; 3],
+        yaw: f32,
+        pitch: f32,
+    },
+    LevelEvent {
+        dimension: String,
+        id: i32,
+        position: [i32; 3],
+        data: i32,
     },
 }
 

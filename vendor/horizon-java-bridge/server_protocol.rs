@@ -207,6 +207,52 @@ fn game_action(action: events::Action) -> Option<JavaAction> {
         events::Action::SetSlot { uuid, slot, item } => {
             Some(JavaAction::SetSlot { uuid, slot, item })
         }
+        events::Action::Food {
+            uuid,
+            food,
+            saturation,
+        } => Some(JavaAction::SetFood {
+            uuid,
+            food,
+            saturation,
+        }),
+        events::Action::Abilities {
+            uuid,
+            game_mode,
+            flags,
+            flying_speed,
+            walking_speed,
+        } => Some(JavaAction::SetAbilities {
+            uuid,
+            game_mode,
+            flags,
+            flying_speed,
+            walking_speed,
+        }),
+        events::Action::GameRule { id, value } => Some(JavaAction::GameRule { id, value }),
+        events::Action::WorldSpawn {
+            dimension,
+            position,
+            yaw,
+            pitch,
+        } => Some(JavaAction::WorldSpawn {
+            dimension,
+            position,
+            yaw,
+            pitch,
+        }),
+        events::Action::LevelEvent {
+            dimension,
+            id,
+            position,
+            data,
+            ..
+        } => Some(JavaAction::LevelEvent {
+            dimension,
+            id,
+            position,
+            data,
+        }),
         _ => None,
     }
 }
