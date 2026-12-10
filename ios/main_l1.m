@@ -5598,6 +5598,11 @@ static NSDictionary<NSString *, NSString *> *NCLRLoadedJavaMods;
             [weakSelf launchTapped];
         });
     }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--nclr-java-selftest"]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weakSelf runJavaSelfTest];
+        });
+    }
 }
 
 - (void)updateLaunchControlsAnimated:(BOOL)animated {
@@ -5699,6 +5704,16 @@ static NSDictionary<NSString *, NSString *> *NCLRLoadedJavaMods;
 - (void)launchTapped {
     NCLRLog(@"launch tapped");
     [self launchTappedWithJavaMode:NCLRJavaLaunchSelected];
+}
+
+- (void)runJavaSelfTest {
+    [NCLRStore.shared reloadMods];
+    NSMutableArray<NCLRMod *> *enabled = [NSMutableArray array];
+    for (NCLRMod *mod in NCLRStore.shared.mods) {
+        if (mod.enabled && [mod.path.pathExtension.lowercaseString isEqual:@"jar"]) [enabled addObject:mod];
+    }
+    NCLRLog(@"java selftest: %lu enabled jar(s)", (unsigned long)enabled.count);
+    [self startJavaForMods:enabled accountKey:@"selftest"];
 }
 
 - (void)launchTappedWithJavaMode:(NCLRJavaLaunchMode)mode {
