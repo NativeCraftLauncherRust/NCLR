@@ -176,6 +176,8 @@ touch_patches=(
     ios-touch-cursor-size
     # The virtual mouse's speed: the panel asks, the shell owns the setting.
     ios-touch-vm-speed
+    # The hotbar's size (`hotbarScale`): the bar and its items scale together.
+    ios-touch-hotbar-size
 )
 removed_touch_patches=()
 restore_touch_overlay() {

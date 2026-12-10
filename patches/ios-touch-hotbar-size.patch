@@ -1,0 +1,162 @@
+diff --git a/crates/horizon-client-render/src/hud_layout.rs b/crates/horizon-client-render/src/hud_layout.rs
+index ec46806..f6b757c 100644
+--- a/crates/horizon-client-render/src/hud_layout.rs
++++ b/crates/horizon-client-render/src/hud_layout.rs
+@@ -258,6 +258,52 @@ pub struct HotbarInputs {
+     pub attack: Option<f32>,
+ }
+ 
++/// Enlarges the hotbar around its bottom centre: every rect, item icon and
++/// text position scales, the way a larger HUD scale would.
++pub fn scale_hotbar(draws: &mut [GuiDraw], width: i32, height: i32, scale: f32) {
++    let (cx, cy) = (width as f32 / 2.0, height as f32);
++    let px = |v: i32| (cx + (v as f32 - cx) * scale).round() as i32;
++    let py = |v: i32| (cy + (v as f32 - cy) * scale).round() as i32;
++    let ps = |v: i32| (v as f32 * scale).round().max(1.0) as i32;
++    for draw in draws.iter_mut() {
++        match draw {
++            GuiDraw::Sprite { x, y, w, h, .. }
++            | GuiDraw::AtlasSprite { x, y, w, h, .. }
++            | GuiDraw::Blit { x, y, w, h, .. } => {
++                *x = px(*x);
++                *y = py(*y);
++                *w = ps(*w);
++                *h = ps(*h);
++            }
++            GuiDraw::Fill { x0, y0, x1, y1, .. }
++            | GuiDraw::FillGradient { x0, y0, x1, y1, .. } => {
++                *x0 = px(*x0);
++                *y0 = py(*y0);
++                *x1 = px(*x1);
++                *y1 = py(*y1);
++            }
++            GuiDraw::Text { x, y, .. } => {
++                *x = px(*x);
++                *y = py(*y);
++            }
++            GuiDraw::Item {
++                x,
++                y,
++                scale: item,
++                pivot,
++                ..
++            } => {
++                *x = px(*x);
++                *y = py(*y);
++                item[0] *= scale;
++                item[1] *= scale;
++                pivot[0] = cx + (pivot[0] - cx) * scale;
++                pivot[1] = cy + (pivot[1] - cy) * scale;
++            }
++            _ => {}
++        }
++    }
++}
+ /// `Hud.extractItemHotbar`.
+ pub fn hotbar(w: i32, h: i32, i: &HotbarInputs) -> Vec<GuiDraw> {
+     let mut out = Vec::new();
+diff --git a/crates/horizon-client-render/src/touch/layout.rs b/crates/horizon-client-render/src/touch/layout.rs
+index 60e774b..05ffda9 100644
+--- a/crates/horizon-client-render/src/touch/layout.rs
++++ b/crates/horizon-client-render/src/touch/layout.rs
+@@ -265,7 +265,9 @@ pub struct Settings {
+     pub layout_editor: bool,
+     /// A look drag's vertical turn goes the other way (`invertY`).
+     pub invert_y: bool,
+-    /// The menu cursor is drawn this many times its size (`cursorScale`).
++    /// The hotbar is drawn this many times its size (hotbarScale).
++    pub hotbar_scale: f32,
++    /// The menu cursor is drawn this many times its size (cursorScale).
+     pub cursor_scale: f32,
+     /// Use short symbol labels instead of key names.
+     pub icon_labels: bool,
+@@ -355,6 +357,7 @@ impl Default for Settings {
+             button_style: 0,
+             layout_editor: false,
+             invert_y: false,
++            hotbar_scale: 1.0,
+             cursor_scale: 1.0,
+             icon_labels: false,
+             toggle_buttons: Vec::new(),
+@@ -416,6 +419,7 @@ impl Settings {
+             4 => self.sensitivity = value.clamp(0.5, 2.0),
+             5 => self.invert_y = value > 0.5,
+             6 => self.cursor_scale = value.clamp(0.5, 2.5),
++            7 => self.hotbar_scale = value.clamp(0.75, 1.5),
+             _ => {}
+         }
+     }
+@@ -491,6 +495,9 @@ impl Settings {
+         if let Some(editor) = json.get("layoutEditor").and_then(|v| v.as_bool()) {
+             self.layout_editor = editor;
+         }
++        if let Some(scale) = json.get("hotbarScale").and_then(|v| v.as_f64()) {
++            self.hotbar_scale = (scale as f32).clamp(0.75, 1.5);
++        }
+         if let Some(scale) = json.get("cursorScale").and_then(|v| v.as_f64()) {
+             self.cursor_scale = (scale as f32).clamp(0.5, 2.5);
+         }
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 03ec019..7d218de 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4879,7 +4879,7 @@ impl Game<'_> {
+     fn touch_hub_layout(&self, batch: &HudBatch) -> ([f32; 4], [f32; 4]) {
+         let (width, height) = (batch.width, batch.height);
+         let panel_width = 236.0f32.min(width - 16.0);
+-        let panel_height = 30.0 + 8.0 * 22.0 + 30.0;
++        let panel_height = 30.0 + 9.0 * 22.0 + 30.0;
+         let x = ((width - panel_width) / 2.0).max(0.0);
+         let y = ((height - panel_height) / 2.0).max(0.0);
+         (
+@@ -4908,7 +4908,7 @@ impl Game<'_> {
+         };
+         label(batch, "触控设置", x + 8.0, y + 8.0, 0xFFFFFFFF);
+         let settings = &self.touch.settings;
+-        let rows: [(&str, String); 8] = [
++        let rows: [(&str, String); 9] = [
+             ("视角灵敏度", format!("{:.2}x", settings.sensitivity)),
+             ("加宽瞄准", format!("{:.2}", settings.hitbox)),
+             (
+@@ -4925,6 +4925,7 @@ impl Game<'_> {
+             ),
+             ("视角反转", if settings.invert_y { "开" } else { "关" }.to_owned()),
+             ("指针大小", format!("{:.2}x", settings.cursor_scale)),
++            ("快捷栏大小", format!("{:.2}x", settings.hotbar_scale)),
+             (
+                 "虚拟鼠标速度",
+                 match crate::entry::ios_virtual_mouse_speed() {
+@@ -4967,7 +4968,7 @@ impl Game<'_> {
+             return;
+         }
+         let row = ((cy - ry) / 22.0).floor() as i32;
+-        if !(0..8).contains(&row) || cx < rx || cx >= rx + rw {
++        if !(0..9).contains(&row) || cx < rx || cx >= rx + rw {
+             return;
+         }
+         let (key, value) = {
+@@ -5022,6 +5023,11 @@ impl Game<'_> {
+                     crate::entry::push_ios_hub_value(1, next);
+                     return;
+                 }
++                7 => {
++                    let next = settings.hotbar_scale + 0.15;
++                    settings.hotbar_scale = if next > 1.35 { 0.8 } else { next };
++                    ("hotbarScale", serde_json::json!(settings.hotbar_scale))
++                }
+                 _ => {
+                     crate::entry::request_ios_hub_action(1);
+                     return;
+@@ -5244,7 +5250,11 @@ impl Game<'_> {
+                         offhand_pop: (f32::from(g.hotbar_pop[9]) - partial).max(0.0),
+                         attack: (indicator == 2).then_some(strength),
+                     };
+-                    let draws = hud_layout::hotbar(wi, hi, &inputs);
++                    let mut draws = hud_layout::hotbar(wi, hi, &inputs);
++                    let hotbar_scale = g.touch.settings.hotbar_scale;
++                    if (hotbar_scale - 1.0).abs() > 0.001 {
++                        hud_layout::scale_hotbar(&mut draws, wi, hi, hotbar_scale);
++                    }
+                     hud_layout::paint(batch, &g.gui.atlas, &draws);
+                     for d in &draws {
+                         if let hud_layout::GuiDraw::Item { slot, x, y, .. } = *d {
