@@ -21,5 +21,7 @@
     "real device: the tick hook delivers a player and a chat line",
     "Java mods' block writes, teleports, menus and GUI are not yet routed",
     "iOS platform code that calls LWJGL still needs an iOS path"
-  ]
+  ],
+  "superseded_by": "dist/java-tick-20261210b",
+  "warning": "This build does not contain the Java server-tick protocol. The bridge crate in the build tree declared neither the server_protocol module nor its dependency on horizon-client, and the horizon-ios crate did not install it, so nothing compiled the protocol into the binary. The changes listed here describe intent, not this IPA."
 }
