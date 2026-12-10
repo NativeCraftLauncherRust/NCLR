@@ -38,7 +38,7 @@ static NSString *NCLRJavaBootstrap(JNIEnv *env) {
     return (*env)->ExceptionCheck(env) ? NCLRJavaException(env, @"Java 启动检查失败。") : nil;
 }
 
-static NSString *NCLRJavaCreateRuntime(NSString *bundlePath) {
+static NSString *NCLRJavaCreateRuntime(NSString *bundlePath, NSString *gameDirectory) {
     // HotSpot's statically linked iOS build resolves its boot classes against
     // the executable's sibling lib/ before parsing -Djava.home.
     NSString *javaHome = [bundlePath stringByAppendingPathComponent:@"lib"];
@@ -56,7 +56,7 @@ static NSString *NCLRJavaCreateRuntime(NSString *bundlePath) {
         "JDK_Canonicalize", "JIMAGE_Open", "JIMAGE_Close",
         "JIMAGE_FindResource", "JIMAGE_GetResource", "ZIP_Open", "ZIP_Close",
         "ZIP_FindEntry", "ZIP_ReadEntry", "ZIP_FreeEntry", "ZIP_CRC32",
-        "JNI_OnLoad_java", "JNI_OnLoad_zip", "JNI_OnLoad_net", "JNI_OnLoad_nio",
+        "JNI_OnLoad_java", "JNI_OnLoad_zip", "JNI_OnLoad_net", "JNI_OnLoad_nio", "JNI_OnLoad_management",
     };
     for (size_t i = 0; i < sizeof(symbols) / sizeof(symbols[0]); i++) {
         if (!dlsym(RTLD_DEFAULT, symbols[i]))
@@ -73,11 +73,14 @@ static NSString *NCLRJavaCreateRuntime(NSString *bundlePath) {
     }
     __attribute__((objc_precise_lifetime)) NSArray<NSString *> *values = @[
         @"-Xint", @"-Xrs", @"-Xms16m", @"-Xmx256m", @"-Xss2m", @"-XX:+UseSerialGC", @"-Xshare:off",
+        @"-Djava.awt.headless=true", @"-Dhorizon.bridge=1",
         [@"-Djava.class.path=" stringByAppendingString:[classPath componentsJoinedByString:@":"]],
         [@"-Djava.home=" stringByAppendingString:javaHome],
+        [@"-Duser.dir=" stringByAppendingString:gameDirectory],
         [@"-Djava.io.tmpdir=" stringByAppendingString:NSTemporaryDirectory()],
     ];
-    JavaVMOption options[10] = {0};
+    JavaVMOption options[values.count];
+    memset(options, 0, sizeof(options));
     for (NSUInteger i = 0; i < values.count; i++) options[i].optionString = (char *)values[i].UTF8String;
     JavaVMInitArgs arguments = {
         .version = JNI_VERSION_1_8, .nOptions = (jint)values.count,
@@ -96,11 +99,11 @@ static NSString *NCLRJavaCreateRuntime(NSString *bundlePath) {
 }
 #endif
 
-BOOL NCLRJavaRuntimeStart(NSString *bundlePath, NSString **errorMessage) {
+BOOL NCLRJavaRuntimeStart(NSString *bundlePath, NSString *gameDirectory, NSString **errorMessage) {
 #if NCLR_JAVA_RUNTIME_ENABLED
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        NCLRJavaRuntimeError = NCLRJavaCreateRuntime(bundlePath);
+        NCLRJavaRuntimeError = NCLRJavaCreateRuntime(bundlePath, gameDirectory);
     });
     if (errorMessage) *errorMessage = NCLRJavaRuntimeError;
     return !NCLRJavaRuntimeError;
@@ -111,5 +114,9 @@ BOOL NCLRJavaRuntimeStart(NSString *bundlePath, NSString **errorMessage) {
 }
 
 BOOL NCLRJavaRuntimeHasStarted(void) {
+#if NCLR_JAVA_RUNTIME_ENABLED
     return NCLRJavaRuntimeStarted;
+#else
+    return NO;
+#endif
 }

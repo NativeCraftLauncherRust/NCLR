@@ -36,10 +36,14 @@ ENGINE_EDITS = (
      "    world_root: PathBuf,\n    carrier_retention_snapshot",
      "    world_root: PathBuf,\n"
      "    /// Server ticks handed to the Java mod bridge, when one is installed.\n"
-     "    java_tick: i64,\n    carrier_retention_snapshot"),
+     "    java_tick: i64,\n    java_chat: Vec<(String, String)>,\n    carrier_retention_snapshot"),
     (Path("crates/horizon-client/src/game.rs"),
      "        world_root: PathBuf::new(),",
-     "        world_root: PathBuf::new(),\n        java_tick: 0,"),
+     "        world_root: PathBuf::new(),\n        java_tick: 0,\n        java_chat: Vec::new(),"),
+    (Path("crates/horizon-client/src/game/network/lan/mod.rs"),
+     "        let conn = g.conn;\n        self.detect_rate_spam(conn, false);",
+     "        let conn = g.conn;\n        self.java_player_chatted(sender, text);\n"
+     "        self.detect_rate_spam(conn, false);"),
 )
 BRIDGE_FILES = (Path("src/server_protocol.rs"),)
 def git(directory, *args, capture=False):

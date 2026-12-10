@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import "NCLRJavaDependencies.h"
 #import "NCLRResourceDownloader.h"
 #include <assert.h>
 
@@ -64,6 +65,68 @@ static NSData *Fetch(NCLRResourceDownloader *downloader, NSString *name, NSStrin
                        preferMirror:preferMirror usedMirror:usedMirror progress:nil error:error];
 }
 
+static void CheckJavaCache(NSString *folder, NCLRResourceDownloader *downloader) {
+    NSString *cache = [folder stringByAppendingPathComponent:@".nclr-cache"];
+    NSString *client = [cache stringByAppendingPathComponent:@"client.jar"];
+    NSString *lib = [cache stringByAppendingPathComponent:@"libraries/org/example/java-lib.jar"];
+    NSString *extra = [cache stringByAppendingPathComponent:@"libraries/org/example/stale.jar"];
+    NSFileManager *files = NSFileManager.defaultManager;
+    assert([files createDirectoryAtPath:lib.stringByDeletingLastPathComponent
+           withIntermediateDirectories:YES attributes:nil error:NULL]);
+    NSData *hello = [@"hello" dataUsingEncoding:NSUTF8StringEncoding];
+    assert([hello writeToFile:client atomically:YES]);
+    assert([hello writeToFile:extra atomically:YES]);
+    NSDictionary *clientEntry = @{@"url": @"https://piston-data.mojang.com/client.jar", @"sha1": HelloSHA1, @"size": @5};
+    NSDictionary *libEntry = @{@"url": @"https://libraries.minecraft.net/java-lib.jar", @"sha1": HelloSHA1, @"size": @5,
+                               @"path": @"org/example/java-lib.jar"};
+
+    __block NSUInteger prepared = 0;
+    __block float previousEnd = 0;
+    NCLRPrepareJavaFile prepare = ^BOOL(NSString *path, NSDictionary *entry, float start, float end, NSString **reason) {
+        assert([path isEqual:client] || [path isEqual:lib]);
+        assert(start == previousEnd && end > start && end <= 1.0f);
+        previousEnd = end;
+        prepared++;
+        if (NCLRResourceReadVerified(path, entry[@"sha1"], entry[@"size"])) return YES;
+        NSError *error = nil;
+        NSData *downloaded = [downloader fetchResource:[NSURL URLWithString:entry[@"url"]] toPath:path
+            sha1:entry[@"sha1"] size:entry[@"size"] preferMirror:NO usedMirror:NULL progress:nil error:&error];
+        if (reason) *reason = error.localizedDescription;
+        return downloaded != nil;
+    };
+    NSData *manifest = [NSJSONSerialization dataWithJSONObject:@{
+        @"game": @"26.3", @"client": clientEntry, @"libraries": @[libEntry]
+    } options:0 error:NULL];
+    assert(!NCLRPrepareJavaDependencies(manifest, cache, prepare));
+    assert(prepared == 2 && previousEnd == 1.0f);
+    assert(!requests[@"piston-data.mojang.com/client.jar"]);
+    assert(requests[@"libraries.minecraft.net/java-lib.jar"].intValue == 1);
+
+    previousEnd = 0;
+    assert(!NCLRPrepareJavaDependencies(manifest, cache, prepare));
+    assert(requests[@"libraries.minecraft.net/java-lib.jar"].intValue == 1);
+    assert([[NSData dataWithContentsOfFile:extra] isEqual:hello]);
+
+    assert([[@"world" dataUsingEncoding:NSUTF8StringEncoding] writeToFile:client atomically:YES]);
+    assert([[@"world" dataUsingEncoding:NSUTF8StringEncoding] writeToFile:lib atomically:YES]);
+    previousEnd = 0;
+    assert(!NCLRPrepareJavaDependencies(manifest, cache, prepare));
+    assert(requests[@"piston-data.mojang.com/client.jar"].intValue == 1);
+    assert(requests[@"libraries.minecraft.net/java-lib.jar"].intValue == 2);
+    assert([[NSData dataWithContentsOfFile:client] isEqual:hello]);
+    assert([[NSData dataWithContentsOfFile:lib] isEqual:hello]);
+
+    NSUInteger beforeInvalid = prepared;
+    NSMutableDictionary *badEntry = [libEntry mutableCopy];
+    badEntry[@"path"] = @"../outside.jar";
+    NSData *badManifest = [NSJSONSerialization dataWithJSONObject:@{
+        @"game": @"26.3", @"client": clientEntry, @"libraries": @[libEntry, badEntry]
+    } options:0 error:NULL];
+    assert(NCLRPrepareJavaDependencies(badManifest, cache, prepare).length > 0);
+    assert(prepared == beforeInvalid);
+    puts("PASS Java upgrade cache, offline reuse, corrupt dependency repair, and manifest validation");
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     @autoreleasepool {
@@ -94,6 +157,7 @@ int main(int argc, char **argv) {
         NSString *valid = [folder stringByAppendingPathComponent:@"valid"];
         assert(Fetch(downloader, @"verified", valid, NO, NULL, &error));
         assert([[NSData dataWithContentsOfFile:valid] isEqualToData:[@"hello" dataUsingEncoding:NSUTF8StringEncoding]]);
+        CheckJavaCache(folder, downloader);
 
         NSOperationQueue *queue = [NSOperationQueue new];
         queue.maxConcurrentOperationCount = 64;

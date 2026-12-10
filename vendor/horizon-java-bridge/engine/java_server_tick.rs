@@ -2,6 +2,7 @@
 //! the embedded JVM. The bridge crate (horizon-jvm) installs it at startup; with no
 //! Java mods the hook is empty, so a plain game pays nothing.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// What one online player looks like to the mods, at the end of a server tick.
@@ -33,6 +34,7 @@ pub struct JavaTick {
     /// The world folder mods' commands read.
     pub world: std::path::PathBuf,
     pub players: Vec<JavaPlayer>,
+    pub chat: Vec<(String, String)>,
 }
 
 /// A line a mod sent for the game to deliver.
@@ -63,6 +65,12 @@ pub struct Bridge {
 }
 
 static BRIDGE: OnceLock<Bridge> = OnceLock::new();
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Enable game events only while the launcher is running the selected Java mods.
+pub fn set_active(active: bool) {
+    ACTIVE.store(active, Ordering::Release);
+}
 
 /// Installs the bridge; the first install wins, and the builder runs now.
 pub fn install(build: &(dyn Fn() -> Box<dyn Protocol> + Send + Sync)) -> bool {
@@ -75,7 +83,7 @@ pub fn install(build: &(dyn Fn() -> Box<dyn Protocol> + Send + Sync)) -> bool {
 
 /// Whether a Java bridge is installed.
 pub fn installed() -> bool {
-    BRIDGE.get().is_some()
+    ACTIVE.load(Ordering::Acquire) && BRIDGE.get().is_some()
 }
 
 /// Hands one tick to the installed bridge, if any, and collects what it asked

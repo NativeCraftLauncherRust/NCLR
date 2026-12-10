@@ -14,6 +14,12 @@ fn hyphenated(uuid: u128) -> String {
 }
 
 impl Game<'_> {
+    pub(in crate::game) fn java_player_chatted(&mut self, sender: u128, text: &str) {
+        if horizon_client::java_server_tick::installed() && self.java_chat.len() < 256 {
+            self.java_chat.push((hyphenated(sender), text.to_owned()));
+        }
+    }
+
     /// Hands the tick to the Java mod bridge, if one is installed: every placed
     /// player as the mods see them, then the lines the mods sent. Called after the
     /// last level ticked, inside the server thread; no bridge means one check.
@@ -54,6 +60,7 @@ impl Game<'_> {
             dedicated: self.is_dedicated_server(),
             world: self.world_root.clone(),
             players,
+            chat: std::mem::take(&mut self.java_chat),
         };
         // The bridge's own lock is released when `tick` returns: what it asked for
         // reaches the game here.
@@ -85,7 +92,7 @@ impl Game<'_> {
 
     /// The online player with that hyphenated UUID.
     fn java_player(&self, uuid: &str) -> Option<mod_api::PlayerRef> {
-        let wanted = uuid.replace('-', "").parse::<u128>().ok()?;
+        let wanted = u128::from_str_radix(&uuid.replace('-', ""), 16).ok()?;
         self.native_server_players()
             .into_iter()
             .find(|player| player.uuid() == wanted)

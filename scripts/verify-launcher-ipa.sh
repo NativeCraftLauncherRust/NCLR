@@ -20,6 +20,32 @@ unzip -q "$IPA" -d "$UPLOAD"
 
 APP="$(find "$UPLOAD/Payload" -maxdepth 1 -name '*.app' -type d -print -quit)"
 test -n "$APP"
+codesign --verify --deep --strict "$APP"
+if [ -f "$APP/embedded.mobileprovision" ]; then
+    codesign -d --entitlements - --xml "$APP" > "$UPLOAD/signing-entitlements.plist"
+    security cms -D -i "$APP/embedded.mobileprovision" > "$UPLOAD/signing-profile.plist"
+    python3 - "$APP/Info.plist" "$UPLOAD/signing-entitlements.plist" "$UPLOAD/signing-profile.plist" <<'PY_SIGN'
+import datetime
+import plistlib
+import sys
+from pathlib import Path
+
+info, signed, profile = [plistlib.loads(Path(path).read_bytes()) for path in sys.argv[1:]]
+if profile["ExpirationDate"] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None):
+    raise SystemExit("The embedded provisioning profile expired")
+allowed = profile["Entitlements"]
+prefix, pattern = allowed["application-identifier"].split(".", 1)
+bundle_id = info["CFBundleIdentifier"]
+if pattern != bundle_id and not (pattern.endswith("*") and bundle_id.startswith(pattern[:-1])):
+    raise SystemExit("The provisioning profile does not cover the signed bundle")
+expected = {
+    "application-identifier": prefix + "." + bundle_id,
+    "com.apple.developer.team-identifier": allowed["com.apple.developer.team-identifier"],
+}
+if signed != expected:
+    raise SystemExit("Unexpected launcher signing entitlements")
+PY_SIGN
+fi
 if grep -q 'NCLRMenuCursor' "$SOURCE"; then
     cmp "$ROOT/assets/cursor/dot.png" "$APP/NCLRMenuCursor.png"
 fi
@@ -153,17 +179,39 @@ if grep -Fq '#import "NCLRJavaMods.h"' "$SOURCE"; then
     grep -Fxq 'mods-java' "$UPLOAD/strings.txt"
     grep -Fxq 'NCLRJavaModsEnabled' "$UPLOAD/strings.txt"
 fi
+if grep -Fq '#import "NCLRJavaDependencies.h"' "$SOURCE"; then
+    for symbol in NCLRPrepareJavaDependencies horizon_ios_java_start horizon_ios_java_free_error horizon_ios_java_set_active; do
+        grep -Eq "[[:space:]]_$symbol$" "$UPLOAD/symbols.txt"
+    done
+fi
 
 SHA256="$(shasum -a 256 "$IPA" | awk '{print $1}')"
 if [ -d "$APP/java-runtime" ] || grep -Eq '[[:space:]]_JNI_CreateJavaVM$' "$UPLOAD/symbols.txt" ||
     [ -n "${NCLR_JAVA_RUNTIME_BUILD:-}" ]; then
-    for symbol in NCLRJavaRuntimeStart JNI_CreateJavaVM JDK_Canonicalize JIMAGE_Open JIMAGE_Close \
+    for symbol in NCLRJavaRuntimeStart JNI_CreateJavaVM JNI_GetCreatedJavaVMs JDK_Canonicalize JIMAGE_Open JIMAGE_Close \
         JIMAGE_FindResource JIMAGE_GetResource ZIP_Open ZIP_Close ZIP_FindEntry ZIP_ReadEntry \
-        ZIP_FreeEntry ZIP_CRC32 JNI_OnLoad_java JNI_OnLoad_zip JNI_OnLoad_net JNI_OnLoad_nio; do
+        ZIP_FreeEntry ZIP_CRC32 JNI_OnLoad_java JNI_OnLoad_zip JNI_OnLoad_net JNI_OnLoad_nio JNI_OnLoad_management; do
         grep -Eq "[[:space:]]_$symbol$" "$UPLOAD/symbols.txt"
     done
     grep -Fxq -- '-Xint' "$UPLOAD/strings.txt"
     python3 "$ROOT/scripts/stage-java-runtime.py" --app "$APP" --verify
+    if grep -Fq '#import "NCLRJavaDependencies.h"' "$SOURCE"; then
+        cmp "$ROOT/scripts/java-mod-libraries.json" "$APP/java-runtime/game-libraries.json"
+        python3 - "$APP/java-runtime" <<'PY_JAVA'
+import pathlib
+import sys
+import zipfile
+
+runtime = pathlib.Path(sys.argv[1])
+with zipfile.ZipFile(runtime / "lib/horizon-bridge.jar") as bridge:
+    if "dev/horizonlab/bridge/fabric/FabricBoot.class" not in bridge.namelist():
+        raise SystemExit("the packaged bridge is missing FabricBoot")
+if len(list((runtime / "fabric-api").glob("fabric-api-*.jar"))) != 1:
+    raise SystemExit("the app must have one bundled Fabric API JAR")
+if len(list((runtime / "lib").glob("fabric-loader-*.jar"))) != 1:
+    raise SystemExit("the app must have one bundled Fabric Loader JAR")
+PY_JAVA
+    fi
 fi
 printf 'ipa: %s\n' "$IPA"
 printf 'source: %s\n' "$SOURCE"

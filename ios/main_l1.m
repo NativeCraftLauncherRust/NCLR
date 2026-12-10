@@ -9,6 +9,7 @@
 #import "NCLRResourceDownloader.h"
 #import "NCLRDownloadCenter.h"
 #import "NCLRModCommunity.h"
+#import "NCLRJavaDependencies.h"
 #import "NCLRJavaMods.h"
 #import "NCLRJavaRuntime.h"
 #import <AVFoundation/AVFoundation.h>
@@ -95,6 +96,7 @@ static UIVisualEffectView *NCLRAddBlur(UIView *view, BOOL dark) {
 + (instancetype)shared;
 - (void)prepareWithProgress:(void (^)(NSString *line))progress
                  completion:(void (^)(NSString *error))completion;
+- (void)prepareJavaWithCompletion:(void (^)(NSString *error))completion;
 @property (nonatomic, copy) NSString *lastLine;
 @property (nonatomic, assign) float progressValue;
 @property (nonatomic, assign) BOOL preparing;
@@ -118,7 +120,9 @@ void NCLRAssemblyProgress(int done, int total) {
                                                           userInfo:@{@"line": line}];
     });
 }
-extern const char *horizon_ios_java_start(const char *bundle, const char *game_dir);
+extern const char *horizon_ios_java_start(const char *bundle, const char *game_dir, const char *mod_paths_json);
+extern void horizon_ios_java_free_error(const char *error);
+extern void horizon_ios_java_set_active(bool active);
 extern const char *horizon_ios_assemble_from_jar(const char *client_jar, const char *index,
                                                  const char *store, const char *out);
 
@@ -5500,18 +5504,25 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 }
 @end
 
+typedef NS_ENUM(NSUInteger, NCLRJavaLaunchMode) {
+    NCLRJavaLaunchSelected,
+    NCLRJavaLaunchSkip,
+    NCLRJavaLaunchReady,
+};
+
 @interface NCLRHomeController : NCLRPageController
 @property (nonatomic, copy) NSString *prepareStatus;
 @property (nonatomic) BOOL checkingAccount;
 @property (nonatomic) BOOL startingJava;
 @property (nonatomic) BOOL launchScheduled;
-/// The player chose to play without Java mods after the bridge said it cannot run them here.
-@property (nonatomic) BOOL skippingJavaMods;
 @property (nonatomic, copy) NSString *validatedCommunityToken;
 @property (nonatomic, strong) NSDate *communityValidationTime;
 @end
 
 @implementation NCLRHomeController
+
+// Fabric fixes the mod set for the life of the interpreter, even if the home page is recreated.
+static NSDictionary<NSString *, NSString *> *NCLRLoadedJavaMods;
 - (void)loadStage:(NCLRPlayerStage *)stage appearance:(NSDictionary *)profile {
     NSDictionary *skin = NCLRActiveTexture(profile, @"skins");
     NSDictionary *cape = NCLRActiveTexture(profile, @"capes");
@@ -5591,6 +5602,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         self.checkingAccount ? @"正在验证账号…" : @"启动游戏";
     if (preparing) {
         title = preparer.cancelRequested ? @"正在取消…"
+            : self.startingJava ? @"正在准备 Java 依赖…"
             : preparer.cancellable ? @"正在下载游戏资源…" : @"正在组装游戏资源…";
     }
     BOOL showProgress = preparing && !preparer.cancelRequested;
@@ -5625,23 +5637,17 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-/// The Java mods cannot run in this build: say why, and let the player start the game
-/// without them when the runtime itself is available.
-- (void)showJavaModsUnavailable:(NSString *)message allowSkip:(BOOL)allowSkip {
+- (void)showJavaModsUnavailable:(NSString *)message skip:(void (^)(void))skip {
     self.prepareStatus = message;
     [self updateLaunchControlsAnimated:YES];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Java 模组未加载"
                                                                    message:message
                                                             preferredStyle:UIAlertControllerStyleAlert];
-    if (allowSkip) {
+    if (skip) {
         [alert addAction:[UIAlertAction actionWithTitle:@"仅启动游戏" style:UIAlertActionStyleDefault
-                                                handler:^(UIAlertAction *action) {
-            self.skippingJavaMods = YES;
-            [self launchGameIfReady];
-            self.skippingJavaMods = NO;
-        }]];
+                                                handler:^(UIAlertAction *action) { skip(); }]];
     }
-    [alert addAction:[UIAlertAction actionWithTitle:allowSkip ? @"取消" : @"好"
+    [alert addAction:[UIAlertAction actionWithTitle:skip ? @"取消" : @"好"
                                               style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -5678,10 +5684,14 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 }
 
 - (void)launchTapped {
+    [self launchTappedWithJavaMode:NCLRJavaLaunchSelected];
+}
+
+- (void)launchTappedWithJavaMode:(NCLRJavaLaunchMode)mode {
     if (self.launchScheduled || NCLRHardwareGameActive ||
         NCLRResourcePreparer.shared.preparing || self.checkingAccount || self.startingJava) return;
     if (!NCLRLegacyTouchDispatch()) {
-        [self launchGameIfReady];
+        [self launchGameIfReadyWithJavaMode:mode];
         return;
     }
 
@@ -5695,55 +5705,95 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         self.launchScheduled = NO;
         [self updateLaunchControlsAnimated:NO];
         if (!self.viewIfLoaded.window || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
-        [self launchGameIfReady];
+        [self launchGameIfReadyWithJavaMode:mode];
     });
     CFRunLoopWakeUp(runLoop);
 }
 
-- (void)launchGameIfReady {
-    if (NCLRHardwareGameActive || NCLRResourcePreparer.shared.preparing || self.checkingAccount || self.startingJava) return;
-    [NCLRStore.shared reloadMods];
-    for (NCLRMod *mod in NCLRStore.shared.mods) {
-        if ([mod.path.pathExtension.lowercaseString isEqual:@"jar"] && mod.enabled) {
-            if (self.skippingJavaMods) break;
-            NSString *bundlePath = NSBundle.mainBundle.bundlePath;
-            if ([NSFileManager.defaultManager fileExistsAtPath:[bundlePath stringByAppendingPathComponent:@"java-runtime/runtime-manifest.json"]]) {
-                self.startingJava = YES;
-                [self updateLaunchControlsAnimated:YES];
-                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                    NSString *runtimeError = nil;
-                    BOOL started = NCLRJavaRuntimeStart(bundlePath, &runtimeError);
-                    NSString *fabricError = nil;
-                    if (started) {
-                        const char *failure = horizon_ios_java_start(
-                            bundlePath.UTF8String,
-                            NCLRDocuments().UTF8String);
-                        if (failure) fabricError = [NSString stringWithUTF8String:failure];
-                    }
-                    NCLRLog(@"java start: runtime=%d fabric=%@", started, fabricError ?: @"ok");
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        self.startingJava = NO;
-                        [self updateLaunchControlsAnimated:YES];
-                        if (!self.viewIfLoaded.window) return;
-                        if (started && !fabricError) {
-                            self.prepareStatus = @"Fabric 已加载 Java 模组";
-                            [self launchGameIfReady];
-                            return;
-                        }
-                        NSString *reason = !started
-                            ? (runtimeError ?: @"OpenJDK Zero 初始化失败。")
-                            : ([NSString stringWithFormat:@"Java 已就绪，但 Fabric 未启动：%@", fabricError]);
-                        [self showJavaModsUnavailable:reason allowSkip:started];
-                    });
-                });
-                return;
-            }
-            [self showJavaModsUnavailable:[NSString stringWithFormat:
-                @"已选择 Java 模组 %@，但当前构建没有 Java 运行时，运行桥接也尚未接通。本次不会加载该 JAR。", mod.name]
-                                     allowSkip:YES];
+- (void)startJavaForMods:(NSArray<NCLRMod *> *)mods accountKey:(NSString *)accountKey {
+    void (^skip)(void) = ^{ [self launchTappedWithJavaMode:NCLRJavaLaunchSkip]; };
+    NSString *bundlePath = NSBundle.mainBundle.bundlePath;
+    if (![NSFileManager.defaultManager fileExistsAtPath:[bundlePath stringByAppendingPathComponent:@"java-runtime/runtime-manifest.json"]]) {
+        [self showJavaModsUnavailable:@"此版本未包含 Java 运行时。" skip:skip];
+        return;
+    }
+
+    NSMutableDictionary<NSString *, NSString *> *files = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSString *> *fingerprints = [NSMutableDictionary dictionary];
+    for (NCLRMod *mod in mods) {
+        NSData *data = mod.javaMetadata ? [NSData dataWithContentsOfFile:mod.path
+            options:NSDataReadingMappedIfSafe error:nil] : nil;
+        if (!data || files[mod.identifier]) {
+            [self showJavaModsUnavailable:[NSString stringWithFormat:@"无法读取启用的模组 %@：%@",
+                mod.name, mod.loadError ?: @"文件无法读取或模组 ID 重复。"] skip:skip];
             return;
         }
+        files[mod.identifier] = mod.path.lastPathComponent;
+        fingerprints[mod.identifier] = NCLRResourceSHA1(data);
     }
+    if (NCLRLoadedJavaMods) {
+        if ([NCLRLoadedJavaMods isEqualToDictionary:fingerprints]) {
+            [self launchTappedWithJavaMode:NCLRJavaLaunchReady];
+        } else {
+            [self showJavaModsUnavailable:@"Java 模组选择已更改。请退出并重新打开 NCLR 以应用新选择。" skip:skip];
+        }
+        return;
+    }
+
+    NSData *json = [NSJSONSerialization dataWithJSONObject:files options:0 error:nil];
+    NSString *selection = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+    if (!selection.length) {
+        [self showJavaModsUnavailable:@"无法读取本次启用的 Java 模组列表。" skip:skip];
+        return;
+    }
+    self.startingJava = YES;
+    self.prepareStatus = @"正在检查 Java 游戏依赖…";
+    [NCLRResourcePreparer.shared prepareJavaWithCompletion:^(NSString *error) {
+        if (error || !self.viewIfLoaded.window || ![NCLRAuth.shared.selectedAccount[@"key"] isEqual:accountKey]) {
+            self.startingJava = NO;
+            [self updateLaunchControlsAnimated:YES];
+            if (error && ![error isEqualToString:@"下载已取消"] && self.viewIfLoaded.window) {
+                [self showJavaModsUnavailable:error skip:skip];
+            }
+            return;
+        }
+        self.prepareStatus = @"正在初始化 Java 和 Fabric…";
+        [self updateLaunchControlsAnimated:YES];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSString *gameDirectory = NCLRDocuments();
+            NSString *runtimeError = nil;
+            BOOL started = NCLRJavaRuntimeStart(bundlePath, gameDirectory, &runtimeError);
+            NSString *fabricError = nil;
+            if (started) {
+                const char *failure = horizon_ios_java_start(bundlePath.UTF8String,
+                    gameDirectory.UTF8String, selection.UTF8String);
+                if (failure) {
+                    fabricError = [NSString stringWithUTF8String:failure] ?: @"Fabric 初始化失败。";
+                    horizon_ios_java_free_error(failure);
+                }
+            }
+            NCLRLog(@"java start: runtime=%d fabric=%@", started, fabricError ?: @"ok");
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.startingJava = NO;
+                if (started && !fabricError) NCLRLoadedJavaMods = [fingerprints copy];
+                [self updateLaunchControlsAnimated:YES];
+                if (!self.viewIfLoaded.window || ![NCLRAuth.shared.selectedAccount[@"key"] isEqual:accountKey]) return;
+                if (started && !fabricError) {
+                    self.prepareStatus = @"Fabric 已加载 Java 模组";
+                    [self launchTappedWithJavaMode:NCLRJavaLaunchReady];
+                } else {
+                    NSString *reason = started ? [NSString stringWithFormat:@"Fabric 初始化失败：%@", fabricError]
+                        : runtimeError ?: @"OpenJDK Zero 初始化失败。";
+                    [self showJavaModsUnavailable:reason skip:skip];
+                }
+            });
+        });
+    }];
+    [self updateLaunchControlsAnimated:YES];
+}
+
+- (void)launchGameIfReadyWithJavaMode:(NCLRJavaLaunchMode)mode {
+    if (NCLRHardwareGameActive || NCLRResourcePreparer.shared.preparing || self.checkingAccount || self.startingJava) return;
     NCLRAuth *auth = NCLRAuth.shared;
     __block NSDictionary *account = auth.selectedAccount;
     NSString *type = account[@"type"];
@@ -5773,7 +5823,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
             if (![auth.selectedAccount[@"key"] isEqual:account[@"key"]]) return;
             account = renewed;
             if ([auth.uuid isEqual:account[@"uuid"]]) [auth loadMicrosoftAccount:account];
-            [self launchGameIfReady];
+            [self launchTappedWithJavaMode:mode];
         }];
         return;
     }
@@ -5783,7 +5833,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     NSArray<NSString *> *required = @[@"horizon-resources.json", @"assets/minecraft/sounds.json", @"assets/minecraft/sounds"];
     for (NSString *relative in required) {
         if (![files fileExistsAtPath:[resources stringByAppendingPathComponent:relative]]) {
-            [self prepareResources];
+            [self prepareResourcesWithJavaMode:mode];
             return;
         }
     }
@@ -5806,10 +5856,22 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
             } else {
                 self.validatedCommunityToken = token;
                 self.communityValidationTime = NSDate.date;
-                [self launchTapped];
+                [self launchTappedWithJavaMode:mode];
             }
         });
         return;
+    }
+
+    if (mode == NCLRJavaLaunchSelected) {
+        [NCLRStore.shared reloadMods];
+        NSMutableArray<NCLRMod *> *enabled = [NSMutableArray array];
+        for (NCLRMod *mod in NCLRStore.shared.mods) {
+            if (mod.enabled && [mod.path.pathExtension.lowercaseString isEqual:@"jar"]) [enabled addObject:mod];
+        }
+        if (enabled.count) {
+            [self startJavaForMods:enabled accountKey:account[@"key"]];
+            return;
+        }
     }
 
     NSString *touchController = NCLRActiveTouchController();
@@ -5878,8 +5940,10 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
             setenv("HORIZON_OFFLINE_CAPE", capePath.UTF8String, 1);
         }
     }
+    horizon_ios_java_set_active(mode == NCLRJavaLaunchReady);
     int result = [NCLRGameLaunchCoordinator runFromWindow:self.view.window resources:resources
                                                  gameHome:game sessionPath:sessionPath];
+    horizon_ios_java_set_active(false);
     if (result != 0) [self showLaunchError:@"引擎未接受启动请求，请重新登录或重新启动应用。"];
 }
 
@@ -5897,7 +5961,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-- (void)prepareResources {
+- (void)prepareResourcesWithJavaMode:(NCLRJavaLaunchMode)mode {
     if (NCLRResourcePreparer.shared.preparing) return;
     self.prepareStatus = @"正在检查游戏资源…";
     [[NCLRResourcePreparer shared] prepareWithProgress:nil completion:^(NSString *error) {
@@ -5909,7 +5973,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
             [fail addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
             [self presentViewController:fail animated:YES completion:nil];
         } else {
-            [self launchTapped];
+            [self launchTappedWithJavaMode:mode];
         }
     }];
     [self updateLaunchControlsAnimated:YES];
@@ -6037,7 +6101,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         BOOL java = [mod.path.pathExtension.lowercaseString isEqual:@"jar"];
         if (java) detail = [NSString stringWithFormat:@"Fabric · %@ · %@ · %llu KB\n%@",
             mod.javaMetadata[@"version"] ?: @"未知版本", mod.identifier, mod.size / 1024,
-            mod.loadError ?: @"已识别 · 运行桥接待完成"];
+            mod.loadError ?: (mod.enabled ? @"已启用 · 启动时由 Fabric 检查" : @"已识别")];
         BOOL warning = mod.versionMismatch || [self.versionWarnings containsObject:mod.name];
         [rows addObject:@{@"id": mod.path, @"title": mod.javaMetadata[@"name"] ?: mod.name, @"detail": detail,
                           @"warning": @(warning), @"index": @(index), @"enabled": @(mod.enabled)}];
@@ -6083,7 +6147,19 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         });
     };
     if ([url.pathExtension.lowercaseString isEqual:@"jar"]) {
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), importFile);
+        UIAlertController *warning = [UIAlertController alertControllerWithTitle:@"导入 Fabric 模组"
+            message:@"Fabric 模组启用后可在 NCLR 的进程内执行代码并访问应用文件。请只导入你信任的 JAR。"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [warning addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+            self.importing = NO;
+            [self.pageContent updateValues:@{@"importing": @NO}];
+        }]];
+        [warning addAction:[UIAlertAction actionWithTitle:@"导入" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), importFile);
+        }]];
+        [controller dismissViewControllerAnimated:YES completion:^{
+            [self presentViewController:warning animated:YES completion:nil];
+        }];
     } else {
         importFile();
     }
@@ -9166,35 +9242,6 @@ static NSDictionary *NCLRParseResourceVersion(NSData *data) {
     return version;
 }
 
-/// The game libraries the Java bridge's class path needs, in the app bundle: paths,
-/// official URLs, SHA-1s and sizes pinned for the game NCLR plays
-/// (scripts/java-mod-libraries.json). Empty when the launcher has no Java runtime.
-static NSArray<NSDictionary *> *NCLRJavaGameLibraries(void) {
-    NSString *path = [NSBundle.mainBundle.bundlePath
-        stringByAppendingPathComponent:@"java-runtime/game-libraries.json"];
-    NSData *data = [NSData dataWithContentsOfFile:path];
-    id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    id libraries = [json isKindOfClass:NSDictionary.class] ? json[@"libraries"] : nil;
-    if (![libraries isKindOfClass:NSArray.class]) return @[];
-    NSMutableArray<NSDictionary *> *checked = [NSMutableArray array];
-    for (id library in libraries) {
-        NSString *relative = NCLRString([library isKindOfClass:NSDictionary.class] ? library[@"path"] : nil);
-        NSString *url = NCLRString([library isKindOfClass:NSDictionary.class] ? library[@"url"] : nil);
-        NSString *sha1 = NCLRString([library isKindOfClass:NSDictionary.class] ? library[@"sha1"] : nil);
-        NSNumber *size = [library isKindOfClass:NSDictionary.class] ? library[@"size"] : nil;
-        BOOL safe = relative.length && ![relative hasPrefix:@"/"] &&
-            ![relative containsString:@".."] && NCLRIsResourceSHA1(sha1) &&
-            [size isKindOfClass:NSNumber.class] && size.longLongValue >= 0 &&
-            [NSURL URLWithString:url].host.length > 0;
-        if (!safe) {
-            NCLRLog(@"java libraries: refusing an invalid pinned entry %@", relative ?: @"?");
-            return @[];
-        }
-        [checked addObject:@{@"path": relative, @"url": url, @"sha1": sha1, @"size": size}];
-    }
-    return checked;
-}
-
 static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     return [[objects stringByAppendingPathComponent:[hash substringToIndex:2]] stringByAppendingPathComponent:hash];
 }
@@ -9272,8 +9319,8 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     NSString *hash = metadata[@"sha1"];
     NSNumber *size = metadata[@"size"];
     report([NSString stringWithFormat:@"校验本地 %@…", name], startValue);
-    NSData *cached = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
-    if (NCLRResourceDataMatches(cached, hash, size)) return cached;
+    NSData *cached = NCLRResourceReadVerified(path, hash, size);
+    if (cached) return cached;
 
     __block NSTimeInterval lastReport = 0;
     __block NSTimeInterval lastChange = NSProcessInfo.processInfo.systemUptime;
@@ -9311,6 +9358,15 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
 
 - (void)prepareWithProgress:(void (^)(NSString *))progress
                  completion:(void (^)(NSString *))completion {
+    [self prepareJavaOnly:NO progress:progress completion:completion];
+}
+
+- (void)prepareJavaWithCompletion:(void (^)(NSString *))completion {
+    [self prepareJavaOnly:YES progress:nil completion:completion];
+}
+
+- (void)prepareJavaOnly:(BOOL)javaOnly progress:(void (^)(NSString *))progress
+             completion:(void (^)(NSString *))completion {
     if (self.preparing) return;
     self.preparing = YES;
     // Generating the tables from the jar takes minutes on a phone; a locked
@@ -9321,7 +9377,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     BOOL preferMirror = [NSUserDefaults.standardUserDefaults boolForKey:kNCLRResourceMirrorKey];
     NSInteger concurrency = NCLRResourceDownloadConcurrency();
     self.progressValue = 0;
-    self.lastLine = @"准备游戏资源";
+    self.lastLine = javaOnly ? @"准备 Java 依赖" : @"准备游戏资源";
     self.downloader = [[NCLRResourceDownloader alloc] initWithConcurrency:concurrency];
 
     dispatch_async(_queue, ^{
@@ -9334,7 +9390,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
                 UIApplication.sharedApplication.idleTimerDisabled = NO;
                 self.cancellable = NO;
                 self.preparing = NO;
-                self.lastLine = result ?: @"资源准备完成";
+                self.lastLine = result ?: (javaOnly ? @"Java 依赖准备完成" : @"资源准备完成");
                 if (!result) self.progressValue = 1.0;
                 [[NSNotificationCenter defaultCenter] postNotificationName:NCLRPrepareFinishedNotification
                                                                     object:self userInfo:@{@"status": self.lastLine}];
@@ -9352,6 +9408,18 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
             });
         };
         NSString *cache = [NCLRDocuments() stringByAppendingPathComponent:@".nclr-cache"];
+        if (javaOnly) {
+            NSString *manifestPath = [NSBundle.mainBundle.bundlePath
+                stringByAppendingPathComponent:@"java-runtime/game-libraries.json"];
+            NSString *error = NCLRPrepareJavaDependencies([NSData dataWithContentsOfFile:manifestPath], cache,
+                ^BOOL(NSString *target, NSDictionary *entry, float start, float end, NSString **reason) {
+                    if (self.cancelRequested) return NO;
+                    return [self prepareFile:target metadata:entry preferMirror:preferMirror
+                                  startValue:start endValue:end report:report error:reason] != nil;
+                });
+            finish(error);
+            return;
+        }
         NSString *jarPath = [cache stringByAppendingPathComponent:@"client.jar"];
         NSString *indexPath = [cache stringByAppendingPathComponent:@"index.json"];
         NSString *objects = [cache stringByAppendingPathComponent:@"objects"];
@@ -9362,32 +9430,6 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
 
         NSDictionary *version = [self resourceVersionInCache:cache report:report error:&error];
         if (!version) { finish(error); return; }
-
-        // The Java bridge's game libraries (DataFixerUpper, fastutil, Guava...): Fabric
-        // loads Minecraft classes that name them. Pinned in the bundle, fetched from
-        // Mojang's official URLs and checked here; a missing one stops before Java starts.
-        NSArray<NSDictionary *> *libraries = NCLRJavaGameLibraries();
-        if (libraries.count) {
-            NSString *root = [cache stringByAppendingPathComponent:@"libraries"];
-            unsigned long long total = 0, before = 0;
-            for (NSDictionary *library in libraries) total += [library[@"size"] unsignedLongLongValue];
-            for (NSDictionary *library in libraries) {
-                if (self.cancelRequested) { finish(@"下载已取消"); return; }
-                unsigned long long size = [library[@"size"] unsignedLongLongValue];
-                NSString *target = [root stringByAppendingPathComponent:library[@"path"]];
-                float start = 0.025f + 0.025f * (total ? (float)before / total : 0);
-                float end = 0.025f + 0.025f * (total ? (float)(before + size) / total : 1);
-                NSData *data = [self prepareFile:target metadata:library preferMirror:preferMirror
-                                      startValue:start endValue:end report:report error:&error];
-                if (!data) {
-                    finish([NSString stringWithFormat:@"Java 库 %@：%@", library[@"path"], error ?: @"下载失败"]);
-                    return;
-                }
-                before += size;
-            }
-            NCLRLog(@"java libraries: %lu pinned, %@", (unsigned long)libraries.count,
-                    NCLRDownloadByteCount(total));
-        }
 
         NSDictionary *client = version[@"downloads"][@"client"];
         NSDictionary *assets = version[@"assetIndex"];

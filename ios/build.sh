@@ -18,6 +18,8 @@
 #   SDK_NAME          iphoneos (default) or iphonesimulator
 #   ARCH              arm64 (default), or x86_64 for the simulator
 #   IPHONEOS_DEPLOYMENT_TARGET  minimum OS version (default: 15.0)
+#   NCLR_SIGNING_PROFILE       optional Apple provisioning profile for BUNDLE_ID
+#   NCLR_SIGNING_IDENTITY      SHA-1 fingerprint of a signing certificate in the profile
 #   SHIP_BUNDLE       ship.hzr3 to place in the app for first-run assembly
 #                     (default: $ROOT/ship.hzr3 when present)
 #   WASM_STD          horizon-wasm-std.wasm placed beside the executable
@@ -119,6 +121,11 @@ if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
         done
     fi
     grep -Fq -- '-[NCLRResourceDownloader fetchResource:' "$OUT/launcher-symbols.txt"
+    if grep -Fq '#import "NCLRJavaDependencies.h"' "$MAIN_SOURCE"; then
+        for symbol in NCLRPrepareJavaDependencies horizon_ios_java_start horizon_ios_java_free_error horizon_ios_java_set_active; do
+            grep -Eq "[[:space:]]_$symbol$" "$OUT/launcher-symbols.txt"
+        done
+    fi
     if grep -Fq 'consumePhoneMouseTouchEvent:' "$MAIN_SOURCE"; then
         grep -Fq -- '-[NCLRHardwareInput consumePhoneMouseTouchEvent:]' "$OUT/launcher-symbols.txt"
         grep -Fq -- '-[NCLRHardwareInput beginPhoneMouseCapture]' "$OUT/launcher-symbols.txt"
@@ -209,12 +216,52 @@ fi
 python3 "$ROOT/scripts/wasm-std.py" "$WASM_STD_DIR" ${STD_ARGS[@]+"${STD_ARGS[@]}"} \
     --stage "$APP" --engine "$STATIC_LIB" --root "$ROOT"
 
-# Ad-hoc signature only: the IPA stays re-signable by Sideloadly/AltStore.
 if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
     nclr_embed_swift_runtime "$APP" "$APP_NAME"
 fi
-codesign --force --sign - --timestamp=none "$APP/$APP_NAME"
-codesign --force --sign - --timestamp=none "$APP"
+if [ -n "${NCLR_SIGNING_PROFILE:-}" ] || [ -n "${NCLR_SIGNING_IDENTITY:-}" ]; then
+    test "$SDK_NAME" = iphoneos
+    test -n "${NCLR_SIGNING_PROFILE:?Provide the provisioning profile}"
+    test -n "${NCLR_SIGNING_IDENTITY:?Provide a certificate fingerprint}"
+    security cms -D -i "$NCLR_SIGNING_PROFILE" > "$OUT/signing-profile.plist"
+    python3 - "$OUT/signing-profile.plist" "$OUT/signing-entitlements.plist" "$BUNDLE_ID" "$NCLR_SIGNING_IDENTITY" <<'PY_SIGN'
+import datetime
+import hashlib
+import plistlib
+import sys
+from pathlib import Path
+
+profile_path, entitlements_path, bundle_id, identity = sys.argv[1:]
+profile = plistlib.loads(Path(profile_path).read_bytes())
+entitlements = profile["Entitlements"]
+if profile["ExpirationDate"] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None):
+    raise SystemExit("The provisioning profile expired")
+if identity.upper() not in {hashlib.sha1(cert).hexdigest().upper() for cert in profile["DeveloperCertificates"]}:
+    raise SystemExit("The certificate is not in the provisioning profile")
+prefix, allowed = entitlements["application-identifier"].split(".", 1)
+if allowed != bundle_id and not (allowed.endswith("*") and bundle_id.startswith(allowed[:-1])):
+    raise SystemExit("The provisioning profile does not cover " + bundle_id)
+
+# Request only the identity entitlements. The launcher does not need executable
+# memory or debugger permissions to run the Zero interpreter.
+requested = {
+    "application-identifier": prefix + "." + bundle_id,
+    "com.apple.developer.team-identifier": entitlements["com.apple.developer.team-identifier"],
+}
+Path(entitlements_path).write_bytes(plistlib.dumps(requested))
+PY_SIGN
+    cp "$NCLR_SIGNING_PROFILE" "$APP/embedded.mobileprovision"
+    if [ -d "$APP/Frameworks" ]; then
+        while IFS= read -r -d '' library; do
+            codesign --force --sign "$NCLR_SIGNING_IDENTITY" --timestamp=none "$library"
+        done < <(find "$APP/Frameworks" -type f -name '*.dylib' -print0)
+    fi
+    codesign --force --sign "$NCLR_SIGNING_IDENTITY" --timestamp=none \
+        --entitlements "$OUT/signing-entitlements.plist" "$APP"
+else
+    codesign --force --sign - --timestamp=none "$APP/$APP_NAME"
+    codesign --force --sign - --timestamp=none "$APP"
+fi
 
 mkdir -p "$OUT/Payload"
 cp -R "$APP" "$OUT/Payload/"

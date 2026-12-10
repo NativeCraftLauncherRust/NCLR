@@ -56,7 +56,12 @@ def main():
     libraries.sort(key=lambda entry: entry["path"])
     if not libraries:
         raise SystemExit("the version JSON names no plain Java library")
-    manifest = {"game": args.version, "libraries": libraries}
+    client = version["downloads"]["client"]
+    manifest = {
+        "game": args.version,
+        "client": {key: client[key] for key in ("url", "sha1", "size")},
+        "libraries": libraries,
+    }
     args.output.write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"{len(libraries)} libraries, {sum(e['size'] for e in libraries) / 1e6:.1f} MB")
 

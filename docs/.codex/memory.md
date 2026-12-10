@@ -105,12 +105,10 @@ Last reviewed 2026-12-09
 
 ## Java 模组桥接（2026-12-10，续）
 
-- 复现链固定为三步：`scripts/prepare-horizon.sh` → `HORIZON_DIR=... python3 scripts/apply-nclrf.py` → `python3 scripts/prepare-java-bridge.py <tree>`。第三条把固定版本的上游 crate（99e8ba8049）、`ios.patch`、`server_protocol.rs`、引擎侧两个 hook 文件装进树里，并做四处具名编辑；重复执行不会产生重复项。全新树与构建树逐文件一致（仅换行符差异）。
-- 桥接在 iOS 上附着到 shell 已创建的 JVM（`JNI_GetCreatedJavaVMs`），不再第二次创建；shell 通过 `NCLRJavaRuntimeHasStarted` 暴露状态。
-- Fabric Loader 0.20.1、Mixin、ASM 打包在 `java-runtime/lib`，Fabric API 在 `java-runtime/fabric-api`。`start()` 的 `fabric_loaders` 与 `fabric_api_jar` 优先用这些包内副本，iOS 缺件时直接报出文件名，不再联网到 maven.fabricmc.net。
-- 游戏库清单由 `scripts/java-mod-libraries.py` 从官方 26.3 版本 JSON 生成（54 个纯 Java 库，74.2 MB，剔除 natives 分类器），`scripts/test-java-mod-libraries.py` 校验清单与运行时 glue。
-- 服务器 tick 协议：`horizon-client::java_server_tick` 提供 `Protocol`/`JavaSink`，游戏在最后一个 level tick 后把在线玩家交给桥接，桥接把广播/提示/动作栏文本通过 sink 交回，游戏在锁外投递，避免重入死锁。
-- Java 启动阶段写 `Documents/logs/nclr-java.log`；平台模组编译或加载失败只记录并通过降级启动继续，玩家模组仍加载。
-- 预览包发布在 `java-mods-20261210`（GitHub Release，预发布）。当前资源里的 IPA 为 `NCLR-Java-Mods-20261210b-unsigned.ipa`，SHA-256 `174f576c0ec1bb407033e357663949950a0592c010110d0ff2a457e75fcfaa5c`，下载回来与本地逐字节一致。
+- 复现链固定为三步：`scripts/prepare-horizon.sh` → `HORIZON_DIR=... python3 scripts/apply-nclrf.py` → `python3 scripts/prepare-java-bridge.py <tree>`。第三条接入固定版本的上游 crate（99e8ba8049）、iOS 补丁和引擎事件 hook，支持在同一准备树重复执行。
+- iOS 仅由启动器创建 Zero；桥接在启动 Fabric 时查找进程导出的 `JNI_GetCreatedJavaVMs` 并附着。平台模组编译失败时，启动器给出 Fabric 失败原因。
+- Fabric Loader 0.20.1、Mixin、ASM 打包在 `java-runtime/lib`，默认 Fabric API 在 `java-runtime/fabric-api`。Fabric 的目录发现指向空目录，带入本次启用的 JAR。启用单独导入的 Fabric API 时使用该版本。
+- `scripts/java-mod-libraries.py` 从官方 26.3 元数据固定客户端与 54 个 Java 库。已有原版资源可独立补齐 Java 依赖。完整缓存经 SHA-1 和大小校验后支持离线加载。设备下载的客户端 JAR 不随 IPA 分发。运行 `bash scripts/test-resource-downloads.sh` 验证升级缓存、离线重用与损坏修复。
+- 服务器 tick 协议通过 `horizon-client::java_server_tick` 传入在线玩家、加入离开和已发送聊天。广播、个人消息与动作栏文本在桥接锁外投递。仅 Java 启动模式启用事件通路；启动阶段写入 `Documents/logs/nclr-java.log`。
 - 尚缺：设备上 Fabric 在 Zero 解释执行下的实际启动结果；模组方块/物品/传送/菜单/GUI 尚未接回引擎；平台模组中依赖 LWJGL 的路径未在 iOS 验证。
 - `tests/java/nclr-smoke` 与 `tests/java/build-smoke.py` 生成一个冒烟模组，世界打开时在聊天输出一行，用来在设备上一眼判断桥接是否打通。

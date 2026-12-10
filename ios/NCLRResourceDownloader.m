@@ -29,6 +29,11 @@ BOOL NCLRResourceDataMatches(NSData *data, NSString *sha1, NSNumber *size) {
         (!sha1 || [NCLRResourceSHA1(data) isEqualToString:sha1]);
 }
 
+NSData *NCLRResourceReadVerified(NSString *path, NSString *sha1, NSNumber *size) {
+    NSData *data = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:NULL];
+    return NCLRResourceDataMatches(data, sha1, size) ? data : nil;
+}
+
 static NSURL *NCLRResourceMirrorURL(NSURL *officialURL) {
     NSURLComponents *parts = [NSURLComponents componentsWithURL:officialURL resolvingAgainstBaseURL:NO];
     if (![parts.scheme.lowercaseString isEqualToString:@"https"] ||

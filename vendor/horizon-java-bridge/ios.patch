@@ -65,7 +65,7 @@ index 965d2bb..61084b1 100644
  
  /// The prepared game of this checkout: its client jar and libraries, if prepared.
 diff --git a/crates/horizon-jvm/src/lib.rs b/crates/horizon-jvm/src/lib.rs
-index 129275c..6de0984 100644
+index 129275c..48d3ede 100644
 --- a/crates/horizon-jvm/src/lib.rs
 +++ b/crates/horizon-jvm/src/lib.rs
 @@ -31,6 +31,8 @@ pub mod neoforge;
@@ -180,27 +180,33 @@ index 129275c..6de0984 100644
          &config.work,
          bridge,
          fabric_libs,
-@@ -369,6 +396,73 @@ fn platform_jar(
+@@ -369,6 +396,80 @@ fn platform_jar(
      )
  }
  
 +/// The JVM the host created before the bridge (the iOS shell): one VM per process, and the
 +/// shell made it so the launcher could report what it is doing before the game starts.
 +#[cfg(target_os = "ios")]
-+fn running_vm() -> Result<Option<JavaVM>, String> {
++fn running_vm() -> Result<JavaVM, String> {
++    type GetCreatedVms =
++        unsafe extern "system" fn(*mut *mut sys::JavaVM, sys::jsize, *mut sys::jsize) -> sys::jint;
++    // The standard launcher can be built without Zero. Resolve the export from
++    // the running app only when the shell has enabled Java.
++    let executable = libloading::os::unix::Library::this();
++    let get_created_vms = unsafe { executable.get::<GetCreatedVms>(b"JNI_GetCreatedJavaVMs\0") }
++        .map_err(|error| format!("the app does not export JNI_GetCreatedJavaVMs: {error}"))?;
 +    let mut vm: *mut sys::JavaVM = std::ptr::null_mut();
 +    let mut found: sys::jsize = 0;
 +    // SAFETY: the pointers are valid for the call, which writes at most the count asked.
-+    let code = unsafe { JNI_GetCreatedJavaVMs(&mut vm, 1, &mut found) };
++    let code = unsafe { get_created_vms(&mut vm, 1, &mut found) };
 +    if code != sys::JNI_OK {
 +        return Err(format!("JNI_GetCreatedJavaVMs failed ({code})"));
 +    }
 +    if found == 0 || vm.is_null() {
-+        return Ok(None);
++        return Err("OpenJDK Zero was not initialized by the launcher".into());
 +    }
 +    // SAFETY: the JVM exists for the life of the process and is never destroyed.
 +    unsafe { JavaVM::from_raw(vm) }
-+        .map(Some)
 +        .map_err(|e| format!("JavaVM: {e}"))
 +}
 +
@@ -251,10 +257,11 @@ index 129275c..6de0984 100644
 +    libs::ensure_fabric_api(&config.work.join("fabric-api"))
 +}
 +
++#[cfg(not(target_os = "ios"))]
  type CreateJavaVm =
      unsafe extern "system" fn(*mut *mut sys::JavaVM, *mut *mut c_void, *mut c_void) -> sys::jint;
  
-@@ -379,22 +473,45 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
+@@ -379,22 +480,35 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
      if let Some(bridge) = BRIDGE.get() {
          return Ok(bridge);
      }
@@ -282,19 +289,9 @@ index 129275c..6de0984 100644
 -        &log_config,
 -        &[],
 -    )?;
-+    // The bridge creates the JVM unless the host (the iOS shell) made one first: iOS
-+    // permits one per process, and the shell's shows Java is ready before the game opens.
++    // iOS always attaches to the interpreter created by the launcher.
 +    #[cfg(target_os = "ios")]
-+    let vm = match running_vm()? {
-+        Some(vm) => vm,
-+        None => create_vm(
-+            &config.home,
-+            &class_path,
-+            config.class_archive.as_deref(),
-+            &write_jar(&config.work, "log4j2-horizon.xml", LOG4J_CONFIG.as_bytes())?,
-+            &[],
-+        )?,
-+    };
++    let vm = running_vm()?;
 +    #[cfg(not(target_os = "ios"))]
 +    let vm = {
 +        let log_config = write_jar(&config.work, "log4j2-horizon.xml", LOG4J_CONFIG.as_bytes())?;
@@ -309,16 +306,21 @@ index 129275c..6de0984 100644
      let mut env = vm
          .attach_current_thread_permanently()
          .map_err(|e| format!("attach: {e}"))?;
-@@ -404,13 +521,20 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
+@@ -403,14 +517,25 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
+         Some(fabric) => {
              let mut add_mods = fabric.add_mods.clone();
              let platform = fabric.platform && has_platform();
++            #[cfg(target_os = "ios")]
++            if fabric.platform && !platform {
++                return Err("The app is missing the Java platform mod".into());
++            }
              if platform {
 -                add_mods.push(platform_jar(config, fabric, &bridge_jar, &fabric_libs)?);
-+                // The platform mod gives mods the game's events. Without it the mods
-+                // still load and run their own code, so a refusal here is reported
-+                // and the start goes on.
 +                match platform_jar(config, &mut env, fabric, &bridge_jar, &fabric_libs) {
 +                    Ok(jar) => add_mods.push(jar),
++                    #[cfg(target_os = "ios")]
++                    Err(error) => return Err(format!("Java platform mod: {error}")),
++                    #[cfg(not(target_os = "ios"))]
 +                    Err(error) => log::warn!("Java mods: no platform mod: {error}"),
 +                }
              }
@@ -333,7 +335,7 @@ index 129275c..6de0984 100644
              }
              mods
          }
-@@ -422,6 +546,7 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
+@@ -422,6 +547,7 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
          home: config.home.clone(),
          mods,
          fabric: config.fabric.is_some(),
@@ -341,35 +343,23 @@ index 129275c..6de0984 100644
          class_archive: config.class_archive.clone(),
      }))
  }
-@@ -565,10 +690,26 @@ const LOG4J_CONFIG: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+@@ -549,6 +675,7 @@ fn pick_option_path(
+ /// appender at `logs/latest.log` of the working folder, which on a dedicated server is the
+ /// server's folder, where Horizon writes its own `latest.log`: the two overwrote each other's
+ /// lines. Once Knot runs, the platform's `HorizonLog` sends the lines to Horizon's log instead.
++#[cfg(not(target_os = "ios"))]
+ const LOG4J_CONFIG: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+ <!-- Horizon's Java mod bridge: log4j's config (no file: lines go to Horizon's log). -->
+ <Configuration status="WARN">
+@@ -565,6 +692,7 @@ const LOG4J_CONFIG: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
  </Configuration>
  "#;
  
-+#[cfg(target_os = "ios")]
-+unsafe extern "system" {
-+    fn JNI_CreateJavaVM(
-+        vm: *mut *mut sys::JavaVM,
-+        env: *mut *mut c_void,
-+        args: *mut c_void,
-+    ) -> sys::jint;
-+    /// The JVM the launcher's shell created before the bridge ran: iOS makes one per
-+    /// process, so the bridge attaches to that one instead of creating a second.
-+    fn JNI_GetCreatedJavaVMs(
-+        vm: *mut *mut sys::JavaVM,
-+        count: sys::jsize,
-+        found: *mut sys::jsize,
-+    ) -> sys::jint;
-+}
-+
++#[cfg(not(target_os = "ios"))]
  fn create_vm(
      home: &Path,
      class_path: &[PathBuf],
--    archive: Option<&Path>,
-+    #[cfg_attr(target_os = "ios", allow(unused_variables))] archive: Option<&Path>,
-     log_config: &Path,
-     extra: &[String],
- ) -> Result<JavaVM, String> {
-@@ -576,20 +717,26 @@ fn create_vm(
+@@ -576,20 +704,23 @@ fn create_vm(
      // the code page: a home under a user name like `Ivér` on a system without it is loaded
      // by its short name.
      let home = &option_path(home)?;
@@ -384,9 +374,6 @@ index 129275c..6de0984 100644
 -        *library
 -            .get::<CreateJavaVm>(b"JNI_CreateJavaVM\0")
 -            .map_err(|e| format!("{} has no JNI_CreateJavaVM: {e}", path.display()))?
-+    #[cfg(target_os = "ios")]
-+    let create: CreateJavaVm = JNI_CreateJavaVM;
-+    #[cfg(not(target_os = "ios"))]
 +    let create: CreateJavaVm = {
 +        let path = libjvm(home)?;
 +        #[cfg(windows)]
@@ -409,28 +396,16 @@ index 129275c..6de0984 100644
  
      let class_path: Vec<PathBuf> = class_path
          .iter()
-@@ -606,6 +753,20 @@ fn create_vm(
+@@ -606,6 +737,8 @@ fn create_vm(
              option_path(log_config)?.display()
          ),
          format!("-Djava.class.path={}", joined.to_string_lossy()),
 +    ];
-+    #[cfg(target_os = "ios")]
-+    options.extend([
-+        "-Xint".to_owned(),
-+        "-Xshare:off".into(),
-+        "-XX:+UseSerialGC".into(),
-+        "-Xms16m".into(),
-+        "-Xmx512m".into(),
-+        "-Xss2m".into(),
-+        format!("-Djava.home={}", home.display()),
-+        format!("-Djava.io.tmpdir={}", std::env::temp_dir().display()),
-+    ]);
-+    #[cfg(not(target_os = "ios"))]
 +    options.extend([
          // The heap gives back what it doesn't use: G1 keeps all it ever grew to otherwise (a
          // 107-jar pack: 555 MB live in 1.2-1.5 GB committed), and the game's own memory is
          // in the same process. Shrinks after full GCs and concurrent cycles; the periodic cycle
-@@ -616,7 +777,8 @@ fn create_vm(
+@@ -616,7 +749,8 @@ fn create_vm(
          "-XX:G1PeriodicGCInterval=30000".into(),
          // Mods' identifiers and the mirror's names repeat: ~1.3M strings in a big pack.
          "-XX:+UseStringDeduplication".into(),
@@ -440,7 +415,7 @@ index 129275c..6de0984 100644
      if let Some(archive) = archive {
          options.push("-XX:+AutoCreateSharedArchive".into());
          // It may not exist yet, and only what exists has a short name: its folder does.
-@@ -632,6 +794,7 @@ fn create_vm(
+@@ -632,6 +766,7 @@ fn create_vm(
      // The loader's own (NeoForge's `--add-opens`, its library folder).
      options.extend(extra.iter().cloned());
      // A player's own options last, so they win over ours (`HORIZON_JVM_OPTIONS="-Xmx3g"`).
@@ -448,22 +423,7 @@ index 129275c..6de0984 100644
      if let Ok(extra) = std::env::var("HORIZON_JVM_OPTIONS") {
          options.extend(extra.split_whitespace().map(str::to_string));
      }
-@@ -662,6 +825,14 @@ fn create_vm(
-             home.display()
-         ));
-     }
-+    #[cfg(target_os = "ios")]
-+    {
-+        // SAFETY: this is the creating thread and has no outstanding JNI calls.
-+        let detach = unsafe { (**vm).DetachCurrentThread.ok_or("JNI detach unavailable")? };
-+        if unsafe { detach(vm) } != sys::JNI_OK {
-+            return Err("Could not detach the JVM creation thread".into());
-+        }
-+    }
-     // SAFETY: `vm` is the JVM just created.
-     unsafe { JavaVM::from_raw(vm) }.map_err(|e| format!("JavaVM: {e}"))
- }
-@@ -685,6 +856,27 @@ fn strings<'local>(
+@@ -685,6 +820,27 @@ fn strings<'local>(
  
  /// Registers the natives and runs `Boot.hello`.
  fn boot(env: &mut JNIEnv, jars: &[PathBuf]) -> jni::errors::Result<String> {
@@ -491,7 +451,7 @@ index 129275c..6de0984 100644
      let natives = env.find_class("dev/horizonlab/bridge/Natives")?;
      env.register_native_methods(
          &natives,
-@@ -927,22 +1119,7 @@ fn boot(env: &mut JNIEnv, jars: &[PathBuf]) -> jni::errors::Result<String> {
+@@ -927,22 +1083,7 @@ fn boot(env: &mut JNIEnv, jars: &[PathBuf]) -> jni::errors::Result<String> {
              },
          ],
      )?;

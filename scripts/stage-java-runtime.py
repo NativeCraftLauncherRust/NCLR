@@ -14,8 +14,12 @@ def run(*args):
     subprocess.run([str(arg) for arg in args], check=True)
 
 
-MODULES = ("java.base", "java.compiler", "jdk.compiler", "jdk.internal.opt",
-           "jdk.unsupported", "jdk.zipfs")
+# Fabric and Mojang's bootstrap resolve management and XML/logging classes.
+# Keep the desktop classes available for linkage while the launcher uses headless mode.
+MODULES = ("java.base", "java.compiler", "java.datatransfer", "java.desktop",
+           "java.instrument", "java.logging", "java.management", "java.naming",
+           "java.prefs", "java.security.sasl", "java.xml", "jdk.compiler",
+           "jdk.internal.opt", "jdk.unsupported", "jdk.zipfs")
 RUNTIME_FILES = (
     "modules/java.base/java/lang/Object.class",
     "conf/security/java.security",

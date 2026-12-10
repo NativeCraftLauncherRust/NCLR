@@ -103,8 +103,9 @@ Last reviewed 2026-12-10
 - JAR 上限 256 MB，所有层合计最多 50000 条目、1 GiB 展开内容，元数据上限 1 MiB，嵌套最多四层、单个嵌套 JAR 上限 64 MiB。分卷和 ZIP64 会显示明确错误。
 - 导入使用同目录 staging 和原子移动，保留原始文件字节。重复顶层模组 ID、同名目标和损坏输入会返回错误，现有文件保留。
 - 同一列表展示名称、类型、版本、ID 和实际识别状态。系统菜单提供详情及删除，删除前提示存档影响。详情展示作者、描述、依赖和直接嵌套模组。
-- 新导入 JAR 默认关闭。选择状态保存于 NCLRJavaModsEnabled。当前产品的 Fabric 运行桥接仍待实现，选择 Java 模组后启动会明确提示返回模组页关闭该选择。识别状态与依赖、功能验收分开显示。
+- 新导入 JAR 默认关闭。选择状态保存于 NCLRJavaModsEnabled。导入时提示 Java 模组可在 NCLR 进程内执行代码；启用后由 Fabric 验证实际依赖和版本。
 - scripts/test-java-import.py 用生产 Objective-C 实现执行 38 项宿主机检查，启用 AddressSanitizer 和 UndefinedBehaviorSanitizer。官方 Fabric API 0.165.0+26.3 的原始 JAR 及其 44 个内嵌 JAR 另经宿主机导入验证。游戏加载、Mixin、Java 游戏事件和存档互通仍待实现与验证。
 - scripts/ios-swift-support.sh 编译导入模块并链接系统 zlib，scripts/verify-launcher-ipa.sh 验证最终二进制中的导入函数和元数据字符串。此阶段复用现有引擎静态库。真机和模拟器交互验证尚未执行。
-- IPA 已带 OpenJDK Zero 26 运行时（app 内 `lib/` Java home 与 `java-runtime/NCLRBridge.jar`）。选择 Java 模组启动时先创建 JVM 并校验 `Runtime.version()`、Zero VM 名称和 `jdk.compiler` 模块，成功后仍停在 Fabric 游戏桥接尚未接通的提示。JVM 一旦创建不能销毁重建，因此该提示要求用户重新打开 App 换模组集合。
+- 带 Zero 的构建在已有原版资源时也会补齐 Fabric 依赖。它通过内置清单校验缓存的 26.3 客户端和 54 个 Java 库，然后启动 JVM 和 Fabric。只将本次启用的 JAR 交给 Fabric。同一进程可以复用已初始化的模组组合，更换组合需重新打开 NCLR。
+- Fabric 启动失败时，玩家可取消或仅启动原版引擎及原有 HMOD。设备上的 Fabric、第三方模组游戏功能和存档验收待完成。
 - `vendor/horizon-java-bridge/` 固定 Horizon Java Bridge `99e8ba8049`（上游 `horizon-jvm` crate 与 iOS overlay 补丁）。`scripts/prepare-java-bridge.py` 把该 crate、`ios.patch`、许可证和 `NCLRPlatformCompiler.java` 装进已准备的 Horizon 树，重复执行结果相同。`horizon-prepare/src/java.rs` 的 `real_path`/`without_verbatim` 需公开给 `horizon-jvm` 使用。

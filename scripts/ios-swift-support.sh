@@ -93,6 +93,14 @@ nclr_compile_ios_sources() {
         IOS_OBJECTS+=("$objects/NCLRModCommunity.o")
     fi
 
+    if grep -Fq '#import "NCLRJavaDependencies.h"' "$source"; then
+        xcrun --sdk "$SDK_NAME" clang \
+            -target "$IOS_TARGET" -isysroot "$SDK" \
+            -fobjc-arc -O2 -I "$ROOT/ios" \
+            -c "$ROOT/ios/NCLRJavaDependencies.m" -o "$objects/NCLRJavaDependencies.o"
+        IOS_OBJECTS+=("$objects/NCLRJavaDependencies.o")
+    fi
+
     if grep -Fq '#import "NCLRJavaMods.h"' "$source"; then
         xcrun --sdk "$SDK_NAME" clang \
             -target "$IOS_TARGET" -isysroot "$SDK" \
@@ -128,6 +136,7 @@ nclr_compile_ios_sources() {
             test -f "$JAVA_LIB/libnet.a"
             test -f "$JAVA_LIB/libnio.a"
             test -f "$JAVA_LIB/libjimage.a"
+            test -f "$JAVA_LIB/libmanagement.a"
             test -f "$JAVA_FFI"
             IOS_LINKER+=(
                 -Xlinker -force_load -Xlinker "$JAVA_LIB/zero/libjvm.a"
@@ -136,6 +145,7 @@ nclr_compile_ios_sources() {
                 -Xlinker -force_load -Xlinker "$JAVA_LIB/libnet.a"
                 -Xlinker -force_load -Xlinker "$JAVA_LIB/libnio.a"
                 -Xlinker -force_load -Xlinker "$JAVA_LIB/libjimage.a"
+                -Xlinker -force_load -Xlinker "$JAVA_LIB/libmanagement.a"
                 "$JAVA_FFI" -lc++ -Xlinker -export_dynamic
             )
         fi
@@ -192,6 +202,11 @@ nclr_stage_java_runtime() {
     cp "$ROOT/scripts/java-mod-libraries.json" "$app/java-runtime/game-libraries.json"
     # Fabric Loader, its libraries and Fabric API: staged so the device never downloads
     # them, and on the JVM's class path from the first class.
+    if grep -Fq '#import "NCLRJavaDependencies.h"' "$source"; then
+        test -n "${NCLR_JAVA_FABRIC_LIBS:?Path to the pinned Fabric Loader libraries is required}"
+        test -n "${NCLR_JAVA_FABRIC_API:?Path to the pinned Fabric API JAR is required}"
+        test -n "${NCLR_JAVA_BRIDGE_JAR:?Path to the Rust bridge JAR is required}"
+    fi
     if [ -n "${NCLR_JAVA_FABRIC_LIBS:-}" ]; then
         test -d "$NCLR_JAVA_FABRIC_LIBS"
         mkdir -p "$app/java-runtime/lib"

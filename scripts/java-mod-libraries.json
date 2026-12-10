@@ -1,5 +1,10 @@
 {
   "game": "26.3",
+  "client": {
+    "url": "https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar",
+    "sha1": "e877b6a07acd633fb3bb475002175cec036e7b87",
+    "size": 41483720
+  },
   "libraries": [
     {
       "path": "at/yawk/lz4/lz4-java/1.10.1/lz4-java-1.10.1.jar",
@@ -254,10 +259,10 @@
       "size": 3819
     },
     {
-      "path": "org/lwjgl/lwjgl-freetype/3.4.3/lwjgl-freetype-3.4.3.jar",
-      "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-freetype/3.4.3/lwjgl-freetype-3.4.3.jar",
-      "sha1": "d2b12961d44f92860fb1ab501f9c69b7a2975236",
-      "size": 468438
+      "path": "org/lwjgl/lwjgl-freetype/3.4.3-mojang-2.15.0/lwjgl-freetype-3.4.3-mojang-2.15.0.jar",
+      "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-freetype/3.4.3-mojang-2.15.0/lwjgl-freetype-3.4.3-mojang-2.15.0.jar",
+      "sha1": "134bc57b83e78a7f954a0f078093e319739d42ea",
+      "size": 469281
     },
     {
       "path": "org/lwjgl/lwjgl-jemalloc/3.4.3/lwjgl-jemalloc-3.4.3.jar",

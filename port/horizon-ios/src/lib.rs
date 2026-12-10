@@ -10,7 +10,8 @@ pub use hzr_community::{
 
 use mod_api::__private::game::Fields;
 use std::ffi::{CStr, CString, c_char};
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 static DIAGNOSTICS: OnceLock<CString> = OnceLock::new();
@@ -35,16 +36,17 @@ fn java_log(game_dir: &std::path::Path, line: &str) {
 
 
 
-/// Starts the Java bridge on the JVM the shell created: Fabric Loader, the platform mod
-/// and the player's jars in `mods-java/`. `bundle` is the app bundle (its `lib/` is the
-/// Java home, `java-runtime/` its jars); `game_dir` is the writable Documents folder.
+/// Starts Fabric on the shell's JVM using the pinned game dependencies and
+/// the launcher's selected mod IDs and filenames.
 ///
 /// # Safety
-/// Both pointers are NUL-terminated UTF-8 strings.
+/// All pointers must be NUL-terminated UTF-8 strings. Free a non-null return
+/// value with `horizon_ios_java_free_error`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn horizon_ios_java_start(
     bundle: *const c_char,
     game_dir: *const c_char,
+    mod_paths_json: *const c_char,
 ) -> *const c_char {
     let text = |pointer: *const c_char| -> Option<String> {
         if pointer.is_null() {
@@ -52,113 +54,124 @@ pub unsafe extern "C" fn horizon_ios_java_start(
         }
         unsafe { CStr::from_ptr(pointer) }.to_str().ok().map(str::to_owned)
     };
-    let (Some(bundle), Some(game_dir)) = (text(bundle), text(game_dir)) else {
-        return message("java start needs two UTF-8 paths");
+    let (Some(bundle), Some(game_dir), Some(selection)) =
+        (text(bundle), text(game_dir), text(mod_paths_json))
+    else {
+        return message("java start needs two UTF-8 paths and a mod selection");
     };
-    let bundle = PathBuf::from(bundle);
-    let game_dir = PathBuf::from(game_dir);
-    java_log(&game_dir, "start: reading the app bundle");
+    let game_dir = Path::new(&game_dir);
+    match start_java(Path::new(&bundle), game_dir, &selection) {
+        Ok(()) => std::ptr::null(),
+        Err(error) => {
+            java_log(game_dir, &format!("fabric failed: {error}"));
+            message(&error)
+        }
+    }
+}
+
+/// # Safety
+/// `error` must be an unfreed error from `horizon_ios_java_start`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn horizon_ios_java_free_error(error: *const c_char) {
+    if !error.is_null() {
+        drop(unsafe { CString::from_raw(error.cast_mut()) });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_java_set_active(active: bool) {
+    horizon_client::java_server_tick::set_active(active && horizon_jvm::get().is_some());
+}
+
+fn start_java(bundle: &Path, game_dir: &Path, selection: &str) -> Result<(), String> {
     let work = game_dir.join(".nclr-java");
-    let mods = game_dir.join("mods-java");
+    let runtime = bundle.join("java-runtime");
     let cache = game_dir.join(".nclr-cache");
-    let mut class_path = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(bundle.join("java-runtime/lib")) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|e| e == "jar") {
-                class_path.push(path);
-            }
+    let game_jar = required_jar(&cache, Path::new("client.jar"))?;
+    let libraries = java_libraries(&runtime.join("game-libraries.json"), &cache.join("libraries"))?;
+    let selection: BTreeMap<String, String> =
+        serde_json::from_str(selection).map_err(|error| format!("invalid Java mod selection: {error}"))?;
+    let mut jars = Vec::with_capacity(selection.len());
+    for file in selection.values() {
+        let path = Path::new(file);
+        if path.components().count() != 1 {
+            return Err("Java mod selection must contain filenames".into());
         }
+        jars.push(required_jar(&game_dir.join("mods-java"), path)?);
     }
-    java_log(&game_dir, "start: game libraries");
-    let libraries = match java_libraries(&cache.join("libraries")) {
-        Ok(libraries) => libraries,
-        Err(error) => return message(&error),
-    };
-    // Fabric API ships with the app: no download, and the same jar the build tested.
-    let bundled_api = bundle.join("java-runtime/fabric-api");
-    let fabric_api = match std::fs::read_dir(&bundled_api)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| path.extension().is_some_and(|e| e == "jar"))
-    {
-        Some(jar) => jar,
-        None => match horizon_jvm::libs::ensure_fabric_api(&work.join("fabric-api")) {
-            Ok(jar) => jar,
-            Err(error) => return message(&format!("Fabric API: {error}")),
-        },
-    };
-    java_log(&game_dir, &format!("start: fabric api {}", fabric_api.display()));
-    let mut add_mods = vec![fabric_api];
-    for entry in std::fs::read_dir(&mods).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.extension().is_some_and(|e| e == "jar") {
-            add_mods.push(path);
+    if jars.is_empty() {
+        return Err("no Java mods were selected".into());
+    }
+
+    // Fabric always has a folder discoverer. The user-visible mods folder is
+    // deliberately not passed there: only the selected JARs go to addMods.
+    let mods = work.join("fabric-scan");
+    std::fs::create_dir_all(&mods).map_err(|error| format!("cannot prepare Fabric: {error}"))?;
+    let scan_type = std::fs::symlink_metadata(&mods).map_err(|error| error.to_string())?;
+    if !scan_type.is_dir() || std::fs::read_dir(&mods).map_err(|error| error.to_string())?.next().is_some() {
+        return Err("Fabric discovery directory must be empty".into());
+    }
+    let mut add_mods = Vec::new();
+    if !selection.contains_key("fabric-api") {
+        let bundled_api = horizon_jvm::jars(&runtime.join("fabric-api"));
+        if bundled_api.len() != 1 {
+            return Err("the app must contain one Fabric API JAR".into());
         }
+        add_mods.extend(bundled_api);
     }
-    java_log(&game_dir, &format!(
-        "start: {} class path jars, {} game libraries, {} mod jars",
-        class_path.len(),
-        libraries.len(),
-        add_mods.len(),
+    add_mods.extend(jars.iter().cloned());
+    let class_path = horizon_jvm::jars(&runtime.join("lib"));
+    java_log(game_dir, &format!(
+        "start: {} class path jars, {} game libraries, {} selected mod jars",
+        class_path.len(), libraries.len(), jars.len(),
     ));
     let config = horizon_jvm::Config {
         home: bundle.join("lib"),
-        work: work.clone(),
-        jars: horizon_jvm::jars(&mods),
+        work,
+        jars,
         class_path,
         fabric: Some(horizon_jvm::Fabric {
-            game_jar: cache.join("client.jar"),
+            game_jar,
             libraries,
             add_mods,
             platform: true,
             mods,
-            game_dir: game_dir.clone(),
+            game_dir: game_dir.to_path_buf(),
             version: "26.3".into(),
             side: horizon_jvm::Side::Client,
         }),
         class_archive: None,
     };
-    if !horizon_jvm::server_protocol::install() {
-        return message("the Java server-tick protocol is already installed");
-    }
-    match horizon_jvm::start(&config) {
-        Ok(bridge) => {
-            let loaded = bridge.mods().join(", ");
-            java_log(&game_dir, &format!("fabric started: {} mods: {loaded}", bridge.mods().len()));
-            std::ptr::null()
-        }
-        Err(error) => {
-            java_log(&game_dir, &format!("fabric failed: {error}"));
-            message(&format!("Fabric did not start: {error}"))
-        }
-    }
+    let bridge = horizon_jvm::start(&config)?;
+    horizon_jvm::server_protocol::install();
+    java_log(game_dir, &format!("fabric started: {} mods: {}", bridge.mods().len(), bridge.mods().join(", ")));
+    Ok(())
 }
 
-/// The game's own libraries the launcher downloaded, in sorted order.
-fn java_libraries(root: &std::path::Path) -> Result<Vec<PathBuf>, String> {
-    let mut jars = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(next) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&next) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|e| e == "jar") {
-                jars.push(path);
-            }
-        }
+fn required_jar(root: &Path, relative: &Path) -> Result<PathBuf, String> {
+    if !relative.components().all(|component| matches!(component, Component::Normal(_)))
+        || !relative.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("jar"))
+        || relative.to_string_lossy().contains([':', '\0'])
+    {
+        return Err(format!("invalid Java JAR path: {}", relative.display()));
     }
-    if jars.is_empty() {
-        return Err(format!("no game libraries in {}: prepare the game once", root.display()));
+    let path = root.join(relative);
+    if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
+        return Err(format!("missing Java dependency or selected mod: {}", relative.display()));
     }
-    jars.sort();
-    Ok(jars)
+    Ok(path)
+}
+
+fn java_libraries(manifest: &Path, root: &Path) -> Result<Vec<PathBuf>, String> {
+    let bytes = std::fs::read(manifest).map_err(|error| format!("cannot read Java dependency list: {error}"))?;
+    let manifest: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("invalid Java dependency list: {error}"))?;
+    let libraries = manifest["libraries"].as_array().filter(|entries| !entries.is_empty())
+        .ok_or("Java dependency list has no libraries")?;
+    libraries.iter().map(|entry| {
+        let path = entry["path"].as_str().ok_or("Java library entry is missing a path")?;
+        required_jar(root, Path::new(path))
+    }).collect()
 }
 
 #[unsafe(no_mangle)]
