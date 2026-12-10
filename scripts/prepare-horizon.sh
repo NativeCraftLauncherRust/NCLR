@@ -178,6 +178,9 @@ touch_patches=(
     ios-touch-vm-speed
     # The hotbar's size (`hotbarScale`): the bar and its items scale together.
     ios-touch-hotbar-size
+    # Look drags turn less while the use button is held (`lookDamping`); the
+    # panel goes to ten compact rows so it still fits a phone's screen.
+    ios-touch-look-damping
 )
 removed_touch_patches=()
 restore_touch_overlay() {

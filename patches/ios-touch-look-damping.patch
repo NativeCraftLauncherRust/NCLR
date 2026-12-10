@@ -1,0 +1,227 @@
+diff --git a/crates/horizon-client-render/src/touch/layout.rs b/crates/horizon-client-render/src/touch/layout.rs
+index 05ffda9..ff2f6e8 100644
+--- a/crates/horizon-client-render/src/touch/layout.rs
++++ b/crates/horizon-client-render/src/touch/layout.rs
+@@ -267,6 +267,9 @@ pub struct Settings {
+     pub invert_y: bool,
+     /// The hotbar is drawn this many times its size (hotbarScale).
+     pub hotbar_scale: f32,
++    /// A look drag turns this much while the use button is held
++    /// (`lookDamping`): 1.0 is off, lower steadies the aim.
++    pub look_damping: f32,
+     /// The menu cursor is drawn this many times its size (cursorScale).
+     pub cursor_scale: f32,
+     /// Use short symbol labels instead of key names.
+@@ -357,6 +360,7 @@ impl Default for Settings {
+             button_style: 0,
+             layout_editor: false,
+             invert_y: false,
++            look_damping: 1.0,
+             hotbar_scale: 1.0,
+             cursor_scale: 1.0,
+             icon_labels: false,
+@@ -420,6 +424,7 @@ impl Settings {
+             5 => self.invert_y = value > 0.5,
+             6 => self.cursor_scale = value.clamp(0.5, 2.5),
+             7 => self.hotbar_scale = value.clamp(0.75, 1.5),
++            8 => self.look_damping = value.clamp(0.3, 1.0),
+             _ => {}
+         }
+     }
+@@ -495,6 +500,9 @@ impl Settings {
+         if let Some(editor) = json.get("layoutEditor").and_then(|v| v.as_bool()) {
+             self.layout_editor = editor;
+         }
++        if let Some(damping) = json.get("lookDamping").and_then(|v| v.as_f64()) {
++            self.look_damping = (damping as f32).clamp(0.3, 1.0);
++        }
+         if let Some(scale) = json.get("hotbarScale").and_then(|v| v.as_f64()) {
+             self.hotbar_scale = (scale as f32).clamp(0.75, 1.5);
+         }
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 7d218de..4f3da4e 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4874,17 +4874,23 @@ impl Game<'_> {
+         batch
+     }
+     /// The floating bubble's panel: the touch settings drawn by the game
+-    /// itself, so it matches the rest of the UI.
++    /// itself, so it matches the rest of the UI. Ten compact rows, so the
++    /// panel still fits a phone's GUI height.
++    #[cfg(target_os = "ios")]
++    const TOUCH_HUB_ROWS: usize = 10;
++
+     #[cfg(target_os = "ios")]
+     fn touch_hub_layout(&self, batch: &HudBatch) -> ([f32; 4], [f32; 4]) {
+         let (width, height) = (batch.width, batch.height);
+-        let panel_width = 236.0f32.min(width - 16.0);
+-        let panel_height = 30.0 + 9.0 * 22.0 + 30.0;
++        let panel_width = 216.0f32.min(width - 12.0);
++        let row_height = 16.0;
++        let rows_height = Self::TOUCH_HUB_ROWS as f32 * row_height;
++        let panel_height = 24.0 + rows_height + 20.0;
+         let x = ((width - panel_width) / 2.0).max(0.0);
+         let y = ((height - panel_height) / 2.0).max(0.0);
+         (
+             [x, y, panel_width, panel_height],
+-            [x + 8.0, y + 26.0, panel_width - 16.0, 5.0 * 22.0],
++            [x + 8.0, y + 20.0, panel_width - 16.0, rows_height],
+         )
+     }
+ 
+@@ -4906,9 +4912,9 @@ impl Game<'_> {
+                 color,
+             );
+         };
+-        label(batch, "触控设置", x + 8.0, y + 8.0, 0xFFFFFFFF);
++        label(batch, "触控设置", x + 8.0, y + 6.0, 0xFFFFFFFF);
+         let settings = &self.touch.settings;
+-        let rows: [(&str, String); 9] = [
++        let rows: [(&str, String); Self::TOUCH_HUB_ROWS] = [
+             ("视角灵敏度", format!("{:.2}x", settings.sensitivity)),
+             ("加宽瞄准", format!("{:.2}", settings.hitbox)),
+             (
+@@ -4926,6 +4932,7 @@ impl Game<'_> {
+             ("视角反转", if settings.invert_y { "开" } else { "关" }.to_owned()),
+             ("指针大小", format!("{:.2}x", settings.cursor_scale)),
+             ("快捷栏大小", format!("{:.2}x", settings.hotbar_scale)),
++            ("交互减速", format!("{:.2}x", settings.look_damping)),
+             (
+                 "虚拟鼠标速度",
+                 match crate::entry::ios_virtual_mouse_speed() {
+@@ -4936,20 +4943,20 @@ impl Game<'_> {
+             ("虚拟鼠标", "…".to_owned()),
+         ];
+         for (i, (name, value)) in rows.iter().enumerate() {
+-            let row_y = ry + i as f32 * 22.0;
++            let row_y = ry + i as f32 * 16.0;
+             let hover = self.cursor.0 >= rx
+                 && self.cursor.0 < rx + rw
+                 && self.cursor.1 >= row_y
+-                && self.cursor.1 < row_y + 22.0;
++                && self.cursor.1 < row_y + 16.0;
+             if hover {
+-                batch.fill(atlas, rx, row_y, rw, 22.0, 0x30FFFFFF);
++                batch.fill(atlas, rx, row_y, rw, 16.0, 0x30FFFFFF);
+             }
+-            label(batch, name, rx + 4.0, row_y + 7.0, 0xFFE0E0E0);
+-            label(batch, value, rx + rw - 44.0, row_y + 7.0, 0xFFFFFFFF);
++            label(batch, name, rx + 4.0, row_y + 4.0, 0xFFE0E0E0);
++            label(batch, value, rx + rw - 46.0, row_y + 4.0, 0xFFFFFFFF);
+         }
+-        let done_y = y + h - 26.0;
+-        batch.fill(atlas, x + 8.0, done_y, w - 16.0, 18.0, 0x40FFFFFF);
+-        label(batch, "完成", x + w / 2.0 - 14.0, done_y + 5.0, 0xFFFFFFFF);
++        let done_y = y + h - 18.0;
++        batch.fill(atlas, x + 8.0, done_y, w - 16.0, 16.0, 0x40FFFFFF);
++        label(batch, "完成", x + w / 2.0 - 14.0, done_y + 4.0, 0xFFFFFFFF);
+     }
+ 
+     /// A click on the panel: the row under the cursor changes, the rest of the
+@@ -4963,12 +4970,12 @@ impl Game<'_> {
+         let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
+         let ([x, y, w, h], [rx, ry, rw, _]) = self.touch_hub_layout(&batch);
+         let (cx, cy) = self.cursor;
+-        if cx < x || cy < y || cx >= x + w || cy >= y + h || cy >= y + h - 26.0 {
++        if cx < x || cy < y || cx >= x + w || cy >= y + h || cy >= y + h - 18.0 {
+             crate::entry::request_ios_hub_action(2);
+             return;
+         }
+-        let row = ((cy - ry) / 22.0).floor() as i32;
+-        if !(0..9).contains(&row) || cx < rx || cx >= rx + rw {
++        let row = ((cy - ry) / 16.0).floor() as i32;
++        if !(0..Self::TOUCH_HUB_ROWS as i32).contains(&row) || cx < rx || cx >= rx + rw {
+             return;
+         }
+         let (key, value) = {
+@@ -5009,6 +5016,16 @@ impl Game<'_> {
+                     ("cursorScale", serde_json::json!(settings.cursor_scale))
+                 }
+                 6 => {
++                    let next = settings.hotbar_scale + 0.15;
++                    settings.hotbar_scale = if next > 1.35 { 0.8 } else { next };
++                    ("hotbarScale", serde_json::json!(settings.hotbar_scale))
++                }
++                7 => {
++                    let next = settings.look_damping - 0.2;
++                    settings.look_damping = if next < 0.3 { 1.0 } else { next };
++                    ("lookDamping", serde_json::json!(settings.look_damping))
++                }
++                8 => {
+                     // The shell owns the speed: the panel asks for the next
+                     // step and the shell keeps it in its own preferences.
+                     let current = crate::entry::ios_virtual_mouse_speed();
+@@ -5023,11 +5040,6 @@ impl Game<'_> {
+                     crate::entry::push_ios_hub_value(1, next);
+                     return;
+                 }
+-                7 => {
+-                    let next = settings.hotbar_scale + 0.15;
+-                    settings.hotbar_scale = if next > 1.35 { 0.8 } else { next };
+-                    ("hotbarScale", serde_json::json!(settings.hotbar_scale))
+-                }
+                 _ => {
+                     crate::entry::request_ios_hub_action(1);
+                     return;
+@@ -5037,7 +5049,6 @@ impl Game<'_> {
+         // The panel's change outlives this run: it goes back to keymap.json.
+         self.touch.save_touch_option(key, value);
+     }
+-
+     /// While the panel is open it takes the mouse, the wheel and Escape; the
+     /// world keeps running underneath.
+     #[cfg(target_os = "ios")]
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+index fe2fbc7..f65336b 100644
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -193,6 +193,22 @@ impl Game<'_> {
+     /// A look from any device, in `Entity.turn` units: the tutorial's "look
+     /// around" step hears it and Horizon's zoom slows it, for the mouse and a
+     /// controller alike.
++    /// The touch look's damping while the use button is held (`lookDamping`):
++    /// the same drag steadies the aim instead of swinging it.
++    #[cfg(target_os = "ios")]
++    fn touch_look_damping(&self) -> f64 {
++        if self
++            .touch
++            .touchpad_input_held(horizon_client_render::touch::touchpad::Input::Builtin(
++                horizon_client_render::touch::Control::Use,
++            ))
++        {
++            f64::from(self.touch.settings.look_damping)
++        } else {
++            1.0
++        }
++    }
++
+     pub(super) fn look_turn(&mut self, x: f64, y: f64) {
+         self.tutorial.mouse(x, y);
+         let zoom = self.zoom_turn_scale();
+@@ -302,9 +318,10 @@ impl Game<'_> {
+                 &self.touch.settings,
+             );
+             // `Entity.turn` units: the mouse's accumulated delta is degrees / 0.15.
++            let damping = self.touch_look_damping();
+             self.look_turn(
+-                f64::from(degrees[0]) / 0.15,
+-                f64::from(degrees[1]) / 0.15,
++                f64::from(degrees[0]) / 0.15 * damping,
++                f64::from(degrees[1]) / 0.15 * damping,
+             );
+         }
+     }
+@@ -1029,7 +1046,11 @@ impl Game<'_> {
+                     let degrees = horizon_client_render::touch::camera_delta(
+                         delivery.swipe, width, height, &self.touch.settings,
+                     );
+-                    self.look_turn(f64::from(degrees[0]) / 0.15, f64::from(degrees[1]) / 0.15);
++                    let damping = self.touch_look_damping();
++                    self.look_turn(
++                        f64::from(degrees[0]) / 0.15 * damping,
++                        f64::from(degrees[1]) / 0.15 * damping,
++                    );
+                 } else if self.touchpad_menu_context() == Some(context)
+                     && self.menu_mouse_touch.is_none()
+                 {
