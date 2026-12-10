@@ -5697,12 +5697,20 @@ static NSDictionary<NSString *, NSString *> *NCLRLoadedJavaMods;
 }
 
 - (void)launchTapped {
+    NCLRLog(@"launch tapped");
     [self launchTappedWithJavaMode:NCLRJavaLaunchSelected];
 }
 
 - (void)launchTappedWithJavaMode:(NCLRJavaLaunchMode)mode {
+    NCLRLog(@"launch mode=%ld scheduled=%d hardware=%d preparing=%d checking=%d starting=%d legacy=%d",
+            (long)mode, self.launchScheduled, NCLRHardwareGameActive,
+            NCLRResourcePreparer.shared.preparing, self.checkingAccount, self.startingJava,
+            NCLRLegacyTouchDispatch());
     if (self.launchScheduled || NCLRHardwareGameActive ||
-        NCLRResourcePreparer.shared.preparing || self.checkingAccount || self.startingJava) return;
+        NCLRResourcePreparer.shared.preparing || self.checkingAccount || self.startingJava) {
+        NCLRLog(@"launch blocked by busy flags");
+        return;
+    }
     if (!NCLRLegacyTouchDispatch()) {
         [self launchGameIfReadyWithJavaMode:mode];
         return;
@@ -5809,6 +5817,7 @@ static NSDictionary<NSString *, NSString *> *NCLRLoadedJavaMods;
     if (NCLRHardwareGameActive || NCLRResourcePreparer.shared.preparing || self.checkingAccount || self.startingJava) return;
     NCLRAuth *auth = NCLRAuth.shared;
     __block NSDictionary *account = auth.selectedAccount;
+    NCLRLog(@"launch ready check: account=%@ type=%@", account[@"name"] ?: @"none", account[@"type"] ?: @"none");
     NSString *type = account[@"type"];
     BOOL microsoft = [type isEqual:@"msa"];
     if (!account) {
