@@ -1,0 +1,43 @@
+{
+  "product": "NCLR",
+  "variant": "Java Mods (Fabric bridge)",
+  "build": "20261210",
+  "ipa": "NCLR-Java-Mods-20261210-unsigned.ipa",
+  "sha256": "ff109131a0c378865d6d4f80c7394b593523517fb5b412a7f19f23af65e550ca",
+  "runtime": {
+    "java": "OpenJDK Zero 26 (openjdk/mobile c13417aa), statically linked, -Xint, no JIT",
+    "minimum_ios": "15.0",
+    "arch": "arm64"
+  },
+  "bundled": [
+    "Fabric Loader 0.20.1, Mixin 0.17.5, ASM 9.10.1 (java-runtime/lib)",
+    "Fabric API 0.165.0+26.3 (java-runtime/fabric-api)",
+    "NCLRPlatformCompiler, so the platform mod compiles on the device"
+  ],
+  "on_device_downloads": [
+    "54 plain Minecraft libraries pinned by SHA-1 (74 MB), from libraries.minecraft.net",
+    "client.jar and the asset index, as before"
+  ],
+  "behaviour": [
+    "An enabled JAR makes the launcher start Java, attach the bridge to that JVM and start Fabric with the game jar and the player's mods.",
+    "If startup fails the launcher says why and offers a normal game start.",
+    "Every server tick hands the online players to the platform mod; its broadcast, tell and overlay lines go back to the game's chat.",
+    "No Java mods enabled means no JVM at all."
+  ],
+  "verified": [
+    "a fresh prepare (prepare-horizon, apply-nclrf, prepare-java-bridge) reproduces the tree that built this IPA content for content, and re-running the bridge step changes nothing",
+    "horizon-jvm and horizon-ios compile for aarch64-apple-ios with the tick protocol",
+    "the app binary exports horizon_ios_java_start and contains the protocol and its offline guards",
+    "source check passed",
+    "IPA artifact check passed",
+    "ad-hoc codesign deep verify passed",
+    "host test: Fabric Loader 0.20.1 loads 51 mods against the 26.3 client jar and the events mod's players/chat/blocks round trip"
+  ],
+  "not_verified": [
+    "real device: Fabric boots under OpenJDK Zero and a user JAR's entrypoints run",
+    "real device: a mod's chat line reaches the player",
+    "mod blocks, items, teleports, menus and GUI are not routed to the game yet",
+    "the platform mod's LWJGL-dependent paths are untested on iOS"
+  ],
+  "install": "Ad-hoc signed arm64 IPA. Resign with your own certificate before installing."
+}

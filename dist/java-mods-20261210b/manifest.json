@@ -1,0 +1,24 @@
+{
+  "product": "NCLR",
+  "variant": "Java Mods (Fabric bridge) b",
+  "build": "20261210b",
+  "ipa": "NCLR-Java-Mods-20261210b-unsigned.ipa",
+  "sha256": "174f576c0ec1bb407033e357663949950a0592c010110d0ff2a457e75fcfaa5c",
+  "supersedes": "dist/java-mods-20261210",
+  "changes_since_previous": [
+    "Java startup is logged stage by stage to Documents/logs/nclr-java.log, including the mods Fabric loaded or the error.",
+    "A platform mod that will not load no longer stops Fabric: the player's mods start without game events."
+  ],
+  "verified": [
+    "a fresh prepare reproduces this build's sources content for content",
+    "horizon-ios and horizon-jvm build for aarch64-apple-ios",
+    "the app binary contains the Java log path and the fabric started/failed lines",
+    "IPA artifact check passed and ad-hoc codesign deep verify passed",
+    "the previous build's release asset downloads with the published SHA-256"
+  ],
+  "not_verified": [
+    "real device: Fabric boots under OpenJDK Zero",
+    "real device: a user JAR's entrypoints run",
+    "mod blocks, items, teleports and GUI are not routed to the game"
+  ]
+}
