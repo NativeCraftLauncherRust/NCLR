@@ -945,19 +945,24 @@ static BOOL NCLRLegacyTouchDispatch(void) {
 }
 @end
 
-/// The transparent touch bridge can be disabled or forced with a flag in Documents.
+/// Horizon PE's model first: winit's own view receives the fingers, as it does
+/// on every other platform. The transparent overlay is the fallback for a
+/// device whose game view truly gets none, and only `force-touch-bridge.txt`
+/// installs it. `disable-touch-bridge.txt` still wins for a clean comparison.
 static BOOL NCLRNeedsTouchBridge(void) {
     static BOOL enabled;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        NSInteger major = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
-        enabled = NCLRLegacyTouchDispatch() || major >= 16;
-        if (NCLRFlagFile(@"disable-touch-bridge.txt")) {
-            enabled = NO;
-        }
+        enabled = NO;
         if (NCLRFlagFile(@"force-touch-bridge.txt")) {
             enabled = YES;
         }
+        if (NCLRFlagFile(@"disable-touch-bridge.txt")) {
+            enabled = NO;
+        }
+        NCLRLog(@"touch bridge: %s (iOS %ld legacy=%d)", enabled ? "overlay" : "winit view",
+                (long)NSProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+                NCLRLegacyTouchDispatch());
     });
     return enabled;
 }
