@@ -24,11 +24,13 @@
     "ad-hoc codesign deep verify passed",
     "Java runtime resource manifest hash verified",
     "arm64 aarch64-apple-ios cargo check for horizon-jvm",
-    "launcher source check after the skip-path change"
+    "real device: the launcher reached NCLRJavaRuntimeStart and the JVM started (device screenshot)",
+    "real device: the alert used the JVM-started wording, so Runtime.version, the Zero VM name and jdk.compiler passed"
   ],
   "not_verified": [
-    "real device launch of this exact build",
-    "JVM start from the launcher",
+    "Fabric Loader with a user JAR inside the game",
+    "world state and mod content round trip",
+    "real device: whether the fallback start runs the engine cleanly with the JVM already created",
     "Fabric Loader with a user JAR inside the game",
     "world state and mod content round trip"
   ]
