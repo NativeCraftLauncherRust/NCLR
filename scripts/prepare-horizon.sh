@@ -132,6 +132,13 @@ touch_patches=(
     # A virtual mouse has no capture to turn the game's drawn cursor on, so the
     # cursor follows the shell's report instead of the capture alone.
     ios-virtual-mouse-pointer
+    # A keyboard or mouse is the player's input: the on-screen keypad goes too.
+    ios-hide-keypad-in-keyboard-mouse-mode
+    # A server's merchant slots recompute the client menu, or a used-up trade
+    # stays drawn and paying it gives nothing.
+    remote-merchant-slot-sync
+    # The select-trade auto-fill uses the quoted price (demand, reputation).
+    merchant-autofill-quoted-price
 )
 removed_touch_patches=()
 restore_touch_overlay() {

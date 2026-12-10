@@ -1,0 +1,20 @@
+diff --git a/crates/horizon-client/src/menu.rs b/crates/horizon-client/src/menu.rs
+index eed86de..57d4d27 100644
+--- a/crates/horizon-client/src/menu.rs
++++ b/crates/horizon-client/src/menu.rs
+@@ -2940,7 +2940,14 @@ impl Menu {
+         else {
+             return;
+         };
+-        self.merchant_fill(env, 0, &offer.base_cost_a);
++        // The price the player is quoted, not the offer's base price: demand
++        // and reputation move it, and `satisfied_by` checks the moved one.
++        // Auto-filling the base left the trade one item short whenever the
++        // price had moved, so the payment looked full and the result empty.
++        let cost_a = crate::merchant::ItemCost {
++            stack: offer.cost_a(env.items),
++        };
++        self.merchant_fill(env, 0, &cost_a);
+         if let Some(b) = &offer.cost_b {
+             self.merchant_fill(env, 1, b);
+         }

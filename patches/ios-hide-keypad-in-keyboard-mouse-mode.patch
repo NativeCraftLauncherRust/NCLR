@@ -1,0 +1,18 @@
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+index 8e9e3a7..84646b6 100644
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -13,7 +13,12 @@ impl Game<'_> {
+     }
+ 
+     pub(super) fn default_touch_ui_hidden(&self) -> bool {
+-        self.keyboard_mouse_mode() && !self.touch.uses_launcher_keypad()
++        // A connected keyboard or mouse is the player's input: the on-screen
++        // controls go, whatever the launcher's controller is. The keypad used
++        // to stay drawn in this mode, so a keyboard next to it left a whole
++        // keyboard's worth of keys on the screen. The touchpad's own buttons
++        // keep their per-button "show in keyboard/mouse mode" opt-in.
++        self.keyboard_mouse_mode()
+     }
+ 
+     pub(super) fn gamepad_hides_touch(&self) -> bool {

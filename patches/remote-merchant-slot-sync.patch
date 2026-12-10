@@ -1,0 +1,16 @@
+diff --git a/crates/horizon-client/src/game/network/remote_stations.rs b/crates/horizon-client/src/game/network/remote_stations.rs
+index 17864a3..c7f4bcd 100644
+--- a/crates/horizon-client/src/game/network/remote_stations.rs
++++ b/crates/horizon-client/src/game/network/remote_stations.rs
+@@ -57,6 +57,11 @@ impl Game<'_> {
+                     | Kind::Anvil
+                     | Kind::Smithing
+                     | Kind::Cartography
++                    // The merchant's result is computed from the payment
++                    // slots the server sends back; without it the client menu
++                    // kept the offers it had at open time, so a used-up trade
++                    // still drew as available and taking it produced nothing.
++                    | Kind::Merchant
+             )
+         }) {
+             return;
