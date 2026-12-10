@@ -28,6 +28,8 @@ ENGINE_FILES = (
 EXTRA_JAVA_FILES = (
     (Path("java/platform/dev/horizonlab/platform/HorizonImageOps.java"),
      "HorizonImageOps.java"),
+    (Path("java/platform/dev/horizonlab/platform/PngImage.java"),
+     "PngImage.java"),
 )
 JAVA_EDITS = (
     (Path("java/platform/dev/horizonlab/platform/HorizonGraphics.java"),
@@ -63,6 +65,61 @@ JAVA_EDITS = (
      "        return player == null ? null : player.getUUID().toString();\n"
      "    }\n\n"
      "    public static void input(String uuid, String json) {"),
+    (Path("java/platform/dev/horizonlab/platform/HorizonClient.java"),
+     "            java.awt.image.BufferedImage image = javax.imageio.ImageIO.read(in);\n"
+     "            int cell = image.getWidth() / 16;",
+     "            PngImage image = PngImage.read(in);\n"
+     "            int cell = image.width / 16;"),
+    (Path("java/platform/dev/horizonlab/platform/HorizonClient.java"),
+     "if ((image.getRGB(cx + x, cy + y) >>> 24) != 0) {",
+     "if ((image.argb(cx + x, cy + y) >>> 24) != 0) {"),
+    (Path("java/platform/dev/horizonlab/platform/HorizonTextures.java"),
+     "                    var image = javax.imageio.ImageIO.read(in);\n"
+     "                    if (image != null) {\n"
+     "                        width = image.getWidth();\n"
+     "                        height = image.getHeight();\n"
+     "                    }",
+     "                    var image = PngImage.read(in);\n"
+     "                    width = image.width;\n"
+     "                    height = image.height;"),
+    (Path("java/platform/dev/horizonlab/platform/HorizonTextures.java"),
+     "            var image = javax.imageio.ImageIO.read(in);\n"
+     "            if (image == null) return null;\n"
+     "            int w = image.getWidth(), h = image.getHeight();",
+     "            var image = PngImage.read(in);\n"
+     "            int w = image.width, h = image.height;"),
+    (Path("java/platform/dev/horizonlab/platform/HorizonTextures.java"),
+     "                    int argb = image.getRGB(x, y);",
+     "                    int argb = image.argb(x, y);"),
+    (Path("java/platform/dev/horizonlab/platform/HorizonSprites.java"),
+     "                    var image = javax.imageio.ImageIO.read(in);\n"
+     "                    if (image != null) {\n"
+     "                        width = image.getWidth();\n"
+     "                        height = image.getHeight();\n"
+     "                    }",
+     "                    var image = PngImage.read(in);\n"
+     "                    width = image.width;\n"
+     "                    height = image.height;"),
+    (Path("java/platform/dev/horizonlab/platform/HorizonEntityRender.java"),
+     "        java.awt.image.BufferedImage image = null;\n"
+     "        try (var in = loader.getResourceAsStream(file)) {\n"
+     "            if (in != null) image = javax.imageio.ImageIO.read(in);\n"
+     "        }",
+     "        PngImage image = null;\n"
+     "        try (var in = loader.getResourceAsStream(file)) {\n"
+     "            if (in != null) image = PngImage.read(in);\n"
+     "        }"),
+    (Path("java/platform/dev/horizonlab/platform/HorizonEntityRender.java"),
+     "                    image = javax.imageio.ImageIO.read(in);",
+     "                    image = PngImage.read(in);"),
+    (Path("java/platform/dev/horizonlab/platform/HorizonEntityRender.java"),
+     "        if (image == null) return null;\n"
+     "        int w = image.getWidth(), h = image.getHeight();",
+     "        if (image == null) return null;\n"
+     "        int w = image.width, h = image.height;"),
+    (Path("java/platform/dev/horizonlab/platform/HorizonEntityRender.java"),
+     "                int argb = image.getRGB(x, y);",
+     "                int argb = image.argb(x, y);"),
 )
 ENGINE_EDITS = (
     (Path("crates/horizon-client/src/client_lib.rs"),

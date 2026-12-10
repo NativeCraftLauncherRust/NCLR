@@ -15,16 +15,15 @@ final class HorizonImageOps {
         }
         var id = net.minecraft.resources.Identifier.tryParse(texture);
         if (id == null) return null;
-        java.awt.image.BufferedImage image;
+        PngImage image;
         try (var in = HorizonImageOps.class.getClassLoader()
                 .getResourceAsStream("assets/" + id.getNamespace() + "/" + id.getPath())) {
             if (in == null) return null;
-            image = javax.imageio.ImageIO.read(in);
+            image = PngImage.read(in);
         } catch (java.io.IOException error) {
             return null;
         }
-        if (image == null) return null;
-        int width = image.getWidth(), height = image.getHeight();
+        int width = image.width, height = image.height;
         int x0 = clamp((int) Math.floor(Math.min(u0, u1) * width + 1e-4), width);
         int x1 = clamp((int) Math.ceil(Math.max(u0, u1) * width - 1e-4), width);
         int y0 = clamp((int) Math.floor(Math.min(v0, v1) * height + 1e-4), height);
@@ -42,7 +41,7 @@ final class HorizonImageOps {
         byte[] crop = new byte[w * h * 4];
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
-                int argb = image.getRGB(x0 + x, y0 + y);
+                int argb = image.argb(x0 + x, y0 + y);
                 int to = (y * w + x) * 4;
                 crop[to] = (byte) (argb >> 16);
                 crop[to + 1] = (byte) (argb >> 8);
