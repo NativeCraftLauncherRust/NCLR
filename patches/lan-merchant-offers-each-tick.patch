@@ -1,0 +1,39 @@
+diff --git a/crates/horizon-client/src/game/network/lan_trading.rs b/crates/horizon-client/src/game/network/lan_trading.rs
+index ffcf2d2..9613bc1 100644
+--- a/crates/horizon-client/src/game/network/lan_trading.rs
++++ b/crates/horizon-client/src/game/network/lan_trading.rs
+@@ -545,6 +545,34 @@ impl Game<'_> {
+                 );
+             }
+         }
++        // A guest's screen has to follow the villager the way a vanilla menu
++        // shares its offers: a restock, a level-up or the host's own trade
++        // reaches it without waiting for the guest to click again.
++        // `lan_send_offers` already skips a session that did not change.
++        let conns: Vec<u32> = self
++            .lan
++            .as_ref()
++            .map(|host| {
++                host.play
++                    .iter()
++                    .filter_map(|(conn, p)| p.merchant.as_ref().map(|_| *conn))
++                    .collect()
++            })
++            .unwrap_or_default();
++        for conn in conns {
++            let Some(mut gm) = self
++                .lan
++                .as_mut()
++                .and_then(|host| host.play.get_mut(&conn))
++                .and_then(|p| p.merchant.take())
++            else {
++                continue;
++            };
++            self.lan_send_offers(conn, &mut gm, false);
++            if let Some(host) = self.lan.as_mut() {
++                host.play.entry(conn).or_default().merchant = Some(gm);
++            }
++        }
+     }
+     /// Refresh open guest prices after the actual villager reputation event.
+     pub(super) fn lan_merchant_reputation(&mut self, id: u32) {

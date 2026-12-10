@@ -139,6 +139,14 @@ touch_patches=(
     remote-merchant-slot-sync
     # The select-trade auto-fill uses the quoted price (demand, reputation).
     merchant-autofill-quoted-price
+    # The open trade screen commits its offers to the villager after every
+    # click, so a save or a crash keeps the trades that were made.
+    merchant-session-commit
+    # A guest's trade screen follows the villager every tick, as a vanilla
+    # menu shares one `MerchantOffers`.
+    lan-merchant-offers-each-tick
+    # An overdue packet backlog still gets a per-frame budget on a phone.
+    remote-overdue-chunk-budget
 )
 removed_touch_patches=()
 restore_touch_overlay() {

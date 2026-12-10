@@ -1170,6 +1170,20 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 - (CGFloat)pixelScaleForView:(UIView *)view;
 @end
 
+/// Horizon PE's two-finger scroll, for the screens that take touches. A
+/// menu's wheel could otherwise only come from a real wheel, so a finger
+/// could not list past the first screenful (the merchant's later offers,
+/// the world list, the recipe book). Two fingers scroll; one finger is
+/// still the menu cursor.
+@interface NCLRMenuWheel : NSObject <UIGestureRecognizerDelegate>
+@property (nonatomic, strong) UIPanGestureRecognizer *pan;
+@property (nonatomic, weak) UIWindow *host;
+@property (nonatomic, assign) CGFloat x;
+@property (nonatomic, assign) CGFloat y;
++ (instancetype)shared;
+- (void)refresh;
+@end
+
 // Stable bridge flags. Rust translates these to Horizon's positional buttons.
 typedef NS_OPTIONS(uint32_t, NCLRGamepadButtons) {
     NCLRGamepadSouth = 1u << 0,
@@ -1654,6 +1668,7 @@ static void NCLRRefreshGamepad(void) {
     // Another path to the pad: the device watchdog runs even when the pad's
     // own timer is delayed by a long frame or a screen transition.
     [NCLRVirtualMouse.shared attach];
+    [NCLRMenuWheel.shared refresh];
     GCKeyboard *keyboard = GCKeyboard.coalescedKeyboard;
     self.keyboardMissTicks = keyboard ? 0 : self.keyboardMissTicks + 1;
     // A Bluetooth device can briefly drop off GameController while it rekeys.
@@ -2467,6 +2482,7 @@ static void NCLRRefreshGamepad(void) {
     // Another path to the pad: the device watchdog runs even when the pad's
     // own timer is delayed by a long frame or a screen transition.
     [NCLRVirtualMouse.shared attach];
+    [NCLRMenuWheel.shared refresh];
     GCKeyboard *keyboard = GCKeyboard.coalescedKeyboard;
     GCMouse *mouse = GCMouse.current;
     if (!mouse) {
@@ -3244,6 +3260,105 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     horizon_ios_hardware_mouse_button(1, 1);
     horizon_ios_hardware_mouse_button(1, 0);
     NCLRVirtualMouseLog(@"hold right click at %.0f,%.0f", point.x, point.y);
+}
+@end
+
+/// Horizon PE's two-finger scroll, for the screens that take touches.
+@implementation NCLRMenuWheel
+
++ (instancetype)shared {
+    static NCLRMenuWheel *wheel;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ wheel = [[NCLRMenuWheel alloc] init]; });
+    return wheel;
+}
+
+- (UIWindow *)hostWindow {
+    UIWindow *overlay = NCLRHardwareInput.shared.touchOverlayWindow;
+    if (overlay && !overlay.hidden) return overlay;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if (window.hidden || window.alpha < 0.01) continue;
+            if (![NSStringFromClass(window.class) containsString:@"Winit"]) continue;
+            return window;
+        }
+    }
+    return nil;
+}
+
+- (void)refresh {
+    if (NCLRVirtualMouseMode) {
+        // The virtual mouse owns the two-finger gestures while it is on.
+        [self detach];
+        return;
+    }
+    UIWindow *window = [self hostWindow];
+    if (!window) {
+        [self detach];
+        return;
+    }
+    if (self.pan && self.host == window) return;
+    [self detach];
+    self.pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panned:)];
+    self.pan.minimumNumberOfTouches = 2;
+    self.pan.maximumNumberOfTouches = 2;
+    self.pan.cancelsTouchesInView = NO;
+    self.pan.delaysTouchesBegan = NO;
+    self.pan.delaysTouchesEnded = NO;
+    self.pan.allowedTouchTypes = @[@(UITouchTypeDirect)];
+    self.pan.delegate = self;
+    [window addGestureRecognizer:self.pan];
+    self.host = window;
+}
+
+- (void)detach {
+    if (self.pan) {
+        [self.pan.view removeGestureRecognizer:self.pan];
+        self.pan = nil;
+    }
+    self.host = nil;
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+       shouldReceiveTouch:(UITouch *)touch {
+    (void)gestureRecognizer;
+    return ![touch.view isKindOfClass:UITextView.class];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    (void)gestureRecognizer;
+    (void)other;
+    return YES;
+}
+
+- (void)panned:(UIPanGestureRecognizer *)pan {
+    // Only a screen that owns the fingers scrolls: in the world two fingers
+    // are the game's own touch controls.
+    if (!horizon_ios_menu_open()) return;
+    UIView *view = pan.view;
+    if (!view) return;
+    CGPoint translation = [pan translationInView:view];
+    [pan setTranslation:CGPointZero inView:view];
+    self.x += translation.x;
+    self.y += translation.y;
+    CGFloat linesX = 0.0;
+    CGFloat linesY = 0.0;
+    while (self.x >= 18.0) { self.x -= 18.0; linesX += 1.0; }
+    while (self.x <= -18.0) { self.x += 18.0; linesX -= 1.0; }
+    while (self.y >= 18.0) { self.y -= 18.0; linesY += 1.0; }
+    while (self.y <= -18.0) { self.y += 18.0; linesY -= 1.0; }
+    if (linesX != 0.0 || linesY != 0.0) {
+        // Fingers down scroll down, as a trackpad does.
+        horizon_ios_hardware_mouse_scroll(linesX, -linesY);
+    }
+    if (pan.state == UIGestureRecognizerStateEnded ||
+        pan.state == UIGestureRecognizerStateCancelled ||
+        pan.state == UIGestureRecognizerStateFailed) {
+        self.x = 0.0;
+        self.y = 0.0;
+    }
 }
 @end
 

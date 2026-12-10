@@ -1,0 +1,21 @@
+diff --git a/crates/horizon-client/src/game/items/trading.rs b/crates/horizon-client/src/game/items/trading.rs
+index 1f27c78..b206ad4 100644
+--- a/crates/horizon-client/src/game/items/trading.rs
++++ b/crates/horizon-client/src/game/items/trading.rs
+@@ -517,6 +517,16 @@ impl Game<'_> {
+         }
+         let (mut session, traded) = self.merchant_apply(session, mob);
+         self.merchant_traded(mob, &mut session.offers, &traded);
++        // The open session is the only live copy while the screen is open
++        // (vanilla's menu and villager share one `MerchantOffers`). Commit it
++        // to the mob now: a save or a crash with the screen open then keeps
++        // the trades that were made, instead of rolling the offers and the
++        // experience back to the moment the screen opened.
++        if let Some(m) = mob.and_then(|id| self.mobs.iter_mut().find(|m| m.id == id)) {
++            let trade = m.extra.trade.get_or_insert_default();
++            trade.xp = session.xp;
++            trade.offers = session.offers.clone();
++        }
+         if let Some(m) = self.station.as_mut().and_then(|s| s.merchant.as_mut()) {
+             m.session = session;
+         }

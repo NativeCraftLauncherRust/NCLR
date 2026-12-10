@@ -1,0 +1,44 @@
+diff --git a/crates/horizon-client/src/game/network/remote/mod.rs b/crates/horizon-client/src/game/network/remote/mod.rs
+index c03eba9..d42ad21 100644
+--- a/crates/horizon-client/src/game/network/remote/mod.rs
++++ b/crates/horizon-client/src/game/network/remote/mod.rs
+@@ -783,6 +783,11 @@ pub(super) struct Remote {
+ /// time the player crossed a chunk border at 32 chunks; they decode on the
+ /// chunk decoder's thread now, and the frame only inserts them.
+ const CHUNK_PACKETS_PER_FRAME: Duration = Duration::from_millis(1);
++/// What a frame spends on an overdue backlog's chunk packets: taking the
++/// whole backlog in one frame after a teleport was a visible hitch (a 214 ms
++/// frame on a phone), and four times a frame's usual share still drains it in
++/// a few frames.
++const OVERDUE_CHUNK_PACKETS_PER_FRAME: Duration = Duration::from_millis(4);
+ /// Events that have waited this long are all handled in the next frame,
+ /// whatever inserting their columns costs, up to a column still decoding:
+ /// the packets after a slow machine's chunks don't wait on its frames.
+diff --git a/crates/horizon-client/src/game/network/remote/raw_ingress.rs b/crates/horizon-client/src/game/network/remote/raw_ingress.rs
+index 411cc6f..8a169d9 100644
+--- a/crates/horizon-client/src/game/network/remote/raw_ingress.rs
++++ b/crates/horizon-client/src/game/network/remote/raw_ingress.rs
+@@ -30,6 +30,14 @@ impl Game<'_> {
+         let overdue = r
+             .backlog_since
+             .is_some_and(|since| since.elapsed() >= BACKLOG_LIMIT);
++        // Overdue work still gets a budget: one frame taking the whole backlog
++        // after a teleport was a visible hitch. This engine ships on iOS, where
++        // four times a frame's usual share drains it in a few frames instead.
++        let budget = if overdue {
++            OVERDUE_CHUNK_PACKETS_PER_FRAME
++        } else {
++            CHUNK_PACKETS_PER_FRAME
++        };
+         let mut chunks = Duration::ZERO;
+         // A run of ForgetLevelChunk (thousands when the server's view moves far: a
+         // teleport at 32 chunks) is forgotten at once, before whatever follows it.
+@@ -49,7 +57,7 @@ impl Game<'_> {
+             });
+             forgotten_credits.clear();
+             let chunk = matches!(item, Received::Chunk(_, _));
+-            if chunk && !overdue && chunks >= CHUNK_PACKETS_PER_FRAME {
++            if chunk && chunks >= budget {
+                 events.push_front(item);
+                 break;
+             }
