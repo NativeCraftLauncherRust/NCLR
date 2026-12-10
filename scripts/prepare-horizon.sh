@@ -157,6 +157,8 @@ touch_patches=(
     touch-hitbox
     # A held touch attack repeats at `attackSpeed` a second (0 off, 5..12).
     touch-attack-speed
+    # A first install on a phone starts at settings the device can hold.
+    ios-mobile-first-run-defaults
 )
 removed_touch_patches=()
 restore_touch_overlay() {

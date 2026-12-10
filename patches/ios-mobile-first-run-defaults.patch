@@ -1,0 +1,20 @@
+diff --git a/crates/horizon-client-render/src/settings.rs b/crates/horizon-client-render/src/settings.rs
+index 6cb363b..00f09f3 100644
+--- a/crates/horizon-client-render/src/settings.rs
++++ b/crates/horizon-client-render/src/settings.rs
+@@ -418,6 +418,15 @@ impl Settings {
+             };
+             settings.vsync = true;
+             settings.horizon.battery = false;
++            // A first install starts where a phone holds a frame: the desktop
++            // defaults (12 chunks, full far detail, every entity) drop frames
++            // before the player finds the settings.
++            if !path.exists() {
++                settings.render_distance = settings.render_distance.min(10);
++                settings.simulation_distance = settings.simulation_distance.min(8);
++                settings.entity_distance = settings.entity_distance.min(0.75);
++                settings.horizon.far_detail = crate::graphics::FarDetail::Reduced;
++            }
+         }
+         // Horizon's own key bindings live in horizon-extras.txt, not in options.txt.
+         let emote = settings.extras.emote_key.clone();
