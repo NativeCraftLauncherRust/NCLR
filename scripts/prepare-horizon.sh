@@ -155,6 +155,8 @@ touch_patches=(
     # A finger has no crosshair: after the exact pick misses, the entity box
     # grows (`hitbox` in keymap.json, 1.0 off .. 2.25) with the reach unchanged.
     touch-hitbox
+    # A held touch attack repeats at `attackSpeed` a second (0 off, 5..12).
+    touch-attack-speed
 )
 removed_touch_patches=()
 restore_touch_overlay() {

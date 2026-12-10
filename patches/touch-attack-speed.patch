@@ -1,0 +1,101 @@
+diff --git a/crates/horizon-client-render/src/touch/layout.rs b/crates/horizon-client-render/src/touch/layout.rs
+index 4db33ac..ea27fc7 100644
+--- a/crates/horizon-client-render/src/touch/layout.rs
++++ b/crates/horizon-client-render/src/touch/layout.rs
+@@ -252,6 +252,10 @@ pub struct Settings {
+     /// factor (1.0 = off, up to 2.25). The reach and the block pick are
+     /// unchanged, and it only applies after the exact pick missed.
+     pub hitbox: f32,
++    /// A held attack repeats at this many attacks a second (0 = off, else
++    /// 5..12): vanilla's hold waits for the weapon's cooldown, which a touch
++    /// player cannot see. Only a held touch attack repeats.
++    pub attack_speed: u8,
+     /// Joystick centre dead zone (0.05..0.35), as a fraction of its radius.
+     pub joystick_deadzone: f32,
+     /// Button look: 0 disc, 1 square outline, 2 minimal filled disc.
+@@ -339,6 +343,7 @@ impl Default for Settings {
+             layouts,
+             sensitivity: 1.0,
+             hitbox: 1.0,
++            attack_speed: 0,
+             joystick_deadzone: 0.16,
+             button_style: 0,
+             icon_labels: false,
+@@ -434,6 +439,10 @@ impl Settings {
+         if let Some(hitbox) = json.get("hitbox").and_then(|v| v.as_f64()) {
+             self.hitbox = (hitbox as f32).clamp(1.0, 2.25);
+         }
++        if let Some(speed) = json.get("attackSpeed").and_then(|v| v.as_u64()) {
++            // 0 turns it off; anything else is a rate a player can hold.
++            self.attack_speed = if speed == 0 { 0 } else { (speed as u8).clamp(5, 12) };
++        }
+         if let Some(deadzone) = json.get("joystickDeadzone").and_then(|v| v.as_f64()) {
+             self.joystick_deadzone = (deadzone as f32).clamp(0.05, 0.35);
+         }
+diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon-client-render/src/touch/touchpad.rs
+index 9a01431..45909e3 100644
+--- a/crates/horizon-client-render/src/touch/touchpad.rs
++++ b/crates/horizon-client-render/src/touch/touchpad.rs
+@@ -923,12 +923,13 @@ impl TouchControls {
+                 .builtins
+                 .contains_key(&(Control::Offhand as usize));
+             controls.settings.launcher_trigger_modes = true;
+-            // A widened touch aim has no switch in the launcher yet: the
+-            // keymap carries it for either controller.
++            // A widened touch aim and a held-attack rate have no switch in the
++            // launcher yet: the keymap carries them for either controller.
+             if let Some(home) = home {
+                 let mut probe = Settings::default();
+                 probe.apply_launcher_keymap(&home.join("keymap.json"));
+                 controls.settings.hitbox = probe.hitbox;
++                controls.settings.attack_speed = probe.attack_speed;
+             }
+             controls.touchpad = Some(profile);
+             log::info!("Horizon: touchpad button modes enabled");
+diff --git a/crates/horizon-client/src/game/runtime/pixel_touch.rs b/crates/horizon-client/src/game/runtime/pixel_touch.rs
+index 24c71be..df79edf 100644
+--- a/crates/horizon-client/src/game/runtime/pixel_touch.rs
++++ b/crates/horizon-client/src/game/runtime/pixel_touch.rs
+@@ -19,6 +19,8 @@ pub(super) struct PixelTouchInput {
+     use_down: bool,
+     attack_hold: bool,
+     attack_started: bool,
++    /// When the held attack may click again (`attack_speed`).
++    attack_next: Option<std::time::Instant>,
+     hotbar: std::collections::BTreeMap<u64, HotbarTouch>,
+ }
+ 
+@@ -168,6 +170,33 @@ impl Game<'_> {
+             self.pixel_touch.attack_started = true;
+             self.mouse_mapping_click(winit::event::MouseButton::Left);
+         }
++        self.held_attack_rate();
++    }
++
++    /// A held attack at a chosen rate (`attackSpeed`, 5-12 a second): vanilla's
++    /// hold waits for the weapon's cooldown, which a touch player cannot see.
++    /// Off by default; only a held touch attack repeats.
++    fn held_attack_rate(&mut self) {
++        let rate = self.touch.settings.attack_speed;
++        if rate == 0 || !self.pixel_touch.attack_hold {
++            self.pixel_touch.attack_next = None;
++            return;
++        }
++        let interval = std::time::Duration::from_secs_f32(1.0 / f32::from(rate));
++        let now = std::time::Instant::now();
++        if self
++            .pixel_touch
++            .attack_next
++            .is_none_or(|next| now >= next)
++        {
++            self.pixel_touch.attack_next = Some(now + interval);
++            if self.pixel_touch.attack_started {
++                // The weapon's charge would swallow the click; the rate wins.
++                self.attack_ticks = 0;
++                self.hand_strength.reset();
++                self.mouse_mapping_click(winit::event::MouseButton::Left);
++            }
++        }
+     }
+ 
+     fn pixel_touch_ready(&self) -> bool {
