@@ -1,16 +1,23 @@
 diff --git a/crates/horizon-jvm/Cargo.toml b/crates/horizon-jvm/Cargo.toml
-index a1a10e7..1364e4c 100644
+index a1a10e7..16ac5d5 100644
 --- a/crates/horizon-jvm/Cargo.toml
 +++ b/crates/horizon-jvm/Cargo.toml
-@@ -19,6 +19,8 @@ prototypes = []
+@@ -19,6 +19,7 @@ prototypes = []
  # The Java mods' blocks, items and assets as Horizon content mods (content.rs): the
  # carry-over step of the modpack porter, fed with facts from the bridge's running game.
  horizon-port-pack = { path = "../horizon-port-pack" }
 +# The game's server tick: the bridge answers it with the mods' actions.
-+horizon-client = { path = "../horizon-client", default-features = false }
  serde_json = "1"
  # The JNI bindings: env, strings, arrays, natives. 0.21.1 is already in Cargo.lock.
  jni = "0.21.1"
+@@ -70,3 +71,7 @@ serde_json = "1"
+ 
+ [lints]
+ workspace = true
++
++[target.'cfg(target_os = "ios")'.dependencies]
++# The game hands the bridge its server ticks; only the iOS build carries that hook.
++horizon-client = { path = "../horizon-client", default-features = false }
 diff --git a/crates/horizon-jvm/build.rs b/crates/horizon-jvm/build.rs
 index 965d2bb..61084b1 100644
 --- a/crates/horizon-jvm/build.rs
@@ -58,18 +65,19 @@ index 965d2bb..61084b1 100644
  
  /// The prepared game of this checkout: its client jar and libraries, if prepared.
 diff --git a/crates/horizon-jvm/src/lib.rs b/crates/horizon-jvm/src/lib.rs
-index 129275c..636600e 100644
+index 129275c..6de0984 100644
 --- a/crates/horizon-jvm/src/lib.rs
 +++ b/crates/horizon-jvm/src/lib.rs
-@@ -31,6 +31,7 @@ pub mod neoforge;
+@@ -31,6 +31,8 @@ pub mod neoforge;
  pub mod platform;
  pub mod renderers;
  pub mod runtime;
++#[cfg(target_os = "ios")]
 +pub mod server_protocol;
  pub mod world;
  
  use jni::objects::{JClass, JObject, JObjectArray, JString, JValue};
-@@ -58,6 +59,7 @@ const BRIDGE_JAR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/horizon-brid
+@@ -58,6 +60,7 @@ const BRIDGE_JAR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/horizon-brid
  /// (`HORIZON_BRIDGE_PLATFORM=source`), compiled on the player's machine against the Fabric Loader
  /// fetched there ([`platform::ensure_bridge`]): the build machine reads nothing of Fabric's.
  /// Empty when the jar is built in.
@@ -77,7 +85,7 @@ index 129275c..636600e 100644
  const BRIDGE_SRC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/horizon-bridge-src.zip"));
  /// The platform mod (`java/platform/`, Fabric mod `horizon`), built by build.rs against the
  /// prepared game jar and Fabric API; empty when the checkout had no prepared game to build it
-@@ -126,6 +128,7 @@ pub struct Bridge {
+@@ -126,6 +129,7 @@ pub struct Bridge {
      /// The mods Fabric loaded, `id version`, built-in ones included; empty without Fabric.
      mods: Vec<String>,
      fabric: bool,
@@ -85,7 +93,7 @@ index 129275c..636600e 100644
      class_archive: Option<PathBuf>,
  }
  
-@@ -199,6 +202,7 @@ pub fn get() -> Option<&'static Bridge> {
+@@ -199,6 +203,7 @@ pub fn get() -> Option<&'static Bridge> {
  /// everything saved: it doesn't return when a JVM runs. `flush` runs before Java's exit
  /// (the game's log). A watchdog ends the process after
  /// `limit` if Java's exit hangs (a mod's shutdown hook waiting for a thread that's gone).
@@ -93,7 +101,7 @@ index 129275c..636600e 100644
  pub fn exit(code: i32, limit: std::time::Duration, flush: impl FnOnce()) {
      // Unset until Java and Fabric have started: a quit before then (from the title screen,
      // at once) ends as without Java, and no archive of half the classes is written.
-@@ -305,11 +309,13 @@ pub fn libjvm(home: &Path) -> Result<PathBuf, String> {
+@@ -305,11 +310,13 @@ pub fn libjvm(home: &Path) -> Result<PathBuf, String> {
  /// Writes an embedded jar to `work/name` when it differs.
  /// A folder of `horizon-bridge.jar` and `horizon-platform.jar` to run in place of the built-in
  /// ones (bridge development; see docs/java-bridge.md).
@@ -107,7 +115,7 @@ index 129275c..636600e 100644
      if let Some(dir) = std::env::var_os(DEV_JARS) {
          let path = Path::new(&dir).join(name);
          if path.is_file() {
-@@ -327,15 +333,28 @@ fn write_jar(work: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+@@ -327,15 +334,28 @@ fn write_jar(work: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
  /// The bridge's jar in `work`: a developer's (`HORIZON_JAVA_JARS`), the one built in, or the one
  /// built here from its sources (a release build) against Fabric Loader, fetched into
  /// `work/lib` on this machine. `home`: the Java that compiles it.
@@ -143,7 +151,7 @@ index 129275c..636600e 100644
  }
  
  /// Whether this build carries the platform mod (game events for mods).
-@@ -347,18 +366,25 @@ pub fn has_platform() -> bool {
+@@ -347,18 +367,25 @@ pub fn has_platform() -> bool {
  /// built here from its sources.
  fn platform_jar(
      config: &Config,
@@ -172,7 +180,7 @@ index 129275c..636600e 100644
          &config.work,
          bridge,
          fabric_libs,
-@@ -369,6 +395,73 @@ fn platform_jar(
+@@ -369,6 +396,73 @@ fn platform_jar(
      )
  }
  
@@ -246,7 +254,7 @@ index 129275c..636600e 100644
  type CreateJavaVm =
      unsafe extern "system" fn(*mut *mut sys::JavaVM, *mut *mut c_void, *mut c_void) -> sys::jint;
  
-@@ -379,22 +472,45 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
+@@ -379,22 +473,45 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
      if let Some(bridge) = BRIDGE.get() {
          return Ok(bridge);
      }
@@ -301,7 +309,7 @@ index 129275c..636600e 100644
      let mut env = vm
          .attach_current_thread_permanently()
          .map_err(|e| format!("attach: {e}"))?;
-@@ -404,13 +520,20 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
+@@ -404,13 +521,20 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
              let mut add_mods = fabric.add_mods.clone();
              let platform = fabric.platform && has_platform();
              if platform {
@@ -325,7 +333,7 @@ index 129275c..636600e 100644
              }
              mods
          }
-@@ -422,6 +545,7 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
+@@ -422,6 +546,7 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
          home: config.home.clone(),
          mods,
          fabric: config.fabric.is_some(),
@@ -333,7 +341,7 @@ index 129275c..636600e 100644
          class_archive: config.class_archive.clone(),
      }))
  }
-@@ -565,10 +689,26 @@ const LOG4J_CONFIG: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+@@ -565,10 +690,26 @@ const LOG4J_CONFIG: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
  </Configuration>
  "#;
  
@@ -361,7 +369,7 @@ index 129275c..636600e 100644
      log_config: &Path,
      extra: &[String],
  ) -> Result<JavaVM, String> {
-@@ -576,20 +716,26 @@ fn create_vm(
+@@ -576,20 +717,26 @@ fn create_vm(
      // the code page: a home under a user name like `Ivér` on a system without it is loaded
      // by its short name.
      let home = &option_path(home)?;
@@ -401,7 +409,7 @@ index 129275c..636600e 100644
  
      let class_path: Vec<PathBuf> = class_path
          .iter()
-@@ -606,6 +752,20 @@ fn create_vm(
+@@ -606,6 +753,20 @@ fn create_vm(
              option_path(log_config)?.display()
          ),
          format!("-Djava.class.path={}", joined.to_string_lossy()),
@@ -422,7 +430,7 @@ index 129275c..636600e 100644
          // The heap gives back what it doesn't use: G1 keeps all it ever grew to otherwise (a
          // 107-jar pack: 555 MB live in 1.2-1.5 GB committed), and the game's own memory is
          // in the same process. Shrinks after full GCs and concurrent cycles; the periodic cycle
-@@ -616,7 +776,8 @@ fn create_vm(
+@@ -616,7 +777,8 @@ fn create_vm(
          "-XX:G1PeriodicGCInterval=30000".into(),
          // Mods' identifiers and the mirror's names repeat: ~1.3M strings in a big pack.
          "-XX:+UseStringDeduplication".into(),
@@ -432,7 +440,7 @@ index 129275c..636600e 100644
      if let Some(archive) = archive {
          options.push("-XX:+AutoCreateSharedArchive".into());
          // It may not exist yet, and only what exists has a short name: its folder does.
-@@ -632,6 +793,7 @@ fn create_vm(
+@@ -632,6 +794,7 @@ fn create_vm(
      // The loader's own (NeoForge's `--add-opens`, its library folder).
      options.extend(extra.iter().cloned());
      // A player's own options last, so they win over ours (`HORIZON_JVM_OPTIONS="-Xmx3g"`).
@@ -440,7 +448,7 @@ index 129275c..636600e 100644
      if let Ok(extra) = std::env::var("HORIZON_JVM_OPTIONS") {
          options.extend(extra.split_whitespace().map(str::to_string));
      }
-@@ -662,6 +824,14 @@ fn create_vm(
+@@ -662,6 +825,14 @@ fn create_vm(
              home.display()
          ));
      }
@@ -455,7 +463,7 @@ index 129275c..636600e 100644
      // SAFETY: `vm` is the JVM just created.
      unsafe { JavaVM::from_raw(vm) }.map_err(|e| format!("JavaVM: {e}"))
  }
-@@ -685,6 +855,27 @@ fn strings<'local>(
+@@ -685,6 +856,27 @@ fn strings<'local>(
  
  /// Registers the natives and runs `Boot.hello`.
  fn boot(env: &mut JNIEnv, jars: &[PathBuf]) -> jni::errors::Result<String> {
@@ -483,7 +491,7 @@ index 129275c..636600e 100644
      let natives = env.find_class("dev/horizonlab/bridge/Natives")?;
      env.register_native_methods(
          &natives,
-@@ -927,22 +1118,7 @@ fn boot(env: &mut JNIEnv, jars: &[PathBuf]) -> jni::errors::Result<String> {
+@@ -927,22 +1119,7 @@ fn boot(env: &mut JNIEnv, jars: &[PathBuf]) -> jni::errors::Result<String> {
              },
          ],
      )?;

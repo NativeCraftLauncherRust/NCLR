@@ -101,3 +101,16 @@ Last reviewed 2026-12-09
 - HMOD 使用 horizon-mods.txt 的开关，Java 模组使用独立的 NCLRJavaModsEnabled，避免相同 ID 混写。JAR 导入成功重置该 ID 为关闭状态。
 - 导入阶段未修改 Rust 引擎和 Horizon overlay。正式 Fabric Loader、JVM 生命周期和 Rust 游戏事件桥接仍待实现，JAR 识别成功不可记录为游戏兼容成功。
 - 导入回归执行 python3 scripts/test-java-import.py，IPA 验证还需 scripts/verify-launcher-ipa.sh。用户要求继续暂停真机测试。
+
+
+## Java 模组桥接（2026-12-10，续）
+
+- 复现链固定为三步：`scripts/prepare-horizon.sh` → `HORIZON_DIR=... python3 scripts/apply-nclrf.py` → `python3 scripts/prepare-java-bridge.py <tree>`。第三条把固定版本的上游 crate（99e8ba8049）、`ios.patch`、`server_protocol.rs`、引擎侧两个 hook 文件装进树里，并做四处具名编辑；重复执行不会产生重复项。全新树与构建树逐文件一致（仅换行符差异）。
+- 桥接在 iOS 上附着到 shell 已创建的 JVM（`JNI_GetCreatedJavaVMs`），不再第二次创建；shell 通过 `NCLRJavaRuntimeHasStarted` 暴露状态。
+- Fabric Loader 0.20.1、Mixin、ASM 打包在 `java-runtime/lib`，Fabric API 在 `java-runtime/fabric-api`。`start()` 的 `fabric_loaders` 与 `fabric_api_jar` 优先用这些包内副本，iOS 缺件时直接报出文件名，不再联网到 maven.fabricmc.net。
+- 游戏库清单由 `scripts/java-mod-libraries.py` 从官方 26.3 版本 JSON 生成（54 个纯 Java 库，74.2 MB，剔除 natives 分类器），`scripts/test-java-mod-libraries.py` 校验清单与运行时 glue。
+- 服务器 tick 协议：`horizon-client::java_server_tick` 提供 `Protocol`/`JavaSink`，游戏在最后一个 level tick 后把在线玩家交给桥接，桥接把广播/提示/动作栏文本通过 sink 交回，游戏在锁外投递，避免重入死锁。
+- Java 启动阶段写 `Documents/logs/nclr-java.log`；平台模组编译或加载失败只记录并通过降级启动继续，玩家模组仍加载。
+- 预览包发布在 `java-mods-20261210`（GitHub Release，预发布）。当前资源里的 IPA 为 `NCLR-Java-Mods-20261210b-unsigned.ipa`，SHA-256 `174f576c0ec1bb407033e357663949950a0592c010110d0ff2a457e75fcfaa5c`，下载回来与本地逐字节一致。
+- 尚缺：设备上 Fabric 在 Zero 解释执行下的实际启动结果；模组方块/物品/传送/菜单/GUI 尚未接回引擎；平台模组中依赖 LWJGL 的路径未在 iOS 验证。
+- `tests/java/nclr-smoke` 与 `tests/java/build-smoke.py` 生成一个冒烟模组，世界打开时在聊天输出一行，用来在设备上一眼判断桥接是否打通。

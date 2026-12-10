@@ -42,19 +42,6 @@ ENGINE_EDITS = (
      "        world_root: PathBuf::new(),\n        java_tick: 0,"),
 )
 BRIDGE_FILES = (Path("src/server_protocol.rs"),)
-# ios.patch carries both on a tree prepared by this port; these keep a tree made by
-# an older patch correct. Each edit skips itself once its result is already there.
-BRIDGE_EDITS = (
-    (Path("src/lib.rs"), "pub mod runtime;",
-     "pub mod runtime;\npub mod server_protocol;"),
-    (Path("Cargo.toml"),
-     'horizon-port-pack = { path = "../horizon-port-pack" }\nserde_json',
-     'horizon-port-pack = { path = "../horizon-port-pack" }\n'
-     "# The game's server tick: the bridge answers it with the mods' actions.\n"
-     'horizon-client = { path = "../horizon-client", default-features = false }\n'
-     'serde_json'),
-)
-
 def git(directory, *args, capture=False):
     return subprocess.run(
         ["git", "-C", directory, *args], check=True,
@@ -111,11 +98,11 @@ def prepare(workspace, upstream):
         compiler.parent.mkdir()
         shutil.copyfile(ROOT / "scripts/java-runtime/NCLRPlatformCompiler.java", compiler)
         shutil.copyfile(VENDOR / "LICENSE", stage / CRATE / "LICENSE")
+        # The host check that the release's smoke mod loads in Fabric.
+        shutil.copyfile(VENDOR / "smoke_mod.rs", stage / CRATE / "tests/smoke_mod.rs")
         # The bridge's side of the game's server tick: beyond the pinned upstream.
         for relative in BRIDGE_FILES:
             shutil.copyfile(VENDOR / relative.name, stage / CRATE / relative)
-        for relative, before, after in BRIDGE_EDITS:
-            apply_edit(stage / CRATE / relative, before, after, relative)
 
         target = workspace / CRATE
         if target.is_symlink() or (target.exists() and not same_tree(stage / CRATE, target)):

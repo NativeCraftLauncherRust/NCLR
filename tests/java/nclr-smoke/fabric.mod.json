@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "nclr_smoke",
+  "version": "1.0.0",
+  "name": "NCLR Java Smoke Test",
+  "description": "Says in chat when NCLR started Fabric for this world.",
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.nclr.smoke.Smoke"]
+  },
+  "depends": {
+    "fabricloader": ">=0.20",
+    "fabric-api": "*",
+    "minecraft": "26.3"
+  }
+}
