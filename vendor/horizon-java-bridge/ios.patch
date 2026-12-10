@@ -58,7 +58,7 @@ index 965d2bb..61084b1 100644
  
  /// The prepared game of this checkout: its client jar and libraries, if prepared.
 diff --git a/crates/horizon-jvm/src/lib.rs b/crates/horizon-jvm/src/lib.rs
-index 129275c..eb0c2f8 100644
+index 129275c..636600e 100644
 --- a/crates/horizon-jvm/src/lib.rs
 +++ b/crates/horizon-jvm/src/lib.rs
 @@ -31,6 +31,7 @@ pub mod neoforge;
@@ -301,22 +301,31 @@ index 129275c..eb0c2f8 100644
      let mut env = vm
          .attach_current_thread_permanently()
          .map_err(|e| format!("attach: {e}"))?;
-@@ -404,7 +520,13 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
+@@ -404,13 +520,20 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
              let mut add_mods = fabric.add_mods.clone();
              let platform = fabric.platform && has_platform();
              if platform {
 -                add_mods.push(platform_jar(config, fabric, &bridge_jar, &fabric_libs)?);
-+                add_mods.push(platform_jar(
-+                    config,
-+                    &mut env,
-+                    fabric,
-+                    &bridge_jar,
-+                    &fabric_libs,
-+                )?);
++                // The platform mod gives mods the game's events. Without it the mods
++                // still load and run their own code, so a refusal here is reported
++                // and the start goes on.
++                match platform_jar(config, &mut env, fabric, &bridge_jar, &fabric_libs) {
++                    Ok(jar) => add_mods.push(jar),
++                    Err(error) => log::warn!("Java mods: no platform mod: {error}"),
++                }
              }
              let mods =
                  start_fabric(&mut env, fabric, &add_mods).map_err(|e| describe(&mut env, e))?;
-@@ -422,6 +544,7 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
+             if platform {
+-                prepare_data(&mut env, &config.work.join("datapacks"))
+-                    .map_err(|e| describe(&mut env, e))?;
++                if let Err(error) = prepare_data(&mut env, &config.work.join("datapacks")) {
++                    log::warn!("Java mods: the mods' data did not load: {}", describe(&mut env, error));
++                }
+             }
+             mods
+         }
+@@ -422,6 +545,7 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
          home: config.home.clone(),
          mods,
          fabric: config.fabric.is_some(),
@@ -324,7 +333,7 @@ index 129275c..eb0c2f8 100644
          class_archive: config.class_archive.clone(),
      }))
  }
-@@ -565,10 +688,26 @@ const LOG4J_CONFIG: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+@@ -565,10 +689,26 @@ const LOG4J_CONFIG: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
  </Configuration>
  "#;
  
@@ -352,7 +361,7 @@ index 129275c..eb0c2f8 100644
      log_config: &Path,
      extra: &[String],
  ) -> Result<JavaVM, String> {
-@@ -576,20 +715,26 @@ fn create_vm(
+@@ -576,20 +716,26 @@ fn create_vm(
      // the code page: a home under a user name like `Ivér` on a system without it is loaded
      // by its short name.
      let home = &option_path(home)?;
@@ -392,7 +401,7 @@ index 129275c..eb0c2f8 100644
  
      let class_path: Vec<PathBuf> = class_path
          .iter()
-@@ -606,6 +751,20 @@ fn create_vm(
+@@ -606,6 +752,20 @@ fn create_vm(
              option_path(log_config)?.display()
          ),
          format!("-Djava.class.path={}", joined.to_string_lossy()),
@@ -413,7 +422,7 @@ index 129275c..eb0c2f8 100644
          // The heap gives back what it doesn't use: G1 keeps all it ever grew to otherwise (a
          // 107-jar pack: 555 MB live in 1.2-1.5 GB committed), and the game's own memory is
          // in the same process. Shrinks after full GCs and concurrent cycles; the periodic cycle
-@@ -616,7 +775,8 @@ fn create_vm(
+@@ -616,7 +776,8 @@ fn create_vm(
          "-XX:G1PeriodicGCInterval=30000".into(),
          // Mods' identifiers and the mirror's names repeat: ~1.3M strings in a big pack.
          "-XX:+UseStringDeduplication".into(),
@@ -423,7 +432,7 @@ index 129275c..eb0c2f8 100644
      if let Some(archive) = archive {
          options.push("-XX:+AutoCreateSharedArchive".into());
          // It may not exist yet, and only what exists has a short name: its folder does.
-@@ -632,6 +792,7 @@ fn create_vm(
+@@ -632,6 +793,7 @@ fn create_vm(
      // The loader's own (NeoForge's `--add-opens`, its library folder).
      options.extend(extra.iter().cloned());
      // A player's own options last, so they win over ours (`HORIZON_JVM_OPTIONS="-Xmx3g"`).
@@ -431,7 +440,7 @@ index 129275c..eb0c2f8 100644
      if let Ok(extra) = std::env::var("HORIZON_JVM_OPTIONS") {
          options.extend(extra.split_whitespace().map(str::to_string));
      }
-@@ -662,6 +823,14 @@ fn create_vm(
+@@ -662,6 +824,14 @@ fn create_vm(
              home.display()
          ));
      }
@@ -446,7 +455,7 @@ index 129275c..eb0c2f8 100644
      // SAFETY: `vm` is the JVM just created.
      unsafe { JavaVM::from_raw(vm) }.map_err(|e| format!("JavaVM: {e}"))
  }
-@@ -685,6 +854,27 @@ fn strings<'local>(
+@@ -685,6 +855,27 @@ fn strings<'local>(
  
  /// Registers the natives and runs `Boot.hello`.
  fn boot(env: &mut JNIEnv, jars: &[PathBuf]) -> jni::errors::Result<String> {
@@ -474,7 +483,7 @@ index 129275c..eb0c2f8 100644
      let natives = env.find_class("dev/horizonlab/bridge/Natives")?;
      env.register_native_methods(
          &natives,
-@@ -927,22 +1117,7 @@ fn boot(env: &mut JNIEnv, jars: &[PathBuf]) -> jni::errors::Result<String> {
+@@ -927,22 +1118,7 @@ fn boot(env: &mut JNIEnv, jars: &[PathBuf]) -> jni::errors::Result<String> {
              },
          ],
      )?;

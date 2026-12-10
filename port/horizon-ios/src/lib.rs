@@ -15,6 +15,26 @@ use std::sync::OnceLock;
 
 static DIAGNOSTICS: OnceLock<CString> = OnceLock::new();
 
+/// One line in the launcher's Java log (`<game>/logs/nclr-java.log`). Java runs before
+/// the game installs its own logger, so this is where its progress is found.
+fn java_log(game_dir: &std::path::Path, line: &str) {
+    eprintln!("NCLR Java: {line}");
+    let path = game_dir.join("logs/nclr-java.log");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        use std::io::Write;
+        let _ = writeln!(file, "[{stamp}] {line}");
+    }
+}
+
+
+
 /// Starts the Java bridge on the JVM the shell created: Fabric Loader, the platform mod
 /// and the player's jars in `mods-java/`. `bundle` is the app bundle (its `lib/` is the
 /// Java home, `java-runtime/` its jars); `game_dir` is the writable Documents folder.
@@ -37,6 +57,7 @@ pub unsafe extern "C" fn horizon_ios_java_start(
     };
     let bundle = PathBuf::from(bundle);
     let game_dir = PathBuf::from(game_dir);
+    java_log(&game_dir, "start: reading the app bundle");
     let work = game_dir.join(".nclr-java");
     let mods = game_dir.join("mods-java");
     let cache = game_dir.join(".nclr-cache");
@@ -49,6 +70,7 @@ pub unsafe extern "C" fn horizon_ios_java_start(
             }
         }
     }
+    java_log(&game_dir, "start: game libraries");
     let libraries = match java_libraries(&cache.join("libraries")) {
         Ok(libraries) => libraries,
         Err(error) => return message(&error),
@@ -68,6 +90,7 @@ pub unsafe extern "C" fn horizon_ios_java_start(
             Err(error) => return message(&format!("Fabric API: {error}")),
         },
     };
+    java_log(&game_dir, &format!("start: fabric api {}", fabric_api.display()));
     let mut add_mods = vec![fabric_api];
     for entry in std::fs::read_dir(&mods).into_iter().flatten().flatten() {
         let path = entry.path();
@@ -75,6 +98,12 @@ pub unsafe extern "C" fn horizon_ios_java_start(
             add_mods.push(path);
         }
     }
+    java_log(&game_dir, &format!(
+        "start: {} class path jars, {} game libraries, {} mod jars",
+        class_path.len(),
+        libraries.len(),
+        add_mods.len(),
+    ));
     let config = horizon_jvm::Config {
         home: bundle.join("lib"),
         work: work.clone(),
@@ -97,11 +126,14 @@ pub unsafe extern "C" fn horizon_ios_java_start(
     }
     match horizon_jvm::start(&config) {
         Ok(bridge) => {
-            let mods = bridge.mods().join(", ");
-            eprintln!("NCLR Java: Fabric started; {} mods loaded: {mods}", bridge.mods().len());
+            let loaded = bridge.mods().join(", ");
+            java_log(&game_dir, &format!("fabric started: {} mods: {loaded}", bridge.mods().len()));
             std::ptr::null()
         }
-        Err(error) => message(&format!("Fabric did not start: {error}")),
+        Err(error) => {
+            java_log(&game_dir, &format!("fabric failed: {error}"));
+            message(&format!("Fabric did not start: {error}"))
+        }
     }
 }
 
