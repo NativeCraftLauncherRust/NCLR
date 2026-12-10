@@ -5504,6 +5504,8 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 @property (nonatomic) BOOL checkingAccount;
 @property (nonatomic) BOOL startingJava;
 @property (nonatomic) BOOL launchScheduled;
+/// The player chose to play without Java mods after the bridge said it cannot run them here.
+@property (nonatomic) BOOL skippingJavaMods;
 @property (nonatomic, copy) NSString *validatedCommunityToken;
 @property (nonatomic, strong) NSDate *communityValidationTime;
 @end
@@ -5622,6 +5624,27 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     [self presentViewController:alert animated:YES completion:nil];
 }
 
+/// The Java mods cannot run in this build: say why, and let the player start the game
+/// without them when the runtime itself is available.
+- (void)showJavaModsUnavailable:(NSString *)message allowSkip:(BOOL)allowSkip {
+    self.prepareStatus = message;
+    [self updateLaunchControlsAnimated:YES];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Java 模组未加载"
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    if (allowSkip) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"仅启动游戏" style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *action) {
+            self.skippingJavaMods = YES;
+            [self launchGameIfReady];
+            self.skippingJavaMods = NO;
+        }]];
+    }
+    [alert addAction:[UIAlertAction actionWithTitle:allowSkip ? @"取消" : @"好"
+                                              style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)writePerformanceOptions {
     NSString *path = [NCLRDocuments() stringByAppendingPathComponent:@"options.txt"];
     NSMutableArray<NSString *> *lines = [[[NSString stringWithContentsOfFile:path
@@ -5681,6 +5704,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     [NCLRStore.shared reloadMods];
     for (NCLRMod *mod in NCLRStore.shared.mods) {
         if ([mod.path.pathExtension.lowercaseString isEqual:@"jar"] && mod.enabled) {
+            if (self.skippingJavaMods) break;
             NSString *bundlePath = NSBundle.mainBundle.bundlePath;
             if ([NSFileManager.defaultManager fileExistsAtPath:[bundlePath stringByAppendingPathComponent:@"java-runtime/runtime-manifest.json"]]) {
                 self.startingJava = YES;
@@ -5692,15 +5716,16 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
                         self.startingJava = NO;
                         [self updateLaunchControlsAnimated:YES];
                         if (!self.viewIfLoaded.window) return;
-                        [self showLaunchError:started ?
-                            @"OpenJDK Zero 初始化成功。Fabric 游戏桥接尚未接通，请关闭 Java 模组后启动游戏。" :
-                            (runtimeError ?: @"OpenJDK Zero 初始化失败。")];
+                        [self showJavaModsUnavailable:started ?
+                            @"OpenJDK Zero 已在设备上启动，但 Fabric 游戏桥接尚未接通；本次不会加载已启用的 JAR。关闭后重开 App 可重新初始化 Java。" :
+                            (runtimeError ?: @"OpenJDK Zero 初始化失败。") allowSkip:started];
                     });
                 });
                 return;
             }
-            [self showLaunchError:[NSString stringWithFormat:
-                @"已选择 Java 模组 %@。当前构建已实现 JAR 导入管理，Fabric 游戏运行桥接仍在开发。请在模组页关闭 Java 模组后启动游戏。", mod.name]];
+            [self showJavaModsUnavailable:[NSString stringWithFormat:
+                @"已选择 Java 模组 %@，但当前构建没有 Java 运行时，运行桥接也尚未接通。本次不会加载该 JAR。", mod.name]
+                                     allowSkip:YES];
             return;
         }
     }
