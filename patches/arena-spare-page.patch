@@ -1,0 +1,70 @@
+diff --git a/crates/horizon-client-render/src/gfx/arena.rs b/crates/horizon-client-render/src/gfx/arena.rs
+index 7865359..151472e 100644
+--- a/crates/horizon-client-render/src/gfx/arena.rs
++++ b/crates/horizon-client-render/src/gfx/arena.rs
+@@ -122,6 +122,11 @@ pub struct Arena {
+     /// A page had to go to system memory (logged once).
+     spilled: bool,
+     sources_enabled: bool,
++    /// An emptied page kept for the next page of the same size. Section pages
++    /// are all `PAGE_BYTES`, so a teleport or a dimension change would
++    /// otherwise free and recreate the same buffer; keeping one makes the
++    /// common case an allocation-free reuse.
++    spare: Option<(wgpu::Buffer, u64)>,
+     /// Tests: GPU-local pages fail as if video memory were full.
+     #[cfg(test)]
+     video_memory_full: bool,
+@@ -209,6 +214,7 @@ impl Arena {
+             closing: None,
+             spilled: false,
+             sources_enabled: false,
++            spare: None,
+             #[cfg(test)]
+             video_memory_full: false,
+         }
+@@ -223,6 +229,15 @@ impl Arena {
+         capacity: u64,
+         spill: bool,
+     ) -> Option<(wgpu::Buffer, bool)> {
++        if !spill
++            && let Some((buffer, spare)) = self.spare.take()
++        {
++            if spare >= capacity {
++                return Some((buffer, false));
++            }
++            // Smaller than asked: keep it for the next page that fits.
++            self.spare = Some((buffer, spare));
++        }
+         let usage = self.usage | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
+         let (label, bytes) = ("Section buffer arena", capacity * self.stride);
+         #[cfg(test)]
+@@ -665,7 +680,11 @@ impl Arena {
+                 .is_some_and(|p| p.free.0.len() == 1 && p.free.0.get(&0) == Some(&p.capacity))
+                 && let Some(p) = page.take()
+             {
+-                released.push(p.buffer);
++                if self.spare.is_none() && p.sources.is_none() && !p.host {
++                    self.spare = Some((p.buffer, p.capacity));
++                } else {
++                    released.push(p.buffer);
++                }
+             }
+         }
+         if self.closing.is_some_and(|page| !self.has_page(page)) {
+@@ -680,7 +699,15 @@ impl Arena {
+     /// Drops every page; gives back their buffers, for a [`Graveyard`].
+     pub fn clear(&mut self) -> Vec<wgpu::Buffer> {
+         self.closing = None;
+-        self.pages.drain(..).flatten().map(|p| p.buffer).collect()
++        let mut released = Vec::new();
++        for page in self.pages.drain(..).flatten() {
++            if self.spare.is_none() && page.sources.is_none() && !page.host {
++                self.spare = Some((page.buffer, page.capacity));
++            } else {
++                released.push(page.buffer);
++            }
++        }
++        released
+     }
+ }
+ 

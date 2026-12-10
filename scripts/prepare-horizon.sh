@@ -149,6 +149,9 @@ touch_patches=(
     remote-overdue-chunk-budget
     # A pad pulse the shell plays through the controller's Core Haptics engine.
     ios-gamepad-rumble
+    # An emptied arena page is kept for the next page of the same size, so a
+    # teleport or a dimension change does not free and recreate it.
+    arena-spare-page
 )
 removed_touch_patches=()
 restore_touch_overlay() {
