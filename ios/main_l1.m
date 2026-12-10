@@ -48,6 +48,7 @@ extern void horizon_ios_gamepad_state(uint32_t buttons, float left_x, float left
                                       float right_trigger);
 extern void horizon_ios_gamepad_device(int family);
 extern unsigned long long horizon_ios_take_rumble(void);
+extern void horizon_ios_set_touch_option(int option, double value);
 extern void horizon_ios_text_commit(const char *text);
 extern void horizon_ios_set_text_input_hooks(void (*begin)(void), void (*end)(void));
 extern void horizon_ios_touch(uint64_t touch_id, int phase, double x, double y);
@@ -3549,6 +3550,8 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 @property (nonatomic, strong) UISwitch *layoutEditorSwitch;
 @property (nonatomic, strong) UISlider *hitboxSlider;
 @property (nonatomic, strong) UISlider *attackSlider;
+@property (nonatomic, strong) UILabel *sensitivityValue;
+@property (nonatomic, strong) UISlider *sensitivitySlider;
 + (instancetype)shared;
 - (void)start;
 - (void)stop;
@@ -3718,7 +3721,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     UIView *host = self.window.rootViewController.view;
     if (!host) return;
     CGFloat width = 280.0;
-    CGFloat height = 240.0;
+    CGFloat height = 300.0;
     CGFloat x = MAX(10.0, MIN(self.bubble.frame.origin.x + 60.0, host.bounds.size.width - width - 10.0));
     CGFloat y = MAX(10.0, MIN(self.bubble.frame.origin.y, host.bounds.size.height - height - 10.0));
     UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(x, y, width, height)];
@@ -3734,25 +3737,25 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     CGFloat hitbox = [json[@"hitbox"] doubleValue] ?: 1.0;
     if (hitbox < 1.0 || hitbox > 2.25) hitbox = 1.0;
     CGFloat attack = [json[@"attackSpeed"] doubleValue] ?: 0.0;
+    CGFloat sensitivity = [json[@"sensitivity"] doubleValue] ?: 1.0;
     BOOL layout = [json[@"layoutEditor"] boolValue];
-    // Virtual mouse: the shell's own switch, applied at once.
     self.virtualMouseSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(width - 66.0, 40.0, 51.0, 31.0)];
     self.virtualMouseSwitch.on = NCLRVirtualMouseMode;
     [self.virtualMouseSwitch addTarget:self action:@selector(virtualMouseChanged:) forControlEvents:UIControlEventValueChanged];
     [panel addSubview:self.virtualMouseSwitch];
     [panel addSubview:[self rowLabel:@"虚拟鼠标" y:40.0 width:width]];
-    self.layoutEditorSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(width - 66.0, 82.0, 51.0, 31.0)];
+    self.layoutEditorSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(width - 66.0, 78.0, 51.0, 31.0)];
     self.layoutEditorSwitch.on = layout;
     [self.layoutEditorSwitch addTarget:self action:@selector(layoutEditorChanged:) forControlEvents:UIControlEventValueChanged];
     [panel addSubview:self.layoutEditorSwitch];
-    [panel addSubview:[self rowLabel:@"布局编辑" y:82.0 width:width]];
-    self.hitboxValue = [[UILabel alloc] initWithFrame:CGRectMake(width - 76.0, 120.0, 60.0, 20.0)];
+    [panel addSubview:[self rowLabel:@"布局编辑" y:78.0 width:width]];
+    self.hitboxValue = [[UILabel alloc] initWithFrame:CGRectMake(width - 76.0, 116.0, 60.0, 20.0)];
     self.hitboxValue.font = [UIFont monospacedDigitSystemFontOfSize:12.0 weight:UIFontWeightRegular];
     self.hitboxValue.textColor = [UIColor colorWithWhite:1.0 alpha:0.7];
     self.hitboxValue.text = [NSString stringWithFormat:@"%.2f", hitbox];
     [panel addSubview:self.hitboxValue];
-    [panel addSubview:[self rowLabel:@"加宽瞄准" y:120.0 width:width]];
-    self.hitboxSlider = [[UISlider alloc] initWithFrame:CGRectMake(16.0, 144.0, width - 92.0, 28.0)];
+    [panel addSubview:[self rowLabel:@"加宽瞄准" y:116.0 width:width]];
+    self.hitboxSlider = [[UISlider alloc] initWithFrame:CGRectMake(16.0, 138.0, width - 92.0, 28.0)];
     self.hitboxSlider.minimumValue = 1.0;
     self.hitboxSlider.maximumValue = 2.25;
     self.hitboxSlider.value = hitbox;
@@ -3764,16 +3767,27 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     self.attackValue.text = attack == 0.0 ? @"关" : [NSString stringWithFormat:@"%.0f/s", attack];
     [panel addSubview:self.attackValue];
     [panel addSubview:[self rowLabel:@"按住攻速" y:176.0 width:width]];
-    self.attackSlider = [[UISlider alloc] initWithFrame:CGRectMake(16.0, 196.0, width - 92.0, 28.0)];
+    self.attackSlider = [[UISlider alloc] initWithFrame:CGRectMake(16.0, 198.0, width - 92.0, 28.0)];
     self.attackSlider.minimumValue = 0.0;
     self.attackSlider.maximumValue = 12.0;
     self.attackSlider.value = attack;
     [self.attackSlider addTarget:self action:@selector(attackChanged:) forControlEvents:UIControlEventValueChanged];
     [panel addSubview:self.attackSlider];
+    self.sensitivityValue = [[UILabel alloc] initWithFrame:CGRectMake(width - 76.0, 236.0, 60.0, 20.0)];
+    self.sensitivityValue.font = [UIFont monospacedDigitSystemFontOfSize:12.0 weight:UIFontWeightRegular];
+    self.sensitivityValue.textColor = [UIColor colorWithWhite:1.0 alpha:0.7];
+    self.sensitivityValue.text = [NSString stringWithFormat:@"%.2fx", sensitivity];
+    [panel addSubview:self.sensitivityValue];
+    [panel addSubview:[self rowLabel:@"视角灵敏度" y:236.0 width:width]];
+    self.sensitivitySlider = [[UISlider alloc] initWithFrame:CGRectMake(16.0, 258.0, width - 92.0, 28.0)];
+    self.sensitivitySlider.minimumValue = 0.5;
+    self.sensitivitySlider.maximumValue = 2.0;
+    self.sensitivitySlider.value = sensitivity;
+    [self.sensitivitySlider addTarget:self action:@selector(sensitivityChanged:) forControlEvents:UIControlEventValueChanged];
+    [panel addSubview:self.sensitivitySlider];
     [host addSubview:panel];
     self.panel = panel;
 }
-
 - (UILabel *)rowLabel:(NSString *)text y:(CGFloat)y width:(CGFloat)width {
     UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(16.0, y + 4.0, width - 90.0, 20.0)];
     label.text = text;
@@ -3790,18 +3804,28 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 
 - (void)layoutEditorChanged:(UISwitch *)sender {
     [self writeKeymapValue:@(sender.on) forKey:@"layoutEditor"];
+    horizon_ios_set_touch_option(3, sender.on ? 1.0 : 0.0);
 }
 
 - (void)hitboxChanged:(UISlider *)sender {
     CGFloat value = round(sender.value * 20.0) / 20.0;
     self.hitboxValue.text = [NSString stringWithFormat:@"%.2f", value];
     [self writeKeymapValue:@(value) forKey:@"hitbox"];
+    horizon_ios_set_touch_option(1, value);
 }
 
 - (void)attackChanged:(UISlider *)sender {
     CGFloat value = round(sender.value);
     self.attackValue.text = value == 0.0 ? @"关" : [NSString stringWithFormat:@"%.0f/s", value];
     [self writeKeymapValue:@(value) forKey:@"attackSpeed"];
+    horizon_ios_set_touch_option(2, value);
+}
+
+- (void)sensitivityChanged:(UISlider *)sender {
+    CGFloat value = round(sender.value * 20.0) / 20.0;
+    self.sensitivityValue.text = [NSString stringWithFormat:@"%.2fx", value];
+    [self writeKeymapValue:@(value) forKey:@"sensitivity"];
+    horizon_ios_set_touch_option(4, value);
 }
 @end
 

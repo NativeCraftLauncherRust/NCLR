@@ -1,0 +1,80 @@
+diff --git a/crates/horizon-client-render/src/touch/layout.rs b/crates/horizon-client-render/src/touch/layout.rs
+index e592e6c..a9e08fa 100644
+--- a/crates/horizon-client-render/src/touch/layout.rs
++++ b/crates/horizon-client-render/src/touch/layout.rs
+@@ -394,6 +394,24 @@ impl Settings {
+     /// Applies the NCLR launcher's `keymap.json` (`buttonSize` and `layout`)
+     /// to the built-in controls. New ids the launcher adds stay in the file;
+     /// this game version has no extra touch controls to bind them to.
++    /// A live change from the shell's floating panel: 1 hitbox, 2 attack
++    /// speed, 3 layout editor, 4 look sensitivity.
++    pub fn apply_ios_option(&mut self, option: u16, value: f32) {
++        match option {
++            1 => self.hitbox = value.clamp(1.0, 2.25),
++            2 => {
++                self.attack_speed = if value < 0.5 {
++                    0
++                } else {
++                    (value.round() as u8).clamp(5, 12)
++                }
++            }
++            3 => self.layout_editor = value > 0.5,
++            4 => self.sensitivity = value.clamp(0.5, 2.0),
++            _ => {}
++        }
++    }
++
+     pub fn apply_launcher_keymap(&mut self, path: &Path) {
+         let Ok(bytes) = std::fs::read(path) else {
+             return;
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+index de5cf45..3403a78 100644
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -181,6 +181,30 @@ pub fn ios_pointer_hidden() -> bool {
+     IOS_POINTER_HIDDEN.load(Ordering::SeqCst)
+ }
+ 
++#[cfg(target_os = "ios")]
++static IOS_TOUCH_OPTION: AtomicU64 = AtomicU64::new(0);
++
++/// A live touch setting the shell's floating panel changed: the option in the
++/// low 16 bits, the value's bits above. Applied on the next frame; the shell
++/// keeps the file.
++#[cfg(target_os = "ios")]
++pub fn push_ios_touch_option(option: u16, value: f32) {
++    IOS_TOUCH_OPTION.store(
++        u64::from(option) | (u64::from(value.to_bits()) << 16),
++        Ordering::SeqCst,
++    );
++}
++
++#[cfg(target_os = "ios")]
++pub fn take_ios_touch_option() -> Option<(u16, f32)> {
++    let packed = IOS_TOUCH_OPTION.swap(0, Ordering::SeqCst);
++    (packed != 0).then(|| {
++        let option = (packed & 0xFFFF) as u16;
++        let value = f32::from_bits((packed >> 16) as u32);
++        (option, value)
++    })
++}
++
+ #[cfg(target_os = "ios")]
+ static IOS_MENU_OPEN: AtomicBool = AtomicBool::new(false);
+ 
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 66727b9..3fa3ec4 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -10419,6 +10419,11 @@ impl Game<'_> {
+                         // A screen that owns the fingers is also what tells the
+                         // shell its virtual mouse may right click.
+                         crate::entry::set_ios_menu_open(self.gui_takes_touch());
++                        // The shell's floating panel changed a touch setting:
++                        // apply it now instead of at the next start.
++                        while let Some((option, value)) = crate::entry::take_ios_touch_option() {
++                            self.touch.settings.apply_ios_option(option, value);
++                        }
+                     }
+                     let now = Instant::now();
+                     horizon_threads::work::tick_start();

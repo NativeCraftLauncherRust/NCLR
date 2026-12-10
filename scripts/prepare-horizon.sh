@@ -162,6 +162,9 @@ touch_patches=(
     # In-game layout editing (`layoutEditor` in keymap.json): a finger moves a
     # built-in control, and `touch-overrides.json` keeps it.
     touch-layout-editor
+    # The floating panel's changes reach the running game, not only the next
+    # start.
+    ios-live-touch-options
 )
 removed_touch_patches=()
 restore_touch_overlay() {

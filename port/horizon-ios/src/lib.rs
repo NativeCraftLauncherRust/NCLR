@@ -92,6 +92,20 @@ pub extern "C" fn horizon_ios_menu_open() -> i32 {
     }
 }
 
+/// A touch setting changed in the shell's floating panel: 1 hitbox, 2 attack
+/// speed, 3 layout editor, 4 look sensitivity. The game applies it next frame.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_set_touch_option(option: i32, value: f64) {
+    #[cfg(target_os = "ios")]
+    {
+        if (1..=4).contains(&option) && value.is_finite() {
+            horizon_client::entry::push_ios_touch_option(option as u16, value as f32);
+        }
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = (option, value);
+}
+
 /// A pad pulse waiting for the shell: intensity in the low 16 bits, the
 /// milliseconds in the next 16, zero when there is none. iOS has no motor call
 /// on `GCController`, so the shell plays it through Core Haptics.
