@@ -27,6 +27,12 @@ if [ ! -f "$TARGET_DIR/$RUST_TARGET/$PROFILE/libhorizon_ios.a" ]; then
     exit 1
 fi
 
+# The bridge's classes, which the JVM needs on its class path from the first class.
+if [ -z "${NCLR_JAVA_BRIDGE_JAR:-}" ]; then
+    NCLR_JAVA_BRIDGE_JAR="$(find "$TARGET_DIR/$RUST_TARGET/$PROFILE/build/horizon-jvm" \
+        -name horizon-bridge.jar -size +1c -print 2>/dev/null | head -n 1)"
+fi
+
 HORIZON_DIR="$HORIZON_DIR" \
 CARGO_TARGET_DIR="$TARGET_DIR" \
 PROFILE="$PROFILE" \
@@ -39,6 +45,7 @@ IPA_NAME="$IPA_NAME" \
 BUILD_NUMBER="$BUILD_NUMBER" \
 BUILD_DIR="$BUILD_DIR" \
 DIST_DIR="$DIST_DIR" \
+NCLR_JAVA_BRIDGE_JAR="${NCLR_JAVA_BRIDGE_JAR:-}" \
 bash ios/build.sh
 
 IPA="$DIST_DIR/$IPA_NAME"

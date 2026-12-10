@@ -203,6 +203,12 @@ nclr_stage_java_runtime() {
         mkdir -p "$app/java-runtime/fabric-api"
         cp "$NCLR_JAVA_FABRIC_API" "$app/java-runtime/fabric-api/"
     fi
+    # The bridge's own classes (FabricBoot, the natives' Java side): the shell creates the
+    # JVM before Fabric runs, so this jar must be on the class path from the first class.
+    if [ -n "${NCLR_JAVA_BRIDGE_JAR:-}" ]; then
+        test -f "$NCLR_JAVA_BRIDGE_JAR"
+        cp "$NCLR_JAVA_BRIDGE_JAR" "$app/java-runtime/lib/horizon-bridge.jar"
+    fi
 }
 
 nclr_embed_swift_runtime() {
