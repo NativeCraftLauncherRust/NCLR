@@ -5593,6 +5593,11 @@ static NSDictionary<NSString *, NSString *> *NCLRLoadedJavaMods;
     [center addObserver:self selector:@selector(prepareProgress:) name:NCLRPrepareProgressNotification object:nil];
     [center addObserver:self selector:@selector(prepareFinished:) name:NCLRPrepareFinishedNotification object:nil];
     [self updateLaunchControlsAnimated:NO];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--nclr-autostart"]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weakSelf launchTapped];
+        });
+    }
 }
 
 - (void)updateLaunchControlsAnimated:(BOOL)animated {
