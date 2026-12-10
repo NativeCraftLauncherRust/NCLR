@@ -1,0 +1,22 @@
+{
+  "product": "NCLR",
+  "variant": "Java Mod Libraries Preview",
+  "ipa": "NCLR-Java-Libs-20261210-unsigned.ipa",
+  "sha256": "35eb578672c1cdddf76b8e1727f951fa85a07e63ced6d1929e6a3ee7152528ba",
+  "size": 109175932,
+  "change_since_previous_preview": "The first-run resource preparation now downloads the 54 plain Java libraries Fabric needs for Minecraft's own classes, pinned by SHA-1 in the app bundle and fetched from Mojang's official URLs. Native LWJGL/Netty jars are excluded.",
+  "verified": [
+    "source check passed",
+    "IPA artifact check passed",
+    "ad-hoc codesign deep verify passed",
+    "the IPA carries java-runtime/game-libraries.json with 54 entries, 74.2 MB",
+    "the pinned list equals the host-prepared library set exactly (no native jars)",
+    "the binary keeps JNI_CreateJavaVM and NCLRJavaRuntimeStart"
+  ],
+  "not_verified": [
+    "real device: the library download runs to completion",
+    "real device: Fabric starts and loads a user JAR",
+    "the bridge still uses the shell-created JVM instead of creating its own",
+    "iOS platform code that calls LWJGL directly"
+  ]
+}
