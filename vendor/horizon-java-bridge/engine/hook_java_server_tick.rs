@@ -1,5 +1,5 @@
 use super::*;
-use horizon_client::hud::HudBatch;
+use horizon_client::hud::{HudBatch, Rect};
 use horizon_client::java_server_tick::{
     self, JavaAction, JavaBlockBreak, JavaBreakRequest, JavaBreakResult, JavaPlayer, JavaTick,
     JavaWorld,
@@ -379,96 +379,245 @@ impl Game<'_> {
         let Ok(ops) = serde_json::from_str::<Vec<serde_json::Value>>(frame) else {
             return;
         };
-        for op in ops {
+        let mut scissors: Vec<(usize, [f32; 4])> = Vec::new();
+        for op in &ops {
             match op.get("op").and_then(|v| v.as_str()) {
                 Some("blit") => {
-                    let Some(name) = op.get("image").and_then(|v| v.as_str()) else {
+                    let Some((x0, y0, x1, y1)) = op_rect(op) else {
                         continue;
                     };
-                    let Some((width, height, pixels)) = self.java_hud_images.get(name) else {
-                        continue;
-                    };
-                    let (Some(x0), Some(y0), Some(x1), Some(y1)) = (
-                        json_f32(&op, "x0"),
-                        json_f32(&op, "y0"),
-                        json_f32(&op, "x1"),
-                        json_f32(&op, "y1"),
-                    ) else {
-                        continue;
-                    };
-                    if x1 <= x0 || y1 <= y0 {
-                        continue;
-                    }
-                    batch.picture_rgba(
-                        &self.gui.atlas,
-                        name,
-                        *width,
-                        *height,
-                        pixels,
-                        x0,
-                        y0,
-                        x1 - x0,
-                        y1 - y0,
-                        [
-                            json_f32(&op, "u0").unwrap_or(0.0),
-                            json_f32(&op, "u1").unwrap_or(1.0),
-                            json_f32(&op, "v0").unwrap_or(0.0),
-                            json_f32(&op, "v1").unwrap_or(1.0),
-                        ],
-                        json_color(&op, "color"),
-                    );
-                }
-                Some("rect") => {
-                    let (Some(x0), Some(y0), Some(x1), Some(y1)) = (
-                        json_f32(&op, "x0"),
-                        json_f32(&op, "y0"),
-                        json_f32(&op, "x1"),
-                        json_f32(&op, "y1"),
-                    ) else {
-                        continue;
-                    };
-                    let width = x1 - x0;
-                    let height = y1 - y0;
+                    let (width, height) = (x1 - x0, y1 - y0);
                     if width <= 0.0 || height <= 0.0 {
                         continue;
                     }
-                    if let (Some(top), Some(bottom)) =
-                        (json_color_opt(&op, "top"), json_color_opt(&op, "bottom"))
-                    {
-                        batch.fill_gradient(&self.gui.atlas, (x0, y0, width, height), top, bottom);
-                    } else {
-                        batch.fill(
+                    let color = json_color(op, "color");
+                    if let Some(name) = op.get("image").and_then(|v| v.as_str()) {
+                        let Some((image_width, image_height, pixels)) =
+                            self.java_hud_images.get(name)
+                        else {
+                            continue;
+                        };
+                        batch.picture_rgba(
                             &self.gui.atlas,
+                            name,
+                            *image_width,
+                            *image_height,
+                            pixels,
                             x0,
                             y0,
                             width,
                             height,
-                            json_color(&op, "color"),
+                            [
+                                json_f32(op, "u0").unwrap_or(0.0),
+                                json_f32(op, "u1").unwrap_or(1.0),
+                                json_f32(op, "v0").unwrap_or(0.0),
+                                json_f32(op, "v1").unwrap_or(1.0),
+                            ],
+                            color,
                         );
+                    } else if let Some(texture) = op.get("texture").and_then(|v| v.as_str()) {
+                        // A vanilla texture (a screen's background, a button, an item's icon):
+                        // the GUI atlas already packs it, so its sprite rect is enough.
+                        let Some(name) = atlas_name(texture) else {
+                            continue;
+                        };
+                        let Some(sprite) = self.gui.atlas.sprites.get(&name).copied() else {
+                            continue;
+                        };
+                        let [u0, u1, v0, v1] = [
+                            json_f32(op, "u0").unwrap_or(0.0),
+                            json_f32(op, "u1").unwrap_or(1.0),
+                            json_f32(op, "v0").unwrap_or(0.0),
+                            json_f32(op, "v1").unwrap_or(1.0),
+                        ];
+                        let rect = Rect {
+                            u0: sprite.u0 + (sprite.u1 - sprite.u0) * u0,
+                            u1: sprite.u0 + (sprite.u1 - sprite.u0) * u1,
+                            v0: sprite.v0 + (sprite.v1 - sprite.v0) * v0,
+                            v1: sprite.v0 + (sprite.v1 - sprite.v0) * v1,
+                            w: sprite.w,
+                            h: sprite.h,
+                        };
+                        batch.rect_uv(x0, y0, width, height, rect, color);
                     }
                 }
+                Some("fill") | Some("rect") => {
+                    let color = json_color(op, "color");
+                    if let Some((x0, y0, x1, y1)) = op_rect(op) {
+                        let (width, height) = (x1 - x0, y1 - y0);
+                        if width > 0.0 && height > 0.0 {
+                            batch.fill(&self.gui.atlas, x0, y0, width, height, color);
+                        }
+                    } else if let Some(corners) = op_corners(op) {
+                        batch.fill_quad(&self.gui.atlas, corners, color);
+                    }
+                }
+                Some("gradient") => {
+                    let (Some(top), Some(bottom)) =
+                        (json_color_opt(op, "top"), json_color_opt(op, "bottom"))
+                    else {
+                        continue;
+                    };
+                    if let Some((x0, y0, x1, y1)) = op_rect(op) {
+                        let (width, height) = (x1 - x0, y1 - y0);
+                        if width > 0.0 && height > 0.0 {
+                            batch.fill_gradient(
+                                &self.gui.atlas,
+                                (x0, y0, width, height),
+                                top,
+                                bottom,
+                            );
+                        }
+                    } else if let Some(corners) = op_corners(op) {
+                        batch.fill_quad(&self.gui.atlas, corners, top);
+                    }
+                }
+                Some("sprite") => {
+                    let Some((x0, y0, x1, y1)) = op_rect(op) else {
+                        continue;
+                    };
+                    let (width, height) = (x1 - x0, y1 - y0);
+                    if width <= 0.0 || height <= 0.0 {
+                        continue;
+                    }
+                    let Some(texture) = op.get("texture").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    let Some(name) = atlas_name(texture) else {
+                        continue;
+                    };
+                    batch.sprite_scaled(
+                        &self.gui.atlas,
+                        &name,
+                        x0,
+                        y0,
+                        width,
+                        height,
+                        json_color(op, "color"),
+                    );
+                }
                 Some("text") => {
-                    let Some(text) = json_text(&op) else {
+                    let Some(text) = json_text(op) else {
                         continue;
                     };
-                    let Some(x) = json_f32(&op, "x") else {
-                        continue;
-                    };
-                    let Some(y) = json_f32(&op, "y") else {
+                    let (Some(x), Some(y)) = (json_f32(op, "x"), json_f32(op, "y")) else {
                         continue;
                     };
                     let shadow = op.get("shadow").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let color = json_color(op, "color");
+                    match java_pose(op) {
+                        None => {
+                            batch.text(&self.gui.atlas, &text, x, y, color, shadow);
+                        }
+                        Some([m00, m01, m10, m11, m20, m21])
+                            if m01.abs() <= 1e-4
+                                && m10.abs() <= 1e-4
+                                && m00 > 0.0
+                                && m11 > 0.0 =>
+                        {
+                            // A scaled text is drawn at its pre-scale place and the glyphs are
+                            // scaled about the origin, which leaves translation to the place.
+                            let start = batch.vertices.len();
+                            batch.text(
+                                &self.gui.atlas,
+                                &text,
+                                x + m20 / m00,
+                                y + m21 / m11,
+                                color,
+                                shadow,
+                            );
+                            batch.scale_since(start, 0.0, 0.0, m00, m11);
+                        }
+                        Some(_) => {}
+                    }
+                }
+                Some("scissor") => {
+                    // An unreadable rectangle still closes at its unscissor: a missing
+                    // push would make the next one clip the wrong range.
+                    let (x0, y0, x1, y1) = op_rect(op).unwrap_or((0.0, 0.0, batch.width, batch.height));
+                    scissors.push((batch.vertices.len(), [x0, y0, x1, y1]));
+                }
+                Some("unscissor") => {
+                    if let Some((start, [x0, y0, x1, y1])) = scissors.pop() {
+                        batch.clip_since(start, x0, y0, x1, y1);
+                    }
+                }
+                Some("decorations") => {
+                    let count = op.get("count").and_then(|v| v.as_u64()).unwrap_or(0);
+                    if count < 2 {
+                        continue;
+                    }
+                    let (Some(x), Some(y)) = (json_f32(op, "x"), json_f32(op, "y")) else {
+                        continue;
+                    };
+                    let text = count.to_string();
+                    let width = HudBatch::text_width(&self.gui.atlas, &text);
                     batch.text(
                         &self.gui.atlas,
                         &text,
+                        x + 17.0 - width,
+                        y + 9.0,
+                        horizon_client::hud::rgba(255, 255, 255, 255),
+                        true,
+                    );
+                }
+                Some("tooltip") => {
+                    let Some(lines) = op.get("lines").and_then(|v| v.as_array()) else {
+                        continue;
+                    };
+                    let texts: Vec<String> = lines.iter().filter_map(json_component).collect();
+                    if texts.is_empty() {
+                        continue;
+                    }
+                    let (Some(x), Some(y)) = (json_f32(op, "x"), json_f32(op, "y")) else {
+                        continue;
+                    };
+                    let line_height = 10.0;
+                    let pad = 4.0;
+                    let width = texts
+                        .iter()
+                        .map(|text| HudBatch::text_width(&self.gui.atlas, text))
+                        .fold(0.0, f32::max)
+                        + pad * 2.0;
+                    let height = texts.len() as f32 * line_height + pad * 2.0;
+                    let x = if x + width > batch.width {
+                        (x - width - 12.0).max(0.0)
+                    } else {
+                        x
+                    };
+                    let y = y.min((batch.height - height).max(0.0));
+                    batch.fill(
+                        &self.gui.atlas,
+                        x - 1.0,
+                        y - 1.0,
+                        width + 2.0,
+                        height + 2.0,
+                        horizon_client::hud::rgba(80, 0, 255, 255),
+                    );
+                    batch.fill(
+                        &self.gui.atlas,
                         x,
                         y,
-                        json_color(&op, "color"),
-                        shadow,
+                        width,
+                        height,
+                        horizon_client::hud::rgba(16, 0, 16, 240),
                     );
+                    for (line, text) in texts.iter().enumerate() {
+                        batch.text(
+                            &self.gui.atlas,
+                            text,
+                            x + pad,
+                            y + pad + line as f32 * line_height,
+                            horizon_client::hud::rgba(255, 255, 255, 255),
+                            false,
+                        );
+                    }
                 }
                 _ => {}
             }
+        }
+        for (start, [x0, y0, x1, y1]) in scissors {
+            batch.clip_since(start, x0, y0, x1, y1);
         }
     }
 
@@ -502,6 +651,75 @@ fn json_color_opt(value: &serde_json::Value, key: &str) -> Option<u32> {
 fn json_color(value: &serde_json::Value, key: &str) -> u32 {
     json_color_opt(value, key).unwrap_or(u32::MAX)
 }
+
+/// The GUI atlas's key for a texture path: "minecraft:textures/gui/sprites/x.png"
+/// is packed as "gui/sprites/x", another namespace keeps its prefix.
+fn atlas_name(texture: &str) -> Option<String> {
+    let (namespace, path) = texture.split_once(':').unwrap_or(("minecraft", texture));
+    let path = path.strip_prefix("textures/")?.strip_suffix(".png")?;
+    Some(if namespace == "minecraft" {
+        path.to_owned()
+    } else {
+        format!("{namespace}:{path}")
+    })
+}
+
+/// An op's pose as [m00, m01, m10, m11, m20, m21], absent when it has none.
+fn java_pose(op: &serde_json::Value) -> Option<[f32; 6]> {
+    let pose = op.get("pose")?.as_array()?;
+    let mut matrix = [0.0f32; 6];
+    if pose.len() != matrix.len() {
+        return None;
+    }
+    for (slot, value) in matrix.iter_mut().zip(pose) {
+        *slot = value.as_f64()? as f32;
+    }
+    Some(matrix)
+}
+
+/// The op's rectangle after an axis-aligned pose; None when it is rotated or skewed.
+fn op_rect(op: &serde_json::Value) -> Option<(f32, f32, f32, f32)> {
+    let x0 = json_f32(op, "x0")?;
+    let y0 = json_f32(op, "y0")?;
+    let x1 = json_f32(op, "x1")?;
+    let y1 = json_f32(op, "y1")?;
+    let Some([m00, m01, m10, m11, m20, m21]) = java_pose(op) else {
+        return Some((x0, y0, x1, y1));
+    };
+    if m01.abs() > 1e-4 || m10.abs() > 1e-4 || m00 <= 0.0 || m11 <= 0.0 {
+        return None;
+    }
+    Some((
+        m00 * x0 + m20,
+        m11 * y0 + m21,
+        m00 * x1 + m20,
+        m11 * y1 + m21,
+    ))
+}
+
+/// The op's rectangle's four corners under any pose.
+fn op_corners(op: &serde_json::Value) -> Option<[[f32; 2]; 4]> {
+    let x0 = json_f32(op, "x0")?;
+    let y0 = json_f32(op, "y0")?;
+    let x1 = json_f32(op, "x1")?;
+    let y1 = json_f32(op, "y1")?;
+    let Some([m00, m01, m10, m11, m20, m21]) = java_pose(op) else {
+        return Some([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+    };
+    let at = |x: f32, y: f32| [m00 * x + m10 * y + m20, m01 * x + m11 * y + m21];
+    Some([at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)])
+}
+
+/// One tooltip line (a chat component or a plain string) as text.
+fn json_component(value: &serde_json::Value) -> Option<String> {
+    if let Some(text) = value.as_str() {
+        return Some(text.to_owned());
+    }
+    let mut out = String::new();
+    collect_json_text(value, &mut out);
+    (!out.is_empty()).then_some(out)
+}
+
 
 fn json_text(value: &serde_json::Value) -> Option<String> {
     if let Some(text) = value.get("text").and_then(|v| v.as_str()) {
@@ -569,3 +787,54 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
     }
     Some(out)
 }
+
+#[cfg(test)]
+mod java_hud_ops_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn vanilla_texture_paths_map_to_gui_atlas_keys() {
+        assert_eq!(
+            atlas_name("minecraft:textures/gui/sprites/widget/button.png").as_deref(),
+            Some("gui/sprites/widget/button")
+        );
+        assert_eq!(
+            atlas_name("appleskin:textures/icons.png").as_deref(),
+            Some("appleskin:icons")
+        );
+        assert_eq!(
+            atlas_name("minecraft:textures/block/stone.png").as_deref(),
+            Some("block/stone")
+        );
+        assert_eq!(atlas_name("minecraft:gui/sprites/x.png"), None);
+    }
+
+    #[test]
+    fn poses_place_rects_and_keep_rotations_out_of_rects() {
+        let plain = json!({"x0": 0, "y0": 0, "x1": 10, "y1": 4});
+        assert_eq!(op_rect(&plain), Some((0.0, 0.0, 10.0, 4.0)));
+        let scaled = json!({
+            "x0": 1, "y0": 2, "x1": 3, "y1": 5,
+            "pose": [2.0, 0.0, 0.0, 3.0, 10.0, 20.0]
+        });
+        assert_eq!(op_rect(&scaled), Some((12.0, 26.0, 16.0, 35.0)));
+        let turned = json!({
+            "x0": 0, "y0": 0, "x1": 1, "y1": 1,
+            "pose": [0.0, 1.0, -1.0, 0.0, 0.0, 0.0]
+        });
+        assert_eq!(op_rect(&turned), None);
+        assert_eq!(
+            op_corners(&turned),
+            Some([[0.0, 0.0], [0.0, 1.0], [-1.0, 1.0], [-1.0, 0.0]])
+        );
+    }
+
+    #[test]
+    fn tooltip_lines_read_components_and_plain_strings() {
+        let line = json!({"text": "Hello", "extra": [{"text": ", world"}]});
+        assert_eq!(json_component(&line).as_deref(), Some("Hello, world"));
+        assert_eq!(json_component(&json!("plain")).as_deref(), Some("plain"));
+    }
+}
+
