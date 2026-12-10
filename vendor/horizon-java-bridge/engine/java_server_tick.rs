@@ -142,6 +142,10 @@ pub enum JavaAction {
         position: [i32; 3],
         data: i32,
     },
+    HudFrame {
+        uuid: String,
+        frame: String,
+    },
 }
 
 /// What the bridge does with a tick.

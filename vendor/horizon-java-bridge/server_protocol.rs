@@ -253,6 +253,7 @@ fn game_action(action: events::Action) -> Option<JavaAction> {
             position,
             data,
         }),
+        events::Action::HudFrame { uuid, frame } => Some(JavaAction::HudFrame { uuid, frame }),
         _ => None,
     }
 }

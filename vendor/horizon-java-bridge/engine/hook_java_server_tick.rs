@@ -1,4 +1,5 @@
 use super::*;
+use horizon_client::hud::HudBatch;
 use horizon_client::java_server_tick::{
     self, JavaAction, JavaBlockBreak, JavaBreakRequest, JavaBreakResult, JavaPlayer, JavaTick,
     JavaWorld,
@@ -338,6 +339,136 @@ impl Game<'_> {
                     self.level_level_event(level, id, position, data);
                 }
             }
+            JavaAction::HudFrame { uuid: _, frame } => {
+                if let Ok(ops) = serde_json::from_str::<Vec<serde_json::Value>>(&frame) {
+                    for op in ops {
+                        if op.get("op").and_then(|v| v.as_str()) != Some("image") {
+                            continue;
+                        }
+                        let Some(name) = op.get("name").and_then(|v| v.as_str()) else {
+                            continue;
+                        };
+                        let Some(width) = json_u32(&op, "width") else {
+                            continue;
+                        };
+                        let Some(height) = json_u32(&op, "height") else {
+                            continue;
+                        };
+                        let Some(rgba) = op
+                            .get("rgba")
+                            .and_then(|v| v.as_str())
+                            .and_then(decode_base64)
+                        else {
+                            continue;
+                        };
+                        if rgba.len() == width as usize * height as usize * 4 {
+                            self.java_hud_images
+                                .insert(name.to_owned(), (width, height, rgba));
+                        }
+                    }
+                }
+                self.java_hud_frame = Some(frame);
+            }
+        }
+    }
+
+    pub(in crate::game) fn draw_java_hud(&self, batch: &mut HudBatch) {
+        let Some(frame) = self.java_hud_frame.as_deref() else {
+            return;
+        };
+        let Ok(ops) = serde_json::from_str::<Vec<serde_json::Value>>(frame) else {
+            return;
+        };
+        for op in ops {
+            match op.get("op").and_then(|v| v.as_str()) {
+                Some("blit") => {
+                    let Some(name) = op.get("image").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    let Some((width, height, pixels)) = self.java_hud_images.get(name) else {
+                        continue;
+                    };
+                    let (Some(x0), Some(y0), Some(x1), Some(y1)) = (
+                        json_f32(&op, "x0"),
+                        json_f32(&op, "y0"),
+                        json_f32(&op, "x1"),
+                        json_f32(&op, "y1"),
+                    ) else {
+                        continue;
+                    };
+                    if x1 <= x0 || y1 <= y0 {
+                        continue;
+                    }
+                    batch.picture_rgba(
+                        &self.gui.atlas,
+                        name,
+                        *width,
+                        *height,
+                        pixels,
+                        x0,
+                        y0,
+                        x1 - x0,
+                        y1 - y0,
+                        [
+                            json_f32(&op, "u0").unwrap_or(0.0),
+                            json_f32(&op, "u1").unwrap_or(1.0),
+                            json_f32(&op, "v0").unwrap_or(0.0),
+                            json_f32(&op, "v1").unwrap_or(1.0),
+                        ],
+                        json_color(&op, "color"),
+                    );
+                }
+                Some("rect") => {
+                    let (Some(x0), Some(y0), Some(x1), Some(y1)) = (
+                        json_f32(&op, "x0"),
+                        json_f32(&op, "y0"),
+                        json_f32(&op, "x1"),
+                        json_f32(&op, "y1"),
+                    ) else {
+                        continue;
+                    };
+                    let width = x1 - x0;
+                    let height = y1 - y0;
+                    if width <= 0.0 || height <= 0.0 {
+                        continue;
+                    }
+                    if let (Some(top), Some(bottom)) =
+                        (json_color_opt(&op, "top"), json_color_opt(&op, "bottom"))
+                    {
+                        batch.fill_gradient(&self.gui.atlas, (x0, y0, width, height), top, bottom);
+                    } else {
+                        batch.fill(
+                            &self.gui.atlas,
+                            x0,
+                            y0,
+                            width,
+                            height,
+                            json_color(&op, "color"),
+                        );
+                    }
+                }
+                Some("text") => {
+                    let Some(text) = json_text(&op) else {
+                        continue;
+                    };
+                    let Some(x) = json_f32(&op, "x") else {
+                        continue;
+                    };
+                    let Some(y) = json_f32(&op, "y") else {
+                        continue;
+                    };
+                    let shadow = op.get("shadow").and_then(|v| v.as_bool()).unwrap_or(false);
+                    batch.text(
+                        &self.gui.atlas,
+                        &text,
+                        x,
+                        y,
+                        json_color(&op, "color"),
+                        shadow,
+                    );
+                }
+                _ => {}
+            }
         }
     }
 
@@ -348,4 +479,93 @@ impl Game<'_> {
             .into_iter()
             .find(|player| player.uuid() == wanted)
     }
+}
+
+fn json_u32(value: &serde_json::Value, key: &str) -> Option<u32> {
+    value.get(key)?.as_u64().and_then(|v| u32::try_from(v).ok())
+}
+
+fn json_f32(value: &serde_json::Value, key: &str) -> Option<f32> {
+    value.get(key)?.as_f64().map(|v| v as f32)
+}
+
+fn json_color_opt(value: &serde_json::Value, key: &str) -> Option<u32> {
+    let argb = value.get(key)?.as_i64()? as i32 as u32;
+    Some(horizon_client::hud::rgba(
+        ((argb >> 16) & 255) as u8,
+        ((argb >> 8) & 255) as u8,
+        (argb & 255) as u8,
+        ((argb >> 24) & 255) as u8,
+    ))
+}
+
+fn json_color(value: &serde_json::Value, key: &str) -> u32 {
+    json_color_opt(value, key).unwrap_or(u32::MAX)
+}
+
+fn json_text(value: &serde_json::Value) -> Option<String> {
+    if let Some(text) = value.get("text").and_then(|v| v.as_str()) {
+        return Some(text.to_owned());
+    }
+    if let Some(component) = value.get("json") {
+        let mut out = String::new();
+        collect_json_text(component, &mut out);
+        return Some(out);
+    }
+    None
+}
+
+fn collect_json_text(value: &serde_json::Value, out: &mut String) {
+    match value {
+        serde_json::Value::String(text) => out.push_str(text),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_json_text(item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            if let Some(text) = map.get("text").and_then(|v| v.as_str()) {
+                out.push_str(text);
+            } else if let Some(key) = map.get("translate").and_then(|v| v.as_str()) {
+                out.push_str(key);
+            }
+            for key in ["extra", "with"] {
+                if let Some(value) = map.get(key) {
+                    collect_json_text(value, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    fn digit(byte: u8) -> Option<u8> {
+        match byte {
+            b'A'..=b'Z' => Some(byte - b'A'),
+            b'a'..=b'z' => Some(byte - b'a' + 26),
+            b'0'..=b'9' => Some(byte - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let mut bits = 0u32;
+    let mut count = 0u32;
+    for byte in text.bytes() {
+        if byte == b'=' {
+            break;
+        }
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        bits = (bits << 6) | u32::from(digit(byte)?);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push(((bits >> count) & 255) as u8);
+        }
+    }
+    Some(out)
 }

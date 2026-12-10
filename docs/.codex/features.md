@@ -108,6 +108,7 @@ Last reviewed 2026-12-10
 - scripts/ios-swift-support.sh 编译导入模块并链接系统 zlib，scripts/verify-launcher-ipa.sh 验证最终二进制中的导入函数和元数据字符串。此阶段复用现有引擎静态库。真机和模拟器交互验证尚未执行。
 - 带 Zero 的构建在已有原版资源时也会补齐 Fabric 依赖。它通过内置清单校验缓存的 26.3 客户端和 54 个 Java 库，然后启动 JVM 和 Fabric。只将本次启用的 JAR 交给 Fabric。同一进程可以复用已初始化的模组组合，更换组合需重新打开 NCLR。
 - Java 游戏回调读取 Rust 世界已加载区块的方块、光照和状态 ID；模组请求的方块修改、掉落物、手持槽位、饱食度、玩家能力、游戏规则、世界出生点、等级事件及破坏前后回调在 Java 返回后交给引擎处理。未启用 Java 模组时这些通路关闭。
+- Java HUD 帧会携带模组纹理中被使用的裁剪区域。Rust 按需接收 RGBA、缓存图片并叠加到现有 wgpu HUD；AppleSkin 的 9×9 食物图标已在宿主机生成可绘制帧。
 - 真实 Timber 1.0.19 原始 JAR 已在 Mac 宿主机接上 Minecraft 26.3、Fabric API 和 Rust 读写世界：破坏一根原木后读取了测试树，并请求移除上方 4 根原木且生成对应原木掉落。该结果证明第三方模组能修改引擎世界；iPhone/iPad 上的效果仍待验收。
 - Fabric 启动失败时，玩家可取消或仅启动原版引擎及原有 HMOD。设备上的 Fabric、第三方模组游戏功能和存档验收待完成。
 - `vendor/horizon-java-bridge/` 固定 Horizon Java Bridge `99e8ba8049`（上游 `horizon-jvm` crate 与 iOS overlay 补丁）。`scripts/prepare-java-bridge.py` 把该 crate、`ios.patch`、许可证和 `NCLRPlatformCompiler.java` 装进已准备的 Horizon 树，重复执行结果相同。`horizon-prepare/src/java.rs` 的 `real_path`/`without_verbatim` 需公开给 `horizon-jvm` 使用。

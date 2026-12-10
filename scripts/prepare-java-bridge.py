@@ -25,6 +25,33 @@ ENGINE_FILES = (
     (Path("crates/horizon-client/src/game/native_hooks/java_server_tick.rs"),
      "hook_java_server_tick.rs"),
 )
+EXTRA_JAVA_FILES = (
+    (Path("java/platform/dev/horizonlab/platform/HorizonImageOps.java"),
+     "HorizonImageOps.java"),
+)
+JAVA_EDITS = (
+    (Path("java/platform/dev/horizonlab/platform/HorizonGraphics.java"),
+     "        JsonObject o = op(\"blit\");\n"
+     "        o.addProperty(\"texture\", texture.toString());",
+     "        JsonObject o = op(\"blit\");\n"
+     "        if (modsOnly && drawnByModNow()) {\n"
+     "            String image = HorizonImageOps.add(texture.toString(), u / texW, (u + uw) / texW,\n"
+     "                    v / texH, (v + vh) / texH, imagesSent, ops);\n"
+     "            if (image != null) o.addProperty(\"image\", image);\n"
+     "        }\n"
+     "        o.addProperty(\"texture\", texture.toString());"),
+    (Path("java/platform/dev/horizonlab/platform/HorizonGraphics.java"),
+     "            JsonObject o = op(\"blit\");\n"
+     "            o.addProperty(\"texture\", texture);\n"
+     "            o.addProperty(\"x0\", x0);",
+     "            JsonObject o = op(\"blit\");\n"
+     "            if (modsOnly && drawnByModNow()) {\n"
+     "                String image = HorizonImageOps.add(texture, u0, u1, v0, v1, imagesSent, ops);\n"
+     "                if (image != null) o.addProperty(\"image\", image);\n"
+     "            }\n"
+     "            o.addProperty(\"texture\", texture);\n"
+     "            o.addProperty(\"x0\", x0);"),
+)
 ENGINE_EDITS = (
     (Path("crates/horizon-client/src/client_lib.rs"),
      "pub mod join_seq;", "pub mod java_server_tick;\npub mod join_seq;"),
@@ -39,11 +66,14 @@ ENGINE_EDITS = (
      "    java_tick: i64,\n    java_chat: Vec<(String, String)>,\n"
      "    java_block_breaks: Vec<horizon_client::java_server_tick::JavaBlockBreak>,\n"
      "    java_world_revision: i64,\n"
+     "    java_hud_frame: Option<String>,\n"
+     "    java_hud_images: std::collections::BTreeMap<String, (u32, u32, Vec<u8>)>,\n"
      "    carrier_retention_snapshot"),
     (Path("crates/horizon-client/src/game.rs"),
      "        world_root: PathBuf::new(),",
      "        world_root: PathBuf::new(),\n        java_tick: 0,\n        java_chat: Vec::new(),\n"
-     "        java_block_breaks: Vec::new(),\n        java_world_revision: 0,"),
+     "        java_block_breaks: Vec::new(),\n        java_world_revision: 0,\n"
+     "        java_hud_frame: None,\n        java_hud_images: std::collections::BTreeMap::new(),"),
     (Path("crates/horizon-client/src/game/network/lan/mod.rs"),
      "        let conn = g.conn;\n        self.detect_rate_spam(conn, false);",
      "        let conn = g.conn;\n        self.java_player_chatted(sender, text);\n"
@@ -66,6 +96,81 @@ ENGINE_EDITS = (
      "            self.java_player_broke_block(request, state, matches!(java_break, JavaBreakResult::ContinueWithCallback));\n"
      "        }\n"
      "        Ok(removed)"),
+    (Path("crates/horizon-client/src/game.rs"),
+     "        // Vanilla's confirmation replaces the dialog as the screen.",
+     "        self.draw_java_hud(&mut batch);\n"
+     "        // Vanilla's confirmation replaces the dialog as the screen."),
+    (Path("crates/horizon-client-render/src/hud/pictures.rs"),
+     "impl HudRenderer {",
+     "impl HudBatch {\n"
+     "    pub fn picture_rgba(\n"
+     "        &mut self,\n"
+     "        atlas: &HudAtlas,\n"
+     "        name: &str,\n"
+     "        width: u32,\n"
+     "        height: u32,\n"
+     "        pixels: &[u8],\n"
+     "        x: f32,\n"
+     "        y: f32,\n"
+     "        w: f32,\n"
+     "        h: f32,\n"
+     "        uv: [f32; 4],\n"
+     "        tint: u32,\n"
+     "    ) {\n"
+     "        if width == 0\n"
+     "            || height == 0\n"
+     "            || pixels.len() != width as usize * height as usize * 4\n"
+     "        {\n"
+     "            return;\n"
+     "        }\n"
+     "        let picture = {\n"
+     "            let mut cache = atlas\n"
+     "                .pictures\n"
+     "                .lock()\n"
+     "                .unwrap_or_else(|error| error.into_inner());\n"
+     "            let existing = cache\n"
+     "                .entries\n"
+     "                .get(name)\n"
+     "                .and_then(|entry| entry.as_ref())\n"
+     "                .and_then(|weak| weak.upgrade());\n"
+     "            if let Some(picture) = existing {\n"
+     "                picture\n"
+     "            } else {\n"
+     "                static NEXT: AtomicU64 = AtomicU64::new(1);\n"
+     "                let picture = Arc::new(Picture {\n"
+     "                    id: NEXT.fetch_add(1, Ordering::Relaxed),\n"
+     "                    width,\n"
+     "                    height,\n"
+     "                    pixels: pixels.to_vec(),\n"
+     "                    flags: TextureFlags::default(),\n"
+     "                });\n"
+     "                cache.entries.insert(name.into(), Some(Arc::downgrade(&picture)));\n"
+     "                picture\n"
+     "            }\n"
+     "        };\n"
+     "        let start = self.vertices.len();\n"
+     "        self.rect_uv(\n"
+     "            x,\n"
+     "            y,\n"
+     "            w,\n"
+     "            h,\n"
+     "            Rect {\n"
+     "                u0: uv[0],\n"
+     "                v0: uv[2],\n"
+     "                u1: uv[1],\n"
+     "                v1: uv[3],\n"
+     "                w: width,\n"
+     "                h: height,\n"
+     "            },\n"
+     "            tint,\n"
+     "        );\n"
+     "        self.blend_since(start, Blend::Picture(picture.id));\n"
+     "        if !self.pictures.iter().any(|known| known.id == picture.id) {\n"
+     "            self.pictures.push(picture);\n"
+     "        }\n"
+     "    }\n"
+     "}\n\n"
+     "impl HudRenderer {"),
 )
 BRIDGE_FILES = (Path("src/server_protocol.rs"),)
 def git(directory, *args, capture=False):
@@ -129,6 +234,12 @@ def prepare(workspace, upstream):
         # The bridge's side of the game's server tick: beyond the pinned upstream.
         for relative in BRIDGE_FILES:
             shutil.copyfile(VENDOR / relative.name, stage / CRATE / relative)
+        for relative, name in EXTRA_JAVA_FILES:
+            destination = stage / CRATE / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(VENDOR / "engine" / name, destination)
+        for relative, before, after in JAVA_EDITS:
+            apply_edit(stage / CRATE / relative, before, after, relative)
 
         target = workspace / CRATE
         if target.is_symlink() or (target.exists() and not same_tree(stage / CRATE, target)):
