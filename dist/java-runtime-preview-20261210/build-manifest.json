@@ -1,0 +1,143 @@
+{
+  "wasm_runtime_check": {
+    "backend": "pulley64",
+    "checks": [
+      "production linker",
+      "API",
+      "initialization"
+    ],
+    "package": "wasm_smoke.hmod",
+    "package_sha256": "8410c4d1b41bfd84fb133ef0bd517986811c322ab7e7ccd962d9c9759f8df239",
+    "output": "search /var/folders/z5/jgq3c8hx50zfg6zr1wqq1v4c0000gn/T/nclr-wasm-ipa-8eis1l_k/horizon-wasm-std and /var/folders/z5/jgq3c8hx50zfg6zr1wqq1v4c0000gn/T/nclr-wasm-ipa-8eis1l_k/horizon-wasm-std.wasm\ncandidate /var/folders/z5/jgq3c8hx50zfg6zr1wqq1v4c0000gn/T/nclr-wasm-ipa-8eis1l_k/horizon-wasm-std/horizon-wasm-std-1.99.1.wasm sha256=3e961c6b0eaac00c85b7c8d203b41165b6f6337cbf6592bbd5e0410d875ee1c1\ncandidate /var/folders/z5/jgq3c8hx50zfg6zr1wqq1v4c0000gn/T/nclr-wasm-ipa-8eis1l_k/horizon-wasm-std/horizon-wasm-std.wasm sha256=123d39c44516ea2fed47f9a8099b5a96e35a675cf802a7e9aa4d149cb781296b\nread /var/folders/z5/jgq3c8hx50zfg6zr1wqq1v4c0000gn/T/nclr-wasm-ipa-8eis1l_k/horizon-wasm-std.wasm: No such file or directory (os error 2)\nshared-library link passed /var/folders/z5/jgq3c8hx50zfg6zr1wqq1v4c0000gn/T/nclr-wasm-ipa-8eis1l_k/horizon-wasm-std/horizon-wasm-std.wasm\nshared-library link passed /var/folders/z5/jgq3c8hx50zfg6zr1wqq1v4c0000gn/T/nclr-wasm-ipa-8eis1l_k/horizon-wasm-std/horizon-wasm-std-1.99.1.wasm\nsearch /var/folders/z5/jgq3c8hx50zfg6zr1wqq1v4c0000gn/T/nclr-wasm-ipa-8eis1l_k/horizon-wasm-std and /var/folders/z5/jgq3c8hx50zfg6zr1wqq1v4c0000gn/T/nclr-wasm-ipa-8eis1l_k/horizon-wasm-std.wasm\ncandidate /var/folders/z5/jgq3c8hx50zfg6zr1wqq1v4c0000gn/T/nclr-wasm-ipa-8eis1l_k/horizon-wasm-std/horizon-wasm-std-1.99.1.wasm sha256=3e961c6b0eaac00c85b7c8d203b41165b6f6337cbf6592bbd5e0410d875ee1c1\ncandidate /var/folders/z5/jgq3c8hx50zfg6zr1wqq1v4c0000gn/T/nclr-wasm-ipa-8eis1l_k/horizon-wasm-std/horizon-wasm-std.wasm sha256=123d39c44516ea2fed47f9a8099b5a96e35a675cf802a7e9aa4d149cb781296b\nread /var/folders/z5/jgq3c8hx50zfg6zr1wqq1v4c0000gn/T/nclr-wasm-ipa-8eis1l_k/horizon-wasm-std.wasm: No such file or directory (os error 2)\ngroup libwasm_smoke.so linked with /var/folders/z5/jgq3c8hx50zfg6zr1wqq1v4c0000gn/T/nclr-wasm-ipa-8eis1l_k/horizon-wasm-std/horizon-wasm-std-1.99.1.wasm sha256=3e961c6b0eaac00c85b7c8d203b41165b6f6337cbf6592bbd5e0410d875ee1c1\npackage linking, API and initialization passed for 1 packages\n"
+  },
+  "engine": {
+    "schema_version": 1,
+    "engine_sha256": "78d2b70c5c5e569942702b82e28a05564de37c3fb9a44b1772e09a2973b5b56f",
+    "source_commit": "4fb2aa9d874f364e5a45758a1c47ff5535cb3457",
+    "mod_abi": 1,
+    "standard_library": {
+      "schema_version": 1,
+      "members": [
+        {
+          "file": "horizon-wasm-std-1.99.1.wasm",
+          "sha256": "3e961c6b0eaac00c85b7c8d203b41165b6f6337cbf6592bbd5e0410d875ee1c1",
+          "bytes": 652157,
+          "rustc": {
+            "verbose": "rustc 1.99.1 (58cf8f9c3 2026-10-13)\nbinary: rustc\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\ncommit-date: 2026-10-13\nhost: aarch64-apple-darwin\nrelease: 1.99.1\nLLVM version: 23.1.1",
+            "release": "1.99.1",
+            "commit": "58cf8f9c35b355199727627d07ae34a4e2846d67"
+          },
+          "sdk": {
+            "upstream_commit": "69ab572dbd1bf2f2924a424f791014e09d9d0b50",
+            "generator_sha256": "d374c9f0dbdc03bb13edd7b5b6fe7824cc3bb2741c3eb2fffaf201dfd101cc88"
+          },
+          "build_policy": {
+            "command": "cargo horizon-mod wasm-std <out.wasm>",
+            "target": "wasm32-unknown-unknown",
+            "profile": "horizon-wasm",
+            "relocation_model": "pic",
+            "share_generics": false,
+            "shared_artifacts": "horizon_shared_artifacts_v2"
+          },
+          "provenance": "byte-identical rebuild verified 2026-11-28"
+        },
+        {
+          "file": "horizon-wasm-std.wasm",
+          "sha256": "123d39c44516ea2fed47f9a8099b5a96e35a675cf802a7e9aa4d149cb781296b",
+          "bytes": 652933,
+          "rustc": null,
+          "sdk": null,
+          "build_policy": null,
+          "provenance": "historical member retained for Cs1SJTbsAhpUU; exact compiler and SDK were not recorded"
+        }
+      ]
+    },
+    "legacy_sha256": null,
+    "wire_protocol": {
+      "host_contract_sha256": "9faf2dc7b0ede1e73e23068087f4d7f99097875b61b4bb9e1945dfe9557445ef",
+      "legacy_layouts": [
+        "7170628247135325645"
+      ],
+      "legacy_profile_sha256": "48195dfbdeb9c1fc0d51a9b02ddd4b880f31bfee51fe1d28906f5bf8c0206344",
+      "legacy_profile_contract_sha256": "b1b699fb298c3a436b5967b501518ce097032049bbc4236709566b718be2f45d",
+      "payload_projection": {
+        "layout": "7170628247135325645",
+        "screen_view": "omit menu_window in 26 callbacks (27 write sites)",
+        "can_eat": "omit can_always_eat and preserve its native value on return",
+        "shared_callbacks_verified": 598
+      },
+      "payload_projection_sha256": "52ba855b7b14ce58cfceadfb0127326435ed24039a91555b8b4ac962d58b5550"
+    }
+  },
+  "java_runtime": {
+    "runtime": "OpenJDK Zero",
+    "java_classfile_target": 26,
+    "bootstrap_jar": "NCLRBridge.jar",
+    "modules": [
+      "java.base",
+      "java.compiler",
+      "jdk.compiler",
+      "jdk.internal.opt",
+      "jdk.unsupported",
+      "jdk.zipfs"
+    ],
+    "bootstrap_sha256": "7af450c3633a2147d23e9ea18022714504489c7e17e3bd8e7e56f53439a49914",
+    "class_library_sha256": "d80a0ca4c53e8e8f9ba383a2ccccb7334934653c64c264913e3d800797b57043"
+  },
+  "ipa": "NCLR-Zero-Integration-unsigned.ipa",
+  "sha256": "1100618f90cbc7342a9704f9fde5a99e3c8f305ddc05ffdc3ec864ef427a0925",
+  "source": "ios/main_l1.m",
+  "source_sha256": {
+    "ios/main_l1.m": "e6b79b7339b500a80036fc20743cde8c28561362746ba295a9c87c7d3ca4d7da",
+    "ios/NCLRSidebar.swift": "aa754c8ca797b932e3d8992be0b3b02fbff45ed5693996d433c68a60ad0b327c",
+    "ios/NCLRSidebar.h": "2c3612a9c0238c0f57a75cc6a3359c6b01a5b90857e344e24ac8265e6b21d3fa",
+    "ios/NCLRLauncherPageContent.swift": "da6c5be333de51065dfd43dd74b2217cf8652fe5143badb7fc34cff0cced2c99",
+    "ios/NCLRLauncherPageContent.h": "0b1529a2cfd1daa410dbddfafdc76b3b1d7b8d839248ff43406564d1de06c0e8",
+    "ios/NCLRDownloadCenter.swift": "b623b7950fa1573cc197e51211a5c9fe61d16644cd706685ceaeee0817fe8d4a",
+    "ios/NCLRDownloadCenter.h": "d06d8b886674a29bb5282e90c80bd8fb9a1c8ef1432a6c95e6914fe62ac1576b",
+    "ios/NCLRModCommunity.m": "863df549d64839ca96555e1005393c0a1bf74507308910432f51a62ab2318d20",
+    "ios/NCLRModCommunity.h": "ae04f34cce0d6a60b8fe820c686010b601d451bb2d22e7a211b5e53dbd2cba3e",
+    "ios/NCLRResourceCenter-Bridging.h": "f30e6fcdc68d4c7f210c8a63ac157e813b182e11c0c413c73fefe4e385f80ac1",
+    "ios/NCLRResourceDownloader.m": "81e6dd171bbaf4d40c153efa3c42979173af26414d4dea239c5985385ce4f377",
+    "ios/NCLRResourceDownloader.h": "62b94e6d16e8d0c7fa58abece0c777fec792c1c44459bff7cc370e3e56f98778",
+    "ios/Info-launcher.plist": "00eed96110ec512a886d2b706b93ce5aa686dc80cc5575c653c4568fbd26eb30",
+    "ios/NCLRG.icon/icon.json": "2b7d7094bced7882eee97c6e4a2358d222a9231410f88f37104e016ce3169f07",
+    "port/horizon-ios/Cargo.toml": "e773bb447fcd6420baa3b7dfae2a5ded88f7bc4b88979571ba7ac3cb8b26f3f9",
+    "port/horizon-ios/src/lib.rs": "a893ef5652bd60a060f5bb2283ae5c2bedffc8c1a781579ed2647cd652bc4309",
+    "port/hzr-community/Cargo.toml": "0d0fc9a9ef99bb3c85823754dcf157a0072d00f27ae92a0f709d1314d51f607b",
+    "port/hzr-community/src/lib.rs": "006508b088b853ab9c58c5f4be3454b3fb6bd726f6b834f33884664fec39a508",
+    "port/hzr-community/src/registry.rs": "a54adfa3042e796385f9c46176e73f2d0fa41e1418245a0d36701ebdb8f92695",
+    "port/hzr-community/src/package.rs": "0d1077e217840857a9213364664ff1caf4d6ed4a659cf742895434bd2f0f3280",
+    "ios/NCLRAccountSheets.swift": "84fbb7c2fae95b8fae31e5cd450c497d6f16346f7ec873cd9db65bbffe024678",
+    "ios/NCLRAccountSheets.h": "43fafae44a286144d6202481cee7ebd1900c3a4e8d39a4bce0d0b1165628576e",
+    "ios/NCLRAuthSession.m": "e2d827e234190234d498b5002372b54a6699637b4cd9c75c02f243babd12c971",
+    "ios/NCLRAuthSession.h": "adceb6674d79f2503ed306811789083703f1d4bf71ac184d73a54e1c4e00b65e",
+    "ios/NCLRJavaMods.m": "e534afb29eb4fd621a7bfc941c673f995a43ce1292f6088393f081014f6ef5cc",
+    "ios/NCLRJavaMods.h": "3237ad314bc9882db056119e2e108354c6fdd69efb6ae68d5d3a3531ceb58c3f",
+    "ios/NCLRJavaRuntime.m": "5f7d00755ca8c3d88ad83c73e6a17fa2aee67b1706b34f59d1d14989b2d17ff4",
+    "ios/NCLRJavaRuntime.h": "3ad0eb1262df6354151b1a4b4c6be95ce51c8dbe2f1cc7116416fb00c961beb7",
+    "scripts/java-runtime/NCLRBridge.java": "8b799e9a401d4c674d45243303fd94eb866a85cc00c2e30bf9d7e884fc22265f",
+    "scripts/stage-java-runtime.py": "88931f6f3d36acf2c781e3b6e3927310b8f387b4e34182bdd443028911a26ed2",
+    "scripts/java-runtime/NCLRPlatformCompiler.java": "44ebeaf01815df5def22043e73987949dc9ceed4e9a9a3e9c98ac48665506b51",
+    "scripts/ios-swift-support.sh": "4cd82aa16bb20921d16bfcd21e7747bc33e7da00294925ff3e6fe72ebf206931",
+    "ios/build.sh": "108559c962a0b13fae7f2d8c7a468514ffd49730c9e1a6eda218ed7fca5efa23",
+    "ios/NCLRTouchpad.m": "2c7bcda9340b6f1fcea82f3bde7c425fb947ff259e08511e06869b27843e1618",
+    "ios/NCLRTouchpad.h": "4e0fa06dbab0a94634387734d25abaf5b1a5b5b6e75dc2b4fd431032b9714f2f",
+    "patches/ios-gamemode-touchpad.patch": "b6754aebf7c873bf99c1f37af36cd8cd4d202bf48461b1195fc00370397ead44",
+    "patches/ios-workbench-right-click.patch": "2549ab72349a1f4ced65cf4d17151d4f30d76eb5bd4701b64933474c78c7f1f9",
+    "scripts/prepare-horizon.sh": "c97de80750b7a176778fc284b0a8d107488895104c08eb412b6544e2f1831314",
+    "scripts/apply-nclrf.py": "b5f02686ec6f0e6334cf549014250399989fa7b5629a6bfa676cc681a3be2b63",
+    "assets/bedrock-touch/custom_button.png": "67692c5cb16550c665d7151a545110bf18a961008b84ccb92942497a76dbc336",
+    "assets/cursor/dot.png": "40e48e1cef599acdfffbddcc1a7c1a295b686e0dcc62f0267ec2031800fefe11",
+    "patches/ios-mouse-cursor-size.patch": "476e63962aa9c1ce12b72eb344fefefb17f87513a91591305fbc7cf92fc3bc22",
+    "ios/icons/NCLRDefaultSteve.png": "06628f9cef88520da742ab280a01677ce17c99717f964ed89ed791673121094c"
+  },
+  "ios_target": "arm64-apple-ios15.0",
+  "profile": "fast",
+  "build_number": "202612100146",
+  "commit": "4fb2aa9d874f364e5a45758a1c47ff5535cb3457",
+  "dirty": false,
+  "worktree": "",
+  "built_at": "2026-12-10T01:47:54.757659+00:00",
+  "feature_download_concurrency": true
+}

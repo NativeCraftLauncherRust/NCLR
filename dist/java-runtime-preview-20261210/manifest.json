@@ -1,11 +1,11 @@
 {
   "product": "NCLR",
-  "build": "202612100942",
+  "build": "202612100947",
   "variant": "Java Runtime Preview",
-  "support_scope": "Java runtime and JAR import only. Fabric game bridge is not connected in this build; launching with an enabled JAR shows an explicit message and does not start the game.",
+  "support_scope": "Java runtime and JAR import. With enabled jars, the launcher creates the JVM, verifies it, and then offers to start the game without Java mods because the Fabric bridge is not wired into the game loop yet.",
   "ipa": "NCLR-Java-Runtime-Preview-20261210-unsigned.ipa",
-  "sha256": "e2f8ab135b161bdeb55d0f75cbd8ade9bcd911a3e847009c1917c41dfe1c155f",
-  "size": 109163925,
+  "sha256": "1100618f90cbc7342a9704f9fde5a99e3c8f305ddc05ffdc3ec864ef427a0925",
+  "size": 109164289,
   "java": {
     "runtime": "OpenJDK Zero",
     "source": "openjdk/mobile c13417aa36f8f44755d0984b58aa735d0b41f233",
@@ -23,7 +23,8 @@
     "IPA artifact check passed",
     "ad-hoc codesign deep verify passed",
     "Java runtime resource manifest hash verified",
-    "arm64 aarch64-apple-ios cargo check for horizon-jvm"
+    "arm64 aarch64-apple-ios cargo check for horizon-jvm",
+    "launcher source check after the skip-path change"
   ],
   "not_verified": [
     "real device launch of this exact build",
