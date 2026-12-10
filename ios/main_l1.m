@@ -10,6 +10,7 @@
 #import "NCLRDownloadCenter.h"
 #import "NCLRModCommunity.h"
 #import <AVFoundation/AVFoundation.h>
+#import <CoreHaptics/CoreHaptics.h>
 #import <CoreMotion/CoreMotion.h>
 #import <CoreImage/CoreImage.h>
 #import <GameController/GameController.h>
@@ -46,6 +47,7 @@ extern void horizon_ios_gamepad_state(uint32_t buttons, float left_x, float left
                                       float right_x, float right_y, float left_trigger,
                                       float right_trigger);
 extern void horizon_ios_gamepad_device(int family);
+extern unsigned long long horizon_ios_take_rumble(void);
 extern void horizon_ios_text_commit(const char *text);
 extern void horizon_ios_set_text_input_hooks(void (*begin)(void), void (*end)(void));
 extern void horizon_ios_touch(uint64_t touch_id, int phase, double x, double y);
@@ -1216,6 +1218,72 @@ typedef NS_ENUM(int, NCLRGamepadFamily) {
 static GCExtendedGamepad *NCLRGamepadProfile;
 static BOOL NCLRGamepadSuspended;
 
+/// iOS gives a game pad no motor call: a DualSense/DualShock plays haptics
+/// through Core Haptics, one engine per controller. The engine queues a pulse
+/// (intensity, milliseconds) and this plays it.
+@interface NCLRPadHaptics : NSObject
+@property (nonatomic, strong) CHHapticEngine *engine;
+@property (nonatomic, weak) GCController *controller;
++ (void)playPendingPulseForPad:(GCExtendedGamepad *)pad;
++ (void)stop;
+@end
+
+@implementation NCLRPadHaptics
+
++ (instancetype)shared {
+    static NCLRPadHaptics *haptics;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ haptics = [[NCLRPadHaptics alloc] init]; });
+    return haptics;
+}
+
++ (void)playPendingPulseForPad:(GCExtendedGamepad *)pad {
+    uint64_t pulse = horizon_ios_take_rumble();
+    if (pulse == 0) return;
+    GCController *controller = pad.controller;
+    if (!controller || !controller.haptics) return;
+    float intensity = (float)(pulse & 0xFFFFu) / 65535.0f;
+    UInt32 millis = (UInt32)((pulse >> 16) & 0xFFFFu);
+    if (millis == 0) millis = 100;
+    NCLRPadHaptics *haptics = [self shared];
+    NSError *error = nil;
+    if (!haptics.engine || haptics.controller != controller) {
+        [haptics.engine stopWithCompletionHandler:nil];
+        haptics.engine = [controller.haptics createEngineWithLocality:GCHapticsLocalityDefault];
+        haptics.controller = controller;
+        if (!haptics.engine) return;
+        [haptics.engine startAndReturnError:&error];
+        if (error) {
+            haptics.engine = nil;
+            return;
+        }
+    }
+    CHHapticEventParameter *strength =
+        [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticIntensity
+                                                      value:intensity];
+    CHHapticEventParameter *sharpness =
+        [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticSharpness
+                                                      value:0.4f];
+    CHHapticEvent *event =
+        [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous
+                                     parameters:@[strength, sharpness]
+                                   relativeTime:0
+                                       duration:(NSTimeInterval)millis / 1000.0];
+    CHHapticPattern *pattern = [[CHHapticPattern alloc] initWithEvents:@[event]
+                                                           parameters:@[]
+                                                                error:&error];
+    if (!pattern) return;
+    id<CHHapticPatternPlayer> player = [haptics.engine createPlayerWithPattern:pattern error:&error];
+    [player startAtTime:0 error:&error];
+}
+
++ (void)stop {
+    [[self shared].engine stopWithCompletionHandler:nil];
+    [self shared].engine = nil;
+    [self shared].controller = nil;
+}
+@end
+
 static NCLRGamepadFamily NCLRGamepadFamilyForProfile(GCExtendedGamepad *profile) {
     NSString *category = profile.controller.productCategory;
     NSString *name = profile.controller.vendorName;
@@ -1280,6 +1348,7 @@ static void NCLRStopGamepad(void) {
     NCLRGamepadProfile.valueChangedHandler = nil;
     NCLRGamepadProfile = nil;
     horizon_ios_gamepad_device(NCLRGamepadNone);
+    [NCLRPadHaptics stop];
 }
 
 static void NCLRRefreshGamepad(void) {
@@ -1800,6 +1869,9 @@ static void NCLRRefreshGamepad(void) {
     (void)timer;
     [self refreshPointerLock];
     [self reconcileButtons];
+    if (NCLRGamepadProfile && NCLRHardwareGameActive) {
+        [NCLRPadHaptics playPendingPulseForPad:NCLRGamepadProfile];
+    }
 }
 
 - (void)updatePadEscapeResponderInView:(UIView *)view {

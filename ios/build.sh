@@ -87,6 +87,7 @@ nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
     -framework SceneKit \
     -framework CoreMotion \
     -framework GameController \
+    -framework CoreHaptics \
     -framework ImageIO \
     -framework UniformTypeIdentifiers \
     "${IOS_OBJECTS[@]}" \

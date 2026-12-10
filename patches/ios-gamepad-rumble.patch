@@ -1,0 +1,60 @@
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+index 429e0d3..de5cf45 100644
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -5,7 +5,7 @@ use crate::{crash, game, logging};
+ use horizon_mod_package::selection::{Argument, LaunchArguments};
+ use std::path::PathBuf;
+ #[cfg(target_os = "ios")]
+-use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+ pub(crate) mod dedicated_arguments;
+ pub(crate) mod runtime_environment;
+ 
+@@ -150,6 +150,22 @@ pub(crate) fn ios_hardware_mouse() -> bool {
+     IOS_HARDWARE_MOUSE.load(Ordering::SeqCst)
+ }
+ 
++#[cfg(target_os = "ios")]
++static IOS_RUMBLE: AtomicU64 = AtomicU64::new(0);
++
++/// A pad pulse for the shell: intensity (0..65535) in the low 16 bits, the
++/// milliseconds in the next 16. The latest one wins; the shell polls it and
++/// plays it through the controller's own Core Haptics engine.
++#[cfg(target_os = "ios")]
++pub fn push_ios_rumble(intensity: u16, millis: u16) {
++    IOS_RUMBLE.store(u64::from(intensity) | (u64::from(millis) << 16), Ordering::SeqCst);
++}
++
++#[cfg(target_os = "ios")]
++pub fn take_ios_rumble() -> u64 {
++    IOS_RUMBLE.swap(0, Ordering::SeqCst)
++}
++
+ #[cfg(target_os = "ios")]
+ static IOS_POINTER_HIDDEN: AtomicBool = AtomicBool::new(false);
+ 
+diff --git a/crates/horizon-client/src/game/interface/pad/mod.rs b/crates/horizon-client/src/game/interface/pad/mod.rs
+index ee17b06..fc983ef 100644
+--- a/crates/horizon-client/src/game/interface/pad/mod.rs
++++ b/crates/horizon-client/src/game/interface/pad/mod.rs
+@@ -271,6 +271,19 @@ mod hardware {
+         pub(super) fn pad_output_off(&mut self) {}
+         pub(super) fn pad_output_frame(&mut self) {}
+         pub(in crate::game) fn pad_close_output(&mut self) {}
++        #[cfg(target_os = "ios")]
++        pub(super) fn pad_vibrate(&mut self, _: Rumble, pulse: Pulse) {
++            // `GCController` has no motor call on iOS: the shell plays the pulse
++            // through the controller's Core Haptics engine, which it owns.
++            let intensity = pulse.strong.max(pulse.weak).clamp(0.0, 1.0);
++            if intensity > 0.0 && pulse.millis > 0 {
++                crate::entry::push_ios_rumble(
++                    (intensity * 65_535.0) as u16,
++                    pulse.millis.min(65_535) as u16,
++                );
++            }
++        }
++        #[cfg(not(target_os = "ios"))]
+         pub(super) fn pad_vibrate(&mut self, _: Rumble, _: Pulse) {}
+         pub(super) fn pad_devices_status(&self) -> Value {
+             json!({ "backend": false, "controllers": [] })

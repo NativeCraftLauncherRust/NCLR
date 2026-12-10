@@ -147,6 +147,8 @@ touch_patches=(
     lan-merchant-offers-each-tick
     # An overdue packet backlog still gets a per-frame budget on a phone.
     remote-overdue-chunk-budget
+    # A pad pulse the shell plays through the controller's Core Haptics engine.
+    ios-gamepad-rumble
 )
 removed_touch_patches=()
 restore_touch_overlay() {

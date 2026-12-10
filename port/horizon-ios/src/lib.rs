@@ -92,6 +92,21 @@ pub extern "C" fn horizon_ios_menu_open() -> i32 {
     }
 }
 
+/// A pad pulse waiting for the shell: intensity in the low 16 bits, the
+/// milliseconds in the next 16, zero when there is none. iOS has no motor call
+/// on `GCController`, so the shell plays it through Core Haptics.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_take_rumble() -> u64 {
+    #[cfg(target_os = "ios")]
+    {
+        horizon_client::entry::take_ios_rumble()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        0
+    }
+}
+
 /// A hardware key from GCKeyboard. `usage` is a USB HID keyboard usage code.
 #[unsafe(no_mangle)]
 pub extern "C" fn horizon_ios_hardware_key(
