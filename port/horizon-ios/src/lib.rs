@@ -92,6 +92,28 @@ pub extern "C" fn horizon_ios_menu_open() -> i32 {
     }
 }
 
+/// The shell's bubble opened or closed the in-game touch settings panel.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_set_touch_hub(open: i32) {
+    #[cfg(target_os = "ios")]
+    horizon_client::entry::set_ios_touch_hub(open != 0);
+    #[cfg(not(target_os = "ios"))]
+    let _ = open;
+}
+
+/// What the panel asked the shell to do: 1 toggle the virtual mouse, 2 close.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_take_touch_hub_action() -> u32 {
+    #[cfg(target_os = "ios")]
+    {
+        horizon_client::entry::take_ios_hub_action()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        0
+    }
+}
+
 /// A touch setting changed in the shell's floating panel: 1 hitbox, 2 attack
 /// speed, 3 layout editor, 4 look sensitivity. The game applies it next frame.
 #[unsafe(no_mangle)]

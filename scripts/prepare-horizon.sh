@@ -165,6 +165,9 @@ touch_patches=(
     # The floating panel's changes reach the running game, not only the next
     # start.
     ios-live-touch-options
+    # The bubble's panel is drawn by the game: touch settings in the game's
+    # own UI, with the bubble only opening and closing it.
+    ios-touch-hub-panel
 )
 removed_touch_patches=()
 restore_touch_overlay() {

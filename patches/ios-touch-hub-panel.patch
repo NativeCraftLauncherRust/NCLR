@@ -1,0 +1,216 @@
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+index de5cf45..4ffac9e 100644
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -657,6 +657,34 @@ fn raise_open_file_limit() {
+     }
+ }
+ 
++#[cfg(target_os = "ios")]
++static IOS_TOUCH_HUB: AtomicBool = AtomicBool::new(false);
++
++/// The shell's floating bubble opened or closed the in-game touch settings.
++#[cfg(target_os = "ios")]
++pub fn set_ios_touch_hub(open: bool) {
++    IOS_TOUCH_HUB.store(open, Ordering::SeqCst);
++}
++
++#[cfg(target_os = "ios")]
++pub fn ios_touch_hub_open() -> bool {
++    IOS_TOUCH_HUB.load(Ordering::SeqCst)
++}
++
++#[cfg(target_os = "ios")]
++static IOS_HUB_ACTION: AtomicU32 = AtomicU32::new(0);
++
++/// What the panel asked the shell to do: 1 toggle the virtual mouse, 2 close.
++#[cfg(target_os = "ios")]
++pub fn request_ios_hub_action(action: u32) {
++    IOS_HUB_ACTION.store(action, Ordering::SeqCst);
++}
++
++#[cfg(target_os = "ios")]
++pub fn take_ios_hub_action() -> u32 {
++    IOS_HUB_ACTION.swap(0, Ordering::SeqCst)
++}
++
+ #[cfg(test)]
+ mod installation_tests {
+     #[test]
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 66727b9..da54172 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4869,6 +4869,145 @@ impl Game<'_> {
+         }
+         batch
+     }
++    /// The floating bubble's panel: the touch settings drawn by the game
++    /// itself, so it matches the rest of the UI.
++    #[cfg(target_os = "ios")]
++    fn touch_hub_layout(&self, batch: &HudBatch) -> ([f32; 4], [f32; 4]) {
++        let (width, height) = (batch.width, batch.height);
++        let panel_width = 236.0f32.min(width - 16.0);
++        let panel_height = 30.0 + 5.0 * 22.0 + 30.0;
++        let x = ((width - panel_width) / 2.0).max(0.0);
++        let y = ((height - panel_height) / 2.0).max(0.0);
++        (
++            [x, y, panel_width, panel_height],
++            [x + 8.0, y + 26.0, panel_width - 16.0, 5.0 * 22.0],
++        )
++    }
++
++    #[cfg(target_os = "ios")]
++    fn draw_touch_hub(&self, batch: &mut HudBatch) {
++        let atlas = &self.gui.atlas;
++        let ([x, y, w, h], [rx, ry, rw, _]) = self.touch_hub_layout(batch);
++        batch.fill(atlas, x, y, w, h, 0xF0101010);
++        batch.fill(atlas, x, y, w, 1.0, 0x60FFFFFF);
++        batch.fill(atlas, x, y + h - 1.0, w, 1.0, 0x60FFFFFF);
++        let label = |batch: &mut HudBatch, text: &str, px: f32, py: f32, color: u32| {
++            horizon_client_render::ui::text_scaled(
++                batch,
++                atlas,
++                &horizon_client::text::Text::literal(text),
++                px,
++                py,
++                1.0,
++                color,
++            );
++        };
++        label(batch, "触控设置", x + 8.0, y + 8.0, 0xFFFFFFFF);
++        let settings = &self.touch.settings;
++        let rows: [(&str, String); 5] = [
++            ("视角灵敏度", format!("{:.2}x", settings.sensitivity)),
++            ("加宽瞄准", format!("{:.2}", settings.hitbox)),
++            (
++                "按住攻速",
++                if settings.attack_speed == 0 {
++                    "关".to_owned()
++                } else {
++                    format!("{}/s", settings.attack_speed)
++                },
++            ),
++            (
++                "布局编辑",
++                if settings.layout_editor { "开" } else { "关" }.to_owned(),
++            ),
++            ("虚拟鼠标", "…".to_owned()),
++        ];
++        for (i, (name, value)) in rows.iter().enumerate() {
++            let row_y = ry + i as f32 * 22.0;
++            let hover = self.cursor.0 >= rx
++                && self.cursor.0 < rx + rw
++                && self.cursor.1 >= row_y
++                && self.cursor.1 < row_y + 22.0;
++            if hover {
++                batch.fill(atlas, rx, row_y, rw, 22.0, 0x30FFFFFF);
++            }
++            label(batch, name, rx + 4.0, row_y + 7.0, 0xFFE0E0E0);
++            label(batch, value, rx + rw - 44.0, row_y + 7.0, 0xFFFFFFFF);
++        }
++        let done_y = y + h - 26.0;
++        batch.fill(atlas, x + 8.0, done_y, w - 16.0, 18.0, 0x40FFFFFF);
++        label(batch, "完成", x + w / 2.0 - 14.0, done_y + 5.0, 0xFFFFFFFF);
++    }
++
++    /// A click on the panel: the row under the cursor changes, the rest of the
++    /// panel closes it.
++    #[cfg(target_os = "ios")]
++    pub(super) fn touch_hub_click(&mut self) {
++        let size = self
++            .renderer
++            .as_ref()
++            .map_or([1280, 720], |r| [r.config.width, r.config.height]);
++        let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
++        let ([x, y, w, h], [rx, ry, rw, _]) = self.touch_hub_layout(&batch);
++        let (cx, cy) = self.cursor;
++        if cx < x || cy < y || cx >= x + w || cy >= y + h || cy >= y + h - 26.0 {
++            crate::entry::request_ios_hub_action(2);
++            return;
++        }
++        let row = ((cy - ry) / 22.0).floor() as i32;
++        if !(0..5).contains(&row) || cx < rx || cx >= rx + rw {
++            return;
++        }
++        let settings = &mut self.touch.settings;
++        match row {
++            0 => {
++                let next = (settings.sensitivity + 0.1).min(2.0);
++                settings.sensitivity = if next <= 0.5 { 2.0 } else { next };
++            }
++            1 => {
++                let next = (settings.hitbox + 0.25).min(2.25);
++                settings.hitbox = if next <= 1.0 { 2.25 } else { next };
++            }
++            2 => {
++                settings.attack_speed = match settings.attack_speed {
++                    0 => 5,
++                    5 => 6,
++                    6 => 8,
++                    8 => 10,
++                    10 => 12,
++                    _ => 0,
++                };
++            }
++            3 => settings.layout_editor = !settings.layout_editor,
++            _ => crate::entry::request_ios_hub_action(1),
++        }
++    }
++
++    /// While the panel is open it takes the mouse, the wheel and Escape; the
++    /// world keeps running underneath.
++    #[cfg(target_os = "ios")]
++    pub(super) fn touch_hub_event(&mut self, event: &WindowEvent) -> bool {
++        match event {
++            WindowEvent::MouseInput {
++                state: winit::event::ElementState::Pressed,
++                button: winit::event::MouseButton::Left,
++                ..
++            } => {
++                self.touch_hub_click();
++                true
++            }
++            WindowEvent::KeyboardInput { event, .. }
++                if event.state == winit::event::ElementState::Pressed
++                    && event.physical_key
++                        == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape) =>
++            {
++                crate::entry::request_ios_hub_action(2);
++                true
++            }
++            WindowEvent::CursorMoved { .. } | WindowEvent::MouseWheel { .. } => true,
++            _ => false,
++        }
++    }
++
+     fn hud_layers(&mut self, size: [u32; 2]) -> HudBatch {
+         self.input_hud_begin();
+         let mut batch = HudBatch::new(size, self.settings.gui_scale_inputs());
+@@ -5401,6 +5540,10 @@ impl Game<'_> {
+                 batch.fill(&self.gui.atlas, x - 2.0, y - 2.0, 4.0, 4.0, rgba(255, 255, 255, 230));
+             }
+         }
++        #[cfg(target_os = "ios")]
++        if crate::entry::ios_touch_hub_open() {
++            self.draw_touch_hub(&mut batch);
++        }
+         batch
+     }
+ 
+diff --git a/crates/horizon-client/src/game/runtime/window_handler.rs b/crates/horizon-client/src/game/runtime/window_handler.rs
+index bc48ae4..b4d993a 100644
+--- a/crates/horizon-client/src/game/runtime/window_handler.rs
++++ b/crates/horizon-client/src/game/runtime/window_handler.rs
+@@ -481,6 +481,11 @@ impl ApplicationHandler for Game<'_> {
+         self.previous = Instant::now();
+     }
+     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
++        // The floating bubble's panel takes the mouse while it is open.
++        #[cfg(target_os = "ios")]
++        if crate::entry::ios_touch_hub_open() && self.touch_hub_event(&event) {
++            return;
++        }
+         let key = if self.window.as_ref().is_some_and(|w| w.id() == id)
+             && !self.scripted_run()
+             && !self.unclaimed_window

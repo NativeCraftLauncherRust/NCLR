@@ -49,6 +49,8 @@ extern void horizon_ios_gamepad_state(uint32_t buttons, float left_x, float left
 extern void horizon_ios_gamepad_device(int family);
 extern unsigned long long horizon_ios_take_rumble(void);
 extern void horizon_ios_set_touch_option(int option, double value);
+extern void horizon_ios_set_touch_hub(int open);
+extern unsigned int horizon_ios_take_touch_hub_action(void);
 extern void horizon_ios_text_commit(const char *text);
 extern void horizon_ios_set_text_input_hooks(void (*begin)(void), void (*end)(void));
 extern void horizon_ios_touch(uint64_t touch_id, int phase, double x, double y);
@@ -1878,6 +1880,10 @@ static void NCLRRefreshGamepad(void) {
     if (NCLRGamepadProfile && NCLRHardwareGameActive) {
         [NCLRPadHaptics playPendingPulseForPad:NCLRGamepadProfile];
     }
+    unsigned int hubAction = horizon_ios_take_touch_hub_action();
+    if (hubAction != 0) {
+        [NCLRGameBubble.shared handleHubAction:hubAction];
+    }
 }
 
 - (void)updatePadEscapeResponderInView:(UIView *)view {
@@ -3552,9 +3558,13 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 @property (nonatomic, strong) UISlider *attackSlider;
 @property (nonatomic, strong) UILabel *sensitivityValue;
 @property (nonatomic, strong) UISlider *sensitivitySlider;
+@property (nonatomic, assign) BOOL engineHubOpen;
 + (instancetype)shared;
 - (void)start;
 - (void)stop;
+- (void)handleHubAction:(unsigned int)action;
+- (void)closeEngineHub;
+- (void)writeKeymapValue:(id)value forKey:(NSString *)key;
 @end
 
 @implementation NCLRGameBubble
@@ -3592,6 +3602,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 - (void)stop {
     [self.timer invalidate];
     self.timer = nil;
+    [self closeEngineHub];
     [self removeBubbleWindow];
 }
 
@@ -3692,12 +3703,24 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 
 - (void)tapped:(UITapGestureRecognizer *)tap {
     (void)tap;
-    if (self.panel) {
-        [self.panel removeFromSuperview];
-        self.panel = nil;
-        return;
+    // The panel itself is the game's: the bubble only opens and closes it.
+    self.engineHubOpen = !self.engineHubOpen;
+    horizon_ios_set_touch_hub(self.engineHubOpen ? 1 : 0);
+}
+
+- (void)closeEngineHub {
+    self.engineHubOpen = NO;
+    horizon_ios_set_touch_hub(0);
+}
+
+- (void)handleHubAction:(unsigned int)action {
+    if (action == 1) {
+        NCLRVirtualMouseMode = !NCLRVirtualMouseMode;
+        [self writeKeymapValue:@(NCLRVirtualMouseMode) forKey:@"virtualMouse"];
+        [NCLRVirtualMouse.shared refresh];
+    } else if (action == 2) {
+        [self closeEngineHub];
     }
-    [self openPanel];
 }
 
 - (NSString *)keymapPath {
