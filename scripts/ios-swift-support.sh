@@ -137,6 +137,7 @@ nclr_compile_ios_sources() {
             test -f "$JAVA_LIB/libnio.a"
             test -f "$JAVA_LIB/libjimage.a"
             test -f "$JAVA_LIB/libmanagement.a"
+            test -f "$JAVA_LIB/libverify.a"
             test -f "$JAVA_FFI"
             IOS_LINKER+=(
                 -Xlinker -force_load -Xlinker "$JAVA_LIB/zero/libjvm.a"
@@ -146,6 +147,9 @@ nclr_compile_ios_sources() {
                 -Xlinker -force_load -Xlinker "$JAVA_LIB/libnio.a"
                 -Xlinker -force_load -Xlinker "$JAVA_LIB/libjimage.a"
                 -Xlinker -force_load -Xlinker "$JAVA_LIB/libmanagement.a"
+                # HotSpot loads VerifyClassForMajorVersion by name from the process; a
+                # statically linked runtime without it throws "Could not link verifier".
+                -Xlinker -force_load -Xlinker "$JAVA_LIB/libverify.a"
                 "$JAVA_FFI" -lc++ -Xlinker -export_dynamic
             )
         fi
