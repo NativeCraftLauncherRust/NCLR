@@ -5647,6 +5647,12 @@ static NSDictionary<NSString *, NSString *> *NCLRLoadedJavaMods;
         [alert addAction:[UIAlertAction actionWithTitle:@"仅启动游戏" style:UIAlertActionStyleDefault
                                                 handler:^(UIAlertAction *action) { skip(); }]];
     }
+    [alert addAction:[UIAlertAction actionWithTitle:@"复制错误" style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        NSString *path = [NCLRDocuments() stringByAppendingPathComponent:@"logs/nclr-java.log"];
+        NSString *log = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+        UIPasteboard.generalPasteboard.string = log.length ? log : message;
+    }]];
     [alert addAction:[UIAlertAction actionWithTitle:skip ? @"取消" : @"好"
                                               style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];

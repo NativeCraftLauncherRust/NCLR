@@ -18,9 +18,10 @@ def run(*args):
 # Keep the desktop classes available for linkage while the launcher uses headless mode.
 MODULES = ("java.base", "java.compiler", "java.datatransfer", "java.desktop",
            "java.instrument", "java.logging", "java.management", "java.naming",
-           "java.prefs", "java.security.sasl", "java.sql", "java.transaction.xa",
-           "java.xml", "jdk.compiler",
-           "jdk.internal.opt", "jdk.unsupported", "jdk.zipfs")
+           "java.net.http", "java.prefs", "java.security.sasl", "java.sql",
+           "java.sql.rowset", "java.transaction.xa", "java.xml", "java.xml.crypto",
+           "jdk.charsets", "jdk.compiler", "jdk.crypto.ec", "jdk.internal.opt",
+           "jdk.naming.dns", "jdk.unsupported", "jdk.zipfs")
 RUNTIME_FILES = (
     "modules/java.base/java/lang/Object.class",
     "conf/security/java.security",
