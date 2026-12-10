@@ -113,6 +113,7 @@ Last reviewed 2026-12-09
 - 世界协议还传入玩家的 41 槽背包快照、破坏事件，并提供只读方块/光照/区块修订/区段状态。Java 返回的方块、掉落物、库存、饱食度、能力、规则、出生点和等级事件在桥接锁外交给现有引擎路径。破坏前回调会立刻应用模组动作，只有回调仍允许时引擎才继续破坏。
 - HUD 的 blit 首次引用模组资源时，HorizonImageOps 从模组类路径读取纹理、裁出本次 UV 区域并发一次 base64 RGBA image 操作；后续帧复用稳定图像键。Rust 解析操作，保存图像并用 HudBatch::picture_rgba 叠加。AppleSkin 帧在宿主机生成 9×9 图标和两张 blit，设备显示仍待验收。
 - 2026-12-10 HUD 帧不再只画文字与模组图片：fill/gradient/sprite/scissor/tooltip 和物品数量装饰都接上 HudBatch，未带 image 的 blit 用 GUI 图集的 sprite 按纹理路径和 UV 子区域绘制，位姿平移缩放作用于矩形与文字。因此模组界面和容器界面的背景、按钮、物品图标不再整批丢弃。准备树的 horizon-client 单元测试 `java_hud_ops_tests` 通过 3 项（路径映射、位姿、tooltip 文本）；上游固定版本的 lib test 目标另有三个与本次无关的编译错误，只在准备树临时修正，未进入产物。设备上的界面显示仍待验收，旋转的图片和文字尚未绘制。
+- 2026-12-10 模组界面输入接通：`events::Action::ClientScreen` 经 `server_protocol` 变成 `JavaAction::ClientScreen`，引擎记录打开的界面并在打开/窗口变化时发送 `size`；`handle_window_event_inner` 在界面打开时先经 `java_screen_event` 把 move/press/release/drag/scroll/key/char 交给 `horizon_jvm::events::screen_input`，`gui_takes_touch` 同时把触摸当 GUI 点击。键盘只映射 Escape/Enter/Backspace/Tab/Space/Delete/Home/End/PageUp/PageDown/四个方向键的 SDL scancode 与 keycode，字母数字靠 `char` 事件输入。`java_screen_tests` 通过 2 项（尺寸 JSON、SDL 键码）。准备树必须从干净基线重建，因为 `horizon-jvm` 的 `server_protocol.rs` 变了。设备上点击、拖动和打字仍待验收，手柄与软键盘弹出尚未接。
 - 2026-12-10 的宿主机回归使用 Timber 1.0.19 原始 JAR。破坏一根原木后，模组读到测试树，请求移除上方 4 根原木并生成 4 个原木掉落；共 36 个动作。该证据来自 Mac 宿主机的真实 26.3 客户端和 Fabric，不构成设备或完整游戏验收。
 - 尚缺：设备上 Fabric 在 Zero 解释执行下的实际启动结果；模组方块/物品/传送/菜单/GUI 尚未接回引擎；平台模组中依赖 LWJGL 的路径未在 iOS 验证。
 - `tests/java/nclr-smoke` 与 `tests/java/build-smoke.py` 生成一个冒烟模组，世界打开时在聊天输出一行，用来在设备上一眼判断桥接是否打通。

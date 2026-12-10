@@ -146,6 +146,11 @@ pub enum JavaAction {
         uuid: String,
         frame: String,
     },
+    /// The player's Java screen opened or closed: its input is theirs now.
+    ClientScreen {
+        uuid: String,
+        open: bool,
+    },
 }
 
 /// What the bridge does with a tick.
@@ -171,6 +176,30 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Enable game events only while the launcher is running the selected Java mods.
 pub fn set_active(active: bool) {
     ACTIVE.store(active, Ordering::Release);
+}
+
+/// Where one line of a Java screen's input JSON goes (the bridge).
+type ScreenInput = fn(&str, &str);
+
+static SCREEN_INPUT: OnceLock<ScreenInput> = OnceLock::new();
+
+/// Installs the bridge's screen input; the first install wins.
+pub fn set_screen_input(input: ScreenInput) -> bool {
+    SCREEN_INPUT.set(input).is_ok()
+}
+
+/// Whether a bridge takes input for a Java screen.
+pub fn screen_input_installed() -> bool {
+    SCREEN_INPUT.get().is_some()
+}
+
+/// One line of a Java screen's input ("size", "move", "press", ...): false without a bridge.
+pub fn screen_input(uuid: &str, input: &str) -> bool {
+    let Some(sink) = SCREEN_INPUT.get() else {
+        return false;
+    };
+    sink(uuid, input);
+    true
 }
 
 /// Installs the bridge; the first install wins, and the builder runs now.

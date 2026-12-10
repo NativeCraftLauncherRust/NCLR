@@ -254,6 +254,9 @@ fn game_action(action: events::Action) -> Option<JavaAction> {
             data,
         }),
         events::Action::HudFrame { uuid, frame } => Some(JavaAction::HudFrame { uuid, frame }),
+        events::Action::ClientScreen { uuid, open } => {
+            Some(JavaAction::ClientScreen { uuid, open })
+        }
         _ => None,
     }
 }
@@ -309,5 +312,11 @@ fn collect(value: &serde_json::Value, out: &mut String) {
 
 /// Installs this protocol in the game. The first install wins.
 pub fn install() -> bool {
+    horizon_client::java_server_tick::set_screen_input(forward_screen_input);
     horizon_client::java_server_tick::install(&|| Box::new(ServerProtocol::default()))
+}
+
+/// The game's input for a Java screen, run by the screen's own code.
+fn forward_screen_input(uuid: &str, input: &str) {
+    let _ = crate::events::screen_input(uuid, input);
 }

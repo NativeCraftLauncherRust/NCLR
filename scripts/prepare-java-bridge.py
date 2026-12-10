@@ -171,6 +171,40 @@ ENGINE_EDITS = (
      "    }\n"
      "}\n\n"
      "impl HudRenderer {"),
+    (Path("crates/horizon-client/src/game.rs"),
+     "    carrier_retention_snapshot: Vec<(u128, u32)>,\n",
+     "    carrier_retention_snapshot: Vec<(u128, u32)>,\n"
+     "    /// The local player's open Java mod screen (their UUID): its input is theirs now.\n"
+     "    java_screen: Option<String>,\n"
+     "    /// Where that screen's mouse is, in its GUI pixels.\n"
+     "    java_screen_cursor: (f32, f32),\n"
+     "    /// Whether a press on that screen is held (a drag reads the moves).\n"
+     "    java_screen_down: bool,\n"
+     ""),
+    (Path("crates/horizon-client/src/game.rs"),
+     "        java_hud_images: std::collections::BTreeMap::new(),\n"
+     "            carrier_retention_snapshot: Vec::new(),",
+     "        java_hud_images: std::collections::BTreeMap::new(),\n"
+     "        java_screen: None,\n"
+     "        java_screen_cursor: (-1.0, -1.0),\n"
+     "        java_screen_down: false,\n"
+     "            carrier_retention_snapshot: Vec::new(),"),
+    (Path("crates/horizon-client/src/game.rs"),
+     "    fn handle_window_event_inner(&mut self, event_loop: &dyn EventLoopCtl, mut event: WindowEvent) {\n"
+     "        let pressed = match &event {",
+     "    fn handle_window_event_inner(&mut self, event_loop: &dyn EventLoopCtl, mut event: WindowEvent) {\n"
+     "        // An open Java mod screen takes the input a window's screen would.\n"
+     "        if self.java_screen_event(&event) {\n"
+     "            return;\n"
+     "        }\n"
+     "        let pressed = match &event {"),
+    (Path("crates/horizon-client/src/game/interface/pointer_capture.rs"),
+     "    pub(super) fn gui_takes_touch(&self) -> bool {\n"
+     "        self.screen != Screen::Playing",
+     "    pub(super) fn gui_takes_touch(&self) -> bool {\n"
+     "        self.screen != Screen::Playing\n"
+     "            // A mod's screen is a GUI too: fingers click it, the touch controls stay away.\n"
+     "            || self.java_screen.is_some()"),
 )
 BRIDGE_FILES = (Path("src/server_protocol.rs"),)
 def git(directory, *args, capture=False):

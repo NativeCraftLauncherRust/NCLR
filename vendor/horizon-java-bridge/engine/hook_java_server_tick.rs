@@ -369,6 +369,7 @@ impl Game<'_> {
                 }
                 self.java_hud_frame = Some(frame);
             }
+            JavaAction::ClientScreen { uuid, open } => self.java_client_screen(&uuid, open),
         }
     }
 
@@ -621,6 +622,126 @@ impl Game<'_> {
         }
     }
 
+    /// The player's Java screen opened or closed (Natives.clientScreen): its taps, drags,
+    /// wheel, keys and typed text are the screen's until it closes.
+    pub(in crate::game) fn java_client_screen(&mut self, uuid: &str, open: bool) {
+        if open {
+            self.java_screen = Some(uuid.to_owned());
+            self.java_screen_cursor = (-1.0, -1.0);
+            self.java_screen_down = false;
+            let framebuffer = self.java_framebuffer();
+            self.java_screen_size(uuid, framebuffer);
+        } else if self.java_screen.as_deref() == Some(uuid) {
+            self.java_screen = None;
+            self.java_screen_down = false;
+        }
+    }
+
+    fn java_framebuffer(&self) -> [u32; 2] {
+        self.renderer
+            .as_ref()
+            .map_or([1280, 720], |renderer| {
+                [renderer.config.width, renderer.config.height]
+            })
+    }
+
+    /// The GUI size of a framebuffer: what the Java screen lays itself out in, and the units
+    /// its taps arrive in.
+    fn java_screen_size(&self, uuid: &str, framebuffer: [u32; 2]) {
+        let batch = HudBatch::new(framebuffer, self.settings.gui_scale_inputs());
+        let json = java_screen_size_json(
+            [batch.width as u32, batch.height as u32],
+            batch.scale as u32,
+            framebuffer,
+        );
+        java_server_tick::screen_input(uuid, &json);
+    }
+
+    /// Whether a window event is an open Java screen's, sent there by this call.
+    pub(in crate::game) fn java_screen_event(&mut self, event: &winit::event::WindowEvent) -> bool {
+        let Some(uuid) = self.java_screen.clone() else {
+            return false;
+        };
+        use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
+        match event {
+            WindowEvent::Resized(size) => {
+                self.java_screen_size(&uuid, [size.width, size.height]);
+                false
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let batch =
+                    HudBatch::new(self.java_framebuffer(), self.settings.gui_scale_inputs());
+                let (x, y) = (
+                    position.x as f32 / batch.scale,
+                    position.y as f32 / batch.scale,
+                );
+                let first = self.java_screen_cursor.0 < 0.0;
+                let (dx, dy) = (x - self.java_screen_cursor.0, y - self.java_screen_cursor.1);
+                self.java_screen_cursor = (x, y);
+                self.cursor = (x, y);
+                let json = if self.java_screen_down && !first {
+                    format!(
+                        "{{\"kind\":\"drag\",\"x\":{x:.2},\"y\":{y:.2},\"dx\":{dx:.2},\"dy\":{dy:.2},\"button\":0,\"mods\":0}}"
+                    )
+                } else {
+                    format!("{{\"kind\":\"move\",\"x\":{x:.2},\"y\":{y:.2}}}")
+                };
+                java_server_tick::screen_input(&uuid, &json);
+                true
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let (x, y) = self.cursor;
+                let button = match button {
+                    MouseButton::Left => 0,
+                    MouseButton::Right => 1,
+                    MouseButton::Middle => 2,
+                    _ => 5,
+                };
+                let kind = if *state == ElementState::Pressed {
+                    "press"
+                } else {
+                    "release"
+                };
+                self.java_screen_down = *state == ElementState::Pressed;
+                let json = format!(
+                    "{{\"kind\":\"{kind}\",\"x\":{x:.2},\"y\":{y:.2},\"button\":{button},\"mods\":0,\"double\":false}}"
+                );
+                java_server_tick::screen_input(&uuid, &json);
+                true
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let vertical = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => *y,
+                    MouseScrollDelta::PixelDelta(position) => position.y as f32 / 50.0,
+                };
+                let (x, y) = self.cursor;
+                let json = format!(
+                    "{{\"kind\":\"scroll\",\"x\":{x:.2},\"y\":{y:.2},\"h\":0.0,\"v\":{vertical:.2}}}"
+                );
+                java_server_tick::screen_input(&uuid, &json);
+                true
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if let Some((key, keycode)) = java_screen_key(event.physical_key) {
+                    let json = format!(
+                        "{{\"kind\":\"key\",\"key\":{key},\"keycode\":{keycode},\"mods\":0}}"
+                    );
+                    java_server_tick::screen_input(&uuid, &json);
+                }
+                if let Some(text) = event.text.as_deref() {
+                    java_screen_chars(&uuid, text);
+                }
+                true
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                java_screen_chars(&uuid, text);
+                true
+            }
+            _ => false,
+        }
+    }
+
+
     /// The online player with that hyphenated UUID.
     fn java_player(&self, uuid: &str) -> Option<mod_api::PlayerRef> {
         let wanted = u128::from_str_radix(&uuid.replace('-', ""), 16).ok()?;
@@ -788,6 +909,50 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+
+/// One line of a Java screen's size input: its GUI size, GUI scale and pixel size.
+fn java_screen_size_json(size: [u32; 2], scale: u32, framebuffer: [u32; 2]) -> String {
+    format!(
+        "{{\"kind\":\"size\",\"width\":{},\"height\":{},\"scale\":{},\"px_w\":{},\"px_h\":{}}}",
+        size[0], size[1], scale, framebuffer[0], framebuffer[1]
+    )
+}
+
+/// Typed text as char inputs (a codepoint each); control characters do not type.
+fn java_screen_chars(uuid: &str, text: &str) {
+    for c in text.chars().filter(|c| !c.is_control()) {
+        let json = format!("{{\"kind\":\"char\",\"char\":{}}}", c as u32);
+        java_server_tick::screen_input(uuid, &json);
+    }
+}
+
+/// A key as SDL's scancode and keycode, which the headless client's screens read: the editing
+/// and navigation keys only (typed letters and digits arrive as char events).
+fn java_screen_key(physical: winit::keyboard::PhysicalKey) -> Option<(i32, i32)> {
+    use winit::keyboard::{KeyCode, PhysicalKey};
+    let PhysicalKey::Code(code) = physical else {
+        return None;
+    };
+    Some(match code {
+        KeyCode::Escape => (41, 27),
+        KeyCode::Enter => (40, 13),
+        KeyCode::Backspace => (42, 8),
+        KeyCode::Tab => (43, 9),
+        KeyCode::Space => (44, 32),
+        KeyCode::Delete => (76, 0x4000_004C),
+        KeyCode::End => (77, 0x4000_004D),
+        KeyCode::Home => (74, 0x4000_004A),
+        KeyCode::PageDown => (78, 0x4000_004E),
+        KeyCode::PageUp => (75, 0x4000_004B),
+        KeyCode::ArrowRight => (79, 0x4000_004F),
+        KeyCode::ArrowLeft => (80, 0x4000_0050),
+        KeyCode::ArrowDown => (81, 0x4000_0051),
+        KeyCode::ArrowUp => (82, 0x4000_0052),
+        _ => return None,
+    })
+}
+
+
 #[cfg(test)]
 mod java_hud_ops_tests {
     use super::*;
@@ -835,6 +1000,35 @@ mod java_hud_ops_tests {
         let line = json!({"text": "Hello", "extra": [{"text": ", world"}]});
         assert_eq!(json_component(&line).as_deref(), Some("Hello, world"));
         assert_eq!(json_component(&json!("plain")).as_deref(), Some("plain"));
+    }
+}
+
+#[cfg(test)]
+mod java_screen_tests {
+    use super::*;
+
+    #[test]
+    fn size_input_names_gui_and_pixel_sizes() {
+        let value: serde_json::Value =
+            serde_json::from_str(&java_screen_size_json([427, 240], 3, [1281, 720])).unwrap();
+        assert_eq!(value["kind"], "size");
+        assert_eq!(value["width"], 427);
+        assert_eq!(value["height"], 240);
+        assert_eq!(value["scale"], 3);
+        assert_eq!(value["px_w"], 1281);
+        assert_eq!(value["px_h"], 720);
+    }
+
+    #[test]
+    fn editing_and_navigation_keys_use_sdl_codes() {
+        use winit::keyboard::{KeyCode, PhysicalKey};
+        assert_eq!(java_screen_key(PhysicalKey::Code(KeyCode::Escape)), Some((41, 27)));
+        assert_eq!(java_screen_key(PhysicalKey::Code(KeyCode::Backspace)), Some((42, 8)));
+        assert_eq!(
+            java_screen_key(PhysicalKey::Code(KeyCode::ArrowUp)),
+            Some((82, 0x4000_0052))
+        );
+        assert_eq!(java_screen_key(PhysicalKey::Code(KeyCode::KeyA)), None);
     }
 }
 
