@@ -186,6 +186,9 @@ touch_patches=(
     # The layout editor grows a pinch to resize, a tap to fade a control, and
     # the panel's undo row.
     ios-touch-layout-gestures
+    # The panel squeezes its rows when the GUI is short instead of running off
+    # the screen.
+    ios-touch-hub-fit
 )
 removed_touch_patches=()
 restore_touch_overlay() {
