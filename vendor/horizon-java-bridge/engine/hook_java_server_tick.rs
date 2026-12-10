@@ -722,7 +722,7 @@ impl Game<'_> {
                 true
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                if let Some((key, keycode)) = java_screen_key(event.physical_key) {
+                if let Some((key, keycode)) = sdl_key(event.physical_key) {
                     let json = format!(
                         "{{\"kind\":\"key\",\"key\":{key},\"keycode\":{keycode},\"mods\":0}}"
                     );
@@ -739,6 +739,45 @@ impl Game<'_> {
             }
             _ => false,
         }
+    }
+
+
+    /// A key while playing goes to the mods' own bindings (HorizonClient's `bind` input).
+    pub(in crate::game) fn java_bound_key_event(&mut self, event: &winit::event::WindowEvent) {
+        use winit::event::{ElementState, WindowEvent};
+        let WindowEvent::KeyboardInput { event: key, .. } = event else {
+            return;
+        };
+        if self.screen != Screen::Playing || self.title.is_some() {
+            return;
+        }
+        if !java_server_tick::installed() {
+            return;
+        }
+        let Some((scancode, keycode)) = sdl_key(key.physical_key) else {
+            return;
+        };
+        if self.java_bound_keys.is_none() {
+            self.java_bound_keys = Some(java_server_tick::bound_keys());
+        }
+        if !self
+            .java_bound_keys
+            .as_ref()
+            .is_some_and(|keys| keys.contains(&scancode))
+        {
+            return;
+        }
+        if self.java_local_uuid.is_none() {
+            self.java_local_uuid = java_server_tick::main_player();
+        }
+        let Some(uuid) = self.java_local_uuid.clone() else {
+            return;
+        };
+        let down = key.state == ElementState::Pressed;
+        let json = format!(
+            "{{\"kind\":\"bind\",\"key\":{scancode},\"keycode\":{keycode},\"down\":{down},\"mods\":0}}"
+        );
+        java_server_tick::screen_input(&uuid, &json);
     }
 
 
@@ -926,14 +965,74 @@ fn java_screen_chars(uuid: &str, text: &str) {
     }
 }
 
-/// A key as SDL's scancode and keycode, which the headless client's screens read: the editing
-/// and navigation keys only (typed letters and digits arrive as char events).
-fn java_screen_key(physical: winit::keyboard::PhysicalKey) -> Option<(i32, i32)> {
+/// A key as SDL's scancode and keycode, which the headless client reads (its screens and
+/// the mods' bindings): letters, digits, function keys, punctuation and the editing and
+/// navigation keys.
+fn sdl_key(physical: winit::keyboard::PhysicalKey) -> Option<(i32, i32)> {
     use winit::keyboard::{KeyCode, PhysicalKey};
     let PhysicalKey::Code(code) = physical else {
         return None;
     };
     Some(match code {
+        KeyCode::KeyA => (4, 97),
+        KeyCode::KeyB => (5, 98),
+        KeyCode::KeyC => (6, 99),
+        KeyCode::KeyD => (7, 100),
+        KeyCode::KeyE => (8, 101),
+        KeyCode::KeyF => (9, 102),
+        KeyCode::KeyG => (10, 103),
+        KeyCode::KeyH => (11, 104),
+        KeyCode::KeyI => (12, 105),
+        KeyCode::KeyJ => (13, 106),
+        KeyCode::KeyK => (14, 107),
+        KeyCode::KeyL => (15, 108),
+        KeyCode::KeyM => (16, 109),
+        KeyCode::KeyN => (17, 110),
+        KeyCode::KeyO => (18, 111),
+        KeyCode::KeyP => (19, 112),
+        KeyCode::KeyQ => (20, 113),
+        KeyCode::KeyR => (21, 114),
+        KeyCode::KeyS => (22, 115),
+        KeyCode::KeyT => (23, 116),
+        KeyCode::KeyU => (24, 117),
+        KeyCode::KeyV => (25, 118),
+        KeyCode::KeyW => (26, 119),
+        KeyCode::KeyX => (27, 120),
+        KeyCode::KeyY => (28, 121),
+        KeyCode::KeyZ => (29, 122),
+        KeyCode::Digit1 => (30, 49),
+        KeyCode::Digit2 => (31, 50),
+        KeyCode::Digit3 => (32, 51),
+        KeyCode::Digit4 => (33, 52),
+        KeyCode::Digit5 => (34, 53),
+        KeyCode::Digit6 => (35, 54),
+        KeyCode::Digit7 => (36, 55),
+        KeyCode::Digit8 => (37, 56),
+        KeyCode::Digit9 => (38, 57),
+        KeyCode::Digit0 => (39, 48),
+        KeyCode::F1 => (58, 0x4000_003A),
+        KeyCode::F2 => (59, 0x4000_003B),
+        KeyCode::F3 => (60, 0x4000_003C),
+        KeyCode::F4 => (61, 0x4000_003D),
+        KeyCode::F5 => (62, 0x4000_003E),
+        KeyCode::F6 => (63, 0x4000_003F),
+        KeyCode::F7 => (64, 0x4000_0040),
+        KeyCode::F8 => (65, 0x4000_0041),
+        KeyCode::F9 => (66, 0x4000_0042),
+        KeyCode::F10 => (67, 0x4000_0043),
+        KeyCode::F11 => (68, 0x4000_0044),
+        KeyCode::F12 => (69, 0x4000_0045),
+        KeyCode::Minus => (45, 45),
+        KeyCode::Equal => (46, 61),
+        KeyCode::BracketLeft => (47, 91),
+        KeyCode::BracketRight => (48, 93),
+        KeyCode::Backslash => (49, 92),
+        KeyCode::Semicolon => (51, 59),
+        KeyCode::Quote => (52, 39),
+        KeyCode::Backquote => (53, 96),
+        KeyCode::Comma => (54, 44),
+        KeyCode::Period => (55, 46),
+        KeyCode::Slash => (56, 47),
         KeyCode::Escape => (41, 27),
         KeyCode::Enter => (40, 13),
         KeyCode::Backspace => (42, 8),
@@ -1022,13 +1121,15 @@ mod java_screen_tests {
     #[test]
     fn editing_and_navigation_keys_use_sdl_codes() {
         use winit::keyboard::{KeyCode, PhysicalKey};
-        assert_eq!(java_screen_key(PhysicalKey::Code(KeyCode::Escape)), Some((41, 27)));
-        assert_eq!(java_screen_key(PhysicalKey::Code(KeyCode::Backspace)), Some((42, 8)));
+        assert_eq!(sdl_key(PhysicalKey::Code(KeyCode::Escape)), Some((41, 27)));
+        assert_eq!(sdl_key(PhysicalKey::Code(KeyCode::Backspace)), Some((42, 8)));
         assert_eq!(
-            java_screen_key(PhysicalKey::Code(KeyCode::ArrowUp)),
+            sdl_key(PhysicalKey::Code(KeyCode::ArrowUp)),
             Some((82, 0x4000_0052))
         );
-        assert_eq!(java_screen_key(PhysicalKey::Code(KeyCode::KeyA)), None);
+        assert_eq!(sdl_key(PhysicalKey::Code(KeyCode::KeyA)), Some((4, 97)));
+        assert_eq!(sdl_key(PhysicalKey::Code(KeyCode::F1)), Some((58, 0x4000_003A)));
+        assert_eq!(sdl_key(PhysicalKey::Code(KeyCode::Slash)), Some((56, 47)));
     }
 }
 

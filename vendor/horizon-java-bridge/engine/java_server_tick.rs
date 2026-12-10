@@ -202,6 +202,30 @@ pub fn screen_input(uuid: &str, input: &str) -> bool {
     true
 }
 
+/// The scancodes the mods' key bindings use (the bridge), and the player whose client runs.
+type BoundKeys = fn() -> Vec<i32>;
+type MainPlayer = fn() -> Option<String>;
+
+static BOUND_KEYS: OnceLock<BoundKeys> = OnceLock::new();
+static MAIN_PLAYER: OnceLock<MainPlayer> = OnceLock::new();
+
+/// Installs the bridge's key binding lookup and local player; the first install wins.
+pub fn set_key_bindings(bound: BoundKeys, main: MainPlayer) -> bool {
+    let bound_set = BOUND_KEYS.set(bound).is_ok();
+    let main_set = MAIN_PLAYER.set(main).is_ok();
+    bound_set && main_set
+}
+
+/// The scancodes the mods' key bindings use; empty without a bridge.
+pub fn bound_keys() -> Vec<i32> {
+    BOUND_KEYS.get().map_or_else(Vec::new, |bound| bound())
+}
+
+/// The UUID of the player whose client runs now: the one a bind input goes to.
+pub fn main_player() -> Option<String> {
+    MAIN_PLAYER.get().and_then(|main| main())
+}
+
 /// Installs the bridge; the first install wins, and the builder runs now.
 pub fn install(build: &(dyn Fn() -> Box<dyn Protocol> + Send + Sync)) -> bool {
     BRIDGE

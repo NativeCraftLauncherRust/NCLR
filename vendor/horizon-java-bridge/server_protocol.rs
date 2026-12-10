@@ -313,10 +313,38 @@ fn collect(value: &serde_json::Value, out: &mut String) {
 /// Installs this protocol in the game. The first install wins.
 pub fn install() -> bool {
     horizon_client::java_server_tick::set_screen_input(forward_screen_input);
+    horizon_client::java_server_tick::set_key_bindings(forward_bound_keys, forward_main_player);
     horizon_client::java_server_tick::install(&|| Box::new(ServerProtocol::default()))
 }
 
 /// The game's input for a Java screen, run by the screen's own code.
 fn forward_screen_input(uuid: &str, input: &str) {
     let _ = crate::events::screen_input(uuid, input);
+}
+
+/// The SDL scancodes the mods' key bindings use.
+fn forward_bound_keys() -> Vec<i32> {
+    crate::events::bound_keys().unwrap_or_default()
+}
+
+/// `HorizonClient.mainPlayer()`: the player whose client runs, a bind input's player.
+fn forward_main_player() -> Option<String> {
+    let bridge = crate::get()?;
+    let mut env = bridge.vm().attach_current_thread_permanently().ok()?;
+    let class = bridge
+        .find_class(&mut env, "dev/horizonlab/platform/HorizonClient")
+        .ok()?;
+    let value = env
+        .call_static_method(class, "mainPlayer", "()Ljava/lang/String;", &[])
+        .ok()?
+        .l()
+        .ok()?;
+    if value.is_null() {
+        return None;
+    }
+    let text: String = env
+        .get_string(&jni::objects::JString::from(value))
+        .ok()?
+        .into();
+    (!text.is_empty()).then_some(text)
 }

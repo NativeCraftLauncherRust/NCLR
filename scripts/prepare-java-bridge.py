@@ -51,6 +51,18 @@ JAVA_EDITS = (
      "            }\n"
      "            o.addProperty(\"texture\", texture);\n"
      "            o.addProperty(\"x0\", x0);"),
+    (Path("java/platform/dev/horizonlab/platform/HorizonClient.java"),
+     "    public static void input(String uuid, String json) {",
+     "    /** The UUID of the player whose client runs now (a bind input's player), or null. */\n"
+     "    public static String mainPlayer() {\n"
+     "        var player = minecraft == null ? null : serverPlayer(minecraft.player);\n"
+     "        if (player == null && minecraft != null) {\n"
+     "            var all = HorizonServer.players();\n"
+     "            if (all.size() == 1) player = all.get(0);\n"
+     "        }\n"
+     "        return player == null ? null : player.getUUID().toString();\n"
+     "    }\n\n"
+     "    public static void input(String uuid, String json) {"),
 )
 ENGINE_EDITS = (
     (Path("crates/horizon-client/src/client_lib.rs"),
@@ -197,6 +209,8 @@ ENGINE_EDITS = (
      "        if self.java_screen_event(&event) {\n"
      "            return;\n"
      "        }\n"
+     "        // A mod's key binding hears a key while playing (its screen would have taken it).\n"
+     "        self.java_bound_key_event(&event);\n"
      "        let pressed = match &event {"),
     (Path("crates/horizon-client/src/game/interface/pointer_capture.rs"),
      "    pub(super) fn gui_takes_touch(&self) -> bool {\n"
@@ -205,6 +219,18 @@ ENGINE_EDITS = (
      "        self.screen != Screen::Playing\n"
      "            // A mod's screen is a GUI too: fingers click it, the touch controls stay away.\n"
      "            || self.java_screen.is_some()"),
+    (Path("crates/horizon-client/src/game.rs"),
+     "    java_screen_down: bool,\n",
+     "    java_screen_down: bool,\n"
+     "    /// The scancodes the mods' key bindings use, read once from the bridge.\n"
+     "    java_bound_keys: Option<Vec<i32>>,\n"
+     "    /// The player whose client runs now: a bind input goes to them.\n"
+     "    java_local_uuid: Option<String>,\n"),
+    (Path("crates/horizon-client/src/game.rs"),
+     "            carrier_retention_snapshot: Vec::new(),\n",
+     "            carrier_retention_snapshot: Vec::new(),\n"
+     "        java_bound_keys: None,\n"
+     "        java_local_uuid: None,\n"),
 )
 BRIDGE_FILES = (Path("src/server_protocol.rs"),)
 def git(directory, *args, capture=False):

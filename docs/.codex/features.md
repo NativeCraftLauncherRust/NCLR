@@ -110,6 +110,7 @@ Last reviewed 2026-12-10
 - Java 游戏回调读取 Rust 世界已加载区块的方块、光照和状态 ID；模组请求的方块修改、掉落物、手持槽位、饱食度、玩家能力、游戏规则、世界出生点、等级事件及破坏前后回调在 Java 返回后交给引擎处理。未启用 Java 模组时这些通路关闭。
 - Java HUD 帧会携带模组纹理中被使用的裁剪区域。Rust 按需接收 RGBA、缓存图片并叠加到现有 wgpu HUD；AppleSkin 的 9×9 食物图标已在宿主机生成可绘制帧。帧里的 `fill`、`gradient`、`sprite`、`scissor`/`unscissor`、`tooltip` 和物品数量装饰也会执行：未带 `image` 的 `blit` 按纹理路径从 GUI 图集取 sprite 并按 UV 子区域绘制，裁剪交给 `HudBatch::clip_since`，位姿的平移和缩放应用到矩形与文字，旋转的图片和文字跳过、旋转的填充用四角填充。
 - Java 模组自己打开的界面（`Natives.clientScreen`）现在会进入 Rust 端：打开时把当前 GUI 尺寸、缩放和像素尺寸送给 Java，窗口尺寸变化时重发；之后的指针移动、按下/松开、拖动、滚轮、编辑与方向键和输入法文本都交给该界面，触摸不再驱动世界或触摸控制，关闭后恢复游戏输入。
+- 模组热键也会在游戏进行中转发：引擎读取 Java 侧 `boundKeys()` 的 scancode 集合，按键命中时以 `bind` 输入送到 `HorizonClient.mainPlayer()` 返回的玩家，模组的 KeyMapping 与按键处理器据此触发功能或打开界面；字母、数字、F1–F12、常用标点和编辑/方向键都有 SDL scancode 与 keycode 映射。
 - 真实 Timber 1.0.19 原始 JAR 已在 Mac 宿主机接上 Minecraft 26.3、Fabric API 和 Rust 读写世界：破坏一根原木后读取了测试树，并请求移除上方 4 根原木且生成对应原木掉落。该结果证明第三方模组能修改引擎世界；iPhone/iPad 上的效果仍待验收。
 - Fabric 启动失败时，玩家可取消或仅启动原版引擎及原有 HMOD。设备上的 Fabric、第三方模组游戏功能和存档验收待完成。
 - `vendor/horizon-java-bridge/` 固定 Horizon Java Bridge `99e8ba8049`（上游 `horizon-jvm` crate 与 iOS overlay 补丁）。`scripts/prepare-java-bridge.py` 把该 crate、`ios.patch`、许可证和 `NCLRPlatformCompiler.java` 装进已准备的 Horizon 树，重复执行结果相同。`horizon-prepare/src/java.rs` 的 `real_path`/`without_verbatim` 需公开给 `horizon-jvm` 使用。
