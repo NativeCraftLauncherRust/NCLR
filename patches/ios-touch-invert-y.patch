@@ -1,0 +1,106 @@
+diff --git a/crates/horizon-client-render/src/touch/layout.rs b/crates/horizon-client-render/src/touch/layout.rs
+index a9e08fa..1f24660 100644
+--- a/crates/horizon-client-render/src/touch/layout.rs
++++ b/crates/horizon-client-render/src/touch/layout.rs
+@@ -263,6 +263,8 @@ pub struct Settings {
+     /// The in-game layout editor (`layoutEditor` in keymap.json): a finger on
+     /// a built-in control moves it, and `touch-overrides.json` keeps it.
+     pub layout_editor: bool,
++    /// A look drag's vertical turn goes the other way (`invertY`).
++    pub invert_y: bool,
+     /// Use short symbol labels instead of key names.
+     pub icon_labels: bool,
+     /// Touch buttons that keep their pressed state after lifting.
+@@ -350,6 +352,7 @@ impl Default for Settings {
+             joystick_deadzone: 0.16,
+             button_style: 0,
+             layout_editor: false,
++            invert_y: false,
+             icon_labels: false,
+             toggle_buttons: Vec::new(),
+             swipe_buttons: Vec::new(),
+@@ -408,6 +411,7 @@ impl Settings {
+             }
+             3 => self.layout_editor = value > 0.5,
+             4 => self.sensitivity = value.clamp(0.5, 2.0),
++            5 => self.invert_y = value > 0.5,
+             _ => {}
+         }
+     }
+@@ -483,6 +487,9 @@ impl Settings {
+         if let Some(editor) = json.get("layoutEditor").and_then(|v| v.as_bool()) {
+             self.layout_editor = editor;
+         }
++        if let Some(invert) = json.get("invertY").and_then(|v| v.as_bool()) {
++            self.invert_y = invert;
++        }
+         if let Some(icons) = json.get("iconLabels").and_then(|v| v.as_bool()) {
+             self.icon_labels = icons;
+         }
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 3d0be86..b2036da 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4875,7 +4875,7 @@ impl Game<'_> {
+     fn touch_hub_layout(&self, batch: &HudBatch) -> ([f32; 4], [f32; 4]) {
+         let (width, height) = (batch.width, batch.height);
+         let panel_width = 236.0f32.min(width - 16.0);
+-        let panel_height = 30.0 + 5.0 * 22.0 + 30.0;
++        let panel_height = 30.0 + 6.0 * 22.0 + 30.0;
+         let x = ((width - panel_width) / 2.0).max(0.0);
+         let y = ((height - panel_height) / 2.0).max(0.0);
+         (
+@@ -4904,7 +4904,7 @@ impl Game<'_> {
+         };
+         label(batch, "触控设置", x + 8.0, y + 8.0, 0xFFFFFFFF);
+         let settings = &self.touch.settings;
+-        let rows: [(&str, String); 5] = [
++        let rows: [(&str, String); 6] = [
+             ("视角灵敏度", format!("{:.2}x", settings.sensitivity)),
+             ("加宽瞄准", format!("{:.2}", settings.hitbox)),
+             (
+@@ -4919,6 +4919,7 @@ impl Game<'_> {
+                 "布局编辑",
+                 if settings.layout_editor { "开" } else { "关" }.to_owned(),
+             ),
++            ("视角反转", if settings.invert_y { "开" } else { "关" }.to_owned()),
+             ("虚拟鼠标", "…".to_owned()),
+         ];
+         for (i, (name, value)) in rows.iter().enumerate() {
+@@ -4954,7 +4955,7 @@ impl Game<'_> {
+             return;
+         }
+         let row = ((cy - ry) / 22.0).floor() as i32;
+-        if !(0..5).contains(&row) || cx < rx || cx >= rx + rw {
++        if !(0..6).contains(&row) || cx < rx || cx >= rx + rw {
+             return;
+         }
+         let (key, value) = {
+@@ -4985,6 +4986,10 @@ impl Game<'_> {
+                     settings.layout_editor = !settings.layout_editor;
+                     ("layoutEditor", serde_json::json!(settings.layout_editor))
+                 }
++                4 => {
++                    settings.invert_y = !settings.invert_y;
++                    ("invertY", serde_json::json!(settings.invert_y))
++                }
+                 _ => {
+                     crate::entry::request_ios_hub_action(1);
+                     return;
+diff --git a/crates/horizon-client-render/src/touch/aim.rs b/crates/horizon-client-render/src/touch/aim.rs
+index 86800e3..9c6ef69 100644
+--- a/crates/horizon-client-render/src/touch/aim.rs
++++ b/crates/horizon-client-render/src/touch/aim.rs
+@@ -67,9 +67,11 @@ pub fn projectile_crosshair(item: &str) -> bool {
+ /// axis, in landscape and in portrait; a drag across the long side is 180°.
+ pub fn camera_delta(delta: [f32; 2], width: u32, height: u32, s: &Settings) -> [f32; 2] {
+     let scale = width.max(height).max(1) as f32;
++    // A reversed pitch: the same drag turns the other way.
++    let pitch = if s.invert_y { -1.0 } else { 1.0 };
+     [
+         delta[0] * width as f32 / scale * 180.0 * s.sensitivity * s.sensitivity_horizontal,
+-        delta[1] * height as f32 / scale * 180.0 * s.sensitivity * s.sensitivity_vertical,
++        delta[1] * height as f32 / scale * 180.0 * s.sensitivity * s.sensitivity_vertical * pitch,
+     ]
+ }
+ 

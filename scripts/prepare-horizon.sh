@@ -170,6 +170,8 @@ touch_patches=(
     ios-touch-hub-panel
     # A change made in that panel goes back to keymap.json, not only this run.
     ios-touch-hub-persist
+    # A reversed vertical look (`invertY`), a row in that panel.
+    ios-touch-invert-y
 )
 removed_touch_patches=()
 restore_touch_overlay() {
