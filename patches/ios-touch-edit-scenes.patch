@@ -1,0 +1,347 @@
+diff --git a/crates/horizon-client-render/src/touch.rs b/crates/horizon-client-render/src/touch.rs
+index 42eea05..9e51a08 100644
+--- a/crates/horizon-client-render/src/touch.rs
++++ b/crates/horizon-client-render/src/touch.rs
+@@ -145,7 +145,7 @@ pub struct TouchControls {
+     /// The finger moving a built-in control in that editor.
+     edit: Option<touchpad::Edit>,
+     /// The editor's undo steps: the control and its rectangle before a change.
+-    layout_history: Vec<(usize, [f32; 5])>,
++    layout_history: Vec<(u8, usize, [f32; 5])>,
+     touchpad_contacts: touchpad::Contacts,
+     touchpad_hardware_mode: bool,
+     launcher_keypad: bool,
+diff --git a/crates/horizon-client-render/src/touch/layout.rs b/crates/horizon-client-render/src/touch/layout.rs
+index ea6dc40..6323577 100644
+--- a/crates/horizon-client-render/src/touch/layout.rs
++++ b/crates/horizon-client-render/src/touch/layout.rs
+@@ -267,6 +267,9 @@ pub struct Settings {
+     pub invert_y: bool,
+     /// The hotbar is drawn this many times its size (hotbarScale).
+     pub hotbar_scale: f32,
++    /// The scene the in-game editor works on (0 world, 1 inventory, 2 pause,
++    /// 3 chat; editScene).
++    pub edit_scene: u8,
+     /// The use button places once per press (useOnce), not repeatedly.
+     pub use_once: bool,
+     /// A look drag turns this much while the use button is held
+@@ -362,6 +365,7 @@ impl Default for Settings {
+             button_style: 0,
+             layout_editor: false,
+             invert_y: false,
++            edit_scene: 0,
+             use_once: false,
+             look_damping: 1.0,
+             hotbar_scale: 1.0,
+@@ -429,6 +433,7 @@ impl Settings {
+             7 => self.hotbar_scale = value.clamp(0.75, 1.5),
+             8 => self.look_damping = value.clamp(0.3, 1.0),
+             9 => self.use_once = value > 0.5,
++            10 => self.edit_scene = (value as u8).min(3),
+             _ => {}
+         }
+     }
+@@ -504,6 +509,9 @@ impl Settings {
+         if let Some(editor) = json.get("layoutEditor").and_then(|v| v.as_bool()) {
+             self.layout_editor = editor;
+         }
++        if let Some(scene) = json.get("editScene").and_then(|v| v.as_u64()) {
++            self.edit_scene = (scene as u8).min(3);
++        }
+         if let Some(once) = json.get("useOnce").and_then(|v| v.as_bool()) {
+             self.use_once = once;
+         }
+diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon-client-render/src/touch/touchpad.rs
+index 10f6d88..557177f 100644
+--- a/crates/horizon-client-render/src/touch/touchpad.rs
++++ b/crates/horizon-client-render/src/touch/touchpad.rs
+@@ -540,7 +540,8 @@ impl Profile {
+     }
+ 
+     /// Applies `touch-overrides.json` on top of the launcher's profile: the
+-    /// in-game editor's moves, kept out of the launcher's own file.
++    /// in-game editor's moves, kept out of the launcher's own file. `builtins`
++    /// is the world scene; `scenes` holds the menus.
+     fn apply_overrides(&mut self, home: &std::path::Path) {
+         let Ok(text) = std::fs::read_to_string(home.join("touch-overrides.json")) else {
+             return;
+@@ -548,14 +549,29 @@ impl Profile {
+         let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+             return;
+         };
+-        let Some(map) = json.get("builtins").and_then(serde_json::Value::as_object) else {
+-            return;
+-        };
++        if let Some(map) = json.get("builtins").and_then(serde_json::Value::as_object) {
++            self.apply_scene(Context::World, map);
++        }
++        if let Some(scenes) = json.get("scenes").and_then(serde_json::Value::as_object) {
++            for (name, context) in [
++                ("inventory", Context::Inventory),
++                ("pause", Context::Pause),
++                ("chat", Context::Chat),
++            ] {
++                if let Some(map) = scenes.get(name).and_then(serde_json::Value::as_object) {
++                    self.apply_scene(context, map);
++                }
++            }
++        }
++    }
++
++    /// One scene's built-in controls from an overrides map.
++    fn apply_scene(&mut self, context: Context, map: &serde_json::Map<String, serde_json::Value>) {
+         for (key, value) in map {
+             let Ok(index) = key.parse::<usize>() else {
+                 continue;
+             };
+-            let Some(button) = self.layout_mut(Context::World).builtins.get_mut(&index) else {
++            let Some(button) = self.layout_mut(context).builtins.get_mut(&index) else {
+                 continue;
+             };
+             let number = |field: &str| value.get(field).and_then(serde_json::Value::as_f64);
+@@ -582,6 +598,16 @@ impl Profile {
+     }
+ }
+ 
++/// The scene an editor selection names: 0 world, 1 inventory, 2 pause, 3 chat.
++fn scene_context(scene: u8) -> Context {
++    match scene {
++        1 => Context::Inventory,
++        2 => Context::Pause,
++        3 => Context::Chat,
++        _ => Context::World,
++    }
++}
++
+ fn builtin_default_trigger(control: Control, movement: Movement) -> Trigger {
+     if control == Control::Sprint
+         || control == Control::Sneak && matches!(movement, Movement::Dpad)
+@@ -957,6 +983,8 @@ impl Contacts {
+ pub(super) struct Edit {
+     finger: u64,
+     control: usize,
++    /// The scene being edited: 0 world, 1 inventory, 2 pause, 3 chat.
++    scene: u8,
+     /// From the control's centre to the finger, so it does not jump on grab.
+     grab: [f32; 2],
+     /// A second finger pinching: its id, the start distance, and the control's
+@@ -1037,11 +1065,11 @@ impl TouchControls {
+         self.touchpad.is_some()
+     }
+ 
+-    /// The world's built-in control under `point`, if any.
+-    fn world_builtin_at(&self, point: [f32; 2], aspect: f32) -> Option<usize> {
++    /// The built-in control of `context` under `point`, if any.
++    fn builtin_at(&self, context: Context, point: [f32; 2], aspect: f32) -> Option<usize> {
+         let profile = self.touchpad.as_ref()?;
+         profile
+-            .layout(Context::World)
++            .layout(context)
+             .builtins
+             .iter()
+             .find(|(_, button)| {
+@@ -1053,6 +1081,12 @@ impl TouchControls {
+             .map(|(index, _)| *index)
+     }
+ 
++    /// The scene the editor works on (`editScene` in keymap.json).
++    fn edit_context(&self) -> (u8, Context) {
++        let scene = self.settings.edit_scene.min(3);
++        (scene, scene_context(scene))
++    }
++
+     /// The in-game layout editor (`layoutEditor` in keymap.json): the finger
+     /// that starts on a built-in control moves it. True when the editor took
+     /// the touch. Moves are written to `touch-overrides.json` on release, so
+@@ -1076,7 +1110,7 @@ impl TouchControls {
+                         let Some(profile) = self.touchpad.as_ref() else {
+                             return false;
+                         };
+-                        let Some(button) = profile.layout(Context::World).builtins.get(&edit.control)
++                        let Some(button) = profile.layout(context).builtins.get(&edit.control)
+                         else {
+                             return false;
+                         };
+@@ -1095,13 +1129,13 @@ impl TouchControls {
+                     }
+                     return false;
+                 }
+-                let Some(control) = self.world_builtin_at(point, aspect) else {
++                let Some(control) = self.builtin_at(context, point, aspect) else {
+                     return false;
+                 };
+                 let Some(profile) = self.touchpad.as_ref() else {
+                     return false;
+                 };
+-                let Some(button) = profile.layout(Context::World).builtins.get(&control) else {
++                let Some(button) = profile.layout(context).builtins.get(&control) else {
+                     return false;
+                 };
+                 let center = button.geometry.placement(aspect, false).center;
+@@ -1113,13 +1147,14 @@ impl TouchControls {
+                     geometry.height,
+                     geometry.opacity,
+                 ];
+-                self.layout_history.push((control, before));
++                self.layout_history.push((scene, control, before));
+                 if self.layout_history.len() > 24 {
+                     self.layout_history.remove(0);
+                 }
+                 self.edit = Some(Edit {
+                     finger: id,
+                     control,
++                    scene,
+                     grab: [point[0] - center[0], point[1] - center[1]],
+                     pinch: None,
+                     moved: false,
+@@ -1139,7 +1174,7 @@ impl TouchControls {
+                     let Some(profile) = self.touchpad.as_ref() else {
+                         return false;
+                     };
+-                    let Some(button) = profile.layout(Context::World).builtins.get(&control) else {
++                    let Some(button) = profile.layout(context).builtins.get(&control) else {
+                         return false;
+                     };
+                     let center = button.geometry.placement(aspect, false).center;
+@@ -1151,7 +1186,7 @@ impl TouchControls {
+                     let Some(profile) = self.touchpad.as_mut() else {
+                         return false;
+                     };
+-                    let Some(button) = profile.layout_mut(Context::World).builtins.get_mut(&control)
++                    let Some(button) = profile.layout_mut(context).builtins.get_mut(&control)
+                     else {
+                         return false;
+                     };
+@@ -1168,7 +1203,7 @@ impl TouchControls {
+                 let Some(profile) = self.touchpad.as_mut() else {
+                     return false;
+                 };
+-                let Some(button) = profile.layout_mut(Context::World).builtins.get_mut(&control) else {
++                let Some(button) = profile.layout_mut(context).builtins.get_mut(&control) else {
+                     return false;
+                 };
+                 button.geometry.x = (point[0] - grab[0]).clamp(0.0, 1.0);
+@@ -1201,7 +1236,7 @@ impl TouchControls {
+                     };
+                     if let Some(profile) = self.touchpad.as_mut()
+                         && let Some(button) =
+-                            profile.layout_mut(Context::World).builtins.get_mut(&control)
++                            profile.layout_mut(context).builtins.get_mut(&control)
+                     {
+                         button.geometry.opacity = next;
+                     }
+@@ -1226,11 +1261,13 @@ impl TouchControls {
+ 
+     /// Undoes the editor's last change (the panel's "撤销布局" row).
+     pub fn layout_undo(&mut self) -> bool {
+-        let Some((control, [x, y, width, height, opacity])) = self.layout_history.pop() else {
++        let Some((scene, control, [x, y, width, height, opacity])) = self.layout_history.pop()
++        else {
+             return false;
+         };
++        let context = scene_context(scene);
+         if let Some(profile) = self.touchpad.as_mut()
+-            && let Some(button) = profile.layout_mut(Context::World).builtins.get_mut(&control)
++            && let Some(button) = profile.layout_mut(context).builtins.get_mut(&control)
+         {
+             button.geometry.x = x;
+             button.geometry.y = y;
+@@ -1242,27 +1279,40 @@ impl TouchControls {
+         true
+     }
+ 
+-    /// Writes the world layout's built-in positions where the game reads them
+-    /// back at the next start: `touch-overrides.json`, beside `touchpad.json`.
++    /// Writes each scene's built-in controls where the game reads them back at
++    /// the next start: `touch-overrides.json`, beside `touchpad.json`. The
++    /// world is `builtins` (as it always was), the menus are `scenes`.
+     fn save_layout_overrides(&self) {
+         let (Some(home), Some(profile)) = (&self.home, &self.touchpad) else {
+             return;
+         };
+-        let mut builtins = serde_json::Map::new();
+-        for (index, button) in &profile.layout(Context::World).builtins {
+-            let geometry = &button.geometry;
+-            builtins.insert(
+-                index.to_string(),
+-                serde_json::json!({
+-                    "x": geometry.x,
+-                    "y": geometry.y,
+-                    "width": geometry.width,
+-                    "height": geometry.height,
+-                    "opacity": geometry.opacity,
+-                }),
+-            );
+-        }
+-        let text = serde_json::json!({"version": 1, "builtins": builtins}).to_string();
++        let scene = |context: Context| {
++            let mut builtins = serde_json::Map::new();
++            for (index, button) in &profile.layout(context).builtins {
++                let geometry = &button.geometry;
++                builtins.insert(
++                    index.to_string(),
++                    serde_json::json!({
++                        "x": geometry.x,
++                        "y": geometry.y,
++                        "width": geometry.width,
++                        "height": geometry.height,
++                        "opacity": geometry.opacity,
++                    }),
++                );
++            }
++            serde_json::Value::Object(builtins)
++        };
++        let text = serde_json::json!({
++            "version": 1,
++            "builtins": scene(Context::World),
++            "scenes": {
++                "inventory": scene(Context::Inventory),
++                "pause": scene(Context::Pause),
++                "chat": scene(Context::Chat),
++            },
++        })
++        .to_string();
+         if let Err(e) = std::fs::write(home.join("touch-overrides.json"), text) {
+             log::warn!("the touch layout overrides were not written: {e}");
+         }
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 3bb1f7e..f80c3d7 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4877,7 +4877,7 @@ impl Game<'_> {
+     /// itself, so it matches the rest of the UI. Ten compact rows, so the
+     /// panel still fits a phone's GUI height.
+     #[cfg(target_os = "ios")]
+-    const TOUCH_HUB_ROWS: usize = 13;
++    const TOUCH_HUB_ROWS: usize = 14;
+ 
+     #[cfg(target_os = "ios")]
+     fn touch_hub_layout(&self, batch: &HudBatch) -> ([f32; 4], [f32; 4]) {
+@@ -4949,6 +4949,12 @@ impl Game<'_> {
+             ),
+             ("虚拟鼠标", "…".to_owned()),
+             ("撤销布局", "一步".to_owned()),
++            ("编辑场景", match settings.edit_scene {
++                1 => "背包".to_owned(),
++                2 => "暂停".to_owned(),
++                3 => "聊天".to_owned(),
++                _ => "世界".to_owned(),
++            }),
+             ("恢复默认", "清空".to_owned()),
+         ];
+         for (i, (name, value)) in rows.iter().enumerate() {
+@@ -4993,6 +4999,14 @@ impl Game<'_> {
+             return;
+         }
+         if row == 12 {
++            let settings = &mut self.touch.settings;
++            settings.edit_scene = (settings.edit_scene + 1) % 4;
++            let scene = settings.edit_scene;
++            self.touch
++                .save_touch_option("editScene", serde_json::json!(scene));
++            return;
++        }
++        if row == 13 {
+             self.touch.layout_reset();
+             return;
+         }

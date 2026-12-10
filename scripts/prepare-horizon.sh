@@ -192,6 +192,9 @@ touch_patches=(
     # The panel's "恢复默认" row drops touch-overrides.json and reloads the
     # launcher's layout.
     ios-touch-layout-reset
+    # The editor's scene row: the world, the inventory, the pause screen or
+    # chat, each kept in touch-overrides.json.
+    ios-touch-edit-scenes
 )
 removed_touch_patches=()
 restore_touch_overlay() {
