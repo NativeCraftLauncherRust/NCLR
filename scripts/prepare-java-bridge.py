@@ -42,15 +42,18 @@ ENGINE_EDITS = (
      "        world_root: PathBuf::new(),\n        java_tick: 0,"),
 )
 BRIDGE_FILES = (Path("src/server_protocol.rs"),)
+# ios.patch carries both on a tree prepared by this port; these keep a tree made by
+# an older patch correct. Each edit skips itself once its result is already there.
 BRIDGE_EDITS = (
     (Path("src/lib.rs"), "pub mod runtime;",
      "pub mod runtime;\npub mod server_protocol;"),
-    (Path("Cargo.toml"), 'horizon-port-pack = { path = "../horizon-port-pack" }',
+    (Path("Cargo.toml"),
+     'horizon-port-pack = { path = "../horizon-port-pack" }\nserde_json',
      'horizon-port-pack = { path = "../horizon-port-pack" }\n'
      "# The game's server tick: the bridge answers it with the mods' actions.\n"
-     'horizon-client = { path = "../horizon-client", default-features = false }'),
+     'horizon-client = { path = "../horizon-client", default-features = false }\n'
+     'serde_json'),
 )
-
 
 def git(directory, *args, capture=False):
     return subprocess.run(
