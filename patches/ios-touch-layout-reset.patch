@@ -1,0 +1,60 @@
+diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon-client-render/src/touch/touchpad.rs
+index b5935bf..10f6d88 100644
+--- a/crates/horizon-client-render/src/touch/touchpad.rs
++++ b/crates/horizon-client-render/src/touch/touchpad.rs
+@@ -1213,6 +1213,17 @@ impl TouchControls {
+         }
+     }
+ 
++    /// Drops the editor's overrides and returns to the launcher's layout.
++    pub fn layout_reset(&mut self) -> bool {
++        let Some(home) = &self.home else {
++            return false;
++        };
++        let _ = std::fs::remove_file(home.join("touch-overrides.json"));
++        self.touchpad = Some(Profile::load(home));
++        self.layout_history.clear();
++        true
++    }
++
+     /// Undoes the editor's last change (the panel's "撤销布局" row).
+     pub fn layout_undo(&mut self) -> bool {
+         let Some((control, [x, y, width, height, opacity])) = self.layout_history.pop() else {
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index e548d89..3bb1f7e 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4877,7 +4877,7 @@ impl Game<'_> {
+     /// itself, so it matches the rest of the UI. Ten compact rows, so the
+     /// panel still fits a phone's GUI height.
+     #[cfg(target_os = "ios")]
+-    const TOUCH_HUB_ROWS: usize = 12;
++    const TOUCH_HUB_ROWS: usize = 13;
+ 
+     #[cfg(target_os = "ios")]
+     fn touch_hub_layout(&self, batch: &HudBatch) -> ([f32; 4], [f32; 4]) {
+@@ -4949,6 +4949,7 @@ impl Game<'_> {
+             ),
+             ("虚拟鼠标", "…".to_owned()),
+             ("撤销布局", "一步".to_owned()),
++            ("恢复默认", "清空".to_owned()),
+         ];
+         for (i, (name, value)) in rows.iter().enumerate() {
+             let row_y = ry + i as f32 * row_height;
+@@ -4986,11 +4987,15 @@ impl Game<'_> {
+         if !(0..Self::TOUCH_HUB_ROWS as i32).contains(&row) || cx < rx || cx >= rx + rw {
+             return;
+         }
+-        // Undo is an action, not a setting: it changes the layout itself.
++        // Undo and reset are actions, not settings: they change the layout.
+         if row == 11 {
+             self.touch.layout_undo();
+             return;
+         }
++        if row == 12 {
++            self.touch.layout_reset();
++            return;
++        }
+         let (key, value) = {
+             let settings = &mut self.touch.settings;
+             match row {

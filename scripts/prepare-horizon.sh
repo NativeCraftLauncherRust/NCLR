@@ -189,6 +189,9 @@ touch_patches=(
     # The panel squeezes its rows when the GUI is short instead of running off
     # the screen.
     ios-touch-hub-fit
+    # The panel's "恢复默认" row drops touch-overrides.json and reloads the
+    # launcher's layout.
+    ios-touch-layout-reset
 )
 removed_touch_patches=()
 restore_touch_overlay() {
