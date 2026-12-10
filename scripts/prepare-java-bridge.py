@@ -36,14 +36,36 @@ ENGINE_EDITS = (
      "    world_root: PathBuf,\n    carrier_retention_snapshot",
      "    world_root: PathBuf,\n"
      "    /// Server ticks handed to the Java mod bridge, when one is installed.\n"
-     "    java_tick: i64,\n    java_chat: Vec<(String, String)>,\n    carrier_retention_snapshot"),
+     "    java_tick: i64,\n    java_chat: Vec<(String, String)>,\n"
+     "    java_block_breaks: Vec<horizon_client::java_server_tick::JavaBlockBreak>,\n"
+     "    java_world_revision: i64,\n"
+     "    carrier_retention_snapshot"),
     (Path("crates/horizon-client/src/game.rs"),
      "        world_root: PathBuf::new(),",
-     "        world_root: PathBuf::new(),\n        java_tick: 0,\n        java_chat: Vec::new(),"),
+     "        world_root: PathBuf::new(),\n        java_tick: 0,\n        java_chat: Vec::new(),\n"
+     "        java_block_breaks: Vec::new(),\n        java_world_revision: 0,"),
     (Path("crates/horizon-client/src/game/network/lan/mod.rs"),
      "        let conn = g.conn;\n        self.detect_rate_spam(conn, false);",
      "        let conn = g.conn;\n        self.java_player_chatted(sender, text);\n"
      "        self.detect_rate_spam(conn, false);"),
+    (Path("crates/horizon-client/src/game.rs"),
+     "        let broken = state;\n        let facts = self.res.facts().get(state).clone();",
+     "        use horizon_client::java_server_tick::JavaBreakResult;\n"
+     "        let (java_break, java_request) = self.java_before_player_break(pos, state);\n"
+     "        match java_break {\n"
+     "            JavaBreakResult::Cancel => return Ok(false),\n"
+     "            JavaBreakResult::Handled => return Ok(self.world.block(pos[0], pos[1], pos[2]) != state),\n"
+     "            _ if java_request.is_some() && self.world.block(pos[0], pos[1], pos[2]) != state => return Ok(false),\n"
+     "            _ => {}\n"
+     "        }\n"
+     "        let broken = state;\n        let facts = self.res.facts().get(state).clone();"),
+    (Path("crates/horizon-client/src/game.rs"),
+     "        self.pending.clear(pos);\n        self.process_level_events()?;\n        Ok(removed)",
+     "        self.pending.clear(pos);\n        self.process_level_events()?;\n"
+     "        if removed && let Some(request) = java_request {\n"
+     "            self.java_player_broke_block(request, state, matches!(java_break, JavaBreakResult::ContinueWithCallback));\n"
+     "        }\n"
+     "        Ok(removed)"),
 )
 BRIDGE_FILES = (Path("src/server_protocol.rs"),)
 def git(directory, *args, capture=False):

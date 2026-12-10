@@ -1,4 +1,65 @@
 use super::*;
+use horizon_client::java_server_tick::{
+    self, JavaAction, JavaBlockBreak, JavaBreakRequest, JavaBreakResult, JavaPlayer, JavaTick,
+    JavaWorld,
+};
+
+impl JavaWorld for Game<'_> {
+    fn block(&self, dimension: &str, position: [i32; 3]) -> Option<String> {
+        self.block_state_string(self.level_block_state(self.level(dimension)?, position)?)
+    }
+
+    fn light(&self, dimension: &str, position: [i32; 3]) -> Option<u8> {
+        let level = self.level(dimension)?;
+        let sky = self.level_brightness(level, mod_api::LightLayer::Sky, position)? as u8;
+        let block = self.level_brightness(level, mod_api::LightLayer::Block, position)? as u8;
+        Some((sky << 4) | block)
+    }
+
+    fn chunk_revision(&self, dimension: &str, cx: i32, cz: i32) -> i64 {
+        let Some(level) = self.level(dimension) else {
+            return -2;
+        };
+        self.native_level_view_world(level)
+            .is_some_and(|world| world.loaded(cx * 16, cz * 16))
+            .then_some(self.java_tick.wrapping_mul(1 << 20) ^ self.java_world_revision)
+            .unwrap_or(-2)
+    }
+
+    fn section_ids(
+        &self,
+        dimension: &str,
+        cx: i32,
+        sy: i32,
+        cz: i32,
+        out: &mut [i32],
+    ) -> Option<bool> {
+        if out.len() < 4096 {
+            return Some(false);
+        }
+        let world = self.native_level_view_world(self.level(dimension)?)?;
+        let bx = cx * 16;
+        let bz = cz * 16;
+        for y in 0..16 {
+            for z in 0..16 {
+                for x in 0..16 {
+                    if !world.loaded(bx + x, bz + z) {
+                        return Some(false);
+                    }
+                    let id = world.block(bx + x, sy * 16 + y, bz + z);
+                    out[((y * 16 + z) * 16 + x) as usize] = id.0 as i32;
+                }
+            }
+        }
+        Some(true)
+    }
+
+    fn state_name(&self, id: i32) -> Option<String> {
+        u32::try_from(id)
+            .ok()
+            .and_then(|id| self.block_state_string(horizon_world::registry::BlockStateId(id)))
+    }
+}
 
 /// A u128 UUID in the hyphenated form Java's UUID.toString writes.
 fn hyphenated(uuid: u128) -> String {
@@ -15,25 +76,74 @@ fn hyphenated(uuid: u128) -> String {
 
 impl Game<'_> {
     pub(in crate::game) fn java_player_chatted(&mut self, sender: u128, text: &str) {
-        if horizon_client::java_server_tick::installed() && self.java_chat.len() < 256 {
+        if java_server_tick::installed() && self.java_chat.len() < 256 {
             self.java_chat.push((hyphenated(sender), text.to_owned()));
         }
     }
 
+    pub(in crate::game) fn java_before_player_break(
+        &mut self,
+        position: [i32; 3],
+        state: horizon_world::registry::BlockStateId,
+    ) -> (JavaBreakResult, Option<JavaBreakRequest>) {
+        if !java_server_tick::installed() {
+            return (JavaBreakResult::Continue, None);
+        }
+        let (Some(player), Some(state)) =
+            (self.native_acting_player(), self.block_state_string(state))
+        else {
+            return (JavaBreakResult::Continue, None);
+        };
+        let request = JavaBreakRequest {
+            block: JavaBlockBreak {
+                uuid: hyphenated(player.uuid()),
+                dimension: self.dim.id().to_owned(),
+                position,
+                state,
+            },
+            selected: self.selected as i32,
+        };
+        let (decision, actions) = java_server_tick::before_break(&request, self);
+        for action in actions {
+            self.apply_java_action(action);
+        }
+        (decision, Some(request))
+    }
+
+    pub(in crate::game) fn java_player_broke_block(
+        &mut self,
+        request: JavaBreakRequest,
+        state: horizon_world::registry::BlockStateId,
+        run_callback: bool,
+    ) {
+        let mut block = request.block;
+        if let Some(state) = self.block_state_string(state) {
+            block.state = state;
+        }
+        if run_callback {
+            for action in java_server_tick::after_break(&block, self) {
+                self.apply_java_action(action);
+            }
+        }
+        if self.java_block_breaks.len() < 256 {
+            self.java_block_breaks.push(block);
+        }
+    }
+
     /// Hands the tick to the Java mod bridge, if one is installed: every placed
-    /// player as the mods see them, then the lines the mods sent. Called after the
-    /// last level ticked, inside the server thread; no bridge means one check.
+    /// player as the mods see them, then applies the actions they requested.
+    /// Called after the last level ticked, on the server thread.
     pub(in crate::game) fn java_server_tick(&mut self, server: bool, running: bool) {
-        if !server || !horizon_client::java_server_tick::installed() {
+        if !server || !java_server_tick::installed() {
             return;
         }
-        let players: Vec<horizon_client::java_server_tick::JavaPlayer> = self
+        let players: Vec<JavaPlayer> = self
             .lan
             .as_ref()
             .map(|host| {
                 host.hub
                     .online_players()
-                    .map(|guest| horizon_client::java_server_tick::JavaPlayer {
+                    .map(|guest| JavaPlayer {
                         uuid: hyphenated(guest.uuid),
                         name: guest.name.clone(),
                         position: guest.position,
@@ -47,6 +157,24 @@ impl Game<'_> {
                         permission: guest.permission,
                         sneaking: guest.sneaking,
                         input: guest.input,
+                        inventory: guest
+                            .inventory
+                            .iter()
+                            .take(36)
+                            .chain(
+                                std::iter::repeat(&None)
+                                    .take(36usize.saturating_sub(guest.inventory.len())),
+                            )
+                            .chain(guest.armor.iter().rev())
+                            .chain(std::iter::once(&guest.offhand))
+                            .map(|slot| {
+                                slot.as_ref().map_or_else(String::new, |item| {
+                                    horizon_client::snbt::to_snbt(
+                                        &horizon_items::item_nbt::item_to_nbt(item),
+                                    )
+                                })
+                            })
+                            .collect(),
                     })
                     .collect()
             })
@@ -55,37 +183,94 @@ impl Game<'_> {
             return;
         }
         self.java_tick = self.java_tick.wrapping_add(1);
-        let tick = horizon_client::java_server_tick::JavaTick {
+        let tick = JavaTick {
             number: self.java_tick,
             dedicated: self.is_dedicated_server(),
             world: self.world_root.clone(),
             players,
             chat: std::mem::take(&mut self.java_chat),
+            broken_blocks: std::mem::take(&mut self.java_block_breaks),
         };
         // The bridge's own lock is released when `tick` returns: what it asked for
         // reaches the game here.
-        for line in horizon_client::java_server_tick::tick(tick) {
-            self.java_line(line);
+        for action in java_server_tick::tick(tick, self) {
+            self.apply_java_action(action);
         }
     }
 
-    /// Delivers one line a mod sent.
-    fn java_line(&mut self, line: horizon_client::java_server_tick::JavaLine) {
-        use horizon_client::java_server_tick::JavaLine;
+    fn apply_java_action(&mut self, action: JavaAction) {
         use horizon_client::text::Text;
-        match line {
-            JavaLine::Broadcast(text) => self.native_broadcast(Text::literal(text)),
-            JavaLine::Tell { uuid, text } => {
+        match action {
+            JavaAction::Broadcast(text) => self.native_broadcast(Text::literal(text)),
+            JavaAction::Tell { uuid, text } => {
                 let Some(player) = self.java_player(&uuid) else {
                     return;
                 };
                 self.player_tell(player, Text::literal(text));
             }
-            JavaLine::Overlay { uuid, text } => {
+            JavaAction::Overlay { uuid, text } => {
                 let Some(player) = self.java_player(&uuid) else {
                     return;
                 };
                 self.player_action_bar(player, Text::literal(text));
+            }
+            JavaAction::SetBlock {
+                dimension,
+                position,
+                state,
+            } => {
+                let mut changed = false;
+                if let Some(level) = self.level(&dimension)
+                    && let Some(state) = self.block_state_id(&state)
+                {
+                    let flags =
+                        mod_api::BlockUpdateFlags::NEIGHBORS | mod_api::BlockUpdateFlags::CLIENTS;
+                    changed = self
+                        .level_set_block(level, position, state, flags)
+                        .unwrap_or(false);
+                }
+                if changed {
+                    self.java_world_revision = self.java_world_revision.wrapping_add(1);
+                }
+            }
+            JavaAction::DropItem {
+                dimension,
+                position: [x, y, z],
+                velocity,
+                item,
+                count,
+            } => {
+                if let Some(level) = self.level(&dimension)
+                    && self.level_is_loaded(level, [x, y, z].map(|axis| axis.floor() as i32))
+                {
+                    self.level_spawn_item_with_motion(
+                        level,
+                        x,
+                        y,
+                        z,
+                        ItemStack::new(&item, count),
+                        velocity,
+                        10,
+                    );
+                }
+            }
+            JavaAction::SetSlot { uuid, slot, item } => {
+                if slot >= 41 {
+                    return;
+                }
+                let Some(player) = self.java_player(&uuid) else {
+                    return;
+                };
+                let stack = match item {
+                    Some(item) => {
+                        let Some(stack) = self.item_from_snbt(&item) else {
+                            return;
+                        };
+                        Some(stack)
+                    }
+                    None => None,
+                };
+                let _ = self.player_set_inventory_slot(player, slot as u32, stack);
             }
         }
     }

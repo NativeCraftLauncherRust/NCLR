@@ -1,5 +1,10 @@
 use crate::events::{self, Event, Player};
-use horizon_client::java_server_tick::{JavaLine, JavaPlayer, JavaSink, JavaTick, Protocol};
+use crate::world::{self, Blocks};
+use horizon_client::java_server_tick::{
+    JavaAction, JavaBlockBreak, JavaBreakRequest, JavaBreakResult, JavaPlayer, JavaTick, JavaWorld,
+    Protocol,
+};
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -8,49 +13,201 @@ use std::path::PathBuf;
 pub struct ServerProtocol {
     world: PathBuf,
     online: BTreeSet<String>,
+    inventories: BTreeMap<String, Vec<String>>,
+}
+
+struct BorrowedBlocks<'a>(&'a dyn JavaWorld);
+
+impl Blocks for BorrowedBlocks<'_> {
+    fn block(&self, dimension: &str, x: i32, y: i32, z: i32) -> Option<String> {
+        self.0.block(dimension, [x, y, z])
+    }
+
+    fn light(&self, dimension: &str, x: i32, y: i32, z: i32) -> Option<u8> {
+        self.0.light(dimension, [x, y, z])
+    }
+
+    fn chunk_revision(&self, dimension: &str, cx: i32, cz: i32) -> i64 {
+        self.0.chunk_revision(dimension, cx, cz)
+    }
+
+    fn section_ids(
+        &self,
+        dimension: &str,
+        cx: i32,
+        sy: i32,
+        cz: i32,
+        out: &mut [i32],
+    ) -> Option<bool> {
+        self.0.section_ids(dimension, cx, sy, cz, out)
+    }
+
+    fn state_name(&self, id: i32) -> Option<String> {
+        self.0.state_name(id)
+    }
 }
 
 impl Protocol for ServerProtocol {
-    fn tick(&mut self, tick: JavaTick, out: &mut dyn JavaSink) {
-        let players: Vec<Player> = tick.players.iter().map(player).collect();
-        let online: BTreeSet<String> = players.iter().map(|player| player.uuid.clone()).collect();
+    fn tick(&mut self, tick: JavaTick, world: &dyn JavaWorld) -> Vec<JavaAction> {
         let changed_world = self.world != tick.world || tick.number == 1;
-        let mut events: Vec<_> = self.online.iter()
+        let players: Vec<Player> = tick
+            .players
+            .iter()
+            .map(|snapshot| {
+                let mut player = player(snapshot);
+                if changed_world
+                    || self.inventories.get(&snapshot.uuid) != Some(&snapshot.inventory)
+                {
+                    player.inventory = Some(snapshot.inventory.clone());
+                }
+                player
+            })
+            .collect();
+        let online: BTreeSet<String> = players.iter().map(|player| player.uuid.clone()).collect();
+        let mut events: Vec<_> = self
+            .online
+            .iter()
             .filter(|uuid| changed_world || !online.contains(*uuid))
             .map(|uuid| Event::Left { uuid: uuid.clone() })
             .collect();
-        events.extend(online.iter()
-            .filter(|uuid| changed_world || !self.online.contains(*uuid))
-            .map(|uuid| Event::Joined { uuid: uuid.clone() }));
-        events.extend(tick.chat.into_iter()
-            .filter(|(uuid, _)| online.contains(uuid))
-            .map(|(uuid, text)| Event::Chat { uuid, text }));
-        if let Err(error) = events::server_tick(tick.number, tick.dedicated, &tick.world, &players, &events) {
+        events.extend(
+            online
+                .iter()
+                .filter(|uuid| changed_world || !self.online.contains(*uuid))
+                .map(|uuid| Event::Joined { uuid: uuid.clone() }),
+        );
+        events.extend(
+            tick.chat
+                .into_iter()
+                .filter(|(uuid, _)| online.contains(uuid))
+                .map(|(uuid, text)| Event::Chat { uuid, text }),
+        );
+        events.extend(
+            tick.broken_blocks
+                .into_iter()
+                .filter(|event| {
+                    players.iter().any(|player| {
+                        player.uuid == event.uuid && player.dimension == event.dimension
+                    })
+                })
+                .map(|event| Event::Block {
+                    uuid: event.uuid,
+                    position: event.position,
+                    state: event.state,
+                    placed: false,
+                }),
+        );
+        let result = world::with_blocks(&BorrowedBlocks(world), || {
+            events::server_tick(tick.number, tick.dedicated, &tick.world, &players, &events)
+        });
+        // A failed callback can leave half a batch in the bridge's queue.
+        let actions = events::take_actions();
+        if let Err(error) = result {
             log::warn!("Java mods: the server tick failed: {error}");
-            return;
+            return Vec::new();
         }
         self.world = tick.world;
         self.online = online;
-        for action in events::take_actions() {
-            match action {
-                events::Action::Broadcast { text } => {
-                    out.line(JavaLine::Broadcast(plain(&text)));
-                }
-                events::Action::Tell { uuid, text } => {
-                    out.line(JavaLine::Tell {
-                        uuid,
-                        text: plain(&text),
-                    });
-                }
-                events::Action::Overlay { uuid, text } => {
-                    out.line(JavaLine::Overlay {
-                        uuid,
-                        text: plain(&text),
-                    });
-                }
-                other => println!("[java] the game has no route for: {other:?}"),
+        self.inventories = tick
+            .players
+            .into_iter()
+            .map(|p| (p.uuid, p.inventory))
+            .collect();
+        for action in &actions {
+            if let events::Action::SetSlot { uuid, .. } = action {
+                self.inventories.remove(uuid);
             }
         }
+        actions.into_iter().filter_map(game_action).collect()
+    }
+
+    fn before_break(
+        &mut self,
+        request: &JavaBreakRequest,
+        world: &dyn JavaWorld,
+    ) -> (JavaBreakResult, Vec<JavaAction>) {
+        let b = &request.block;
+        let result = world::with_blocks(&BorrowedBlocks(world), || {
+            events::break_block(
+                &b.uuid,
+                &b.dimension,
+                b.position,
+                &b.state,
+                request.selected,
+            )
+        });
+        let actions = events::take_actions();
+        let decision = match result {
+            Ok(events::BreakResult::Cancelled) => JavaBreakResult::Cancel,
+            Ok(events::BreakResult::Horizon { after: true }) => {
+                JavaBreakResult::ContinueWithCallback
+            }
+            Ok(events::BreakResult::Horizon { after: false }) => JavaBreakResult::Continue,
+            Ok(events::BreakResult::Java) => JavaBreakResult::Handled,
+            Err(error) => {
+                log::warn!("Java mods: block break callback failed: {error}");
+                self.inventories.remove(&b.uuid);
+                return (JavaBreakResult::Continue, Vec::new());
+            }
+        };
+        self.inventories.remove(&b.uuid);
+        (
+            decision,
+            actions.into_iter().filter_map(game_action).collect(),
+        )
+    }
+
+    fn after_break(&mut self, block: &JavaBlockBreak, world: &dyn JavaWorld) -> Vec<JavaAction> {
+        let result = world::with_blocks(&BorrowedBlocks(world), || {
+            events::after_break(&block.uuid, &block.dimension, block.position, &block.state)
+        });
+        let actions = events::take_actions();
+        self.inventories.remove(&block.uuid);
+        if let Err(error) = result {
+            log::warn!("Java mods: block break completion callback failed: {error}");
+            return Vec::new();
+        }
+        actions.into_iter().filter_map(game_action).collect()
+    }
+}
+
+fn game_action(action: events::Action) -> Option<JavaAction> {
+    match action {
+        events::Action::Broadcast { text } => Some(JavaAction::Broadcast(plain(&text))),
+        events::Action::Tell { uuid, text } => Some(JavaAction::Tell {
+            uuid,
+            text: plain(&text),
+        }),
+        events::Action::Overlay { uuid, text } => Some(JavaAction::Overlay {
+            uuid,
+            text: plain(&text),
+        }),
+        events::Action::SetBlock {
+            dimension,
+            position,
+            state,
+        } => Some(JavaAction::SetBlock {
+            dimension,
+            position,
+            state,
+        }),
+        events::Action::DropItem {
+            dimension,
+            position,
+            velocity,
+            item,
+            count,
+        } if count > 0 => Some(JavaAction::DropItem {
+            dimension,
+            position,
+            velocity,
+            item,
+            count: count as u32,
+        }),
+        events::Action::SetSlot { uuid, slot, item } => {
+            Some(JavaAction::SetSlot { uuid, slot, item })
+        }
+        _ => None,
     }
 }
 

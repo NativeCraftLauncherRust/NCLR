@@ -23,6 +23,7 @@ pub struct JavaPlayer {
     pub permission: u8,
     pub sneaking: bool,
     pub input: u8,
+    pub inventory: Vec<String>,
 }
 
 /// A server tick as Java mods hear it.
@@ -35,28 +36,90 @@ pub struct JavaTick {
     pub world: std::path::PathBuf,
     pub players: Vec<JavaPlayer>,
     pub chat: Vec<(String, String)>,
+    pub broken_blocks: Vec<JavaBlockBreak>,
 }
 
-/// A line a mod sent for the game to deliver.
-pub enum JavaLine {
+pub struct JavaBlockBreak {
+    pub uuid: String,
+    pub dimension: String,
+    pub position: [i32; 3],
+    pub state: String,
+}
+
+pub struct JavaBreakRequest {
+    pub block: JavaBlockBreak,
+    pub selected: i32,
+}
+
+#[derive(Clone, Copy)]
+pub enum JavaBreakResult {
+    Continue,
+    ContinueWithCallback,
+    Cancel,
+    Handled,
+}
+
+/// Read access borrowed from the authoritative game for this tick.
+pub trait JavaWorld {
+    fn block(&self, dimension: &str, position: [i32; 3]) -> Option<String>;
+    fn light(&self, _dimension: &str, _position: [i32; 3]) -> Option<u8> {
+        None
+    }
+    fn chunk_revision(&self, _dimension: &str, _cx: i32, _cz: i32) -> i64 {
+        -1
+    }
+    fn section_ids(
+        &self,
+        _dimension: &str,
+        _cx: i32,
+        _sy: i32,
+        _cz: i32,
+        _out: &mut [i32],
+    ) -> Option<bool> {
+        None
+    }
+    fn state_name(&self, _id: i32) -> Option<String> {
+        None
+    }
+}
+
+/// A request a mod sent for the game to apply after the Java call returns.
+pub enum JavaAction {
     /// A system line in every player's chat.
     Broadcast(String),
     /// A system line in one player's chat.
     Tell { uuid: String, text: String },
     /// A line over one player's hotbar.
     Overlay { uuid: String, text: String },
-}
-
-/// Where the protocol leaves what the mods asked for. The game applies the lines
-/// after the protocol returns, so the protocol never touches the game.
-pub trait JavaSink {
-    fn line(&mut self, line: JavaLine);
+    SetBlock {
+        dimension: String,
+        position: [i32; 3],
+        state: String,
+    },
+    DropItem {
+        dimension: String,
+        position: [f64; 3],
+        velocity: [f64; 3],
+        item: String,
+        count: u32,
+    },
+    SetSlot {
+        uuid: String,
+        slot: usize,
+        item: Option<String>,
+    },
 }
 
 /// What the bridge does with a tick.
 pub trait Protocol: Send {
     /// One server tick, after the last level ticked.
-    fn tick(&mut self, tick: JavaTick, out: &mut dyn JavaSink);
+    fn tick(&mut self, tick: JavaTick, world: &dyn JavaWorld) -> Vec<JavaAction>;
+    fn before_break(
+        &mut self,
+        request: &JavaBreakRequest,
+        world: &dyn JavaWorld,
+    ) -> (JavaBreakResult, Vec<JavaAction>);
+    fn after_break(&mut self, block: &JavaBlockBreak, world: &dyn JavaWorld) -> Vec<JavaAction>;
 }
 
 /// A bridge's protocol, built once and shared by the server thread.
@@ -88,21 +151,27 @@ pub fn installed() -> bool {
 
 /// Hands one tick to the installed bridge, if any, and collects what it asked
 /// the game to deliver. A poisoned lock still yields its protocol.
-pub fn tick(tick: JavaTick) -> Vec<JavaLine> {
-    let Some(bridge) = BRIDGE.get() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
+pub fn tick(tick: JavaTick, world: &dyn JavaWorld) -> Vec<JavaAction> {
+    with_protocol(|protocol| protocol.tick(tick, world)).unwrap_or_default()
+}
+
+pub fn before_break(
+    request: &JavaBreakRequest,
+    world: &dyn JavaWorld,
+) -> (JavaBreakResult, Vec<JavaAction>) {
+    with_protocol(|protocol| protocol.before_break(request, world))
+        .unwrap_or((JavaBreakResult::Continue, Vec::new()))
+}
+
+pub fn after_break(block: &JavaBlockBreak, world: &dyn JavaWorld) -> Vec<JavaAction> {
+    with_protocol(|protocol| protocol.after_break(block, world)).unwrap_or_default()
+}
+
+fn with_protocol<T>(call: impl FnOnce(&mut dyn Protocol) -> T) -> Option<T> {
+    let bridge = BRIDGE.get().filter(|_| ACTIVE.load(Ordering::Acquire))?;
     let mut protocol = bridge
         .protocol
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    protocol.tick(tick, &mut out);
-    out
-}
-
-impl JavaSink for Vec<JavaLine> {
-    fn line(&mut self, line: JavaLine) {
-        self.push(line);
-    }
+    Some(call(protocol.as_mut()))
 }
