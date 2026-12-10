@@ -168,6 +168,8 @@ touch_patches=(
     # The bubble's panel is drawn by the game: touch settings in the game's
     # own UI, with the bubble only opening and closing it.
     ios-touch-hub-panel
+    # A change made in that panel goes back to keymap.json, not only this run.
+    ios-touch-hub-persist
 )
 removed_touch_patches=()
 restore_touch_overlay() {

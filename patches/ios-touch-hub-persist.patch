@@ -1,0 +1,104 @@
+diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon-client-render/src/touch/touchpad.rs
+index 3cf777c..547182b 100644
+--- a/crates/horizon-client-render/src/touch/touchpad.rs
++++ b/crates/horizon-client-render/src/touch/touchpad.rs
+@@ -998,6 +998,30 @@ impl TouchControls {
+         controls
+     }
+ 
++    /// Writes one of the in-game panel's settings back to `keymap.json`,
++    /// keeping the file's other keys (the launcher's own save may drop the
++    /// ones it does not know).
++    pub fn save_touch_option(&self, key: &str, value: serde_json::Value) {
++        let Some(home) = &self.home else {
++            return;
++        };
++        let path = home.join("keymap.json");
++        let mut json: serde_json::Value = std::fs::read(&path)
++            .ok()
++            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
++            .unwrap_or_else(|| serde_json::json!({}));
++        let Some(map) = json.as_object_mut() else {
++            return;
++        };
++        map.insert(key.to_owned(), value);
++        let Ok(text) = serde_json::to_string_pretty(&json) else {
++            return;
++        };
++        if let Err(e) = std::fs::write(&path, text) {
++            log::warn!("the touch setting {key} was not written: {e}");
++        }
++    }
++
+     pub fn has_touchpad(&self) -> bool {
+         self.touchpad.is_some()
+     }
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 26015dd..3d0be86 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4957,29 +4957,42 @@ impl Game<'_> {
+         if !(0..5).contains(&row) || cx < rx || cx >= rx + rw {
+             return;
+         }
+-        let settings = &mut self.touch.settings;
+-        match row {
+-            0 => {
+-                let next = (settings.sensitivity + 0.1).min(2.0);
+-                settings.sensitivity = if next <= 0.5 { 2.0 } else { next };
+-            }
+-            1 => {
+-                let next = (settings.hitbox + 0.25).min(2.25);
+-                settings.hitbox = if next <= 1.0 { 2.25 } else { next };
+-            }
+-            2 => {
+-                settings.attack_speed = match settings.attack_speed {
+-                    0 => 5,
+-                    5 => 6,
+-                    6 => 8,
+-                    8 => 10,
+-                    10 => 12,
+-                    _ => 0,
+-                };
++        let (key, value) = {
++            let settings = &mut self.touch.settings;
++            match row {
++                0 => {
++                    let next = (settings.sensitivity + 0.1).min(2.0);
++                    settings.sensitivity = if next <= 0.5 { 2.0 } else { next };
++                    ("sensitivity", serde_json::json!(settings.sensitivity))
++                }
++                1 => {
++                    let next = (settings.hitbox + 0.25).min(2.25);
++                    settings.hitbox = if next <= 1.0 { 2.25 } else { next };
++                    ("hitbox", serde_json::json!(settings.hitbox))
++                }
++                2 => {
++                    settings.attack_speed = match settings.attack_speed {
++                        0 => 5,
++                        5 => 6,
++                        6 => 8,
++                        8 => 10,
++                        10 => 12,
++                        _ => 0,
++                    };
++                    ("attackSpeed", serde_json::json!(settings.attack_speed))
++                }
++                3 => {
++                    settings.layout_editor = !settings.layout_editor;
++                    ("layoutEditor", serde_json::json!(settings.layout_editor))
++                }
++                _ => {
++                    crate::entry::request_ios_hub_action(1);
++                    return;
++                }
+             }
+-            3 => settings.layout_editor = !settings.layout_editor,
+-            _ => crate::entry::request_ios_hub_action(1),
+-        }
++        };
++        // The panel's change outlives this run: it goes back to keymap.json.
++        self.touch.save_touch_option(key, value);
+     }
+ 
+     /// While the panel is open it takes the mouse, the wheel and Escape; the
