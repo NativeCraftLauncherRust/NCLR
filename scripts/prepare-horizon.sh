@@ -123,6 +123,9 @@ touch_patches=(
     # An open trade menu follows the server's offers (a used-up trade shows at
     # once, instead of taking the payment and producing no result).
     merchant-offer-refresh
+    # A menu-mouse owner whose finger never reported its release stops eating
+    # every later menu touch (the title included).
+    ios-stale-menu-mouse
 )
 removed_touch_patches=()
 restore_touch_overlay() {

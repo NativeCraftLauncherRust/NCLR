@@ -1,0 +1,23 @@
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+index 8e9e3a7..081a00c 100644
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -55,6 +55,18 @@ impl Game<'_> {
+             TouchPhase::Started => {
+                 self.yield_ios_gamepad(event_loop);
+                 self.ios_direct_touches.insert(touch.id as u64);
++                // A finger's release can be lost across a screen change, a
++                // system gesture or the touch bridge being reinstalled. A
++                // menu-mouse owner left behind then drops every later menu
++                // touch (`route_menu_mouse_touch`), so the title and the pause
++                // menu stop answering. Clear it once its own finger is up.
++                if let Some(owner) = self.menu_mouse_touch
++                    && owner != touch.id as u64
++                    && !self.ios_direct_touches.contains(&owner)
++                {
++                    log::info!("Horizon: iOS dropped a stale menu-mouse owner {owner}");
++                    self.menu_mouse_touch = None;
++                }
+                 crate::entry::note_ios_touch_input();
+                 self.set_ios_keyboard_mouse_mode(event_loop, false);
+             }
