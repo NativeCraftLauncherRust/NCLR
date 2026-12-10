@@ -3497,6 +3497,42 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 }
 @end
 
+/// The bubble's own window: it sits above the game's, and only the bubble and
+/// its panel take touches (the container says nil elsewhere, so the rest of
+/// the screen stays with the game).
+@interface NCLRBubbleContainer : UIView
+@end
+
+@implementation NCLRBubbleContainer
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *view = [super hitTest:point withEvent:event];
+    return view == self ? nil : view;
+}
+@end
+
+@interface NCLRBubbleController : UIViewController
+@end
+
+@implementation NCLRBubbleController
+- (void)loadView {
+    self.view = [[NCLRBubbleContainer alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.view.backgroundColor = UIColor.clearColor;
+}
+@end
+
+@interface NCLRBubbleWindow : UIWindow
+@end
+
+@implementation NCLRBubbleWindow
+- (BOOL)canBecomeKeyWindow {
+    return NO;
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *view = [super hitTest:point withEvent:event];
+    return view == self ? nil : view;
+}
+@end
+
 /// A round, draggable bubble over the game: HPE's Control Hub, for the touch
 /// settings the launcher has no page for. The values live in `keymap.json`
 /// (`hitbox`, `attackSpeed`, `layoutEditor`, `virtualMouse`); the virtual
@@ -3504,7 +3540,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 @interface NCLRGameBubble : NSObject <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIView *bubble;
 @property (nonatomic, strong) UIView *panel;
-@property (nonatomic, weak) UIView *host;
+@property (nonatomic, strong) NCLRBubbleWindow *window;
 @property (nonatomic, strong) NSTimer *timer;
 @property (nonatomic, strong) NSArray<UIView *> *rows;
 @property (nonatomic, strong) UILabel *hitboxValue;
@@ -3527,13 +3563,13 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     return bubble;
 }
 
-- (UIView *)gameView {
+- (UIWindow *)gameWindow {
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
         for (UIWindow *window in ((UIWindowScene *)scene).windows) {
             if (window.hidden || window.alpha < 0.01) continue;
             if (![NSStringFromClass(window.class) containsString:@"Winit"]) continue;
-            return window.rootViewController.view;
+            return window;
         }
     }
     return nil;
@@ -3553,11 +3589,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 - (void)stop {
     [self.timer invalidate];
     self.timer = nil;
-    [self.panel removeFromSuperview];
-    [self.bubble removeFromSuperview];
-    self.panel = nil;
-    self.bubble = nil;
-    self.host = nil;
+    [self removeBubbleWindow];
 }
 
 - (void)tick:(NSTimer *)timer {
@@ -3566,12 +3598,20 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 }
 
 - (void)attach {
-    UIView *host = [self gameView];
-    if (!host) return;
-    if (self.bubble && self.host == host) return;
-    [self.panel removeFromSuperview];
-    [self.bubble removeFromSuperview];
-    self.panel = nil;
+    UIWindow *game = [self gameWindow];
+    if (!game) return;
+    UIWindowScene *scene = game.windowScene;
+    if (!scene) return;
+    if (self.window && self.window.windowScene == scene) return;
+    [self removeBubbleWindow];
+    NCLRBubbleWindow *window = [[NCLRBubbleWindow alloc] initWithWindowScene:scene];
+    window.frame = scene.coordinateSpace.bounds;
+    window.windowLevel = UIWindowLevelNormal + 2;
+    window.backgroundColor = UIColor.clearColor;
+    window.rootViewController = [NCLRBubbleController new];
+    window.hidden = NO;
+    self.window = window;
+    UIView *host = window.rootViewController.view;
     CGFloat size = 52.0;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     CGFloat x = [defaults doubleForKey:@"NCLRBubbleX"];
@@ -3614,7 +3654,15 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     [bubble addGestureRecognizer:tap];
     [host addSubview:bubble];
     self.bubble = bubble;
-    self.host = host;
+}
+
+- (void)removeBubbleWindow {
+    [self.panel removeFromSuperview];
+    [self.bubble removeFromSuperview];
+    self.panel = nil;
+    self.bubble = nil;
+    self.window.hidden = YES;
+    self.window = nil;
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
@@ -3625,7 +3673,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 }
 
 - (void)dragged:(UIPanGestureRecognizer *)pan {
-    UIView *host = self.host;
+    UIWindow *host = self.window;
     if (!host) return;
     CGPoint point = [pan translationInView:host];
     [pan setTranslation:CGPointZero inView:host];
@@ -3667,7 +3715,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 }
 
 - (void)openPanel {
-    UIView *host = self.host;
+    UIView *host = self.window.rootViewController.view;
     if (!host) return;
     CGFloat width = 280.0;
     CGFloat height = 240.0;
