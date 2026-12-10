@@ -159,6 +159,9 @@ touch_patches=(
     touch-attack-speed
     # A first install on a phone starts at settings the device can hold.
     ios-mobile-first-run-defaults
+    # In-game layout editing (`layoutEditor` in keymap.json): a finger moves a
+    # built-in control, and `touch-overrides.json` keeps it.
+    touch-layout-editor
 )
 removed_touch_patches=()
 restore_touch_overlay() {

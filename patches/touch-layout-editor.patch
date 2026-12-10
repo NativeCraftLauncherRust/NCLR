@@ -1,0 +1,267 @@
+diff --git a/crates/horizon-client-render/src/touch.rs b/crates/horizon-client-render/src/touch.rs
+index 3081767..0a43889 100644
+--- a/crates/horizon-client-render/src/touch.rs
++++ b/crates/horizon-client-render/src/touch.rs
+@@ -138,6 +138,10 @@ pub struct TouchControls {
+     pub keyboard_requested: bool,
+     fingers: BTreeMap<u64, (Role, [f32; 2])>,
+     touchpad: Option<touchpad::Profile>,
++    /// Where `touch-overrides.json` lives: the in-game layout editor's moves.
++    home: Option<std::path::PathBuf>,
++    /// The finger moving a built-in control in that editor.
++    edit: Option<touchpad::Edit>,
+     touchpad_contacts: touchpad::Contacts,
+     touchpad_hardware_mode: bool,
+     launcher_keypad: bool,
+diff --git a/crates/horizon-client-render/src/touch/layout.rs b/crates/horizon-client-render/src/touch/layout.rs
+index ea27fc7..e592e6c 100644
+--- a/crates/horizon-client-render/src/touch/layout.rs
++++ b/crates/horizon-client-render/src/touch/layout.rs
+@@ -260,6 +260,9 @@ pub struct Settings {
+     pub joystick_deadzone: f32,
+     /// Button look: 0 disc, 1 square outline, 2 minimal filled disc.
+     pub button_style: u8,
++    /// The in-game layout editor (`layoutEditor` in keymap.json): a finger on
++    /// a built-in control moves it, and `touch-overrides.json` keeps it.
++    pub layout_editor: bool,
+     /// Use short symbol labels instead of key names.
+     pub icon_labels: bool,
+     /// Touch buttons that keep their pressed state after lifting.
+@@ -346,6 +349,7 @@ impl Default for Settings {
+             attack_speed: 0,
+             joystick_deadzone: 0.16,
+             button_style: 0,
++            layout_editor: false,
+             icon_labels: false,
+             toggle_buttons: Vec::new(),
+             swipe_buttons: Vec::new(),
+@@ -458,6 +462,9 @@ impl Settings {
+         if let Some(style) = json.get("buttonStyle").and_then(|v| v.as_u64()) {
+             self.button_style = (style as u8).min(2);
+         }
++        if let Some(editor) = json.get("layoutEditor").and_then(|v| v.as_bool()) {
++            self.layout_editor = editor;
++        }
+         if let Some(icons) = json.get("iconLabels").and_then(|v| v.as_bool()) {
+             self.icon_labels = icons;
+         }
+diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon-client-render/src/touch/touchpad.rs
+index 45909e3..3cf777c 100644
+--- a/crates/horizon-client-render/src/touch/touchpad.rs
++++ b/crates/horizon-client-render/src/touch/touchpad.rs
+@@ -485,7 +485,7 @@ fn chat_button_art(background: &str) -> Option<[&'static str; 2]> {
+ impl Profile {
+     fn load(home: &Path) -> Self {
+         let result = std::fs::read(home.join("touchpad.json"));
+-        match result {
++        let mut profile = match result {
+             Ok(bytes) => Self::parse(&bytes).unwrap_or_else(|| {
+                 log::warn!("Invalid touchpad.json version or settings; using factory touchpad");
+                 Self::default()
+@@ -496,7 +496,10 @@ impl Profile {
+                 }
+                 Self::default()
+             }
+-        }
++        };
++        // The in-game editor's moves, kept apart from the launcher's file.
++        profile.apply_overrides(home);
++        profile
+     }
+ 
+     fn parse(bytes: &[u8]) -> Option<Self> {
+@@ -532,6 +535,45 @@ impl Profile {
+         self.sensitivity
+     }
+ 
++    fn layout_mut(&mut self, context: Context) -> &mut Layout {
++        &mut self.layouts[context.layout_index()]
++    }
++
++    /// Applies `touch-overrides.json` on top of the launcher's profile: the
++    /// in-game editor's moves, kept out of the launcher's own file.
++    fn apply_overrides(&mut self, home: &std::path::Path) {
++        let Ok(text) = std::fs::read_to_string(home.join("touch-overrides.json")) else {
++            return;
++        };
++        let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
++            return;
++        };
++        let Some(map) = json.get("builtins").and_then(serde_json::Value::as_object) else {
++            return;
++        };
++        for (key, value) in map {
++            let Ok(index) = key.parse::<usize>() else {
++                continue;
++            };
++            let Some(button) = self.layout_mut(Context::World).builtins.get_mut(&index) else {
++                continue;
++            };
++            let number = |field: &str| value.get(field).and_then(serde_json::Value::as_f64);
++            if let Some(x) = number("x") {
++                button.geometry.x = x as f32;
++            }
++            if let Some(y) = number("y") {
++                button.geometry.y = y as f32;
++            }
++            if let Some(width) = number("width") {
++                button.geometry.width = width as f32;
++            }
++            if let Some(height) = number("height") {
++                button.geometry.height = height as f32;
++            }
++        }
++    }
++
+     fn opacity(&self, context: Context) -> f32 {
+         self.opacities[context.layout_index()]
+     }
+@@ -907,9 +949,18 @@ impl Contacts {
+     }
+ }
+ 
++/// The finger moving a built-in control in the in-game layout editor.
++pub(super) struct Edit {
++    finger: u64,
++    control: usize,
++    /// From the control's centre to the finger, so it does not jump on grab.
++    grab: [f32; 2],
++}
++
+ impl TouchControls {
+     pub fn load_ios_controller(home: Option<&Path>, selection: Option<&str>) -> Self {
+         let mut controls = Self::default();
++        controls.home = home.map(Path::to_path_buf);
+         if selection == Some("touchpad") {
+             let profile = home.map_or_else(Profile::default, Profile::load);
+             controls.settings.experimental_pixel_touch = true;
+@@ -951,6 +1002,111 @@ impl TouchControls {
+         self.touchpad.is_some()
+     }
+ 
++    /// The world's built-in control under `point`, if any.
++    fn world_builtin_at(&self, point: [f32; 2], aspect: f32) -> Option<usize> {
++        let profile = self.touchpad.as_ref()?;
++        profile
++            .layout(Context::World)
++            .builtins
++            .iter()
++            .find(|(_, button)| {
++                super::layout::contains(
++                    button.geometry.placement(aspect, false).rect(aspect),
++                    point,
++                )
++            })
++            .map(|(index, _)| *index)
++    }
++
++    /// The in-game layout editor (`layoutEditor` in keymap.json): the finger
++    /// that starts on a built-in control moves it. True when the editor took
++    /// the touch. Moves are written to `touch-overrides.json` on release, so
++    /// the launcher's `touchpad.json` stays as it wrote it.
++    pub fn layout_edit(
++        &mut self,
++        id: u64,
++        phase: winit::event::TouchPhase,
++        point: [f32; 2],
++        aspect: f32,
++    ) -> bool {
++        use winit::event::TouchPhase;
++        if !self.settings.layout_editor {
++            return false;
++        }
++        match phase {
++            TouchPhase::Started => {
++                let Some(control) = self.world_builtin_at(point, aspect) else {
++                    return false;
++                };
++                let Some(profile) = self.touchpad.as_ref() else {
++                    return false;
++                };
++                let Some(button) = profile.layout(Context::World).builtins.get(&control) else {
++                    return false;
++                };
++                let center = button.geometry.placement(aspect, false).center;
++                self.edit = Some(Edit {
++                    finger: id,
++                    control,
++                    grab: [point[0] - center[0], point[1] - center[1]],
++                });
++                true
++            }
++            TouchPhase::Moved => {
++                let Some(edit) = self.edit.as_ref().filter(|edit| edit.finger == id) else {
++                    return false;
++                };
++                let (control, grab) = (edit.control, edit.grab);
++                let Some(profile) = self.touchpad.as_mut() else {
++                    return false;
++                };
++                let Some(button) = profile
++                    .layout_mut(Context::World)
++                    .builtins
++                    .get_mut(&control)
++                else {
++                    return false;
++                };
++                button.geometry.x = (point[0] - grab[0]).clamp(0.0, 1.0);
++                button.geometry.y = (point[1] - grab[1]).clamp(0.0, 1.0);
++                true
++            }
++            TouchPhase::Ended | TouchPhase::Cancelled => {
++                if !self.edit.as_ref().is_some_and(|edit| edit.finger == id) {
++                    return false;
++                }
++                self.edit = None;
++                self.save_layout_overrides();
++                true
++            }
++        }
++    }
++
++    /// Writes the world layout's built-in positions where the game reads them
++    /// back at the next start: `touch-overrides.json`, beside `touchpad.json`.
++    fn save_layout_overrides(&self) {
++        let (Some(home), Some(profile)) = (&self.home, &self.touchpad) else {
++            return;
++        };
++        let mut builtins = serde_json::Map::new();
++        for (index, button) in &profile.layout(Context::World).builtins {
++            let geometry = &button.geometry;
++            builtins.insert(
++                index.to_string(),
++                serde_json::json!({
++                    "x": geometry.x,
++                    "y": geometry.y,
++                    "width": geometry.width,
++                    "height": geometry.height,
++                }),
++            );
++        }
++        let text = serde_json::json!({"version": 1, "builtins": builtins}).to_string();
++        if let Err(e) = std::fs::write(home.join("touch-overrides.json"), text) {
++            log::warn!("the touch layout overrides were not written: {e}");
++        }
++    }
++
+     pub(super) fn touchpad_builtin_trigger(&self, control: Control) -> Trigger {
+         self.touchpad_builtin_options(control).trigger
+     }
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+index 8e9e3a7..6b098b8 100644
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -983,6 +983,13 @@ impl Game<'_> {
+         ];
+         let w = width as f32;
+         let h = height as f32;
++        // The in-game layout editor takes the finger before the controls do.
++        if self
++            .touch
++            .layout_edit(touch.id as u64, touch.phase, point, w / h.max(1.0))
++        {
++            return true;
++        }
+         let keyboard = if context == Some(TouchpadContext::World) {
+             self.keyboard_button_rect(w, h).map(|[x, y, width, height]| {
+                 [x / w, y / h, width / w, height / h]
