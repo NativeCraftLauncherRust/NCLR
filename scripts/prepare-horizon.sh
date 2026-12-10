@@ -172,6 +172,8 @@ touch_patches=(
     ios-touch-hub-persist
     # A reversed vertical look (`invertY`), a row in that panel.
     ios-touch-invert-y
+    # The menu cursor's size (`cursorScale`), another row.
+    ios-touch-cursor-size
 )
 removed_touch_patches=()
 restore_touch_overlay() {

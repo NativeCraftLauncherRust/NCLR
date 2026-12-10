@@ -120,7 +120,7 @@ pub extern "C" fn horizon_ios_take_touch_hub_action() -> u32 {
 pub extern "C" fn horizon_ios_set_touch_option(option: i32, value: f64) {
     #[cfg(target_os = "ios")]
     {
-        if (1..=5).contains(&option) && value.is_finite() {
+        if (1..=6).contains(&option) && value.is_finite() {
             horizon_client::entry::push_ios_touch_option(option as u16, value as f32);
         }
     }

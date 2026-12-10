@@ -1,0 +1,103 @@
+diff --git a/crates/horizon-client-render/src/touch/layout.rs b/crates/horizon-client-render/src/touch/layout.rs
+index 1f24660..60e774b 100644
+--- a/crates/horizon-client-render/src/touch/layout.rs
++++ b/crates/horizon-client-render/src/touch/layout.rs
+@@ -265,6 +265,8 @@ pub struct Settings {
+     pub layout_editor: bool,
+     /// A look drag's vertical turn goes the other way (`invertY`).
+     pub invert_y: bool,
++    /// The menu cursor is drawn this many times its size (`cursorScale`).
++    pub cursor_scale: f32,
+     /// Use short symbol labels instead of key names.
+     pub icon_labels: bool,
+     /// Touch buttons that keep their pressed state after lifting.
+@@ -353,6 +355,7 @@ impl Default for Settings {
+             button_style: 0,
+             layout_editor: false,
+             invert_y: false,
++            cursor_scale: 1.0,
+             icon_labels: false,
+             toggle_buttons: Vec::new(),
+             swipe_buttons: Vec::new(),
+@@ -412,6 +415,7 @@ impl Settings {
+             3 => self.layout_editor = value > 0.5,
+             4 => self.sensitivity = value.clamp(0.5, 2.0),
+             5 => self.invert_y = value > 0.5,
++            6 => self.cursor_scale = value.clamp(0.5, 2.5),
+             _ => {}
+         }
+     }
+@@ -487,6 +491,9 @@ impl Settings {
+         if let Some(editor) = json.get("layoutEditor").and_then(|v| v.as_bool()) {
+             self.layout_editor = editor;
+         }
++        if let Some(scale) = json.get("cursorScale").and_then(|v| v.as_f64()) {
++            self.cursor_scale = (scale as f32).clamp(0.5, 2.5);
++        }
+         if let Some(invert) = json.get("invertY").and_then(|v| v.as_bool()) {
+             self.invert_y = invert;
+         }
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index b2036da..486fc73 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4865,7 +4865,11 @@ impl Game<'_> {
+             && (!self.captured || self.gui_takes_touch() || self.server_packs.prompt.is_some())
+         {
+             let pixels_per_point = self.window.as_ref().map_or(1.0, |w| w.scale_factor()) as f32;
+-            batch.draw_menu_cursor(&self.gui.atlas, self.cursor, pixels_per_point);
++            batch.draw_menu_cursor(
++                &self.gui.atlas,
++                self.cursor,
++                pixels_per_point * self.touch.settings.cursor_scale,
++            );
+         }
+         batch
+     }
+@@ -4875,7 +4879,7 @@ impl Game<'_> {
+     fn touch_hub_layout(&self, batch: &HudBatch) -> ([f32; 4], [f32; 4]) {
+         let (width, height) = (batch.width, batch.height);
+         let panel_width = 236.0f32.min(width - 16.0);
+-        let panel_height = 30.0 + 6.0 * 22.0 + 30.0;
++        let panel_height = 30.0 + 7.0 * 22.0 + 30.0;
+         let x = ((width - panel_width) / 2.0).max(0.0);
+         let y = ((height - panel_height) / 2.0).max(0.0);
+         (
+@@ -4904,7 +4908,7 @@ impl Game<'_> {
+         };
+         label(batch, "触控设置", x + 8.0, y + 8.0, 0xFFFFFFFF);
+         let settings = &self.touch.settings;
+-        let rows: [(&str, String); 6] = [
++        let rows: [(&str, String); 7] = [
+             ("视角灵敏度", format!("{:.2}x", settings.sensitivity)),
+             ("加宽瞄准", format!("{:.2}", settings.hitbox)),
+             (
+@@ -4920,6 +4924,7 @@ impl Game<'_> {
+                 if settings.layout_editor { "开" } else { "关" }.to_owned(),
+             ),
+             ("视角反转", if settings.invert_y { "开" } else { "关" }.to_owned()),
++            ("指针大小", format!("{:.2}x", settings.cursor_scale)),
+             ("虚拟鼠标", "…".to_owned()),
+         ];
+         for (i, (name, value)) in rows.iter().enumerate() {
+@@ -4955,7 +4960,7 @@ impl Game<'_> {
+             return;
+         }
+         let row = ((cy - ry) / 22.0).floor() as i32;
+-        if !(0..6).contains(&row) || cx < rx || cx >= rx + rw {
++        if !(0..7).contains(&row) || cx < rx || cx >= rx + rw {
+             return;
+         }
+         let (key, value) = {
+@@ -4990,6 +4995,11 @@ impl Game<'_> {
+                     settings.invert_y = !settings.invert_y;
+                     ("invertY", serde_json::json!(settings.invert_y))
+                 }
++                5 => {
++                    let next = settings.cursor_scale + 0.25;
++                    settings.cursor_scale = if next > 2.0 { 0.75 } else { next };
++                    ("cursorScale", serde_json::json!(settings.cursor_scale))
++                }
+                 _ => {
+                     crate::entry::request_ios_hub_action(1);
+                     return;
