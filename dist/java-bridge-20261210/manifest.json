@@ -1,0 +1,31 @@
+{
+  "product": "NCLR",
+  "variant": "Java Bridge Preview",
+  "ipa": "NCLR-Java-Bridge-20261210-unsigned.ipa",
+  "sha256": "9ccad891b0e35dc269e5b66c472842994b9fb49647865b73898ec5eaf6b62f3a",
+  "changes": [
+    "The Rust Java bridge (horizon-jvm) is linked into the iOS static library and reaches the app binary as horizon_ios_java_start.",
+    "Fabric Loader 0.20.1, Mixin 0.17.5 and ASM ship in java-runtime/lib and sit on the JVM class path from the first class.",
+    "Fabric API 0.165.0+26.3 ships in java-runtime/fabric-api; the bridge prefers it over a download.",
+    "The 54 plain game libraries are pinned by SHA-1 and downloaded by the launcher's first-run preparation.",
+    "The bridge attaches to the JVM the shell created (one JVM per iOS process) and registers its natives there.",
+    "When Fabric starts, the launcher continues into the game instead of stopping at the bridge message."
+  ],
+  "verified": [
+    "horizon-jvm compiles for aarch64-apple-ios (cargo check)",
+    "horizon-ios compiles and links with the bridge for aarch64-apple-ios",
+    "the overlay patch re-applies reproducibly to a prepared tree",
+    "source check passed",
+    "IPA artifact check passed",
+    "ad-hoc codesign deep verify passed",
+    "the app binary exports horizon_ios_java_start",
+    "java-runtime/lib, fabric-api and game-libraries.json are inside the IPA",
+    "real device: the shell created the JVM on an iPad (previous preview screenshot)"
+  ],
+  "not_verified": [
+    "real device: Fabric Loader boots inside the app",
+    "real device: a user JAR's entrypoints run",
+    "the bridge's server-tick events are not yet driven by the Rust game loop",
+    "iOS platform code that calls LWJGL (HorizonClient/HorizonTextures/HorizonGpu) still needs an iOS path"
+  ]
+}
