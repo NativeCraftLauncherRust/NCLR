@@ -1,0 +1,112 @@
+diff --git a/crates/horizon-client-render/src/touch.rs b/crates/horizon-client-render/src/touch.rs
+index 0a43889..85a0162 100644
+--- a/crates/horizon-client-render/src/touch.rs
++++ b/crates/horizon-client-render/src/touch.rs
+@@ -137,6 +137,8 @@ pub struct TouchControls {
+     pub perspective_requested: bool,
+     pub keyboard_requested: bool,
+     fingers: BTreeMap<u64, (Role, [f32; 2])>,
++    /// useOnce: the first use of this press was delivered.
++    use_once_done: bool,
+     touchpad: Option<touchpad::Profile>,
+     /// Where `touch-overrides.json` lives: the in-game layout editor's moves.
+     home: Option<std::path::PathBuf>,
+@@ -917,9 +919,27 @@ impl TouchControls {
+                 }
+             }
+         }
++        self.apply_use_once(&mut state);
+         state
+     }
+ 
++    /// `useOnce`: one placement per press. The use trigger fires for one tick,
++    /// then reads as released until the button is let go and pressed again.
++    fn apply_use_once(&mut self, state: &mut PadState) {
++        if !self.settings.use_once {
++            return;
++        }
++        if state.triggers[0] <= 0.5 {
++            self.use_once_done = false;
++            return;
++        }
++        if self.use_once_done {
++            state.triggers[0] = 0.0;
++        } else {
++            self.use_once_done = true;
++        }
++    }
++
+     /// Keeps the current hold using the item, even after the last one was
+     /// eaten or the target changed.
+     pub fn latch_use(&mut self) {
+diff --git a/crates/horizon-client-render/src/touch/layout.rs b/crates/horizon-client-render/src/touch/layout.rs
+index ff2f6e8..ea6dc40 100644
+--- a/crates/horizon-client-render/src/touch/layout.rs
++++ b/crates/horizon-client-render/src/touch/layout.rs
+@@ -267,6 +267,8 @@ pub struct Settings {
+     pub invert_y: bool,
+     /// The hotbar is drawn this many times its size (hotbarScale).
+     pub hotbar_scale: f32,
++    /// The use button places once per press (useOnce), not repeatedly.
++    pub use_once: bool,
+     /// A look drag turns this much while the use button is held
+     /// (`lookDamping`): 1.0 is off, lower steadies the aim.
+     pub look_damping: f32,
+@@ -360,6 +362,7 @@ impl Default for Settings {
+             button_style: 0,
+             layout_editor: false,
+             invert_y: false,
++            use_once: false,
+             look_damping: 1.0,
+             hotbar_scale: 1.0,
+             cursor_scale: 1.0,
+@@ -425,6 +428,7 @@ impl Settings {
+             6 => self.cursor_scale = value.clamp(0.5, 2.5),
+             7 => self.hotbar_scale = value.clamp(0.75, 1.5),
+             8 => self.look_damping = value.clamp(0.3, 1.0),
++            9 => self.use_once = value > 0.5,
+             _ => {}
+         }
+     }
+@@ -500,6 +504,9 @@ impl Settings {
+         if let Some(editor) = json.get("layoutEditor").and_then(|v| v.as_bool()) {
+             self.layout_editor = editor;
+         }
++        if let Some(once) = json.get("useOnce").and_then(|v| v.as_bool()) {
++            self.use_once = once;
++        }
+         if let Some(damping) = json.get("lookDamping").and_then(|v| v.as_f64()) {
+             self.look_damping = (damping as f32).clamp(0.3, 1.0);
+         }
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 4f3da4e..8ab8a48 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4877,7 +4877,7 @@ impl Game<'_> {
+     /// itself, so it matches the rest of the UI. Ten compact rows, so the
+     /// panel still fits a phone's GUI height.
+     #[cfg(target_os = "ios")]
+-    const TOUCH_HUB_ROWS: usize = 10;
++    const TOUCH_HUB_ROWS: usize = 11;
+ 
+     #[cfg(target_os = "ios")]
+     fn touch_hub_layout(&self, batch: &HudBatch) -> ([f32; 4], [f32; 4]) {
+@@ -4933,6 +4933,7 @@ impl Game<'_> {
+             ("指针大小", format!("{:.2}x", settings.cursor_scale)),
+             ("快捷栏大小", format!("{:.2}x", settings.hotbar_scale)),
+             ("交互减速", format!("{:.2}x", settings.look_damping)),
++            ("只放一面", if settings.use_once { "开" } else { "关" }.to_owned()),
+             (
+                 "虚拟鼠标速度",
+                 match crate::entry::ios_virtual_mouse_speed() {
+@@ -5026,6 +5027,10 @@ impl Game<'_> {
+                     ("lookDamping", serde_json::json!(settings.look_damping))
+                 }
+                 8 => {
++                    settings.use_once = !settings.use_once;
++                    ("useOnce", serde_json::json!(settings.use_once))
++                }
++                9 => {
+                     // The shell owns the speed: the panel asks for the next
+                     // step and the shell keeps it in its own preferences.
+                     let current = crate::entry::ios_virtual_mouse_speed();

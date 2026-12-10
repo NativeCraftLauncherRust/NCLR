@@ -181,6 +181,8 @@ touch_patches=(
     # Look drags turn less while the use button is held (`lookDamping`); the
     # panel goes to ten compact rows so it still fits a phone's screen.
     ios-touch-look-damping
+    # One placement per press (`useOnce`), a row in the panel.
+    ios-touch-use-once
 )
 removed_touch_patches=()
 restore_touch_overlay() {
