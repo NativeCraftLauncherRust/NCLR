@@ -18,7 +18,8 @@ def run(*args):
 # Keep the desktop classes available for linkage while the launcher uses headless mode.
 MODULES = ("java.base", "java.compiler", "java.datatransfer", "java.desktop",
            "java.instrument", "java.logging", "java.management", "java.naming",
-           "java.prefs", "java.security.sasl", "java.xml", "jdk.compiler",
+           "java.prefs", "java.security.sasl", "java.sql", "java.transaction.xa",
+           "java.xml", "jdk.compiler",
            "jdk.internal.opt", "jdk.unsupported", "jdk.zipfs")
 RUNTIME_FILES = (
     "modules/java.base/java/lang/Object.class",
@@ -82,14 +83,32 @@ jdk = args.jdk_build / "jdk"
 for relative in RUNTIME_FILES:
     path = jdk / relative
     if not path.exists():
+        # The mobile image leaves java.sql out: it comes from the same host build's jmods.
+        module = relative.split("/")[1] if relative.startswith("modules/") else ""
+        if module and (args.host_jdk / "jmods" / f"{module}.jmod").is_file():
+            continue
         raise SystemExit("OpenJDK Zero build is missing " + str(path))
 
 runtime = args.app / "java-runtime"
 runtime.mkdir()
 lib = args.app / "lib"
 for module in MODULES:
-    shutil.copytree(jdk / "modules" / module, lib / "modules" / module,
-                    ignore=shutil.ignore_patterns("_the.*"))
+    source = jdk / "modules" / module
+    if source.is_dir():
+        shutil.copytree(source, lib / "modules" / module,
+                        ignore=shutil.ignore_patterns("_the.*"))
+        continue
+    jmod = args.host_jdk / "jmods" / f"{module}.jmod"
+    if not jmod.is_file():
+        raise SystemExit("Missing module " + module)
+    destination = lib / "modules" / module
+    with zipfile.ZipFile(jmod) as archive:
+        for name in archive.namelist():
+            if not name.startswith("classes/") or name.endswith("/"):
+                continue
+            target = destination / name[len("classes/"):]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(archive.read(name))
 shutil.copytree(jdk / "conf", lib / "conf", symlinks=False)
 shutil.copytree(jdk / "lib", lib / "lib", symlinks=False)
 
