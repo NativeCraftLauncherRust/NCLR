@@ -102,6 +102,45 @@ nclr_compile_ios_sources() {
         IOS_LINKER+=(-lz)
     fi
 
+    if grep -Fq '#import "NCLRJavaRuntime.h"' "$source"; then
+        local JAVA_RUNTIME_ARGS=(-I "$ROOT/ios")
+        if [ -n "${NCLR_JAVA_RUNTIME_BUILD:-}" ]; then
+            if [ "$SDK_NAME/$ARCH" != iphoneos/arm64 ]; then
+                echo 'The OpenJDK Zero build targets iOS ARM64 devices.' >&2
+                return 1
+            fi
+            local JAVA_INCLUDE="$NCLR_JAVA_RUNTIME_BUILD/jdk/include"
+            local JAVA_IOS_INCLUDE="$JAVA_INCLUDE/ios"
+            test -f "$JAVA_INCLUDE/jni.h"
+            JAVA_RUNTIME_ARGS+=(-DNCLR_JAVA_RUNTIME_ENABLED=1 -I "$JAVA_INCLUDE" -I "$JAVA_IOS_INCLUDE")
+        fi
+        xcrun --sdk "$SDK_NAME" clang \
+            -target "$IOS_TARGET" -isysroot "$SDK" \
+            -fobjc-arc -O2 "${JAVA_RUNTIME_ARGS[@]}" \
+            -c "$ROOT/ios/NCLRJavaRuntime.m" -o "$objects/NCLRJavaRuntime.o"
+        IOS_OBJECTS+=("$objects/NCLRJavaRuntime.o")
+        if [ -n "${NCLR_JAVA_RUNTIME_BUILD:-}" ]; then
+            local JAVA_LIB="$NCLR_JAVA_RUNTIME_BUILD/images/static-libs/lib"
+            local JAVA_FFI="${NCLR_JAVA_LIBFFI:-}"
+            test -f "$JAVA_LIB/zero/libjvm.a"
+            test -f "$JAVA_LIB/libjava.a"
+            test -f "$JAVA_LIB/libzip.a"
+            test -f "$JAVA_LIB/libnet.a"
+            test -f "$JAVA_LIB/libnio.a"
+            test -f "$JAVA_LIB/libjimage.a"
+            test -f "$JAVA_FFI"
+            IOS_LINKER+=(
+                -Xlinker -force_load -Xlinker "$JAVA_LIB/zero/libjvm.a"
+                -Xlinker -force_load -Xlinker "$JAVA_LIB/libjava.a"
+                -Xlinker -force_load -Xlinker "$JAVA_LIB/libzip.a"
+                -Xlinker -force_load -Xlinker "$JAVA_LIB/libnet.a"
+                -Xlinker -force_load -Xlinker "$JAVA_LIB/libnio.a"
+                -Xlinker -force_load -Xlinker "$JAVA_LIB/libjimage.a"
+                "$JAVA_FFI" -lc++ -Xlinker -export_dynamic
+            )
+        fi
+    fi
+
     if nclr_uses_touchpad_layout "$source"; then
         xcrun --sdk "$SDK_NAME" clang \
             -target "$IOS_TARGET" -isysroot "$SDK" \
@@ -131,6 +170,23 @@ nclr_stage_touchpad_resources() {
         # Finder metadata on imported artwork cannot be signed in an iOS bundle.
         cp -RX "$ROOT/assets/bedrock-touch" "$app/touchpad-assets"
     fi
+}
+
+nclr_stage_java_runtime() {
+    local source="$1" app="$2"
+    if [ -z "${NCLR_JAVA_RUNTIME_BUILD:-}" ]; then
+        return 0
+    fi
+    if ! grep -Fq '#import "NCLRJavaRuntime.h"' "$source"; then
+        echo 'The selected launcher entry does not support the embedded Java runtime.' >&2
+        return 1
+    fi
+    local host_jdk="${NCLR_JAVA_HOST_HOME:-}"
+    test -n "$host_jdk"
+    python3 "$ROOT/scripts/stage-java-runtime.py" \
+        --jdk-build "$NCLR_JAVA_RUNTIME_BUILD" \
+        --host-jdk "$host_jdk" \
+        --app "$app"
 }
 
 nclr_embed_swift_runtime() {

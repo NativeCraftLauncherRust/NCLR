@@ -79,6 +79,10 @@ sources = [
     root / "ios/NCLRAccountSheets.swift", root / "ios/NCLRAccountSheets.h",
     root / "ios/NCLRAuthSession.m", root / "ios/NCLRAuthSession.h",
     root / "ios/NCLRJavaMods.m", root / "ios/NCLRJavaMods.h",
+    root / "ios/NCLRJavaRuntime.m", root / "ios/NCLRJavaRuntime.h",
+    root / "scripts/java-runtime/NCLRBridge.java", root / "scripts/stage-java-runtime.py",
+    root / "scripts/java-runtime/NCLRPlatformCompiler.java",
+    root / "scripts/ios-swift-support.sh", root / "ios/build.sh",
     root / "ios/NCLRTouchpad.m", root / "ios/NCLRTouchpad.h",
     root / "patches/ios-gamemode-touchpad.patch",
     root / "patches/ios-workbench-right-click.patch",
@@ -94,9 +98,12 @@ with zipfile.ZipFile(ipa) as archive:
     if len(names) != 1:
         raise SystemExit("expected one engine build identity in IPA")
     engine_build = json.loads(archive.read(names[0]))
+    java_record = names[0].removesuffix("nclr-build.json") + "java-runtime/runtime-manifest.json"
+    java_runtime = json.loads(archive.read(java_record)) if java_record in archive.namelist() else None
 manifest = {
     "wasm_runtime_check": json.loads(output.read_text())["wasm_runtime_check"],
     "engine": engine_build,
+    "java_runtime": java_runtime,
     "ipa": ipa.name,
     "sha256": digest,
     "source": str(source.relative_to(root)),

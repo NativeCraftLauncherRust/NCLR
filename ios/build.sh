@@ -66,6 +66,7 @@ rm -rf "$OUT" "$DIST"
 mkdir -p "$APP" "$DIST"
 
 nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
+nclr_stage_java_runtime "$MAIN_SOURCE" "$APP"
 
 "${IOS_LINKER[@]}" \
     -Xlinker -stack_size -Xlinker 0xA000000 \
@@ -92,6 +93,13 @@ nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
     "${IOS_OBJECTS[@]}" \
     "$STATIC_LIB" \
     -o "$APP/$APP_NAME"
+
+if [ -n "${NCLR_JAVA_RUNTIME_BUILD:-}" ]; then
+    xcrun nm -gU "$APP/$APP_NAME" > "$OUT/java-runtime-symbols.txt"
+    for symbol in NCLRJavaRuntimeStart JNI_CreateJavaVM JDK_Canonicalize JIMAGE_Open ZIP_Open JNI_OnLoad_java JNI_OnLoad_net JNI_OnLoad_nio JNI_OnLoad_zip; do
+        grep -Eq "[[:space:]]_$symbol$" "$OUT/java-runtime-symbols.txt"
+    done
+fi
 
 if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
     xcrun nm -m -U "$APP/$APP_NAME" > "$OUT/launcher-symbols.txt"

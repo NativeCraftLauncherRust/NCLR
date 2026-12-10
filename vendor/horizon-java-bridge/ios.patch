@@ -1,0 +1,494 @@
+diff --git a/crates/horizon-jvm/build.rs b/crates/horizon-jvm/build.rs
+index 965d2bb..61084b1 100644
+--- a/crates/horizon-jvm/build.rs
++++ b/crates/horizon-jvm/build.rs
+@@ -88,8 +88,13 @@ fn main() {
+     let manifest =
+         PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
++    let ios = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios");
++    if ios {
++        println!("cargo:rerun-if-changed=java/nclr");
++        println!("cargo:rerun-if-changed=java/platform");
++    }
+     // A release build: only the sources, nothing of Fabric's fetched or read here.
+-    if std::env::var("HORIZON_BRIDGE_PLATFORM").is_ok_and(|v| v == "source") {
++    if !ios && std::env::var("HORIZON_BRIDGE_PLATFORM").is_ok_and(|v| v == "source") {
+         let dev = manifest.join("java/dev");
+         let mut zip = zip::ZipWriter::new(
+             std::fs::File::create(out.join("horizon-bridge-src.zip")).expect("bridge sources"),
+@@ -133,6 +138,13 @@ fn main() {
+     std::fs::create_dir_all(&classes).expect("create OUT_DIR/classes");
+     let mut files = Vec::new();
+     sources(&manifest.join("java/dev"), &mut files);
++    if ios {
++        files.retain(|p| {
++            !p.starts_with(manifest.join("java/dev/horizonlab/bridge/c112"))
++                && !p.starts_with(manifest.join("java/dev/horizonlab/bridge/neo"))
++        });
++        sources(&manifest.join("java/nclr"), &mut files);
++    }
+     files.sort();
+     let class_path = std::env::join_paths(&libs).expect("class path");
+     let javac = javac();
+@@ -185,7 +197,11 @@ fn main() {
+     zip.write_all(PROVIDER).unwrap();
+     zip.finish().unwrap();
+ 
+-    platform(&manifest, &out, &libs, &classes, &javac);
++    if ios {
++        carry_platform_sources(&manifest.join("java/platform"), &out);
++    } else {
++        platform(&manifest, &out, &libs, &classes, &javac);
++    }
+ }
+ 
+ /// The prepared game of this checkout: its client jar and libraries, if prepared.
+diff --git a/crates/horizon-jvm/src/lib.rs b/crates/horizon-jvm/src/lib.rs
+index 129275c..bbced59 100644
+--- a/crates/horizon-jvm/src/lib.rs
++++ b/crates/horizon-jvm/src/lib.rs
+@@ -58,6 +58,7 @@ const BRIDGE_JAR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/horizon-brid
+ /// (`HORIZON_BRIDGE_PLATFORM=source`), compiled on the player's machine against the Fabric Loader
+ /// fetched there ([`platform::ensure_bridge`]): the build machine reads nothing of Fabric's.
+ /// Empty when the jar is built in.
++#[cfg(not(target_os = "ios"))]
+ const BRIDGE_SRC: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/horizon-bridge-src.zip"));
+ /// The platform mod (`java/platform/`, Fabric mod `horizon`), built by build.rs against the
+ /// prepared game jar and Fabric API; empty when the checkout had no prepared game to build it
+@@ -126,6 +127,7 @@ pub struct Bridge {
+     /// The mods Fabric loaded, `id version`, built-in ones included; empty without Fabric.
+     mods: Vec<String>,
+     fabric: bool,
++    #[cfg(not(target_os = "ios"))]
+     class_archive: Option<PathBuf>,
+ }
+ 
+@@ -199,6 +201,7 @@ pub fn get() -> Option<&'static Bridge> {
+ /// everything saved: it doesn't return when a JVM runs. `flush` runs before Java's exit
+ /// (the game's log). A watchdog ends the process after
+ /// `limit` if Java's exit hangs (a mod's shutdown hook waiting for a thread that's gone).
++#[cfg(not(target_os = "ios"))]
+ pub fn exit(code: i32, limit: std::time::Duration, flush: impl FnOnce()) {
+     // Unset until Java and Fabric have started: a quit before then (from the title screen,
+     // at once) ends as without Java, and no archive of half the classes is written.
+@@ -305,11 +308,13 @@ pub fn libjvm(home: &Path) -> Result<PathBuf, String> {
+ /// Writes an embedded jar to `work/name` when it differs.
+ /// A folder of `horizon-bridge.jar` and `horizon-platform.jar` to run in place of the built-in
+ /// ones (bridge development; see docs/java-bridge.md).
++#[cfg(not(target_os = "ios"))]
+ pub const DEV_JARS: &str = "HORIZON_JAVA_JARS";
+ 
+ fn write_jar(work: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+     // Developing the bridge: jars rebuilt on their own (tools/java_bridge/java.sh) are used in
+     // place of the ones built into the game, so a Java change needs no game rebuild.
++    #[cfg(not(target_os = "ios"))]
+     if let Some(dir) = std::env::var_os(DEV_JARS) {
+         let path = Path::new(&dir).join(name);
+         if path.is_file() {
+@@ -327,15 +332,28 @@ fn write_jar(work: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+ /// The bridge's jar in `work`: a developer's (`HORIZON_JAVA_JARS`), the one built in, or the one
+ /// built here from its sources (a release build) against Fabric Loader, fetched into
+ /// `work/lib` on this machine. `home`: the Java that compiles it.
+-pub(crate) fn bridge_jar(work: &Path, home: &Path) -> Result<PathBuf, String> {
+-    let dev = std::env::var_os(DEV_JARS).map(|d| Path::new(&d).join("horizon-bridge.jar"));
+-    if !BRIDGE_JAR.is_empty() || dev.as_ref().is_some_and(|d| d.is_file()) {
++pub(crate) fn bridge_jar(
++    work: &Path,
++    #[cfg_attr(target_os = "ios", allow(unused_variables))] home: &Path,
++) -> Result<PathBuf, String> {
++    #[cfg(not(target_os = "ios"))]
++    if std::env::var_os(DEV_JARS)
++        .is_some_and(|dir| Path::new(&dir).join("horizon-bridge.jar").is_file())
++    {
++        return write_jar(work, "horizon-bridge.jar", BRIDGE_JAR);
++    }
++    if !BRIDGE_JAR.is_empty() {
+         return write_jar(work, "horizon-bridge.jar", BRIDGE_JAR);
+     }
+-    let fabric_libs = libs::ensure(&work.join("lib"))?;
+-    platform::ensure_bridge(BRIDGE_SRC, home, work, &fabric_libs, &|line| {
+-        log::info!("{line}")
+-    })
++    #[cfg(target_os = "ios")]
++    return Err("iOS requires the bundled bridge JAR".into());
++    #[cfg(not(target_os = "ios"))]
++    {
++        let fabric_libs = libs::ensure(&work.join("lib"))?;
++        platform::ensure_bridge(BRIDGE_SRC, home, work, &fabric_libs, &|line| {
++            log::info!("{line}")
++        })
++    }
+ }
+ 
+ /// Whether this build carries the platform mod (game events for mods).
+@@ -347,18 +365,25 @@ pub fn has_platform() -> bool {
+ /// built here from its sources.
+ fn platform_jar(
+     config: &Config,
++    env: &mut JNIEnv,
+     fabric: &Fabric,
+     bridge: &Path,
+     fabric_libs: &[PathBuf],
+ ) -> Result<PathBuf, String> {
+-    let dev = std::env::var_os(DEV_JARS).map(|d| Path::new(&d).join("horizon-platform.jar"));
+-    if !PLATFORM_JAR.is_empty() || dev.as_ref().is_some_and(|d| d.is_file()) {
++    #[cfg(not(target_os = "ios"))]
++    if std::env::var_os(DEV_JARS)
++        .is_some_and(|dir| Path::new(&dir).join("horizon-platform.jar").is_file())
++    {
++        return write_jar(&config.work, "horizon-platform.jar", PLATFORM_JAR);
++    }
++    if !PLATFORM_JAR.is_empty() {
+         return write_jar(&config.work, "horizon-platform.jar", PLATFORM_JAR);
+     }
+     let fabric_api = libs::ensure_fabric_api(&config.work.join("fabric-api"))?;
+     platform::ensure(
+         PLATFORM_SRC,
+         &config.home,
++        env,
+         &config.work,
+         bridge,
+         fabric_libs,
+@@ -379,6 +404,13 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
+     if let Some(bridge) = BRIDGE.get() {
+         return Ok(bridge);
+     }
++    #[cfg(target_os = "ios")]
++    {
++        static ATTEMPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++        if ATTEMPTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
++            return Err("Restart the app before retrying Java bridge startup".into());
++        }
++    }
+     let bridge_jar = bridge_jar(&config.work, &config.home)?;
+     let mut class_path = vec![bridge_jar.clone()];
+     let mut fabric_libs = Vec::new();
+@@ -404,7 +436,13 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
+             let mut add_mods = fabric.add_mods.clone();
+             let platform = fabric.platform && has_platform();
+             if platform {
+-                add_mods.push(platform_jar(config, fabric, &bridge_jar, &fabric_libs)?);
++                add_mods.push(platform_jar(
++                    config,
++                    &mut env,
++                    fabric,
++                    &bridge_jar,
++                    &fabric_libs,
++                )?);
+             }
+             let mods =
+                 start_fabric(&mut env, fabric, &add_mods).map_err(|e| describe(&mut env, e))?;
+@@ -422,6 +460,7 @@ pub fn start(config: &Config) -> Result<&'static Bridge, String> {
+         home: config.home.clone(),
+         mods,
+         fabric: config.fabric.is_some(),
++        #[cfg(not(target_os = "ios"))]
+         class_archive: config.class_archive.clone(),
+     }))
+ }
+@@ -565,10 +604,19 @@ const LOG4J_CONFIG: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+ </Configuration>
+ "#;
+ 
++#[cfg(target_os = "ios")]
++unsafe extern "system" {
++    fn JNI_CreateJavaVM(
++        vm: *mut *mut sys::JavaVM,
++        env: *mut *mut c_void,
++        args: *mut c_void,
++    ) -> sys::jint;
++}
++
+ fn create_vm(
+     home: &Path,
+     class_path: &[PathBuf],
+-    archive: Option<&Path>,
++    #[cfg_attr(target_os = "ios", allow(unused_variables))] archive: Option<&Path>,
+     log_config: &Path,
+     extra: &[String],
+ ) -> Result<JavaVM, String> {
+@@ -576,20 +624,26 @@ fn create_vm(
+     // the code page: a home under a user name like `Ivér` on a system without it is loaded
+     // by its short name.
+     let home = &option_path(home)?;
+-    let path = libjvm(home)?;
+-    #[cfg(windows)]
+-    dll_search_path(home);
+-    // SAFETY: loading libjvm runs its initialisers, which only set up the library itself.
+-    let library = unsafe { libloading::Library::new(&path) }
+-        .map_err(|e| format!("could not load {}: {e}", path.display()))?;
+-    // SAFETY: JNI_CreateJavaVM has this signature in every JVM (jni.h).
+-    let create: CreateJavaVm = unsafe {
+-        *library
+-            .get::<CreateJavaVm>(b"JNI_CreateJavaVM\0")
+-            .map_err(|e| format!("{} has no JNI_CreateJavaVM: {e}", path.display()))?
++    #[cfg(target_os = "ios")]
++    let create: CreateJavaVm = JNI_CreateJavaVM;
++    #[cfg(not(target_os = "ios"))]
++    let create: CreateJavaVm = {
++        let path = libjvm(home)?;
++        #[cfg(windows)]
++        dll_search_path(home);
++        // SAFETY: loading libjvm runs its initialisers, which only set up the library itself.
++        let library = unsafe { libloading::Library::new(&path) }
++            .map_err(|e| format!("could not load {}: {e}", path.display()))?;
++        // SAFETY: JNI_CreateJavaVM has this signature in every JVM (jni.h).
++        let create: CreateJavaVm = unsafe {
++            *library
++                .get::<CreateJavaVm>(b"JNI_CreateJavaVM\0")
++                .map_err(|e| format!("{} has no JNI_CreateJavaVM: {e}", path.display()))?
++        };
++        // A JVM never unloads: keep its library mapped for the life of the process.
++        std::mem::forget(library);
++        create
+     };
+-    // A JVM never unloads: keep its library mapped for the life of the process.
+-    std::mem::forget(library);
+ 
+     let class_path: Vec<PathBuf> = class_path
+         .iter()
+@@ -606,6 +660,20 @@ fn create_vm(
+             option_path(log_config)?.display()
+         ),
+         format!("-Djava.class.path={}", joined.to_string_lossy()),
++    ];
++    #[cfg(target_os = "ios")]
++    options.extend([
++        "-Xint".to_owned(),
++        "-Xshare:off".into(),
++        "-XX:+UseSerialGC".into(),
++        "-Xms16m".into(),
++        "-Xmx512m".into(),
++        "-Xss2m".into(),
++        format!("-Djava.home={}", home.display()),
++        format!("-Djava.io.tmpdir={}", std::env::temp_dir().display()),
++    ]);
++    #[cfg(not(target_os = "ios"))]
++    options.extend([
+         // The heap gives back what it doesn't use: G1 keeps all it ever grew to otherwise (a
+         // 107-jar pack: 555 MB live in 1.2-1.5 GB committed), and the game's own memory is
+         // in the same process. Shrinks after full GCs and concurrent cycles; the periodic cycle
+@@ -616,7 +684,8 @@ fn create_vm(
+         "-XX:G1PeriodicGCInterval=30000".into(),
+         // Mods' identifiers and the mirror's names repeat: ~1.3M strings in a big pack.
+         "-XX:+UseStringDeduplication".into(),
+-    ];
++    ]);
++    #[cfg(not(target_os = "ios"))]
+     if let Some(archive) = archive {
+         options.push("-XX:+AutoCreateSharedArchive".into());
+         // It may not exist yet, and only what exists has a short name: its folder does.
+@@ -632,6 +701,7 @@ fn create_vm(
+     // The loader's own (NeoForge's `--add-opens`, its library folder).
+     options.extend(extra.iter().cloned());
+     // A player's own options last, so they win over ours (`HORIZON_JVM_OPTIONS="-Xmx3g"`).
++    #[cfg(not(target_os = "ios"))]
+     if let Ok(extra) = std::env::var("HORIZON_JVM_OPTIONS") {
+         options.extend(extra.split_whitespace().map(str::to_string));
+     }
+@@ -662,6 +732,14 @@ fn create_vm(
+             home.display()
+         ));
+     }
++    #[cfg(target_os = "ios")]
++    {
++        // SAFETY: this is the creating thread and has no outstanding JNI calls.
++        let detach = unsafe { (**vm).DetachCurrentThread.ok_or("JNI detach unavailable")? };
++        if unsafe { detach(vm) } != sys::JNI_OK {
++            return Err("Could not detach the JVM creation thread".into());
++        }
++    }
+     // SAFETY: `vm` is the JVM just created.
+     unsafe { JavaVM::from_raw(vm) }.map_err(|e| format!("JavaVM: {e}"))
+ }
+diff --git a/crates/horizon-jvm/src/platform.rs b/crates/horizon-jvm/src/platform.rs
+index 045a957..33066f7 100644
+--- a/crates/horizon-jvm/src/platform.rs
++++ b/crates/horizon-jvm/src/platform.rs
+@@ -12,7 +12,7 @@ use std::io::{Read, Write};
+ use std::path::{Path, PathBuf};
+ 
+ /// Bumped when the way the jar is made changes, so kept jars are made again.
+-const FORMAT: u32 = 1;
++const FORMAT: u32 = 2;
+ 
+ /// The platform jar compiled from `sources` (a zip of `java/platform/`) for `fabric`'s game,
+ /// in `work/platform/<key>/`: made now when not there yet. `bridge` is the bridge's jar
+@@ -21,6 +21,7 @@ const FORMAT: u32 = 1;
+ pub fn ensure(
+     sources: &[u8],
+     home: &Path,
++    env: &mut jni::JNIEnv,
+     work: &Path,
+     bridge: &Path,
+     fabric_libs: &[PathBuf],
+@@ -48,6 +49,7 @@ pub fn ensure(
+         },
+         sources,
+         home,
++        Some(env),
+         &dir,
+         &[game_jar, bridge],
+         &modules,
+@@ -73,6 +75,7 @@ pub fn ensure_bridge(
+         },
+         sources,
+         home,
++        None,
+         &work.join("bridge"),
+         &inputs,
+         &|_| Ok(fabric_libs.to_vec()),
+@@ -92,7 +95,8 @@ struct Built {
+ fn build(
+     built: Built,
+     sources: &[u8],
+-    home: &Path,
++    #[cfg_attr(target_os = "ios", allow(unused_variables))] home: &Path,
++    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] env: Option<&mut jni::JNIEnv>,
+     dir: &Path,
+     inputs: &[&Path],
+     class_path: &dyn Fn(&Path) -> Result<Vec<PathBuf>, String>,
+@@ -119,14 +123,6 @@ fn build(
+     if jar.is_file() {
+         return Ok(jar);
+     }
+-    let javac = javac(home).ok_or_else(|| {
+-        format!(
+-            "the Java in {} has no compiler (javac), which builds {} once: \
+-             use a JDK 25 (Mojang's Java for Minecraft has it)",
+-            home.display(),
+-            built.what
+-        )
+-    })?;
+     let started = std::time::Instant::now();
+     log(format!(
+         "Java mods: building {} on this machine (once)",
+@@ -167,44 +163,82 @@ fn build(
+     }
+     files.sort();
+     let class_path = class_path(&dir)?;
+-    // An argument file: the class path and the sources are longer than a Windows command line.
+-    // Plain paths (no `\\?\`): javac's file manager takes no verbatim one.
+-    let spelled = |p: &Path| {
+-        crate::plain_path(p)
+-            .display()
+-            .to_string()
+-            .replace('\\', "/")
+-    };
+-    let quote = |p: &Path| format!("\"{}\"", spelled(p));
+-    let separator = if cfg!(windows) { ";" } else { ":" };
+-    let mut args = String::from("--release 21 -encoding UTF-8 -nowarn -proc:none\n");
+-    let joined: Vec<String> = class_path.iter().map(|p| spelled(p)).collect();
+-    args += &format!(
+-        "-cp \"{}\"\n-d {}\n",
+-        joined.join(separator),
+-        quote(&classes)
+-    );
+-    for file in &files {
+-        args += &quote(file);
+-        args.push('\n');
++    #[cfg(target_os = "ios")]
++    {
++        const SIGNATURE: &str = "(Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)V";
++        use jni::objects::JValue;
++        let env = env.ok_or("iOS platform compilation requires the running VM")?;
++        let result = env.with_local_frame(16, |env| {
++            let root = env.new_string(src.to_string_lossy())?;
++            let output = env.new_string(classes.to_string_lossy())?;
++            let paths = class_path
++                .iter()
++                .map(|p| p.to_string_lossy().into_owned())
++                .collect::<Vec<_>>();
++            let paths = crate::strings(env, &paths)?;
++            env.call_static_method(
++                "NCLRPlatformCompiler",
++                "compile",
++                SIGNATURE,
++                &[
++                    JValue::Object(&root),
++                    JValue::Object(&paths),
++                    JValue::Object(&output),
++                ],
++            )?;
++            Ok(())
++        });
++        result.map_err(|err| crate::describe(env, err))?;
+     }
+-    let argfile = dir.join("javac.args");
+-    // javac reads this file as UTF-8, whatever the system, but its launcher reads the command
+-    // line in the system's code page: only the file's own path needs care (a user name like Ivér).
+-    std::fs::write(&argfile, args).map_err(|e| format!("{}: {e}", argfile.display()))?;
+-    // javac's launcher finds its Java home from its own path, read through the code page too.
+-    let output = std::process::Command::new(crate::option_path(&javac)?)
+-        .arg(format!("@{}", crate::option_path(&argfile)?.display()))
+-        .output()
+-        .map_err(|e| format!("running {}: {e}", javac.display()))?;
+-    if !output.status.success() {
+-        let text = String::from_utf8_lossy(&output.stderr);
+-        let first: Vec<&str> = text.lines().take(12).collect();
+-        return Err(format!(
+-            "javac failed on {}:\n{}",
+-            built.what,
+-            first.join("\n")
+-        ));
++    #[cfg(not(target_os = "ios"))]
++    {
++        let javac = javac(home).ok_or_else(|| {
++            format!(
++                "the Java in {} has no compiler (javac), which builds {} once: \
++                 use a JDK 25 (Mojang's Java for Minecraft has it)",
++                home.display(),
++                built.what
++            )
++        })?;
++        // An argument file: the class path and the sources are longer than a Windows command line.
++        // Plain paths (no `\\?\`): javac's file manager takes no verbatim one.
++        let spelled = |p: &Path| {
++            crate::plain_path(p)
++                .display()
++                .to_string()
++                .replace('\\', "/")
++        };
++        let quote = |p: &Path| format!("\"{}\"", spelled(p));
++        let separator = if cfg!(windows) { ";" } else { ":" };
++        let mut args = String::from("--release 21 -encoding UTF-8 -nowarn -proc:none\n");
++        let joined: Vec<String> = class_path.iter().map(|p| spelled(p)).collect();
++        args += &format!(
++            "-cp \"{}\"\n-d {}\n",
++            joined.join(separator),
++            quote(&classes)
++        );
++        for file in &files {
++            args += &quote(file);
++            args.push('\n');
++        }
++        let argfile = dir.join("javac.args");
++        // javac reads this file as UTF-8, whatever the system, but its launcher reads the command
++        // line in the system's code page: only the file's own path needs care (a user name like Ivér).
++        std::fs::write(&argfile, args).map_err(|e| format!("{}: {e}", argfile.display()))?;
++        // javac's launcher finds its Java home from its own path, read through the code page too.
++        let output = std::process::Command::new(crate::option_path(&javac)?)
++            .arg(format!("@{}", crate::option_path(&argfile)?.display()))
++            .output()
++            .map_err(|e| format!("running {}: {e}", javac.display()))?;
++        if !output.status.success() {
++            let text = String::from_utf8_lossy(&output.stderr);
++            let first: Vec<&str> = text.lines().take(12).collect();
++            return Err(format!(
++                "javac failed on {}:\n{}",
++                built.what,
++                first.join("\n")
++            ));
++        }
+     }
+     let partial = dir.join(format!("{}.partial", built.jar));
+     {
+@@ -246,6 +280,7 @@ fn build(
+ }
+ 
+ /// `javac` of a Java home, if it has one.
++#[cfg(not(target_os = "ios"))]
+ fn javac(home: &Path) -> Option<PathBuf> {
+     let name = if cfg!(windows) { "javac.exe" } else { "javac" };
+     let path = home.join("bin").join(name);

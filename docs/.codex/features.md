@@ -106,3 +106,5 @@ Last reviewed 2026-12-10
 - 新导入 JAR 默认关闭。选择状态保存于 NCLRJavaModsEnabled。当前产品的 Fabric 运行桥接仍待实现，选择 Java 模组后启动会明确提示返回模组页关闭该选择。识别状态与依赖、功能验收分开显示。
 - scripts/test-java-import.py 用生产 Objective-C 实现执行 38 项宿主机检查，启用 AddressSanitizer 和 UndefinedBehaviorSanitizer。官方 Fabric API 0.165.0+26.3 的原始 JAR 及其 44 个内嵌 JAR 另经宿主机导入验证。游戏加载、Mixin、Java 游戏事件和存档互通仍待实现与验证。
 - scripts/ios-swift-support.sh 编译导入模块并链接系统 zlib，scripts/verify-launcher-ipa.sh 验证最终二进制中的导入函数和元数据字符串。此阶段复用现有引擎静态库。真机和模拟器交互验证尚未执行。
+- IPA 已带 OpenJDK Zero 26 运行时（app 内 `lib/` Java home 与 `java-runtime/NCLRBridge.jar`）。选择 Java 模组启动时先创建 JVM 并校验 `Runtime.version()`、Zero VM 名称和 `jdk.compiler` 模块，成功后仍停在 Fabric 游戏桥接尚未接通的提示。JVM 一旦创建不能销毁重建，因此该提示要求用户重新打开 App 换模组集合。
+- `vendor/horizon-java-bridge/` 固定 Horizon Java Bridge `99e8ba8049`（上游 `horizon-jvm` crate 与 iOS overlay 补丁）。`scripts/prepare-java-bridge.py` 把该 crate、`ios.patch`、许可证和 `NCLRPlatformCompiler.java` 装进已准备的 Horizon 树，重复执行结果相同。`horizon-prepare/src/java.rs` 的 `real_path`/`without_verbatim` 需公开给 `horizon-jvm` 使用。

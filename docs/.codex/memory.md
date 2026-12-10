@@ -93,6 +93,10 @@ Last reviewed 2026-12-09
 
 ## Java 模组导入边界（2026-12-10）
 
+- Java 运行时接入：`scripts/ios-swift-support.sh` 在入口导入 `NCLRJavaRuntime.h` 且设置了 `NCLR_JAVA_RUNTIME_BUILD` 时编译 `ios/NCLRJavaRuntime.m`，并以 `-force_load` 链接 `images/static-libs/lib/{zero/libjvm,libjava,libzip,libnet,libnio,libjimage}.a` 与 libffi，加 `-export_dynamic`。`symbol_keeper.o` 只在一次性副本里用 `xcrun ar -d` 移除，原 Zero 构建目录不动。
+- `scripts/stage-java-runtime.py` 把 Zero 的 `modules/{java.base,java.compiler,jdk.compiler,jdk.internal.opt,jdk.unsupported,jdk.zipfs}`、`conf`、`lib` 复制到 app 内 `lib/`，用宿主 JDK 26 编译 `NCLRBridge.jar`（含 `NCLRPlatformCompiler`），校验类库清单哈希与 classfile 版本 26。
+- `NCLRJavaRuntimeStart` 先 `dlsym` 检查 JIMAGE/ZIP/JNI 库入口再创建 JVM，参数含 `-Xint -Xrs -Xshare:off`；创建线程随后 detach。iOS 只允许一次 JVM 创建，桥接侧用 `AtomicBool` 拒绝二次启动。
+
 - JAR 导入使用 ios/NCLRJavaMods.m，UIKit 导入回调在后台执行 ZIP 校验，再回主线程刷新列表。HMOD 导入继续在主线程更新 Store。
 - HMOD 使用 horizon-mods.txt 的开关，Java 模组使用独立的 NCLRJavaModsEnabled，避免相同 ID 混写。JAR 导入成功重置该 ID 为关闭状态。
 - 导入阶段未修改 Rust 引擎和 Horizon overlay。正式 Fabric Loader、JVM 生命周期和 Rust 游戏事件桥接仍待实现，JAR 识别成功不可记录为游戏兼容成功。

@@ -155,6 +155,16 @@ if grep -Fq '#import "NCLRJavaMods.h"' "$SOURCE"; then
 fi
 
 SHA256="$(shasum -a 256 "$IPA" | awk '{print $1}')"
+if [ -d "$APP/java-runtime" ] || grep -Eq '[[:space:]]_JNI_CreateJavaVM$' "$UPLOAD/symbols.txt" ||
+    [ -n "${NCLR_JAVA_RUNTIME_BUILD:-}" ]; then
+    for symbol in NCLRJavaRuntimeStart JNI_CreateJavaVM JDK_Canonicalize JIMAGE_Open JIMAGE_Close \
+        JIMAGE_FindResource JIMAGE_GetResource ZIP_Open ZIP_Close ZIP_FindEntry ZIP_ReadEntry \
+        ZIP_FreeEntry ZIP_CRC32 JNI_OnLoad_java JNI_OnLoad_zip JNI_OnLoad_net JNI_OnLoad_nio; do
+        grep -Eq "[[:space:]]_$symbol$" "$UPLOAD/symbols.txt"
+    done
+    grep -Fxq -- '-Xint' "$UPLOAD/strings.txt"
+    python3 "$ROOT/scripts/stage-java-runtime.py" --app "$APP" --verify
+fi
 printf 'ipa: %s\n' "$IPA"
 printf 'source: %s\n' "$SOURCE"
 printf 'sha256: %s\n' "$SHA256"

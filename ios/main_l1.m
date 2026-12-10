@@ -10,6 +10,7 @@
 #import "NCLRDownloadCenter.h"
 #import "NCLRModCommunity.h"
 #import "NCLRJavaMods.h"
+#import "NCLRJavaRuntime.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMotion/CoreMotion.h>
 #import <CoreImage/CoreImage.h>
@@ -5501,6 +5502,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 @interface NCLRHomeController : NCLRPageController
 @property (nonatomic, copy) NSString *prepareStatus;
 @property (nonatomic) BOOL checkingAccount;
+@property (nonatomic) BOOL startingJava;
 @property (nonatomic) BOOL launchScheduled;
 @property (nonatomic, copy) NSString *validatedCommunityToken;
 @property (nonatomic, strong) NSDate *communityValidationTime;
@@ -5582,14 +5584,15 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 - (void)updateLaunchControlsAnimated:(BOOL)animated {
     NCLRResourcePreparer *preparer = NCLRResourcePreparer.shared;
     BOOL preparing = preparer.preparing;
-    NSString *title = self.checkingAccount ? @"正在验证账号…" : @"启动游戏";
+    NSString *title = self.startingJava ? @"正在初始化 Java…" :
+        self.checkingAccount ? @"正在验证账号…" : @"启动游戏";
     if (preparing) {
         title = preparer.cancelRequested ? @"正在取消…"
             : preparer.cancellable ? @"正在下载游戏资源…" : @"正在组装游戏资源…";
     }
     BOOL showProgress = preparing && !preparer.cancelRequested;
     [self.pageContent updateValues:@{
-        @"launchTitle": title, @"launchDisabled": @(preparing || self.checkingAccount || self.launchScheduled),
+        @"launchTitle": title, @"launchDisabled": @(preparing || self.checkingAccount || self.launchScheduled || self.startingJava),
         @"progressVisible": @(showProgress), @"cancelVisible": @(showProgress && preparer.cancellable),
         @"progress": @(preparer.progressValue), @"status": self.prepareStatus ?: @"", @"animate": @(animated),
     }];
@@ -5652,7 +5655,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 
 - (void)launchTapped {
     if (self.launchScheduled || NCLRHardwareGameActive ||
-        NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
+        NCLRResourcePreparer.shared.preparing || self.checkingAccount || self.startingJava) return;
     if (!NCLRLegacyTouchDispatch()) {
         [self launchGameIfReady];
         return;
@@ -5674,10 +5677,28 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 }
 
 - (void)launchGameIfReady {
-    if (NCLRHardwareGameActive || NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
+    if (NCLRHardwareGameActive || NCLRResourcePreparer.shared.preparing || self.checkingAccount || self.startingJava) return;
     [NCLRStore.shared reloadMods];
     for (NCLRMod *mod in NCLRStore.shared.mods) {
         if ([mod.path.pathExtension.lowercaseString isEqual:@"jar"] && mod.enabled) {
+            NSString *bundlePath = NSBundle.mainBundle.bundlePath;
+            if ([NSFileManager.defaultManager fileExistsAtPath:[bundlePath stringByAppendingPathComponent:@"java-runtime/runtime-manifest.json"]]) {
+                self.startingJava = YES;
+                [self updateLaunchControlsAnimated:YES];
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                    NSString *runtimeError = nil;
+                    BOOL started = NCLRJavaRuntimeStart(bundlePath, &runtimeError);
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        self.startingJava = NO;
+                        [self updateLaunchControlsAnimated:YES];
+                        if (!self.viewIfLoaded.window) return;
+                        [self showLaunchError:started ?
+                            @"OpenJDK Zero 初始化成功。Fabric 游戏桥接尚未接通，请关闭 Java 模组后启动游戏。" :
+                            (runtimeError ?: @"OpenJDK Zero 初始化失败。")];
+                    });
+                });
+                return;
+            }
             [self showLaunchError:[NSString stringWithFormat:
                 @"已选择 Java 模组 %@。当前构建已实现 JAR 导入管理，Fabric 游戏运行桥接仍在开发。请在模组页关闭 Java 模组后启动游戏。", mod.name]];
             return;

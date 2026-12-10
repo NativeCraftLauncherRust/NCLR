@@ -33,6 +33,11 @@ if grep -Fq '#import "NCLRJavaMods.h"' "$MAIN_SOURCE"; then
     grep -Fq 'mods-java' "$MAIN_SOURCE"
 fi
 
+if grep -Fq '#import "NCLRJavaRuntime.h"' "$MAIN_SOURCE"; then
+    test -s "$ROOT/ios/NCLRJavaRuntime.h"
+    test -s "$ROOT/ios/NCLRJavaRuntime.m"
+fi
+
 if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
     test -s "$ROOT/ios/NCLRSidebar.swift"
     test -s "$ROOT/ios/NCLRSidebar.h"
