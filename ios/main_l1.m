@@ -118,6 +118,7 @@ void NCLRAssemblyProgress(int done, int total) {
                                                           userInfo:@{@"line": line}];
     });
 }
+extern const char *horizon_ios_java_start(const char *bundle, const char *game_dir);
 extern const char *horizon_ios_assemble_from_jar(const char *client_jar, const char *index,
                                                  const char *store, const char *out);
 
@@ -5712,13 +5713,27 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
                 dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                     NSString *runtimeError = nil;
                     BOOL started = NCLRJavaRuntimeStart(bundlePath, &runtimeError);
+                    NSString *fabricError = nil;
+                    if (started) {
+                        const char *failure = horizon_ios_java_start(
+                            bundlePath.UTF8String,
+                            NCLRDocuments().UTF8String);
+                        if (failure) fabricError = [NSString stringWithUTF8String:failure];
+                    }
+                    NCLRLog(@"java start: runtime=%d fabric=%@", started, fabricError ?: @"ok");
                     dispatch_async(dispatch_get_main_queue(), ^{
                         self.startingJava = NO;
                         [self updateLaunchControlsAnimated:YES];
                         if (!self.viewIfLoaded.window) return;
-                        [self showJavaModsUnavailable:started ?
-                            @"OpenJDK Zero 已在设备上启动，但 Fabric 游戏桥接尚未接通；本次不会加载已启用的 JAR。关闭后重开 App 可重新初始化 Java。" :
-                            (runtimeError ?: @"OpenJDK Zero 初始化失败。") allowSkip:started];
+                        if (started && !fabricError) {
+                            self.prepareStatus = @"Fabric 已加载 Java 模组";
+                            [self launchGameIfReady];
+                            return;
+                        }
+                        NSString *reason = !started
+                            ? (runtimeError ?: @"OpenJDK Zero 初始化失败。")
+                            : ([NSString stringWithFormat:@"Java 已就绪，但 Fabric 未启动：%@", fabricError]);
+                        [self showJavaModsUnavailable:reason allowSkip:started];
                     });
                 });
                 return;

@@ -197,6 +197,12 @@ nclr_stage_java_runtime() {
         mkdir -p "$app/java-runtime/lib"
         cp "$NCLR_JAVA_FABRIC_LIBS"/*.jar "$app/java-runtime/lib/"
     fi
+    # Fabric API is a mod, not a class-path library: it goes where the bridge finds it.
+    if [ -n "${NCLR_JAVA_FABRIC_API:-}" ]; then
+        test -f "$NCLR_JAVA_FABRIC_API"
+        mkdir -p "$app/java-runtime/fabric-api"
+        cp "$NCLR_JAVA_FABRIC_API" "$app/java-runtime/fabric-api/"
+    fi
 }
 
 nclr_embed_swift_runtime() {
