@@ -92,8 +92,8 @@ pub unsafe extern "C" fn horizon_ios_java_start(
         }),
         class_archive: None,
     };
-    if let Err(error) = horizon_jvm::server_protocol::install() {
-        return message(&error);
+    if !horizon_jvm::server_protocol::install() {
+        return message("the Java server-tick protocol is already installed");
     }
     match horizon_jvm::start(&config) {
         Ok(bridge) => {
