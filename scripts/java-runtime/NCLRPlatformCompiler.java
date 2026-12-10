@@ -33,8 +33,9 @@ public final class NCLRPlatformCompiler {
             manager.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(classOutput));
             manager.setLocationFromPaths(StandardLocation.SOURCE_PATH, List.of());
             // The bundled ASM/Mixin reads up to Java 26 (major 70): compile the platform
-            // classes for 21 as the host path does, never the runtime's own default.
-            var options = List.of("--release", "21", "-proc:none", "-implicit:none", "-g:none");
+            // classes for 21, never the runtime's own default. -source/-target rather than
+            // --release: the mobile image ships no lib/ct.sym for release 21.
+            var options = List.of("-source", "21", "-target", "21", "-proc:none", "-implicit:none", "-g:none");
             var diagnostics = new StringWriter();
             if (!compiler.getTask(diagnostics, manager, null, options, null,
                                   manager.getJavaFileObjectsFromPaths(sources)).call()) {
