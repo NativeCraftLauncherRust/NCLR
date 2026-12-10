@@ -1,0 +1,13 @@
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index eadd55c..a8a03f6 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4862,7 +4862,7 @@ impl Game<'_> {
+         }
+         #[cfg(target_os = "ios")]
+         if crate::entry::ios_locked_mouse_cursor()
+-            && (self.gui_takes_touch() || self.server_packs.prompt.is_some())
++            && (!self.captured || self.gui_takes_touch() || self.server_packs.prompt.is_some())
+         {
+             let pixels_per_point = self.window.as_ref().map_or(1.0, |w| w.scale_factor()) as f32;
+             batch.draw_menu_cursor(&self.gui.atlas, self.cursor, pixels_per_point);

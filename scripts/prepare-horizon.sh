@@ -129,6 +129,9 @@ touch_patches=(
     # The shell's virtual mouse asks whether a screen owns the fingers before
     # it sends a right click (a hold in the world is the dig).
     ios-menu-open
+    # A virtual mouse has no capture to turn the game's drawn cursor on, so the
+    # cursor follows the shell's report instead of the capture alone.
+    ios-virtual-mouse-pointer
 )
 removed_touch_patches=()
 restore_touch_overlay() {

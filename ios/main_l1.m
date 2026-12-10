@@ -1849,15 +1849,15 @@ static void NCLRRefreshGamepad(void) {
                             overlayView:overlayView hidden:hideModernPointer];
     if (!requestChanged && !heldChanged && !inputChanged) return;
     if (inputChanged || !phone) [self releaseAllButtons];
-    BOOL gameCursor = phone ? self.phoneMouseCaptured : held;
+    BOOL gameCursor = phone ? self.phoneMouseCaptured : (held || NCLRVirtualMouseMode);
     if (gameCursor && !mouseLook) {
         [self publishMenuCursorInView:gameWindow.rootViewController.view];
     }
     horizon_ios_set_locked_mouse_cursor(gameCursor ? 1 : 0);
     if (requestChanged) [self requestPointerLock];
-    NCLRLog(@"pointer: capture=%d request=%d locked=%d look=%d gameCursor=%d available=%d padEscape=%d",
+    NCLRLog(@"pointer: capture=%d request=%d locked=%d look=%d gameCursor=%d available=%d padEscape=%d virtual=%d",
             self.phoneMouseCaptured, desired, held, mouseLook, gameCursor,
-            systemLock != nil, self.padEscapeResponder.isFirstResponder);
+            systemLock != nil, self.padEscapeResponder.isFirstResponder, NCLRVirtualMouseMode);
 }
 
 - (void)requestPointerLock {
@@ -2976,6 +2976,8 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     } else {
         [self stop];
     }
+    // The mode also decides whether the game draws its cursor.
+    [NCLRHardwareInput.shared refreshPointerLock];
 }
 
 - (void)stop {
