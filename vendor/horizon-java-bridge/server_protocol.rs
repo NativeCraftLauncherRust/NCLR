@@ -30,7 +30,7 @@ impl Protocol for ServerProtocol {
                         text: plain(&text),
                     });
                 }
-                other => log::debug!("Java mods: not routed yet: {other:?}"),
+                other => println!("[java] the game has no route for: {other:?}"),
             }
         }
     }

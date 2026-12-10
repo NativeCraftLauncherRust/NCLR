@@ -1,0 +1,24 @@
+{
+  "product": "NCLR",
+  "variant": "Java Mods (Fabric bridge) d",
+  "build": "20261210d",
+  "ipa": "NCLR-Java-Mods-20261210d-unsigned.ipa",
+  "sha256": "f42adfc387f58c0955f237fc90ababead3dea172164bfe8fea24a6b532f2626e",
+  "smoke_mod": {
+    "file": "NCLR-Java-Smoke-1.0.0.jar",
+    "sha256": "95b85cd9f0926bf772926cebfb4dcaa6e8f8ad9a40106d2e75a14da12e2309e3"
+  },
+  "changes_since_previous": [
+    "Actions the game has no route for are printed with their content instead of dropped silently, so the log says what a mod asked for."
+  ],
+  "verified": [
+    "the binary contains the new message and exports horizon_ios_java_start",
+    "IPA artifact check passed and ad-hoc codesign deep verify passed",
+    "the smoke mod loads in real Fabric on the host (51 mods, nclr_smoke 1.0.0)"
+  ],
+  "not_verified": [
+    "real device: Fabric boots under OpenJDK Zero",
+    "real device: the smoke mod's chat line appears",
+    "mod blocks, items, teleports and GUI are not routed to the game"
+  ]
+}

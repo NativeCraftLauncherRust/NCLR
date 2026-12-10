@@ -1,0 +1,26 @@
+{
+  "product": "NCLR",
+  "variant": "Java Mods (Fabric bridge) c",
+  "build": "20261210c",
+  "ipa": "NCLR-Java-Mods-20261210c-unsigned.ipa",
+  "sha256": "8692fedf3d75e302f0c5cedfa173ef90e0b90a992ed9e27217c39e4b686eba41",
+  "smoke_mod": {
+    "file": "NCLR-Java-Smoke-1.0.0.jar",
+    "sha256": "95b85cd9f0926bf772926cebfb4dcaa6e8f8ad9a40106d2e75a14da12e2309e3",
+    "why": "Import it in the Mods page, enable it, open a world: a chat line means Fabric and the bridge work end to end.",
+    "source": "tests/java/nclr-smoke"
+  },
+  "changes_since_previous": [
+    "The bridge's dependency on the game is iOS-only, so host builds and tests are unaffected."
+  ],
+  "verified": [
+    "a fresh prepare reproduces this build's sources content for content",
+    "the smoke mod loads in real Fabric on the host: 51 mods, nclr_smoke 1.0.0 present, test passed",
+    "horizon-ios builds for aarch64-apple-ios; IPA artifact check and ad-hoc codesign deep verify pass"
+  ],
+  "not_verified": [
+    "real device: Fabric boots under OpenJDK Zero",
+    "real device: the smoke mod's chat line appears",
+    "mod blocks, items, teleports and GUI are not routed to the game"
+  ]
+}
