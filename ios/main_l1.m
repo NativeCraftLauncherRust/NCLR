@@ -51,6 +51,8 @@ extern unsigned long long horizon_ios_take_rumble(void);
 extern void horizon_ios_set_touch_option(int option, double value);
 extern void horizon_ios_set_touch_hub(int open);
 extern unsigned int horizon_ios_take_touch_hub_action(void);
+extern unsigned long long horizon_ios_take_hub_value(void);
+extern void horizon_ios_set_virtual_mouse_speed(double speed);
 extern void horizon_ios_text_commit(const char *text);
 extern void horizon_ios_set_text_input_hooks(void (*begin)(void), void (*end)(void));
 extern void horizon_ios_touch(uint64_t touch_id, int phase, double x, double y);
@@ -1884,6 +1886,17 @@ static void NCLRRefreshGamepad(void) {
     if (hubAction != 0) {
         [NCLRGameBubble.shared handleHubAction:hubAction];
     }
+    unsigned long long hubValue = horizon_ios_take_hub_value();
+    if (hubValue != 0) {
+        union {
+            unsigned int bits;
+            float value;
+        } unpack;
+        unpack.bits = (unsigned int)(hubValue >> 16);
+        if ((hubValue & 0xFFFFu) == 1) {
+            [NCLRGameBubble.shared applyVirtualMouseSpeed:unpack.value];
+        }
+    }
 }
 
 - (void)updatePadEscapeResponderInView:(UIView *)view {
@@ -3563,6 +3576,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 - (void)start;
 - (void)stop;
 - (void)handleHubAction:(unsigned int)action;
+- (void)applyVirtualMouseSpeed:(CGFloat)speed;
 - (void)closeEngineHub;
 - (void)writeKeymapValue:(id)value forKey:(NSString *)key;
 @end
@@ -3596,6 +3610,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
                                        userInfo:nil
                                         repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.timer forMode:NSRunLoopCommonModes];
+    horizon_ios_set_virtual_mouse_speed(NCLRMouseSensitivity);
     [self attach];
 }
 
@@ -3706,6 +3721,19 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     // The panel itself is the game's: the bubble only opens and closes it.
     self.engineHubOpen = !self.engineHubOpen;
     horizon_ios_set_touch_hub(self.engineHubOpen ? 1 : 0);
+}
+
+- (void)applyVirtualMouseSpeed:(CGFloat)speed {
+    // The speed is the shell's: it lives in the hardware preferences, and the
+    // panel shows the value pushed back to it.
+    NCLRMouseSensitivity = speed;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *prefs =
+        [[defaults dictionaryForKey:@"NCLRHardwareInputPreferences"] mutableCopy];
+    if (!prefs) prefs = [NSMutableDictionary dictionary];
+    prefs[@"mouseSensitivity"] = @(speed);
+    [defaults setObject:prefs forKey:@"NCLRHardwareInputPreferences"];
+    horizon_ios_set_virtual_mouse_speed(speed);
 }
 
 - (void)closeEngineHub {

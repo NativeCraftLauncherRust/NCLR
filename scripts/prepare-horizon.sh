@@ -174,6 +174,8 @@ touch_patches=(
     ios-touch-invert-y
     # The menu cursor's size (`cursorScale`), another row.
     ios-touch-cursor-size
+    # The virtual mouse's speed: the panel asks, the shell owns the setting.
+    ios-touch-vm-speed
 )
 removed_touch_patches=()
 restore_touch_overlay() {

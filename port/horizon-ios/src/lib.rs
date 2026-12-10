@@ -92,6 +92,29 @@ pub extern "C" fn horizon_ios_menu_open() -> i32 {
     }
 }
 
+/// What the panel asked the shell to change: a kind in the low 16 bits, the
+/// value's bits above (1 = the virtual mouse's speed).
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_take_hub_value() -> u64 {
+    #[cfg(target_os = "ios")]
+    {
+        horizon_client::entry::take_ios_hub_value()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        0
+    }
+}
+
+/// The shell's virtual mouse speed, so the panel can show the real value.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_set_virtual_mouse_speed(speed: f64) {
+    #[cfg(target_os = "ios")]
+    horizon_client::entry::set_ios_virtual_mouse_speed(speed as f32);
+    #[cfg(not(target_os = "ios"))]
+    let _ = speed;
+}
+
 /// The shell's bubble opened or closed the in-game touch settings panel.
 #[unsafe(no_mangle)]
 pub extern "C" fn horizon_ios_set_touch_hub(open: i32) {

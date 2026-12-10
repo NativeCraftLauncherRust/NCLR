@@ -1,0 +1,110 @@
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+index 4eda30d..b4c5ef9 100644
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -709,6 +709,38 @@ pub fn take_ios_hub_action() -> u32 {
+     IOS_HUB_ACTION.swap(0, Ordering::SeqCst)
+ }
+ 
++#[cfg(target_os = "ios")]
++static IOS_HUB_VALUE: AtomicU64 = AtomicU64::new(0);
++
++/// What the panel asked the shell to change: a kind in the low 16 bits, the
++/// value's bits above (1 = the virtual mouse's speed).
++#[cfg(target_os = "ios")]
++pub fn push_ios_hub_value(kind: u16, value: f32) {
++    IOS_HUB_VALUE.store(
++        u64::from(kind) | (u64::from(value.to_bits()) << 16),
++        Ordering::SeqCst,
++    );
++}
++
++#[cfg(target_os = "ios")]
++pub fn take_ios_hub_value() -> u64 {
++    IOS_HUB_VALUE.swap(0, Ordering::SeqCst)
++}
++
++#[cfg(target_os = "ios")]
++static IOS_VIRTUAL_MOUSE_SPEED: AtomicU32 = AtomicU32::new(0);
++
++/// The shell's virtual mouse speed, so the panel can show the real value.
++#[cfg(target_os = "ios")]
++pub fn set_ios_virtual_mouse_speed(speed: f32) {
++    IOS_VIRTUAL_MOUSE_SPEED.store(speed.to_bits(), Ordering::SeqCst);
++}
++
++#[cfg(target_os = "ios")]
++pub fn ios_virtual_mouse_speed() -> f32 {
++    f32::from_bits(IOS_VIRTUAL_MOUSE_SPEED.load(Ordering::SeqCst))
++}
++
+ #[cfg(test)]
+ mod installation_tests {
+     #[test]
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 486fc73..03ec019 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4879,7 +4879,7 @@ impl Game<'_> {
+     fn touch_hub_layout(&self, batch: &HudBatch) -> ([f32; 4], [f32; 4]) {
+         let (width, height) = (batch.width, batch.height);
+         let panel_width = 236.0f32.min(width - 16.0);
+-        let panel_height = 30.0 + 7.0 * 22.0 + 30.0;
++        let panel_height = 30.0 + 8.0 * 22.0 + 30.0;
+         let x = ((width - panel_width) / 2.0).max(0.0);
+         let y = ((height - panel_height) / 2.0).max(0.0);
+         (
+@@ -4908,7 +4908,7 @@ impl Game<'_> {
+         };
+         label(batch, "触控设置", x + 8.0, y + 8.0, 0xFFFFFFFF);
+         let settings = &self.touch.settings;
+-        let rows: [(&str, String); 7] = [
++        let rows: [(&str, String); 8] = [
+             ("视角灵敏度", format!("{:.2}x", settings.sensitivity)),
+             ("加宽瞄准", format!("{:.2}", settings.hitbox)),
+             (
+@@ -4925,6 +4925,13 @@ impl Game<'_> {
+             ),
+             ("视角反转", if settings.invert_y { "开" } else { "关" }.to_owned()),
+             ("指针大小", format!("{:.2}x", settings.cursor_scale)),
++            (
++                "虚拟鼠标速度",
++                match crate::entry::ios_virtual_mouse_speed() {
++                    speed if speed > 0.0 => format!("{speed:.2}x"),
++                    _ => "…".to_owned(),
++                },
++            ),
+             ("虚拟鼠标", "…".to_owned()),
+         ];
+         for (i, (name, value)) in rows.iter().enumerate() {
+@@ -4960,7 +4967,7 @@ impl Game<'_> {
+             return;
+         }
+         let row = ((cy - ry) / 22.0).floor() as i32;
+-        if !(0..7).contains(&row) || cx < rx || cx >= rx + rw {
++        if !(0..8).contains(&row) || cx < rx || cx >= rx + rw {
+             return;
+         }
+         let (key, value) = {
+@@ -5000,6 +5007,21 @@ impl Game<'_> {
+                     settings.cursor_scale = if next > 2.0 { 0.75 } else { next };
+                     ("cursorScale", serde_json::json!(settings.cursor_scale))
+                 }
++                6 => {
++                    // The shell owns the speed: the panel asks for the next
++                    // step and the shell keeps it in its own preferences.
++                    let current = crate::entry::ios_virtual_mouse_speed();
++                    let next = match current {
++                        speed if speed < 0.6 => 0.75,
++                        speed if speed < 0.9 => 1.0,
++                        speed if speed < 1.4 => 1.5,
++                        speed if speed < 1.9 => 2.0,
++                        speed if speed < 2.9 => 3.0,
++                        _ => 0.5,
++                    };
++                    crate::entry::push_ios_hub_value(1, next);
++                    return;
++                }
+                 _ => {
+                     crate::entry::request_ios_hub_action(1);
+                     return;
