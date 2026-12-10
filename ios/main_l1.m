@@ -1164,6 +1164,9 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 @property (nonatomic, assign) CGFloat scrollX;
 @property (nonatomic, assign) CGFloat scrollY;
 @property (nonatomic, assign) BOOL cameraDrag;
+@property (nonatomic, strong) UIView *clickPad;
+@property (nonatomic, strong) UIButton *leftClick;
+@property (nonatomic, strong) UIButton *rightClick;
 + (instancetype)shared;
 - (void)start;
 - (void)stop;
@@ -3066,6 +3069,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     }
     // The mode also decides whether the game draws its cursor.
     [NCLRHardwareInput.shared refreshPointerLock];
+    [self refreshClickPad];
 }
 
 - (void)stop {
@@ -3087,6 +3091,10 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
         [self.rightPress.view removeGestureRecognizer:self.rightPress];
         self.rightPress = nil;
     }
+    [self.clickPad removeFromSuperview];
+    self.clickPad = nil;
+    self.leftClick = nil;
+    self.rightClick = nil;
     self.hostWindow = nil;
     self.gameView = nil;
     self.cameraDrag = NO;
@@ -3148,6 +3156,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
         self.rightTap && self.rightTap.view == window &&
         self.rightPress && self.rightPress.view == window) {
         self.gameView = game;
+        [self refreshClickPad];
         return;
     }
     if (self.pan.view) [self.pan.view removeGestureRecognizer:self.pan];
@@ -3200,6 +3209,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     [window addGestureRecognizer:self.rightPress];
     self.scrollX = 0.0;
     self.scrollY = 0.0;
+    [self installClickPadInView:game];
     self.hostWindow = window;
     self.gameView = game;
     NCLRVirtualMouseLog(@"attached window=%@ view=%@ bounds=%.0fx%.0f hostScale=%.2f screenScale=%.2f pixelScale=%.2f",
@@ -3333,6 +3343,54 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     horizon_ios_hardware_mouse_button(1, 0);
     NCLRVirtualMouseLog(@"hold right click at %.0f,%.0f", point.x, point.y);
 }
+
+/// Horizon PE draws its left and right buttons; this shell has the buttons as
+/// two plain UIViews over the game view, shown while a menu owns the fingers.
+- (void)installClickPadInView:(UIView *)game {
+    [self.clickPad removeFromSuperview];
+    CGRect bounds = game.bounds;
+    CGFloat size = 50.0;
+    CGFloat gap = 8.0;
+    CGRect frame = CGRectMake(bounds.size.width - size * 2.0 - gap - 22.0,
+                              bounds.size.height * 0.42, size * 2.0 + gap, size);
+    UIView *pad = [[UIView alloc] initWithFrame:frame];
+    pad.backgroundColor = UIColor.clearColor;
+    pad.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
+    self.leftClick = [self clickButtonWithTitle:@"L" down:@selector(leftClickDown) up:@selector(leftClickUp)];
+    self.leftClick.frame = CGRectMake(0.0, 0.0, size, size);
+    self.rightClick = [self clickButtonWithTitle:@"R" down:@selector(rightClickDown) up:@selector(rightClickUp)];
+    self.rightClick.frame = CGRectMake(size + gap, 0.0, size, size);
+    [pad addSubview:self.leftClick];
+    [pad addSubview:self.rightClick];
+    [game addSubview:pad];
+    self.clickPad = pad;
+    [self refreshClickPad];
+}
+
+- (UIButton *)clickButtonWithTitle:(NSString *)title down:(SEL)down up:(SEL)up {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.22];
+    button.layer.cornerRadius = 16.0;
+    button.layer.borderWidth = 1.0;
+    button.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.30].CGColor;
+    [button setTitle:title forState:UIControlStateNormal];
+    [button setTitleColor:[UIColor colorWithWhite:1.0 alpha:0.8] forState:UIControlStateNormal];
+    button.titleLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
+    [button addTarget:self action:down forControlEvents:UIControlEventTouchDown];
+    [button addTarget:self action:up forControlEvents:UIControlEventTouchUpInside |
+                                                      UIControlEventTouchUpOutside |
+                                                      UIControlEventTouchCancel];
+    return button;
+}
+
+- (void)refreshClickPad {
+    self.clickPad.hidden = !(NCLRVirtualMouseMode && horizon_ios_menu_open() != 0);
+}
+
+- (void)leftClickDown { horizon_ios_hardware_mouse_button(0, 1); }
+- (void)leftClickUp { horizon_ios_hardware_mouse_button(0, 0); }
+- (void)rightClickDown { horizon_ios_hardware_mouse_button(1, 1); }
+- (void)rightClickUp { horizon_ios_hardware_mouse_button(1, 0); }
 @end
 
 /// Horizon PE's two-finger scroll, for the screens that take touches.
