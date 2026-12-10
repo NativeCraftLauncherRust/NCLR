@@ -72,7 +72,7 @@ static NSString *NCLRJavaCreateRuntime(NSString *bundlePath, NSString *gameDirec
             [classPath addObject:[libDirectory stringByAppendingPathComponent:lib]];
     }
     __attribute__((objc_precise_lifetime)) NSArray<NSString *> *values = @[
-        @"-Xint", @"-Xrs", @"-Xms16m", @"-Xmx256m", @"-Xss2m", @"-XX:+UseSerialGC", @"-Xshare:off",
+        @"-Xint", @"-Xrs", @"-Xms16m", @"-Xmx512m", @"-Xss2m", @"-XX:+UseSerialGC", @"-Xshare:off",
         @"-Djava.awt.headless=true", @"-Dhorizon.bridge=1",
         [@"-Djava.class.path=" stringByAppendingString:[classPath componentsJoinedByString:@":"]],
         [@"-Djava.home=" stringByAppendingString:javaHome],
