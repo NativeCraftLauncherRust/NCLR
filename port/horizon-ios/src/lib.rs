@@ -92,6 +92,9 @@ pub unsafe extern "C" fn horizon_ios_java_start(
         }),
         class_archive: None,
     };
+    if let Err(error) = horizon_jvm::server_protocol::install() {
+        return message(&error);
+    }
     match horizon_jvm::start(&config) {
         Ok(bridge) => {
             let mods = bridge.mods().join(", ");

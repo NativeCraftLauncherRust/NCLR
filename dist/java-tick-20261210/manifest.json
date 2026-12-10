@@ -1,0 +1,25 @@
+{
+  "product": "NCLR",
+  "variant": "Java Tick Preview",
+  "ipa": "NCLR-Java-Tick-20261210-unsigned.ipa",
+  "sha256": "beff5f5258aba3965f64cba88c0a3ce20d05259f2c5d6c6c790f7533faf50329",
+  "changes": [
+    "The game's server tick now hands every online player to the bridge (uuid, name, position, yaw, pitch, dimension, mode, health, food, saturation, permission, sneak, input).",
+    "The bridge answers with the mods' JSON chat lines, delivered to the server's players through the same hook.",
+    "The bridge installs itself before Fabric starts, so its first tick is the world's first server tick."
+  ],
+  "verified": [
+    "horizon-client compiles for aarch64-apple-ios with the tick hook",
+    "horizon-ios compiles for aarch64-apple-ios with the bridge and the hook",
+    "source check passed",
+    "IPA artifact check passed",
+    "ad-hoc codesign deep verify passed",
+    "the binary exports horizon_ios_java_start and horizon_ios_run"
+  ],
+  "not_verified": [
+    "real device: Fabric Loader boots and a user JAR runs",
+    "real device: the tick hook delivers a player and a chat line",
+    "Java mods' block writes, teleports, menus and GUI are not yet routed",
+    "iOS platform code that calls LWJGL still needs an iOS path"
+  ]
+}
