@@ -195,6 +195,8 @@ touch_patches=(
     # The editor's scene row: the world, the inventory, the pause screen or
     # chat, each kept in touch-overrides.json.
     ios-touch-edit-scenes
+    # Presets and sharing: touch-preset.json, touch-layout-export.json.
+    ios-touch-layout-presets
 )
 removed_touch_patches=()
 restore_touch_overlay() {

@@ -1,0 +1,118 @@
+diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon-client-render/src/touch/touchpad.rs
+index 557177f..aa48fdf 100644
+--- a/crates/horizon-client-render/src/touch/touchpad.rs
++++ b/crates/horizon-client-render/src/touch/touchpad.rs
+@@ -1248,6 +1248,63 @@ impl TouchControls {
+         }
+     }
+ 
++    /// Saves the edited layout as `touch-preset.json`: the panel's "保存预设".
++    pub fn layout_save_preset(&self) -> bool {
++        let Some(home) = &self.home else {
++            return false;
++        };
++        let overrides = home.join("touch-overrides.json");
++        if !overrides.exists() {
++            return false;
++        }
++        std::fs::copy(overrides, home.join("touch-preset.json")).is_ok()
++    }
++
++    /// Puts `touch-preset.json` back: the panel's "加载预设".
++    pub fn layout_load_preset(&mut self) -> bool {
++        let Some(home) = &self.home else {
++            return false;
++        };
++        let preset = home.join("touch-preset.json");
++        if !preset.exists() {
++            return false;
++        }
++        if std::fs::copy(preset, home.join("touch-overrides.json")).is_err() {
++            return false;
++        }
++        self.touchpad = Some(Profile::load(home));
++        true
++    }
++
++    /// Writes the live layout to `touch-layout-export.json` for sharing.
++    pub fn layout_export(&self) -> bool {
++        let Some(home) = &self.home else {
++            return false;
++        };
++        self.save_layout_overrides();
++        std::fs::copy(
++            home.join("touch-overrides.json"),
++            home.join("touch-layout-export.json"),
++        )
++        .is_ok()
++    }
++
++    /// Reads `touch-layout-export.json` back: the panel's "导入布局".
++    pub fn layout_import(&mut self) -> bool {
++        let Some(home) = &self.home else {
++            return false;
++        };
++        let source = home.join("touch-layout-export.json");
++        if !source.exists() {
++            return false;
++        }
++        if std::fs::copy(source, home.join("touch-overrides.json")).is_err() {
++            return false;
++        }
++        self.touchpad = Some(Profile::load(home));
++        true
++    }
++
+     /// Drops the editor's overrides and returns to the launcher's layout.
+     pub fn layout_reset(&mut self) -> bool {
+         let Some(home) = &self.home else {
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index f80c3d7..a0bd9c2 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4877,7 +4877,7 @@ impl Game<'_> {
+     /// itself, so it matches the rest of the UI. Ten compact rows, so the
+     /// panel still fits a phone's GUI height.
+     #[cfg(target_os = "ios")]
+-    const TOUCH_HUB_ROWS: usize = 14;
++    const TOUCH_HUB_ROWS: usize = 18;
+ 
+     #[cfg(target_os = "ios")]
+     fn touch_hub_layout(&self, batch: &HudBatch) -> ([f32; 4], [f32; 4]) {
+@@ -4956,6 +4956,10 @@ impl Game<'_> {
+                 _ => "世界".to_owned(),
+             }),
+             ("恢复默认", "清空".to_owned()),
++            ("保存预设", "写入".to_owned()),
++            ("加载预设", "读取".to_owned()),
++            ("导出布局", "分享".to_owned()),
++            ("导入布局", "读取".to_owned()),
+         ];
+         for (i, (name, value)) in rows.iter().enumerate() {
+             let row_y = ry + i as f32 * row_height;
+@@ -5010,6 +5014,25 @@ impl Game<'_> {
+             self.touch.layout_reset();
+             return;
+         }
++        match row {
++            14 => {
++                self.touch.layout_save_preset();
++                return;
++            }
++            15 => {
++                self.touch.layout_load_preset();
++                return;
++            }
++            16 => {
++                self.touch.layout_export();
++                return;
++            }
++            17 => {
++                self.touch.layout_import();
++                return;
++            }
++            _ => {}
++        }
+         let (key, value) = {
+             let settings = &mut self.touch.settings;
+             match row {
