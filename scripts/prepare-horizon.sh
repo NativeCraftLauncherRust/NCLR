@@ -183,6 +183,9 @@ touch_patches=(
     ios-touch-look-damping
     # One placement per press (`useOnce`), a row in the panel.
     ios-touch-use-once
+    # The layout editor grows a pinch to resize, a tap to fade a control, and
+    # the panel's undo row.
+    ios-touch-layout-gestures
 )
 removed_touch_patches=()
 restore_touch_overlay() {
