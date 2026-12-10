@@ -62,9 +62,18 @@ static NSString *NCLRJavaCreateRuntime(NSString *bundlePath) {
         if (!dlsym(RTLD_DEFAULT, symbols[i]))
             return [NSString stringWithFormat:@"Java 运行时缺少原生符号 %s。", symbols[i]];
     }
+    // Fabric Loader and its libraries travel in the bundle: the JVM's class path names
+    // them from the first class, so the bridge can start Fabric without a download.
+    NSMutableArray<NSString *> *classPath = [NSMutableArray arrayWithObject:bridgeJar];
+    NSString *libDirectory = [bundlePath stringByAppendingPathComponent:@"java-runtime/lib"];
+    NSArray<NSString *> *libs = [NSFileManager.defaultManager contentsOfDirectoryAtPath:libDirectory error:nil];
+    for (NSString *lib in [libs sortedArrayUsingSelector:@selector(compare:)]) {
+        if ([lib.pathExtension.lowercaseString isEqualToString:@"jar"])
+            [classPath addObject:[libDirectory stringByAppendingPathComponent:lib]];
+    }
     __attribute__((objc_precise_lifetime)) NSArray<NSString *> *values = @[
         @"-Xint", @"-Xrs", @"-Xms16m", @"-Xmx256m", @"-Xss2m", @"-XX:+UseSerialGC", @"-Xshare:off",
-        [@"-Djava.class.path=" stringByAppendingString:bridgeJar],
+        [@"-Djava.class.path=" stringByAppendingString:[classPath componentsJoinedByString:@":"]],
         [@"-Djava.home=" stringByAppendingString:javaHome],
         [@"-Djava.io.tmpdir=" stringByAppendingString:NSTemporaryDirectory()],
     ];

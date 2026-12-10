@@ -190,6 +190,13 @@ nclr_stage_java_runtime() {
     # The bridge classpath's game libraries: pinned here, downloaded and checked on
     # the device from the official URLs (scripts/java-mod-libraries.json).
     cp "$ROOT/scripts/java-mod-libraries.json" "$app/java-runtime/game-libraries.json"
+    # Fabric Loader, its libraries and Fabric API: staged so the device never downloads
+    # them, and on the JVM's class path from the first class.
+    if [ -n "${NCLR_JAVA_FABRIC_LIBS:-}" ]; then
+        test -d "$NCLR_JAVA_FABRIC_LIBS"
+        mkdir -p "$app/java-runtime/lib"
+        cp "$NCLR_JAVA_FABRIC_LIBS"/*.jar "$app/java-runtime/lib/"
+    fi
 }
 
 nclr_embed_swift_runtime() {
