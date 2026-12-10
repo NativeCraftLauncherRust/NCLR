@@ -168,6 +168,10 @@ fi
 if grep -q 'NCLRMenuCursor' "$MAIN_SOURCE"; then
     cp -X "$ROOT/assets/cursor/dot.png" "$APP/NCLRMenuCursor.png"
 fi
+# The floating settings bubble's face.
+if grep -q 'NCLRBubble' "$MAIN_SOURCE"; then
+    cp -X "$ROOT/assets/bubble/icon.jpg" "$APP/NCLRBubble.jpg"
+fi
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable $APP_NAME" "$APP/Info.plist"

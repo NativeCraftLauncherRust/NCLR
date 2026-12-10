@@ -1686,6 +1686,7 @@ static void NCLRRefreshGamepad(void) {
     [NSRunLoop.mainRunLoop addTimer:self.buttonWatch forMode:NSRunLoopCommonModes];
     [self refreshDevices];
     [NCLRVirtualMouse.shared start];
+    [NCLRGameBubble.shared start];
 }
 
 - (void)stop {
@@ -1698,6 +1699,7 @@ static void NCLRRefreshGamepad(void) {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self removeTouchBridge];
     [NCLRVirtualMouse.shared stop];
+    [NCLRGameBubble.shared stop];
     [self detachKeyboard:YES];
     NCLRStopGamepad();
     [self refreshPointerLock];
@@ -2278,6 +2280,7 @@ static void NCLRRefreshGamepad(void) {
     self.phoneMouseCaptured = YES;
     [self.touchForwarder cancelActiveTouches];
     [NCLRVirtualMouse.shared stop];
+    [NCLRGameBubble.shared stop];
     horizon_ios_set_locked_mouse_cursor(1);
     if (!self.mouseLook) [self publishMenuCursorInView:self.gamePointerWindow.rootViewController.view];
     NCLRLog(@"input: iPhone game mouse captured from GameController");
@@ -2508,6 +2511,7 @@ static void NCLRRefreshGamepad(void) {
     [NSRunLoop.mainRunLoop addTimer:self.buttonWatch forMode:NSRunLoopCommonModes];
     [self refreshDevices];
     [NCLRVirtualMouse.shared start];
+    [NCLRGameBubble.shared start];
 }
 
 - (void)stop {
@@ -2520,6 +2524,7 @@ static void NCLRRefreshGamepad(void) {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self removeTouchBridge];
     [NCLRVirtualMouse.shared stop];
+    [NCLRGameBubble.shared stop];
     [self detachKeyboard:YES];
     [self detachMouse];
     NCLRStopGamepad();
@@ -3489,6 +3494,266 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
         self.x = 0.0;
         self.y = 0.0;
     }
+}
+@end
+
+/// A round, draggable bubble over the game: HPE's Control Hub, for the touch
+/// settings the launcher has no page for. The values live in `keymap.json`
+/// (`hitbox`, `attackSpeed`, `layoutEditor`, `virtualMouse`); the virtual
+/// mouse switches live, the rest are read when the game starts.
+@interface NCLRGameBubble : NSObject <UIGestureRecognizerDelegate>
+@property (nonatomic, strong) UIView *bubble;
+@property (nonatomic, strong) UIView *panel;
+@property (nonatomic, weak) UIView *host;
+@property (nonatomic, strong) NSTimer *timer;
+@property (nonatomic, strong) NSArray<UIView *> *rows;
+@property (nonatomic, strong) UILabel *hitboxValue;
+@property (nonatomic, strong) UILabel *attackValue;
+@property (nonatomic, strong) UISwitch *virtualMouseSwitch;
+@property (nonatomic, strong) UISwitch *layoutEditorSwitch;
+@property (nonatomic, strong) UISlider *hitboxSlider;
+@property (nonatomic, strong) UISlider *attackSlider;
++ (instancetype)shared;
+- (void)start;
+- (void)stop;
+@end
+
+@implementation NCLRGameBubble
+
++ (instancetype)shared {
+    static NCLRGameBubble *bubble;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ bubble = [[NCLRGameBubble alloc] init]; });
+    return bubble;
+}
+
+- (UIView *)gameView {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if (window.hidden || window.alpha < 0.01) continue;
+            if (![NSStringFromClass(window.class) containsString:@"Winit"]) continue;
+            return window.rootViewController.view;
+        }
+    }
+    return nil;
+}
+
+- (void)start {
+    if (self.timer) return;
+    self.timer = [NSTimer timerWithTimeInterval:0.5
+                                         target:self
+                                       selector:@selector(tick:)
+                                       userInfo:nil
+                                        repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:self.timer forMode:NSRunLoopCommonModes];
+    [self attach];
+}
+
+- (void)stop {
+    [self.timer invalidate];
+    self.timer = nil;
+    [self.panel removeFromSuperview];
+    [self.bubble removeFromSuperview];
+    self.panel = nil;
+    self.bubble = nil;
+    self.host = nil;
+}
+
+- (void)tick:(NSTimer *)timer {
+    (void)timer;
+    [self attach];
+}
+
+- (void)attach {
+    UIView *host = [self gameView];
+    if (!host) return;
+    if (self.bubble && self.host == host) return;
+    [self.panel removeFromSuperview];
+    [self.bubble removeFromSuperview];
+    self.panel = nil;
+    CGFloat size = 52.0;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    CGFloat x = [defaults doubleForKey:@"NCLRBubbleX"];
+    CGFloat y = [defaults doubleForKey:@"NCLRBubbleY"];
+    if (x <= 0.0 || y <= 0.0) {
+        x = host.bounds.size.width - size - 18.0;
+        y = host.bounds.size.height * 0.28;
+    }
+    UIView *bubble = [[UIView alloc] initWithFrame:CGRectMake(x, y, size, size)];
+    bubble.layer.cornerRadius = size / 2.0;
+    bubble.clipsToBounds = YES;
+    bubble.layer.borderWidth = 1.0;
+    bubble.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.55].CGColor;
+    bubble.backgroundColor = [UIColor colorWithRed:0.55 green:0.92 blue:0.80 alpha:0.95];
+    bubble.userInteractionEnabled = YES;
+    NSString *icon = [NSBundle.mainBundle pathForResource:@"NCLRBubble" ofType:@"jpg"];
+    UIImage *image = icon ? [UIImage imageWithContentsOfFile:icon] : nil;
+    if (image) {
+        UIImageView *face = [[UIImageView alloc] initWithImage:image];
+        face.frame = bubble.bounds;
+        face.contentMode = UIViewContentModeScaleAspectFill;
+        face.userInteractionEnabled = NO;
+        [bubble addSubview:face];
+    } else {
+        UILabel *letter = [[UILabel alloc] initWithFrame:bubble.bounds];
+        letter.text = @"N";
+        letter.textAlignment = NSTextAlignmentCenter;
+        letter.font = [UIFont systemFontOfSize:26.0 weight:UIFontWeightBold];
+        letter.textColor = UIColor.whiteColor;
+        letter.userInteractionEnabled = NO;
+        [bubble addSubview:letter];
+    }
+    UIPanGestureRecognizer *pan =
+        [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragged:)];
+    pan.delegate = self;
+    [bubble addGestureRecognizer:pan];
+    UITapGestureRecognizer *tap =
+        [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
+    [tap requireGestureRecognizerToFail:pan];
+    [bubble addGestureRecognizer:tap];
+    [host addSubview:bubble];
+    self.bubble = bubble;
+    self.host = host;
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    (void)gestureRecognizer;
+    (void)other;
+    return YES;
+}
+
+- (void)dragged:(UIPanGestureRecognizer *)pan {
+    UIView *host = self.host;
+    if (!host) return;
+    CGPoint point = [pan translationInView:host];
+    [pan setTranslation:CGPointZero inView:host];
+    CGFloat size = self.bubble.bounds.size.width;
+    CGFloat x = MIN(MAX(self.bubble.frame.origin.x + point.x, 0.0), host.bounds.size.width - size);
+    CGFloat y = MIN(MAX(self.bubble.frame.origin.y + point.y, 0.0), host.bounds.size.height - size);
+    self.bubble.frame = CGRectMake(x, y, size, size);
+    if (pan.state == UIGestureRecognizerStateEnded) {
+        [NSUserDefaults.standardUserDefaults setDouble:x forKey:@"NCLRBubbleX"];
+        [NSUserDefaults.standardUserDefaults setDouble:y forKey:@"NCLRBubbleY"];
+    }
+}
+
+- (void)tapped:(UITapGestureRecognizer *)tap {
+    (void)tap;
+    if (self.panel) {
+        [self.panel removeFromSuperview];
+        self.panel = nil;
+        return;
+    }
+    [self openPanel];
+}
+
+- (NSString *)keymapPath {
+    return [NCLRDocuments() stringByAppendingPathComponent:@"keymap.json"];
+}
+
+- (NSMutableDictionary *)keymap {
+    NSData *data = [NSData dataWithContentsOfFile:[self keymapPath]];
+    id json = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil] : nil;
+    return [json isKindOfClass:NSMutableDictionary.class] ? json : [NSMutableDictionary dictionary];
+}
+
+- (void)writeKeymapValue:(id)value forKey:(NSString *)key {
+    NSMutableDictionary *json = [self keymap];
+    json[key] = value;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:json options:NSJSONWritingPrettyPrinted error:nil];
+    [data writeToFile:[self keymapPath] atomically:YES];
+}
+
+- (void)openPanel {
+    UIView *host = self.host;
+    if (!host) return;
+    CGFloat width = 280.0;
+    CGFloat height = 240.0;
+    CGFloat x = MAX(10.0, MIN(self.bubble.frame.origin.x + 60.0, host.bounds.size.width - width - 10.0));
+    CGFloat y = MAX(10.0, MIN(self.bubble.frame.origin.y, host.bounds.size.height - height - 10.0));
+    UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(x, y, width, height)];
+    panel.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.92];
+    panel.layer.cornerRadius = 14.0;
+    panel.clipsToBounds = YES;
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 8.0, width - 32.0, 24.0)];
+    title.text = @"触控";
+    title.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
+    title.textColor = UIColor.whiteColor;
+    [panel addSubview:title];
+    NSDictionary *json = [self keymap];
+    CGFloat hitbox = [json[@"hitbox"] doubleValue] ?: 1.0;
+    if (hitbox < 1.0 || hitbox > 2.25) hitbox = 1.0;
+    CGFloat attack = [json[@"attackSpeed"] doubleValue] ?: 0.0;
+    BOOL layout = [json[@"layoutEditor"] boolValue];
+    // Virtual mouse: the shell's own switch, applied at once.
+    self.virtualMouseSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(width - 66.0, 40.0, 51.0, 31.0)];
+    self.virtualMouseSwitch.on = NCLRVirtualMouseMode;
+    [self.virtualMouseSwitch addTarget:self action:@selector(virtualMouseChanged:) forControlEvents:UIControlEventValueChanged];
+    [panel addSubview:self.virtualMouseSwitch];
+    [panel addSubview:[self rowLabel:@"虚拟鼠标" y:40.0 width:width]];
+    self.layoutEditorSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(width - 66.0, 82.0, 51.0, 31.0)];
+    self.layoutEditorSwitch.on = layout;
+    [self.layoutEditorSwitch addTarget:self action:@selector(layoutEditorChanged:) forControlEvents:UIControlEventValueChanged];
+    [panel addSubview:self.layoutEditorSwitch];
+    [panel addSubview:[self rowLabel:@"布局编辑" y:82.0 width:width]];
+    self.hitboxValue = [[UILabel alloc] initWithFrame:CGRectMake(width - 76.0, 120.0, 60.0, 20.0)];
+    self.hitboxValue.font = [UIFont monospacedDigitSystemFontOfSize:12.0 weight:UIFontWeightRegular];
+    self.hitboxValue.textColor = [UIColor colorWithWhite:1.0 alpha:0.7];
+    self.hitboxValue.text = [NSString stringWithFormat:@"%.2f", hitbox];
+    [panel addSubview:self.hitboxValue];
+    [panel addSubview:[self rowLabel:@"加宽瞄准" y:120.0 width:width]];
+    self.hitboxSlider = [[UISlider alloc] initWithFrame:CGRectMake(16.0, 144.0, width - 92.0, 28.0)];
+    self.hitboxSlider.minimumValue = 1.0;
+    self.hitboxSlider.maximumValue = 2.25;
+    self.hitboxSlider.value = hitbox;
+    [self.hitboxSlider addTarget:self action:@selector(hitboxChanged:) forControlEvents:UIControlEventValueChanged];
+    [panel addSubview:self.hitboxSlider];
+    self.attackValue = [[UILabel alloc] initWithFrame:CGRectMake(width - 76.0, 176.0, 60.0, 20.0)];
+    self.attackValue.font = [UIFont monospacedDigitSystemFontOfSize:12.0 weight:UIFontWeightRegular];
+    self.attackValue.textColor = [UIColor colorWithWhite:1.0 alpha:0.7];
+    self.attackValue.text = attack == 0.0 ? @"关" : [NSString stringWithFormat:@"%.0f/s", attack];
+    [panel addSubview:self.attackValue];
+    [panel addSubview:[self rowLabel:@"按住攻速" y:176.0 width:width]];
+    self.attackSlider = [[UISlider alloc] initWithFrame:CGRectMake(16.0, 196.0, width - 92.0, 28.0)];
+    self.attackSlider.minimumValue = 0.0;
+    self.attackSlider.maximumValue = 12.0;
+    self.attackSlider.value = attack;
+    [self.attackSlider addTarget:self action:@selector(attackChanged:) forControlEvents:UIControlEventValueChanged];
+    [panel addSubview:self.attackSlider];
+    [host addSubview:panel];
+    self.panel = panel;
+}
+
+- (UILabel *)rowLabel:(NSString *)text y:(CGFloat)y width:(CGFloat)width {
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(16.0, y + 4.0, width - 90.0, 20.0)];
+    label.text = text;
+    label.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular];
+    label.textColor = [UIColor colorWithWhite:1.0 alpha:0.88];
+    return label;
+}
+
+- (void)virtualMouseChanged:(UISwitch *)sender {
+    NCLRVirtualMouseMode = sender.on;
+    [self writeKeymapValue:@(sender.on) forKey:@"virtualMouse"];
+    [NCLRVirtualMouse.shared refresh];
+}
+
+- (void)layoutEditorChanged:(UISwitch *)sender {
+    [self writeKeymapValue:@(sender.on) forKey:@"layoutEditor"];
+}
+
+- (void)hitboxChanged:(UISlider *)sender {
+    CGFloat value = round(sender.value * 20.0) / 20.0;
+    self.hitboxValue.text = [NSString stringWithFormat:@"%.2f", value];
+    [self writeKeymapValue:@(value) forKey:@"hitbox"];
+}
+
+- (void)attackChanged:(UISlider *)sender {
+    CGFloat value = round(sender.value);
+    self.attackValue.text = value == 0.0 ? @"关" : [NSString stringWithFormat:@"%.0f/s", value];
+    [self writeKeymapValue:@(value) forKey:@"attackSpeed"];
 }
 @end
 
