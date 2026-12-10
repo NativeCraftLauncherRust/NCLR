@@ -187,6 +187,9 @@ nclr_stage_java_runtime() {
         --jdk-build "$NCLR_JAVA_RUNTIME_BUILD" \
         --host-jdk "$host_jdk" \
         --app "$app"
+    # The bridge classpath's game libraries: pinned here, downloaded and checked on
+    # the device from the official URLs (scripts/java-mod-libraries.json).
+    cp "$ROOT/scripts/java-mod-libraries.json" "$app/java-runtime/game-libraries.json"
 }
 
 nclr_embed_swift_runtime() {

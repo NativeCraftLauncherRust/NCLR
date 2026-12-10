@@ -9151,6 +9151,35 @@ static NSDictionary *NCLRParseResourceVersion(NSData *data) {
     return version;
 }
 
+/// The game libraries the Java bridge's class path needs, in the app bundle: paths,
+/// official URLs, SHA-1s and sizes pinned for the game NCLR plays
+/// (scripts/java-mod-libraries.json). Empty when the launcher has no Java runtime.
+static NSArray<NSDictionary *> *NCLRJavaGameLibraries(void) {
+    NSString *path = [NSBundle.mainBundle.bundlePath
+        stringByAppendingPathComponent:@"java-runtime/game-libraries.json"];
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    id libraries = [json isKindOfClass:NSDictionary.class] ? json[@"libraries"] : nil;
+    if (![libraries isKindOfClass:NSArray.class]) return @[];
+    NSMutableArray<NSDictionary *> *checked = [NSMutableArray array];
+    for (id library in libraries) {
+        NSString *relative = NCLRString([library isKindOfClass:NSDictionary.class] ? library[@"path"] : nil);
+        NSString *url = NCLRString([library isKindOfClass:NSDictionary.class] ? library[@"url"] : nil);
+        NSString *sha1 = NCLRString([library isKindOfClass:NSDictionary.class] ? library[@"sha1"] : nil);
+        NSNumber *size = [library isKindOfClass:NSDictionary.class] ? library[@"size"] : nil;
+        BOOL safe = relative.length && ![relative hasPrefix:@"/"] &&
+            ![relative containsString:@".."] && NCLRIsResourceSHA1(sha1) &&
+            [size isKindOfClass:NSNumber.class] && size.longLongValue >= 0 &&
+            [NSURL URLWithString:url].host.length > 0;
+        if (!safe) {
+            NCLRLog(@"java libraries: refusing an invalid pinned entry %@", relative ?: @"?");
+            return @[];
+        }
+        [checked addObject:@{@"path": relative, @"url": url, @"sha1": sha1, @"size": size}];
+    }
+    return checked;
+}
+
 static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     return [[objects stringByAppendingPathComponent:[hash substringToIndex:2]] stringByAppendingPathComponent:hash];
 }
@@ -9318,6 +9347,32 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
 
         NSDictionary *version = [self resourceVersionInCache:cache report:report error:&error];
         if (!version) { finish(error); return; }
+
+        // The Java bridge's game libraries (DataFixerUpper, fastutil, Guava...): Fabric
+        // loads Minecraft classes that name them. Pinned in the bundle, fetched from
+        // Mojang's official URLs and checked here; a missing one stops before Java starts.
+        NSArray<NSDictionary *> *libraries = NCLRJavaGameLibraries();
+        if (libraries.count) {
+            NSString *root = [cache stringByAppendingPathComponent:@"libraries"];
+            unsigned long long total = 0, before = 0;
+            for (NSDictionary *library in libraries) total += [library[@"size"] unsignedLongLongValue];
+            for (NSDictionary *library in libraries) {
+                if (self.cancelRequested) { finish(@"下载已取消"); return; }
+                unsigned long long size = [library[@"size"] unsignedLongLongValue];
+                NSString *target = [root stringByAppendingPathComponent:library[@"path"]];
+                float start = 0.025f + 0.025f * (total ? (float)before / total : 0);
+                float end = 0.025f + 0.025f * (total ? (float)(before + size) / total : 1);
+                NSData *data = [self prepareFile:target metadata:library preferMirror:preferMirror
+                                      startValue:start endValue:end report:report error:&error];
+                if (!data) {
+                    finish([NSString stringWithFormat:@"Java 库 %@：%@", library[@"path"], error ?: @"下载失败"]);
+                    return;
+                }
+                before += size;
+            }
+            NCLRLog(@"java libraries: %lu pinned, %@", (unsigned long)libraries.count,
+                    NCLRDownloadByteCount(total));
+        }
 
         NSDictionary *client = version[@"downloads"][@"client"];
         NSDictionary *assets = version[@"assetIndex"];
