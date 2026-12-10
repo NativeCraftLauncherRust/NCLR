@@ -126,6 +126,9 @@ touch_patches=(
     # A menu-mouse owner whose finger never reported its release stops eating
     # every later menu touch (the title included).
     ios-stale-menu-mouse
+    # The shell's virtual mouse asks whether a screen owns the fingers before
+    # it sends a right click (a hold in the world is the dig).
+    ios-menu-open
 )
 removed_touch_patches=()
 restore_touch_overlay() {

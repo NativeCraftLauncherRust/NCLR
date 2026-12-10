@@ -78,6 +78,20 @@ pub extern "C" fn horizon_ios_pointer_hidden() -> i32 {
     }
 }
 
+/// Whether a screen owns the fingers (the title, a menu, a dialog): the only
+/// state in which the shell's virtual mouse sends a right click.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_menu_open() -> i32 {
+    #[cfg(target_os = "ios")]
+    {
+        i32::from(horizon_client::entry::ios_menu_open())
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        0
+    }
+}
+
 /// A hardware key from GCKeyboard. `usage` is a USB HID keyboard usage code.
 #[unsafe(no_mangle)]
 pub extern "C" fn horizon_ios_hardware_key(

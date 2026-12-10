@@ -34,6 +34,7 @@ extern int horizon_ios_run(const char *resources, const char *game_dir);
 extern void horizon_ios_add_motion(double dx, double dy);
 extern void horizon_ios_set_hardware_input(int attached, int mouse);
 extern int horizon_ios_pointer_hidden(void);
+extern int horizon_ios_menu_open(void);
 extern void horizon_ios_hardware_key(uint16_t usage, int pressed, int repeat, uint8_t modifiers);
 extern void horizon_ios_hardware_mouse_motion(double dx, double dy, double x, double y);
 extern void horizon_ios_hardware_mouse_delta(double dx, double dy);
@@ -1155,6 +1156,11 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size);
 @property (nonatomic, weak) UIWindow *hostWindow;
 @property (nonatomic, weak) UIView *gameView;
 @property (nonatomic, strong) UIPanGestureRecognizer *pan;
+@property (nonatomic, strong) UIPanGestureRecognizer *scrollPan;
+@property (nonatomic, strong) UITapGestureRecognizer *rightTap;
+@property (nonatomic, strong) UILongPressGestureRecognizer *rightPress;
+@property (nonatomic, assign) CGFloat scrollX;
+@property (nonatomic, assign) CGFloat scrollY;
 @property (nonatomic, assign) BOOL cameraDrag;
 + (instancetype)shared;
 - (void)start;
@@ -2979,6 +2985,18 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
         [self.pan.view removeGestureRecognizer:self.pan];
         self.pan = nil;
     }
+    if (self.scrollPan) {
+        [self.scrollPan.view removeGestureRecognizer:self.scrollPan];
+        self.scrollPan = nil;
+    }
+    if (self.rightTap) {
+        [self.rightTap.view removeGestureRecognizer:self.rightTap];
+        self.rightTap = nil;
+    }
+    if (self.rightPress) {
+        [self.rightPress.view removeGestureRecognizer:self.rightPress];
+        self.rightPress = nil;
+    }
     self.hostWindow = nil;
     self.gameView = nil;
     self.cameraDrag = NO;
@@ -3035,11 +3053,17 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     if (overlay && !overlay.hidden) {
         window = overlay;
     }
-    if (self.hostWindow == window && self.pan && self.pan.view == window) {
+    if (self.hostWindow == window && self.pan && self.pan.view == window &&
+        self.scrollPan && self.scrollPan.view == window &&
+        self.rightTap && self.rightTap.view == window &&
+        self.rightPress && self.rightPress.view == window) {
         self.gameView = game;
         return;
     }
     if (self.pan.view) [self.pan.view removeGestureRecognizer:self.pan];
+    if (self.scrollPan.view) [self.scrollPan.view removeGestureRecognizer:self.scrollPan];
+    if (self.rightTap.view) [self.rightTap.view removeGestureRecognizer:self.rightTap];
+    if (self.rightPress.view) [self.rightPress.view removeGestureRecognizer:self.rightPress];
     self.pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panned:)];
     self.pan.maximumNumberOfTouches = 1;
     // The game's touch layer must still see every finger. This is what keeps
@@ -3050,6 +3074,42 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     self.pan.allowedTouchTypes = @[@(UITouchTypeDirect), @(UITouchTypePencil)];
     self.pan.delegate = self;
     [window addGestureRecognizer:self.pan];
+    // Horizon PE's virtual mouse scrolls with two fingers and gives the right
+    // button a gesture of its own. Here the pan is the scroll and a two-finger
+    // tap is the right click; a long press cannot be, because in the world the
+    // same hold already digs.
+    self.scrollPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(scrolled:)];
+    self.scrollPan.minimumNumberOfTouches = 2;
+    self.scrollPan.maximumNumberOfTouches = 2;
+    self.scrollPan.cancelsTouchesInView = NO;
+    self.scrollPan.delaysTouchesBegan = NO;
+    self.scrollPan.delaysTouchesEnded = NO;
+    self.scrollPan.allowedTouchTypes = @[@(UITouchTypeDirect)];
+    self.scrollPan.delegate = self;
+    [window addGestureRecognizer:self.scrollPan];
+    self.rightTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rightTapped:)];
+    self.rightTap.numberOfTouchesRequired = 2;
+    self.rightTap.cancelsTouchesInView = NO;
+    self.rightTap.delaysTouchesBegan = NO;
+    self.rightTap.delaysTouchesEnded = NO;
+    self.rightTap.allowedTouchTypes = @[@(UITouchTypeDirect)];
+    self.rightTap.delegate = self;
+    [window addGestureRecognizer:self.rightTap];
+    // Horizon PE clicks the right button with a stationary hold. In the world
+    // that hold already digs, so the handler asks the game whether a screen
+    // owns the fingers before it clicks.
+    self.rightPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self
+                                                                   action:@selector(rightPressed:)];
+    self.rightPress.minimumPressDuration = 0.5;
+    self.rightPress.allowableMovement = 10.0;
+    self.rightPress.cancelsTouchesInView = NO;
+    self.rightPress.delaysTouchesBegan = NO;
+    self.rightPress.delaysTouchesEnded = NO;
+    self.rightPress.allowedTouchTypes = @[@(UITouchTypeDirect)];
+    self.rightPress.delegate = self;
+    [window addGestureRecognizer:self.rightPress];
+    self.scrollX = 0.0;
+    self.scrollY = 0.0;
     self.hostWindow = window;
     self.gameView = game;
     NCLRVirtualMouseLog(@"attached window=%@ view=%@ bounds=%.0fx%.0f hostScale=%.2f screenScale=%.2f pixelScale=%.2f",
@@ -3118,6 +3178,70 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
         horizon_ios_set_virtual_mouse(0);
         self.cameraDrag = NO;
     }
+}
+
+/// Two fingers scroll the wheel: 18 points of travel is one line, as Horizon
+/// PE's two-finger scroll. Fingers moving down scroll down, like a trackpad.
+- (void)scrolled:(UIPanGestureRecognizer *)pan {
+    UIView *view = self.gameView ?: pan.view;
+    if (!view) return;
+    CGPoint translation = [pan translationInView:view];
+    [pan setTranslation:CGPointZero inView:view];
+    self.scrollX += translation.x;
+    self.scrollY += translation.y;
+    CGFloat linesX = 0.0;
+    CGFloat linesY = 0.0;
+    while (self.scrollX >= 18.0) { self.scrollX -= 18.0; linesX += 1.0; }
+    while (self.scrollX <= -18.0) { self.scrollX += 18.0; linesX -= 1.0; }
+    while (self.scrollY >= 18.0) { self.scrollY -= 18.0; linesY += 1.0; }
+    while (self.scrollY <= -18.0) { self.scrollY += 18.0; linesY -= 1.0; }
+    if (linesX != 0.0 || linesY != 0.0) {
+        horizon_ios_hardware_mouse_scroll(linesX, -linesY);
+    }
+    BOOL ending = pan.state == UIGestureRecognizerStateEnded ||
+                  pan.state == UIGestureRecognizerStateCancelled ||
+                  pan.state == UIGestureRecognizerStateFailed;
+    if (ending) {
+        self.scrollX = 0.0;
+        self.scrollY = 0.0;
+    }
+}
+
+/// A two-finger tap is the right button where the fingers are. Only a menu
+/// takes it: in the world the same hold already digs or uses, and a second
+/// click would place a block or swing again.
+- (void)rightTapped:(UITapGestureRecognizer *)tap {
+    if (horizon_ios_pointer_hidden()) return;
+    UIView *view = self.gameView ?: tap.view;
+    if (!view) return;
+    CGSize size = view.bounds.size;
+    if (size.width < 1.0 || size.height < 1.0) return;
+    CGPoint point = [tap locationInView:view];
+    if (NCLRTouchPointOnControl(point, size)) return;
+    CGFloat scale = [self pixelScaleForView:view];
+    horizon_ios_hardware_mouse_motion(0.0, 0.0, point.x * scale, (size.height - point.y) * scale);
+    horizon_ios_hardware_mouse_button(1, 1);
+    horizon_ios_hardware_mouse_button(1, 0);
+    NCLRVirtualMouseLog(@"two-finger right click at %.0f,%.0f", point.x, point.y);
+}
+
+/// Horizon PE's stationary hold: the right button where the finger is, but
+/// only while the game says a screen owns the fingers. In the world the same
+/// hold is the dig, and a right click would place a block under it.
+- (void)rightPressed:(UILongPressGestureRecognizer *)press {
+    if (press.state != UIGestureRecognizerStateBegan) return;
+    if (!horizon_ios_menu_open()) return;
+    UIView *view = self.gameView ?: press.view;
+    if (!view) return;
+    CGSize size = view.bounds.size;
+    if (size.width < 1.0 || size.height < 1.0) return;
+    CGPoint point = [press locationInView:view];
+    if (NCLRTouchPointOnControl(point, size)) return;
+    CGFloat scale = [self pixelScaleForView:view];
+    horizon_ios_hardware_mouse_motion(0.0, 0.0, point.x * scale, (size.height - point.y) * scale);
+    horizon_ios_hardware_mouse_button(1, 1);
+    horizon_ios_hardware_mouse_button(1, 0);
+    NCLRVirtualMouseLog(@"hold right click at %.0f,%.0f", point.x, point.y);
 }
 @end
 
