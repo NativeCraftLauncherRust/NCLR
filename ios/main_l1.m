@@ -5640,8 +5640,10 @@ static NSDictionary<NSString *, NSString *> *NCLRLoadedJavaMods;
 - (void)showJavaModsUnavailable:(NSString *)message skip:(void (^)(void))skip {
     self.prepareStatus = message;
     [self updateLaunchControlsAnimated:YES];
+    NSString *build = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"?";
+    NSString *shown = [NSString stringWithFormat:@"%@\n\n构建 %@", message, build];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Java 模组未加载"
-                                                                   message:message
+                                                                   message:shown
                                                             preferredStyle:UIAlertControllerStyleAlert];
     if (skip) {
         [alert addAction:[UIAlertAction actionWithTitle:@"仅启动游戏" style:UIAlertActionStyleDefault
