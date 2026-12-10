@@ -152,6 +152,9 @@ touch_patches=(
     # An emptied arena page is kept for the next page of the same size, so a
     # teleport or a dimension change does not free and recreate it.
     arena-spare-page
+    # A finger has no crosshair: after the exact pick misses, the entity box
+    # grows (`hitbox` in keymap.json, 1.0 off .. 2.25) with the reach unchanged.
+    touch-hitbox
 )
 removed_touch_patches=()
 restore_touch_overlay() {

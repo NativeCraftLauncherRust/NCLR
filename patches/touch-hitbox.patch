@@ -1,0 +1,98 @@
+diff --git a/crates/horizon-client-render/src/touch/layout.rs b/crates/horizon-client-render/src/touch/layout.rs
+index 45c24f4..4db33ac 100644
+--- a/crates/horizon-client-render/src/touch/layout.rs
++++ b/crates/horizon-client-render/src/touch/layout.rs
+@@ -248,6 +248,10 @@ pub struct Settings {
+     pub layouts: [[Placement; CONTROLS]; 3],
+     /// Camera turn speed for look drags; scales both axes.
+     pub sensitivity: f32,
++    /// A widened aim for touch taps and holds: an entity's box grows by this
++    /// factor (1.0 = off, up to 2.25). The reach and the block pick are
++    /// unchanged, and it only applies after the exact pick missed.
++    pub hitbox: f32,
+     /// Joystick centre dead zone (0.05..0.35), as a fraction of its radius.
+     pub joystick_deadzone: f32,
+     /// Button look: 0 disc, 1 square outline, 2 minimal filled disc.
+@@ -334,6 +338,7 @@ impl Default for Settings {
+             button_visibility: [FOLLOW_SCHEME; CONTROLS],
+             layouts,
+             sensitivity: 1.0,
++            hitbox: 1.0,
+             joystick_deadzone: 0.16,
+             button_style: 0,
+             icon_labels: false,
+@@ -426,6 +431,9 @@ impl Settings {
+         if let Some(sensitivity) = json.get("sensitivity").and_then(|v| v.as_f64()) {
+             self.sensitivity = (sensitivity as f32).clamp(0.5, 2.0);
+         }
++        if let Some(hitbox) = json.get("hitbox").and_then(|v| v.as_f64()) {
++            self.hitbox = (hitbox as f32).clamp(1.0, 2.25);
++        }
+         if let Some(deadzone) = json.get("joystickDeadzone").and_then(|v| v.as_f64()) {
+             self.joystick_deadzone = (deadzone as f32).clamp(0.05, 0.35);
+         }
+diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon-client-render/src/touch/touchpad.rs
+index fae6b78..9a01431 100644
+--- a/crates/horizon-client-render/src/touch/touchpad.rs
++++ b/crates/horizon-client-render/src/touch/touchpad.rs
+@@ -923,6 +923,13 @@ impl TouchControls {
+                 .builtins
+                 .contains_key(&(Control::Offhand as usize));
+             controls.settings.launcher_trigger_modes = true;
++            // A widened touch aim has no switch in the launcher yet: the
++            // keymap carries it for either controller.
++            if let Some(home) = home {
++                let mut probe = Settings::default();
++                probe.apply_launcher_keymap(&home.join("keymap.json"));
++                controls.settings.hitbox = probe.hitbox;
++            }
+             controls.touchpad = Some(profile);
+             log::info!("Horizon: touchpad button modes enabled");
+         } else {
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index eadd55c..3329152 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -6325,7 +6325,41 @@ impl Game<'_> {
+         if let Some(hit) = self.tick_mob {
+             return hit;
+         }
+-        self.mob_hit_within(self.entity_reach)
++        if let Some(hit) = self.mob_hit_within(self.entity_reach) {
++            return Some(hit);
++        }
++        // A finger has no crosshair: after the exact pick missed, a widened
++        // box can still catch the entity the player meant. The reach and the
++        // block pick are untouched, and a block the pick stopped at wins.
++        let widen = self.touch.settings.hitbox;
++        if widen <= 1.0 || self.tick_hit.get().flatten().is_some() {
++            return None;
++        }
++        self.mob_hit_widened(self.entity_reach, widen)
++    }
++    /// [`Game::mob_hit_within`] with each mob's box grown by `widen` (a factor,
++    /// 1.0 or more): the same reach, only a thicker target.
++    fn mob_hit_widened(&self, reach: f64, widen: f32) -> Option<(usize, f64, [f64; 3])> {
++        let (eye, dir) = self.aim()?;
++        let grow = f64::from((widen - 1.0) * 0.5);
++        let mut best: Option<(usize, f64, [f64; 3])> = None;
++        for (i, m) in self.mobs.iter().enumerate() {
++            if m.removed || Some(m.id) == self.riding || Some(m.id) == self.remote_camera_id() {
++                continue;
++            }
++            let box_ = m.bounds().inflate(Vec3::new(grow, grow, grow));
++            if let Some(t) = ray_box(eye, dir, reach, box_)
++                && best.is_none_or(|b| t < b.1)
++            {
++                let point = Vec3::new(
++                    eye[0] + dir[0] * t,
++                    eye[1] + dir[1] * t,
++                    eye[2] + dir[2] * t,
++                );
++                best = Some((i, t, interact_location(point, m.position)));
++            }
++        }
++        best
+     }
+     /// [`Game::mob_hit`] out to `reach` instead of the entity interaction range
+     /// (`ProjectileUtil.getHitResultOnViewVector` with another range).
