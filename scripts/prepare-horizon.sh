@@ -120,6 +120,9 @@ touch_patches=(
     ios-controller-hint-layout
     ios-gamemode-touchpad
     ios-workbench-right-click
+    # An open trade menu follows the server's offers (a used-up trade shows at
+    # once, instead of taking the payment and producing no result).
+    merchant-offer-refresh
 )
 removed_touch_patches=()
 restore_touch_overlay() {

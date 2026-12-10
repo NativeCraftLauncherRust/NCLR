@@ -1,0 +1,17 @@
+diff --git a/crates/horizon-client/src/game/network/lan_trading.rs b/crates/horizon-client/src/game/network/lan_trading.rs
+--- a/crates/horizon-client/src/game/network/lan_trading.rs
++++ b/crates/horizon-client/src/game/network/lan_trading.rs
+@@ -392,7 +392,12 @@
+         }
+         gm.merchant.session = session;
+         self.drop_guest_items(gi, dropped);
+-        if refresh_offers || offers_refreshed {
++        // Vanilla's menu and the villager share one `MerchantOffers` object, so a
++        // trade that uses an offer up is visible in the open menu at once. This
++        // client keeps its own copy, which only opening, a level-up and a price
++        // change resend: a used-up trade then still drew as available and paying
++        // it produced no result, because the server had it out of stock.
++        if refresh_offers || offers_refreshed || gm.merchant.session.offers != gm.sent {
+             self.lan_send_offers(conn, &mut gm, true);
+         }
+         self.lan_send_merchant_content(conn, &mut gm);
