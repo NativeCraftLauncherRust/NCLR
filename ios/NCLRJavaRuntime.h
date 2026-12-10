@@ -7,4 +7,8 @@ NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT BOOL NCLRJavaRuntimeStart(NSString *bundlePath,
                                             NSString * _Nullable * _Nullable errorMessage);
 
+/// Whether the shell already created the JVM. iOS allows one JVM per process; the bridge
+/// must reuse this one instead of calling JNI_CreateJavaVM again.
+FOUNDATION_EXPORT BOOL NCLRJavaRuntimeHasStarted(void);
+
 NS_ASSUME_NONNULL_END

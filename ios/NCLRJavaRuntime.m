@@ -4,6 +4,7 @@
 #include <jni.h>
 #include <dlfcn.h>
 static NSString *NCLRJavaRuntimeError;
+static BOOL NCLRJavaRuntimeStarted;
 
 static void NCLRJavaLog(JNIEnv *env, jclass unusedClass, jstring message) {
     (void)unusedClass;
@@ -78,6 +79,7 @@ static NSString *NCLRJavaCreateRuntime(NSString *bundlePath) {
     jint result = JNI_CreateJavaVM(&vm, (void **)&env, &arguments);
     if (result != JNI_OK || !vm || !env)
         return [NSString stringWithFormat:@"OpenJDK Zero 初始化失败（JNI 状态 %d）。", result];
+    NCLRJavaRuntimeStarted = YES;
     NSString *error = NCLRJavaBootstrap(env);
     if ((*vm)->DetachCurrentThread(vm) != JNI_OK && !error)
         return @"Java 启动线程无法从 JVM 分离。";
@@ -97,4 +99,8 @@ BOOL NCLRJavaRuntimeStart(NSString *bundlePath, NSString **errorMessage) {
     if (errorMessage) *errorMessage = @"当前 IPA 未包含 OpenJDK Zero 运行时。";
     return NO;
 #endif
+}
+
+BOOL NCLRJavaRuntimeHasStarted(void) {
+    return NCLRJavaRuntimeStarted;
 }
