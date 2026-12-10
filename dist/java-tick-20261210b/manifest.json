@@ -1,0 +1,27 @@
+{
+  "product": "NCLR",
+  "variant": "Java Tick Preview b",
+  "ipa": "NCLR-Java-Tick-20261210b-unsigned.ipa",
+  "sha256": "8e14360a1293a29661f1dfad3dbcea1948a37a60027bdc94548023503d0c776b",
+  "supersedes": "dist/java-tick-20261210 (that build did not contain the tick protocol: the bridge crate declared neither the module nor its dependency on the engine, so the protocol was never compiled)",
+  "changes": [
+    "The bridge crate declares server_protocol and depends on horizon-client, so the protocol is part of the binary.",
+    "horizon_ios_java_start installs the protocol before Fabric starts.",
+    "The protocol collects the lines the mods send and returns them; the game delivers them after the lock is released, so a delivery can never deadlock the bridge.",
+    "Broadcast, tell and overlay lines reach the engine's own chat paths."
+  ],
+  "verified": [
+    "cargo build of horizon-ios for aarch64-apple-ios with the protocol (server_protocol appears in the compiled dep info)",
+    "the app binary contains the protocol's own strings ('Java mods: the server tick failed', 'not routed yet'); the superseded build has none",
+    "the binary exports horizon_ios_java_start",
+    "source check passed",
+    "IPA artifact check passed",
+    "ad-hoc codesign deep verify passed"
+  ],
+  "not_verified": [
+    "real device: Fabric Loader boots and a user JAR runs",
+    "real device: a mod's chat line reaches the player",
+    "mods' block writes, teleports, menus and GUI are not routed yet",
+    "iOS platform code that calls LWJGL still needs an iOS path"
+  ]
+}
