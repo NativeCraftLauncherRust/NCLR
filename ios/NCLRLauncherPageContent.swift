@@ -65,6 +65,15 @@ private struct GamePanelScroll<Content: View>: UIViewControllerRepresentable {
 
 private final class GamePanelScrollView: UIScrollView {
     override func touchesShouldCancel(in view: UIView) -> Bool { true }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        let allowed = super.gestureRecognizerShouldBegin(gestureRecognizer)
+        if gestureRecognizer === panGestureRecognizer {
+            NSLog("NCLR panel scroll pan allowed=%d viewport=%.1f content=%.1f offset=%.1f", allowed ? 1 : 0,
+                  bounds.height, contentSize.height, contentOffset.y)
+        }
+        return allowed
+    }
 }
 
 private final class GamePanelScrollController<Content: View>: UIViewController {
@@ -89,6 +98,7 @@ private final class GamePanelScrollController<Content: View>: UIViewController {
         scroll.delaysContentTouches = true
         scroll.canCancelContentTouches = true
         scroll.contentInsetAdjustmentBehavior = .never
+        scroll.panGestureRecognizer.addTarget(self, action: #selector(traceScrollPan(_:)))
         view.addSubview(scroll)
         addChild(host)
         host.view.backgroundColor = .clear
@@ -110,6 +120,14 @@ private final class GamePanelScrollController<Content: View>: UIViewController {
         host.didMove(toParent: self)
     }
 
+    @objc private func traceScrollPan(_ pan: UIPanGestureRecognizer) {
+        guard pan.state != .changed else { return }
+        let translation = pan.translation(in: scroll)
+        NSLog("NCLR panel scroll state=%ld dy=%.1f viewport=%.1f content=%.1f offset=%.1f",
+              pan.state.rawValue, translation.y, scroll.bounds.height, scroll.contentSize.height,
+              scroll.contentOffset.y)
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let width = scroll.bounds.width
@@ -118,6 +136,8 @@ private final class GamePanelScrollController<Content: View>: UIViewController {
         let height = max(1, ceil(size.height))
         if abs(contentHeight.constant - height) > 0.5 {
             contentHeight.constant = height
+            NSLog("NCLR panel scroll layout width=%.1f viewport=%.1f measured=%.1f", width,
+                  scroll.bounds.height, height)
         }
     }
 }

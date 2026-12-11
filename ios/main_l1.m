@@ -11148,6 +11148,15 @@ static void NCLRWarmUpNetwork(void) {
         for (UITouch *touch in event.allTouches) {
             UIWindow *window = touch.window ?: touch.view.window;
             if ([window isKindOfClass:NCLRBubbleWindow.class]) {
+                if (touch.phase == UITouchPhaseBegan || touch.phase == UITouchPhaseEnded ||
+                    touch.phase == UITouchPhaseCancelled) {
+                    NSMutableArray<NSString *> *path = [NSMutableArray array];
+                    for (UIView *view = touch.view; view && path.count < 10; view = view.superview) {
+                        [path addObject:NSStringFromClass(view.class)];
+                    }
+                    NCLRLog(@"panel touch: phase=%ld key=%d path=%@", (long)touch.phase,
+                            window.isKeyWindow, [path componentsJoinedByString:@" > "]);
+                }
                 [super sendEvent:event];
                 return;
             }
