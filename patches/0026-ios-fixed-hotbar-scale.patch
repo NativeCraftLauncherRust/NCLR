@@ -1,0 +1,40 @@
+diff --git a/crates/horizon-client-render/src/touch/layout.rs b/crates/horizon-client-render/src/touch/layout.rs
+--- a/crates/horizon-client-render/src/touch/layout.rs
++++ b/crates/horizon-client-render/src/touch/layout.rs
+@@ -263,7 +263,7 @@
+     /// The in-game layout editor (`layoutEditor` in keymap.json): a finger on
+     /// a built-in control moves it, and `touch-overrides.json` keeps it.
+     pub layout_editor: bool,
+-    /// The hotbar is drawn this many times its size (hotbarScale).
++    /// Retained for callers and old settings files; the hotbar uses its standard size.
+     pub hotbar_scale: f32,
+     /// The scene the in-game editor works on (0 world, 1 inventory, 2 pause,
+     /// 3 chat; editScene).
+@@ -429,7 +429,7 @@
+             3 => self.layout_editor = false,
+             4 => self.sensitivity = value.clamp(0.5, 10.0),
+             6 => self.cursor_scale = value.clamp(0.5, 2.5),
+-            7 => self.hotbar_scale = value.clamp(0.75, 1.5),
++            7 => self.hotbar_scale = 1.0,
+             8 => self.look_damping = value.clamp(0.3, 1.0),
+             10 => self.edit_scene = (value as u8).min(3),
+             11 => self.acceleration_sensitivity = value.clamp(0.0, 2.0),
+@@ -515,9 +515,7 @@
+         if let Some(damping) = json.get("lookDamping").and_then(|v| v.as_f64()) {
+             self.look_damping = (damping as f32).clamp(0.3, 1.0);
+         }
+-        if let Some(scale) = json.get("hotbarScale").and_then(|v| v.as_f64()) {
+-            self.hotbar_scale = (scale as f32).clamp(0.75, 1.5);
+-        }
++        self.hotbar_scale = 1.0;
+         if let Some(scale) = json.get("cursorScale").and_then(|v| v.as_f64()) {
+             self.cursor_scale = (scale as f32).clamp(0.5, 2.5);
+         }
+@@ -713,6 +711,7 @@
+     }
+ 
+     pub fn sanitize(&mut self) {
++        self.hotbar_scale = 1.0;
+         // Only the D-pad has a split variant (see `Mode::SCHEMES`).
+         if self.mode != Mode::Dpad {
+             self.split_controls = false;

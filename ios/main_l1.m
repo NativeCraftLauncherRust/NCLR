@@ -3193,8 +3193,22 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 
 @implementation NCLRBubbleController
 - (void)loadView {
-    self.view = [[NCLRBubbleContainer alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.view = [[NCLRBubbleContainer alloc] initWithFrame:CGRectZero];
+    self.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.view.backgroundColor = UIColor.clearColor;
+}
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIInterfaceOrientationMaskLandscape;
+}
+- (BOOL)shouldAutorotate { return YES; }
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UIWindow *window = self.view.window;
+    if (window && !CGSizeEqualToSize(self.view.bounds.size, window.bounds.size)) {
+        NCLRLog(@"panel geometry: correcting root=%@ window=%@",
+                NSStringFromCGRect(self.view.bounds), NSStringFromCGRect(window.bounds));
+        self.view.frame = window.bounds;
+    }
 }
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
@@ -3390,7 +3404,15 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
     if (!game) return;
     UIWindowScene *scene = game.windowScene;
     if (!scene) return;
-    if (self.window && self.window.windowScene == scene) return;
+    if (self.window && self.window.windowScene == scene) {
+        CGRect bounds = scene.coordinateSpace.bounds;
+        if (!CGRectEqualToRect(self.window.frame, bounds)) self.window.frame = bounds;
+        UIView *rootView = self.window.rootViewController.view;
+        if (!CGSizeEqualToSize(rootView.bounds.size, self.window.bounds.size)) {
+            rootView.frame = self.window.bounds;
+        }
+        return;
+    }
     [self removeBubbleWindow];
     NCLRBubbleWindow *window = [[NCLRBubbleWindow alloc] initWithWindowScene:scene];
     window.frame = scene.coordinateSpace.bounds;
@@ -3403,6 +3425,7 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
     window.hidden = NO;
     self.window = window;
     UIView *host = window.rootViewController.view;
+    host.frame = window.bounds;
     CGFloat size = 52.0;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     CGFloat x = [defaults doubleForKey:@"NCLRBubbleX"];
@@ -3564,12 +3587,12 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
     NSMutableDictionary *values = [@{
         @"sensitivity": @(sensitivity), @"accelerationSensitivity": @0,
         @"hitbox": @1, @"attackSpeed": @0, @"cursorScale": @1,
-        @"hotbarScale": @1, @"lookDamping": @1,
+        @"lookDamping": @1,
         @"virtualMouseSpeed": @(NCLRMouseSensitivity),
         @"virtualMouse": @(NCLRVirtualMouseMode),
     } mutableCopy];
     for (NSString *key in @[@"sensitivity", @"accelerationSensitivity", @"hitbox",
-                            @"attackSpeed", @"cursorScale", @"hotbarScale", @"lookDamping"]) {
+                            @"attackSpeed", @"cursorScale", @"lookDamping"]) {
         NSNumber *number = json[key];
         if ([number isKindOfClass:NSNumber.class] && isfinite(number.doubleValue)) values[key] = number;
     }
@@ -3645,13 +3668,13 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
         [self applyVirtualMouseSpeed:number.doubleValue];
     } else {
         NSDictionary *options = @{@"hitbox": @1, @"attackSpeed": @2, @"sensitivity": @4,
-                                  @"cursorScale": @6, @"hotbarScale": @7,
+                                  @"cursorScale": @6,
                                   @"lookDamping": @8, @"accelerationSensitivity": @11};
         NSDictionary *minimums = @{@"hitbox": @1, @"attackSpeed": @0, @"sensitivity": @0.5,
-                                   @"cursorScale": @0.5, @"hotbarScale": @0.75,
+                                   @"cursorScale": @0.5,
                                    @"lookDamping": @0.3, @"accelerationSensitivity": @0};
         NSDictionary *maximums = @{@"hitbox": @2.25, @"attackSpeed": @12, @"sensitivity": @10,
-                                   @"cursorScale": @2.5, @"hotbarScale": @1.5,
+                                   @"cursorScale": @2.5,
                                    @"lookDamping": @1, @"accelerationSensitivity": @2};
         NSNumber *option = options[key];
         if (!option) return;

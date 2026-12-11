@@ -81,3 +81,6 @@ apply(root / "patches/0024-ios-virtual-mouse-input.patch")
 
 # Route the virtual menu pointer through the engine's raw touch ownership.
 apply(root / "patches/0025-ios-unified-touch-input.patch")
+
+# Keep the hotbar at the standard size for current and previously saved profiles.
+apply(root / "patches/0026-ios-fixed-hotbar-scale.patch")

@@ -181,7 +181,6 @@ private final class GamePanelController: UIViewController {
             addSlider("交互减速", key: "lookDamping", minimum: 0.3, maximum: 1)
         case 2:
             addSlider("指针大小", key: "cursorScale", minimum: 0.5, maximum: 2.5)
-            addSlider("快捷栏大小", key: "hotbarScale", minimum: 0.75, maximum: 1.5)
         default:
             let toggle = UISwitch()
             toggle.onTintColor = color("accent", fallback: .systemMint)
@@ -852,10 +851,14 @@ private struct ExistingPageView: UIViewRepresentable {
     func updateUIView(_ holder: UIView, context: Context) {
         guard view.superview !== holder else { return }
         holder.subviews.forEach { $0.removeFromSuperview() }
-        view.frame = holder.bounds
-        view.translatesAutoresizingMaskIntoConstraints = true
-        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.translatesAutoresizingMaskIntoConstraints = false
         holder.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+            view.topAnchor.constraint(equalTo: holder.topAnchor),
+            view.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+        ])
     }
 }
 
