@@ -75,3 +75,6 @@ apply(root / "patches/0022-legacy-wire-abi1.patch")
 
 # Keep runtime hardening after the frozen ABI1 bridge without changing its protocol.
 apply(root / "patches/0023-wasm-runtime-stability.patch")
+
+# Preserve touchpad controls while the shell owns virtual-mouse look.
+apply(root / "patches/0024-ios-virtual-mouse-input.patch")

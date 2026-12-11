@@ -667,6 +667,15 @@ static CGRect NCLRTouchpadRect(NCLRTouchpadRecord *record, CGSize viewport) {
                       NCLRTouchpadClamp(y, 0, viewport.height - height), width, height);
 }
 
+BOOL NCLRTouchpadWorldControlAtPoint(NCLRTouchpadProfile *profile, CGPoint point, CGSize viewport) {
+    if (viewport.width <= 0 || viewport.height <= 0) return NO;
+    for (NCLRTouchpadRecord *record in NCLRTouchpadSceneRecords(profile, NCLRTouchpadWorld,
+                                                              profile.layouts, viewport, NO)) {
+        if (CGRectContainsPoint(NCLRTouchpadRect(record, viewport), point)) return YES;
+    }
+    return NO;
+}
+
 static UIImage *NCLRTouchpadSprite(NSString *name) {
     if (!name.length) return nil;
     static NSCache<NSString *, UIImage *> *cache;

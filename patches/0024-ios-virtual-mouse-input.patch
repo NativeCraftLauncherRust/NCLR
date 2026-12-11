@@ -1,0 +1,33 @@
+diff --git a/crates/horizon-client/src/game/runtime/window_handler.rs b/crates/horizon-client/src/game/runtime/window_handler.rs
+--- a/crates/horizon-client/src/game/runtime/window_handler.rs
++++ b/crates/horizon-client/src/game/runtime/window_handler.rs
+@@ -561,11 +561,9 @@
+             && self.screen == Screen::Playing
+             && let DeviceEvent::MouseMotion { delta: (x, y) } = event
+         {
+-            if self.pad_radial_captures()
+-                || cfg!(target_os = "ios")
+-                    && crate::entry::ios_virtual_mouse()
+-                    && self.touch.touchpad_has_contacts()
+-            {
++            // Touchpad contacts include the movement joystick and action buttons.
++            // They stay active while the shell owns the virtual-mouse look drag.
++            if self.pad_radial_captures() {
+                 return;
+             }
+             if x != 0.0 || y != 0.0 {
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -1047,7 +1047,10 @@
+                 delivery.edges,
+                 touch.phase == winit::event::TouchPhase::Cancelled,
+             );
+-            if delivery.swipe != [0.0; 2] {
++            // The shell sends look motion through MouseMotion while its drag owns
++            // the camera. Keep contact/edge delivery above, without turning twice.
++            let virtual_look = cfg!(target_os = "ios") && crate::entry::ios_virtual_mouse();
++            if delivery.swipe != [0.0; 2] && !(context.is_world() && virtual_look) {
+                 if context.is_world() {
+                     let degrees = horizon_client_render::touch::camera_delta(
+                         delivery.swipe, width, height, &self.touch.settings,

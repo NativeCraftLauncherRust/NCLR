@@ -24,6 +24,7 @@ FOUNDATION_EXPORT const CGFloat NCLRTouchpadMaximumSensitivity;
 NSArray<NSString *> *NCLRTouchpadSceneTitles(void);
 NSArray<NSString *> *NCLRTouchpadSceneIdentifiers(void);
 UIView *NCLRTouchpadPreview(NCLRTouchpadProfile *profile, NSUInteger sceneIndex);
+BOOL NCLRTouchpadWorldControlAtPoint(NCLRTouchpadProfile *profile, CGPoint point, CGSize viewport);
 
 @class NCLRAccountPalette;
 

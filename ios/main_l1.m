@@ -58,6 +58,8 @@ extern void horizon_ios_set_text_input_hooks(void (*begin)(void), void (*end)(vo
 extern void horizon_ios_touch(uint64_t touch_id, int phase, double x, double y);
 extern void horizon_ios_set_virtual_mouse(int active);
 
+static BOOL NCLRNativeModalActive(void);
+
 static BOOL NCLRPointerLockWanted = NO;
 static BOOL NCLRHardwareGameActive = NO;
 static NSUInteger NCLRLegacyUIKitDispatchDepth = 0;
@@ -1495,6 +1497,7 @@ static void NCLRRefreshGamepad(void) {
 @property (nonatomic, strong) NCLRPadEscapeResponder *padEscapeResponder;
 @property (nonatomic, assign) BOOL mouseLook;
 @property (nonatomic, assign) BOOL mouseInputActive;
+@property (nonatomic, assign) BOOL virtualCursorVisible;
 @property (nonatomic, assign) BOOL imeActive;
 @property (nonatomic, assign) BOOL lockDesired;
 @property (nonatomic, assign) BOOL lockHeld;
@@ -1790,6 +1793,7 @@ static void NCLRRefreshGamepad(void) {
 }
 
 - (void)setTouchOverlayEnabled:(BOOL)enabled {
+    enabled = enabled && !NCLRNativeModalActive();
     if (!enabled) [self.touchForwarder cancelActiveTouches];
     self.touchOverlayWindow.hidden = !enabled || self.touchForwarder == nil;
 }
@@ -1799,7 +1803,7 @@ static void NCLRRefreshGamepad(void) {
 /// reports) use it, so a window created a moment ago does not depend on the
 /// scene list catching up.
 - (void)ensureTouchBridgeOnWindow:(UIWindow *)window {
-    if (!NCLRHardwareGameActive || !NCLRNeedsTouchBridge()) return;
+    if (!NCLRHardwareGameActive || !NCLRNeedsTouchBridge() || NCLRNativeModalActive()) return;
     if (!window || window.hidden || window.alpha < 0.01) {
         static BOOL logged;
         if (!logged && self.running) {
@@ -1959,9 +1963,12 @@ static void NCLRRefreshGamepad(void) {
     UIView *overlayView = active && !self.touchOverlayWindow.hidden ? self.touchForwarder : nil;
     [self.modernPhoneInput updateGameView:active ? gameWindow.rootViewController.view : nil
                             overlayView:overlayView hidden:hideModernPointer];
-    if (!requestChanged && !heldChanged && !inputChanged) return;
+    BOOL gameCursor = focused && !self.imeActive &&
+        (NCLRVirtualMouseMode || (phone ? self.phoneMouseCaptured : held));
+    BOOL cursorChanged = gameCursor != self.virtualCursorVisible;
+    self.virtualCursorVisible = gameCursor;
+    if (!requestChanged && !heldChanged && !inputChanged && !cursorChanged) return;
     if (inputChanged || !phone) [self releaseAllButtons];
-    BOOL gameCursor = phone ? self.phoneMouseCaptured : (held || NCLRVirtualMouseMode);
     if (gameCursor && !mouseLook) {
         [self publishMenuCursorInView:gameWindow.rootViewController.view];
     }
@@ -2370,6 +2377,7 @@ static void NCLRRefreshGamepad(void) {
         if (self.phoneMouseCaptured) {
             [self releaseAllButtons];
             [self endPhoneMouseCapture];
+            if (NCLRVirtualMouseMode) [NCLRVirtualMouse.shared refresh];
             NCLRLog(@"input: iPhone returned to touch input");
         }
     } else if (buttonChanged || (onlyMouseContacts && physicalButton)) {
@@ -2616,6 +2624,7 @@ static void NCLRRefreshGamepad(void) {
 }
 
 - (void)setTouchOverlayEnabled:(BOOL)enabled {
+    enabled = enabled && !NCLRNativeModalActive();
     if (!enabled) {
         [self.touchForwarder cancelActiveTouches];
         if (self.touchForwarder.mouseContact) {
@@ -2627,7 +2636,7 @@ static void NCLRRefreshGamepad(void) {
 }
 
 - (void)ensureTouchBridgeOnWindow:(UIWindow *)window {
-    if (!NCLRHardwareGameActive || !NCLRNeedsTouchBridge()) return;
+    if (!NCLRHardwareGameActive || !NCLRNeedsTouchBridge() || NCLRNativeModalActive()) return;
     if (!window || window.hidden || window.alpha < 0.01) {
         static BOOL logged;
         if (!logged && self.running) {
@@ -3234,7 +3243,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     [window addGestureRecognizer:self.rightPress];
     self.scrollX = 0.0;
     self.scrollY = 0.0;
-    [self installClickPadInView:game];
+    [self installClickPadInView:window.rootViewController.view];
     self.hostWindow = window;
     self.gameView = game;
     NCLRVirtualMouseLog(@"attached window=%@ view=%@ bounds=%.0fx%.0f hostScale=%.2f screenScale=%.2f pixelScale=%.2f",
@@ -3259,7 +3268,10 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
        shouldReceiveTouch:(UITouch *)touch {
     (void)gestureRecognizer;
-    if ([touch.view isKindOfClass:UITextView.class]) return NO;
+    if (NCLRNativeModalActive()) return NO;
+    for (UIView *view = touch.view; view; view = view.superview) {
+        if ([view isKindOfClass:UIControl.class] || [view isKindOfClass:UITextView.class]) return NO;
+    }
     if (NCLRCurrentInputRoute() == NCLRInputRouteLegacyPhone) {
         return touch != NCLRHardwareInput.shared.touchForwarder.mouseContact;
     }
@@ -3297,8 +3309,8 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     CGFloat sensitivity = NCLRMouseSensitivity;
     CGFloat dx = self.cameraDrag ? translation.x * scale * sensitivity : 0.0;
     CGFloat dy = self.cameraDrag ? translation.y * scale * sensitivity : 0.0;
-    CGPoint pixel = CGPointMake(point.x * scale, (size.height - point.y) * scale);
-    horizon_ios_hardware_mouse_motion(dx, -dy, pixel.x, pixel.y);
+    CGPoint pixel = CGPointMake(point.x * scale, point.y * scale);
+    horizon_ios_hardware_mouse_motion(dx, dy, pixel.x, pixel.y);
     if (ending) {
         horizon_ios_set_virtual_mouse(0);
         self.cameraDrag = NO;
@@ -3344,7 +3356,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     CGPoint point = [tap locationInView:view];
     if (NCLRTouchPointOnControl(point, size)) return;
     CGFloat scale = [self pixelScaleForView:view];
-    horizon_ios_hardware_mouse_motion(0.0, 0.0, point.x * scale, (size.height - point.y) * scale);
+    horizon_ios_hardware_mouse_motion(0.0, 0.0, point.x * scale, point.y * scale);
     horizon_ios_hardware_mouse_button(1, 1);
     horizon_ios_hardware_mouse_button(1, 0);
     NCLRVirtualMouseLog(@"two-finger right click at %.0f,%.0f", point.x, point.y);
@@ -3363,7 +3375,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     CGPoint point = [press locationInView:view];
     if (NCLRTouchPointOnControl(point, size)) return;
     CGFloat scale = [self pixelScaleForView:view];
-    horizon_ios_hardware_mouse_motion(0.0, 0.0, point.x * scale, (size.height - point.y) * scale);
+    horizon_ios_hardware_mouse_motion(0.0, 0.0, point.x * scale, point.y * scale);
     horizon_ios_hardware_mouse_button(1, 1);
     horizon_ios_hardware_mouse_button(1, 0);
     NCLRVirtualMouseLog(@"hold right click at %.0f,%.0f", point.x, point.y);
@@ -3409,7 +3421,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 }
 
 - (void)refreshClickPad {
-    self.clickPad.hidden = !(NCLRVirtualMouseMode && horizon_ios_menu_open() != 0);
+    self.clickPad.hidden = !(NCLRVirtualMouseMode && horizon_ios_menu_open() != 0 && !NCLRNativeModalActive());
 }
 
 - (void)leftClickDown { horizon_ios_hardware_mouse_button(0, 1); }
@@ -3847,6 +3859,8 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
     self.window.editorAllowsKeyWindow = NO;
     [self.previousKeyWindow makeKeyWindow];
     self.previousKeyWindow = nil;
+    [NCLRHardwareInput.shared setTouchOverlayEnabled:YES];
+    [NCLRVirtualMouse.shared refresh];
     [self updateBubbleVisibility];
 }
 
@@ -3950,6 +3964,8 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
     [self.window makeKeyWindow];
     self.engineHubOpen = YES;
     horizon_ios_set_touch_hub(1);
+    [NCLRHardwareInput.shared setTouchOverlayEnabled:NO];
+    [NCLRVirtualMouse.shared refresh];
     [root.view bringSubviewToFront:self.bubble];
 }
 
@@ -4018,6 +4034,11 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
 }
 
 @end
+
+static BOOL NCLRNativeModalActive(void) {
+    NCLRGameBubble *bubble = NCLRGameBubble.shared;
+    return bubble.engineHubOpen || bubble.editingLayout;
+}
 
 @interface NCLRMod : NSObject
 @property (nonatomic, copy) NSString *name;
@@ -4290,6 +4311,10 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
 @end
 
 static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size) {
+    if ([NCLRActiveTouchController() isEqualToString:@"touchpad"]) {
+        if (horizon_ios_menu_open()) return NO;
+        return NCLRTouchpadWorldControlAtPoint(NCLRReadTouchpadProfile(), point, size);
+    }
     return [[NCLRKeymap shared] touchesControlAtPoint:point inSize:size];
 }
 
