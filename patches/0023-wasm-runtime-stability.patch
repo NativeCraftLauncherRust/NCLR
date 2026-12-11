@@ -1,0 +1,136 @@
+diff --git a/crates/horizon-mod-wasm/src/runtime.rs b/crates/horizon-mod-wasm/src/runtime.rs
+--- a/crates/horizon-mod-wasm/src/runtime.rs
++++ b/crates/horizon-mod-wasm/src/runtime.rs
+@@ -182,6 +182,8 @@
+     config
+         .target("pulley64")
+         .expect("wasmtime supports the pulley64 interpreter target");
++    #[cfg(any(target_os = "ios", feature = "release-verifier"))]
++    config.parallel_compilation(false);
+     // Wasmtime reserves 4 GiB of address space per linear memory by default, a 32 MiB
+     // guard on each side of it, and 2 GiB more when growth relocates it. iOS caps how
+     // much a process may map, so a second wasm group refuses to instantiate with
+@@ -1278,7 +1280,10 @@
+         // This guard unwinds before the resource scope, whose native destructors
+         // must already see the group stopped.
+         let panic_stop = PoisonOnPanic(&self.running.poisoned);
+-        let result = (|| -> Result<R, CallError> {
++        // A host import, argument encoder or reply decoder can panic during
++        // this call. Convert that unwind into a group fault so cleanup follows
++        // the same poisoned-group path as a guest trap.
++        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<R, CallError> {
+             if top {
+                 for (slot, generation) in self.prepared_releases.take() {
+                     w.clear();
+@@ -1322,7 +1327,17 @@
+                 return Err(WireError::Trailing.into());
+             }
+             Ok(value)
+-        })();
++        }))
++        .unwrap_or_else(|payload| {
++            let message = payload
++                .downcast_ref::<&str>()
++                .map(|text| (*text).to_owned())
++                .or_else(|| payload.downcast_ref::<String>().cloned())
++                .unwrap_or_else(|| "no message".to_owned());
++            Err(CallError::Fault(wasmtime::Error::msg(format!(
++                "the game panicked while serving it: {message}"
++            ))))
++        });
+         store.data_mut().inputs[depth] = w;
+         store.data_mut().outputs[depth] = output;
+         // A failed guest release may leave retained state in the slot.
+diff --git a/crates/horizon-mod-wasm/src/runtime_tests.rs b/crates/horizon-mod-wasm/src/runtime_tests.rs
+--- a/crates/horizon-mod-wasm/src/runtime_tests.rs
++++ b/crates/horizon-mod-wasm/src/runtime_tests.rs
+@@ -1196,8 +1196,10 @@
+ }
+ 
+ #[test]
+-fn native_panic_stops_group_before_held_resources_drop() {
+-    crate::test_stack::on_guest_stack(|| {
++fn native_panic_is_contained_and_stops_group_before_held_resources_drop() {
++    crate::test_stack::on_guest_stack(|| {
++        capture_logs();
++        let healthy = module("i64.const 2199023255556");
+         let id = crate::boundary::import_id("StructureRandom", "next_long").unwrap();
+         let module = module(&format!(
+             "i32.const {id} i32.const 0 i32.const 0 i32.const 2048 i32.const 8 call $host drop i64.const 8796093022216"
+@@ -1209,9 +1211,16 @@
+         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+             module.call(CallClass::Hook, frame, 0, None, |_| {}, |r| r.take::<i64>())
+         }));
+-        assert!(result.is_err());
++        assert_eq!(result.unwrap(), None);
++        assert!(module.is_stopped());
+         assert!(dropped.load(Ordering::Relaxed));
+         assert_eq!(call(&module), None);
++        assert_eq!(call(&healthy), Some(42));
++        assert!(!healthy.is_stopped());
++        assert!(CAPTURE.0.lock().unwrap().iter().any(|message| {
++            message.contains("wasm mod test stopped its group")
++                && message.contains("the game panicked while serving it: native callback")
++        }));
+         let group = module
+             .running
+             .group
+@@ -1352,7 +1361,7 @@
+                 |r| r.take::<()>(),
+             )
+         }));
+-        assert!(result.is_err());
++        assert_eq!(result.unwrap(), None);
+         assert!(refused.load(Ordering::Relaxed));
+         assert!(module.is_stopped());
+     })
+diff --git a/crates/horizon-mod-wasm/src/module_cache.rs b/crates/horizon-mod-wasm/src/module_cache.rs
+--- a/crates/horizon-mod-wasm/src/module_cache.rs
++++ b/crates/horizon-mod-wasm/src/module_cache.rs
+@@ -6,6 +6,16 @@
+ use std::path::{Path, PathBuf};
+ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+ use wasmtime::{Engine, Module};
++
++/// Serialize in-process iOS compilation to bound overlapping compiler allocations.
++/// The release verifier follows the same policy as the device runtime.
++pub(crate) fn compile_module(engine: &Engine, bytes: &[u8]) -> wasmtime::Result<Module> {
++    #[cfg(any(target_os = "ios", feature = "release-verifier"))]
++    static COMPILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
++    #[cfg(any(target_os = "ios", feature = "release-verifier"))]
++    let _compile = COMPILE.lock().unwrap_or_else(|error| error.into_inner());
++    Module::new(engine, bytes)
++}
+ 
+ /// The budget for current-engine entries: 1 GiB holds 30 copies of the largest measured
+ /// `.cwasm` (34,039,320 bytes, from a 12.5 MB wasm module) plus headroom. 30 modules is
+@@ -197,7 +207,7 @@
+             // Only a bounded child compile reports why caching is off; Windows has none (arismoko/horizon#2901).
+             #[cfg(not(unix))]
+             let _ = why;
+-            return Module::new(engine, bytes).map(|module| (module, Source::Compiled));
++            return compile_module(engine, bytes).map(|module| (module, Source::Compiled));
+         }
+         let path = self.entry_path(&Self::key(engine, bytes));
+         if let Some(module) = self.load_cached(engine, &path) {
+@@ -241,7 +251,7 @@
+         }
+         #[cfg(test)]
+         self.compiles.fetch_add(1, Ordering::Relaxed);
+-        let module = Module::new(engine, bytes)?;
++        let module = compile_module(engine, bytes)?;
+         if let Err(why) = self.write(&path, &module) {
+             log::debug!("wasm module cache write {}: {why}", path.display());
+         }
+diff --git a/crates/horizon-mod-wasm/src/link.rs b/crates/horizon-mod-wasm/src/link.rs
+--- a/crates/horizon-mod-wasm/src/link.rs
++++ b/crates/horizon-mod-wasm/src/link.rs
+@@ -609,7 +609,7 @@
+             Some(cache) => cache
+                 .load_or_compile(engine, member.module)
+                 .map(|(module, _)| module),
+-            None => Module::new(engine, member.module),
++            None => crate::module_cache::compile_module(engine, member.module),
+         }
+         .map_err(|error| LinkError::compile(member.name, error))?;
+         let got_funcs = module

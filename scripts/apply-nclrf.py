@@ -47,7 +47,31 @@ t=t.replace('                    if abi_compatible {','                    if ab
 p.write_text(t)
 
 # Keep UI/profile and renderer sensitivity ranges aligned after all vendor patches.
-apply(root / "patches/ios-touch-sensitivity-range.patch")
+sensitivity_patch = root / "patches/ios-touch-sensitivity-range.patch"
+# Earlier touch overlays may already contain individual range changes. Apply
+# only the remaining replacements while retaining the published patch verbatim.
+for section in re.split(r'(?m)(?=^--- a/)', sensitivity_patch.read_text()):
+    if not section.strip():
+        continue
+    relative = re.search(r'^--- a/(.+)$', section, re.MULTILINE).group(1)
+    destination = h / relative
+    source = destination.read_text()
+    for hunk in re.split(r'(?m)(?=^@@ )', section)[1:]:
+        before = [line[1:] for line in hunk.splitlines() if line.startswith('-')]
+        after = [line[1:] for line in hunk.splitlines() if line.startswith('+')]
+        if len(before) != len(after):
+            raise RuntimeError(f"unexpected sensitivity patch shape: {relative}")
+        for old, new in zip(before, after):
+            if old in source:
+                if source.count(old) != 1:
+                    raise RuntimeError(f"ambiguous sensitivity replacement: {relative}")
+                source = source.replace(old, new, 1)
+            elif new not in source:
+                raise RuntimeError(f"missing sensitivity replacement: {relative}")
+    destination.write_text(source)
 
 # Preserve the frozen ABI1 numeric protocol through an explicit per-layout bridge.
 apply(root / "patches/0022-legacy-wire-abi1.patch")
+
+# Keep runtime hardening after the frozen ABI1 bridge without changing its protocol.
+apply(root / "patches/0023-wasm-runtime-stability.patch")
