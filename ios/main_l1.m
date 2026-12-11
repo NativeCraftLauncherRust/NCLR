@@ -3704,6 +3704,12 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
 - (void)tick:(NSTimer *)timer {
     (void)timer;
     [self attach];
+    [self updateBubbleVisibility];
+}
+
+- (void)updateBubbleVisibility {
+    BOOL visible = horizon_ios_menu_open() != 0 || self.panel != nil || self.editingLayout;
+    self.bubble.hidden = !visible;
 }
 
 - (void)attach {
@@ -3770,7 +3776,9 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
         [weakSelf dragEnded];
     };
     [host addSubview:bubble];
-    self.bubble = bubble;    NCLRLog(@"bubble: window %@ at %.0f,%.0f (host %.0f x %.0f)",
+    self.bubble = bubble;
+    [self updateBubbleVisibility];
+    NCLRLog(@"bubble: window %@ at %.0f,%.0f (host %.0f x %.0f)",
             NSStringFromClass(window.class), x, y, host.bounds.size.width,
             host.bounds.size.height);
 }
@@ -3836,6 +3844,7 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
     self.panel = nil;
     self.engineHubOpen = NO;
     horizon_ios_set_touch_hub(0);
+    [self updateBubbleVisibility];
 }
 
 - (void)handleHubAction:(unsigned int)action {
