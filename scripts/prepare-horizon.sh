@@ -203,6 +203,8 @@ touch_patches=(
     ios-touch-hub-style
     # Shared touch sensitivity, acceleration, and modal hub input/drawing.
     ios-touch-panel-redesign
+    # Native SwiftUI modal input, queued options and profile reload.
+    ios-native-touch-panel
 )
 removed_touch_patches=()
 restore_touch_overlay() {

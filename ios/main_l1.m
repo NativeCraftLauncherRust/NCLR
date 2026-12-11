@@ -3531,6 +3531,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 @end
 
 @interface NCLRBubbleController : UIViewController
+@property (nonatomic, copy) dispatch_block_t onAppear;
 @end
 
 @implementation NCLRBubbleController
@@ -3538,14 +3539,19 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     self.view = [[NCLRBubbleContainer alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.view.backgroundColor = UIColor.clearColor;
 }
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (self.onAppear) self.onAppear();
+}
 @end
 
 @interface NCLRBubbleWindow : UIWindow
+@property (nonatomic, assign) BOOL editorAllowsKeyWindow;
 @end
 
 @implementation NCLRBubbleWindow
 - (BOOL)canBecomeKeyWindow {
-    return NO;
+    return self.editorAllowsKeyWindow;
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *view = [super hitTest:point withEvent:event];
@@ -3630,26 +3636,20 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 static NSString *NCLRActiveTouchController(void);
 static NCLRTouchpadProfile *NCLRReadTouchpadProfile(void);
 static void NCLRSyncKeymapSensitivity(CGFloat sensitivity);
+static NSDictionary<NSString *, UIColor *> *NCLRLauncherPageColors(void);
+static void NCLRPresentGameLayoutEditor(UIViewController *presenter);
+static void NCLRSaveGameMouseSpeed(CGFloat speed);
 
-/// A round, draggable bubble over the game: HPE's Control Hub, for the touch
-/// settings the launcher has no page for. The values live in `keymap.json`
-/// (`hitbox`, `attackSpeed`, `layoutEditor`, `virtualMouse`); the virtual
-/// mouse switches live, the rest are read when the game starts.
-@interface NCLRGameBubble : NSObject <UIGestureRecognizerDelegate>
+/// Hosts the game's native settings card above the game window.
+@interface NCLRGameBubble : NSObject
 @property (nonatomic, strong) UIView *bubble;
 @property (nonatomic, strong) UIView *panel;
+@property (nonatomic, strong) NCLRGamePanelContent *panelContent;
 @property (nonatomic, strong) NCLRBubbleWindow *window;
 @property (nonatomic, strong) NSTimer *timer;
-@property (nonatomic, strong) NSArray<UIView *> *rows;
-@property (nonatomic, strong) UILabel *hitboxValue;
-@property (nonatomic, strong) UILabel *attackValue;
-@property (nonatomic, strong) UISwitch *virtualMouseSwitch;
-@property (nonatomic, strong) UISwitch *layoutEditorSwitch;
-@property (nonatomic, strong) UISlider *hitboxSlider;
-@property (nonatomic, strong) UISlider *attackSlider;
-@property (nonatomic, strong) UILabel *sensitivityValue;
-@property (nonatomic, strong) UISlider *sensitivitySlider;
+@property (nonatomic, weak) UIWindow *previousKeyWindow;
 @property (nonatomic, assign) BOOL engineHubOpen;
+@property (nonatomic, assign) BOOL editingLayout;
 + (instancetype)shared;
 - (void)start;
 - (void)stop;
@@ -3657,6 +3657,7 @@ static void NCLRSyncKeymapSensitivity(CGFloat sensitivity);
 - (void)applyVirtualMouseSpeed:(CGFloat)speed;
 - (void)closeEngineHub;
 - (void)writeKeymapValue:(id)value forKey:(NSString *)key;
+- (void)layoutEditorReturned;
 @end
 
 @implementation NCLRGameBubble
@@ -3716,7 +3717,10 @@ static void NCLRSyncKeymapSensitivity(CGFloat sensitivity);
     window.frame = scene.coordinateSpace.bounds;
     window.windowLevel = UIWindowLevelNormal + 2;
     window.backgroundColor = UIColor.clearColor;
-    window.rootViewController = [NCLRBubbleController new];
+    NCLRBubbleController *root = [NCLRBubbleController new];
+    __weak NCLRGameBubble *weakBubble = self;
+    root.onAppear = ^{ [weakBubble layoutEditorReturned]; };
+    window.rootViewController = root;
     window.hidden = NO;
     self.window = window;
     UIView *host = window.rootViewController.view;
@@ -3772,19 +3776,17 @@ static void NCLRSyncKeymapSensitivity(CGFloat sensitivity);
 }
 
 - (void)removeBubbleWindow {
-    [self.panel removeFromSuperview];
+    self.editingLayout = NO;
+    ((NCLRBubbleController *)self.window.rootViewController).onAppear = nil;
+    [self.window.rootViewController dismissViewControllerAnimated:NO completion:nil];
+    self.window.editorAllowsKeyWindow = NO;
+    [self.previousKeyWindow makeKeyWindow];
+    self.previousKeyWindow = nil;
+    [self closeEngineHub];
     [self.bubble removeFromSuperview];
-    self.panel = nil;
     self.bubble = nil;
     self.window.hidden = YES;
     self.window = nil;
-}
-
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
-    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
-    (void)gestureRecognizer;
-    (void)other;
-    return YES;
 }
 
 - (void)draggedBy:(CGPoint)delta {
@@ -3806,49 +3808,32 @@ static void NCLRSyncKeymapSensitivity(CGFloat sensitivity);
 }
 
 - (void)held {
-    NCLRLog(@"bubble: hold -> shell panel");
-    if (self.panel) {
-        [self.panel removeFromSuperview];
-        self.panel = nil;
-        return;
-    }
-    [self openPanel];
+    [self tapped:nil];
 }
 
 - (void)tapped:(id)sender {
     (void)sender;
-    // The panel itself is the game's: the bubble only opens and closes it.
-    self.engineHubOpen = !self.engineHubOpen;
-    horizon_ios_set_touch_hub(self.engineHubOpen ? 1 : 0);
-    NCLRLog(@"bubble: tap -> hub %d", self.engineHubOpen ? 1 : 0);
-    // A short flash proves the tap landed even if the panel cannot draw.
-    [UIView animateWithDuration:0.1
-                     animations:^{
-                         self.bubble.alpha = 0.55;
-                     }
-                     completion:^(BOOL finished) {
-                         (void)finished;
-                         [UIView animateWithDuration:0.1
-                                          animations:^{
-                                              self.bubble.alpha = 1.0;
-                                          }];
-                     }];
+    if (self.editingLayout) return;
+    if (self.panel) [self closeEngineHub];
+    else [self openPanel];
 }
 
 - (void)applyVirtualMouseSpeed:(CGFloat)speed {
-    // The speed is the shell's: it lives in the hardware preferences, and the
-    // panel shows the value pushed back to it.
-    NCLRMouseSensitivity = speed;
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    NSMutableDictionary *prefs =
-        [[defaults dictionaryForKey:@"NCLRHardwareInputPreferences"] mutableCopy];
-    if (!prefs) prefs = [NSMutableDictionary dictionary];
-    prefs[@"mouseSensitivity"] = @(speed);
-    [defaults setObject:prefs forKey:@"NCLRHardwareInputPreferences"];
-    horizon_ios_set_virtual_mouse_speed(speed);
+    NCLRMouseSensitivity = MAX(0.5, MIN(10.0, speed));
+    NCLRSaveGameMouseSpeed(NCLRMouseSensitivity);
+    horizon_ios_set_virtual_mouse_speed(NCLRMouseSensitivity);
+    [self.panelContent updateValues:@{@"virtualMouseSpeed": @(NCLRMouseSensitivity)}];
 }
 
 - (void)closeEngineHub {
+    if (self.editingLayout) return;
+    UIViewController *child = self.panelContent.controller;
+    [child willMoveToParentViewController:nil];
+    [child.view removeFromSuperview];
+    [child removeFromParentViewController];
+    self.panelContent = nil;
+    [self.panel removeFromSuperview];
+    self.panel = nil;
     self.engineHubOpen = NO;
     horizon_ios_set_touch_hub(0);
 }
@@ -3882,130 +3867,133 @@ static void NCLRSyncKeymapSensitivity(CGFloat sensitivity);
     [data writeToFile:[self keymapPath] atomically:YES];
 }
 
-- (void)openPanel {
-    UIView *host = self.window.rootViewController.view;
-    if (!host) return;
-    CGFloat width = 280.0;
-    CGFloat height = 300.0;
-    CGFloat x = MAX(10.0, MIN(self.bubble.frame.origin.x + 60.0, host.bounds.size.width - width - 10.0));
-    CGFloat y = MAX(10.0, MIN(self.bubble.frame.origin.y, host.bounds.size.height - height - 10.0));
-    UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(x, y, width, height)];
-    panel.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.92];
-    panel.layer.cornerRadius = 14.0;
-    panel.clipsToBounds = YES;
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 8.0, width - 32.0, 24.0)];
-    title.text = @"触控";
-    title.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
-    title.textColor = UIColor.whiteColor;
-    [panel addSubview:title];
+- (NSDictionary *)panelValues {
     NSDictionary *json = [self keymap];
-    CGFloat hitbox = [json[@"hitbox"] doubleValue] ?: 1.0;
-    if (hitbox < 1.0 || hitbox > 2.25) hitbox = 1.0;
-    CGFloat attack = [json[@"attackSpeed"] doubleValue] ?: 0.0;
-    CGFloat sensitivity = 1.0;
-    if ([NCLRActiveTouchController() isEqualToString:@"touchpad"]) {
-        sensitivity = NCLRReadTouchpadProfile().sensitivity;
+    CGFloat sensitivity = [NCLRActiveTouchController() isEqualToString:@"touchpad"]
+        ? NCLRReadTouchpadProfile().sensitivity : 1.0;
+    NSMutableDictionary *values = [@{
+        @"sensitivity": @(sensitivity), @"accelerationSensitivity": @0,
+        @"hitbox": @1, @"attackSpeed": @0, @"cursorScale": @1,
+        @"hotbarScale": @1, @"lookDamping": @1,
+        @"virtualMouseSpeed": @(NCLRMouseSensitivity),
+        @"virtualMouse": @(NCLRVirtualMouseMode),
+    } mutableCopy];
+    for (NSString *key in @[@"sensitivity", @"accelerationSensitivity", @"hitbox",
+                            @"attackSpeed", @"cursorScale", @"hotbarScale", @"lookDamping"]) {
+        NSNumber *number = json[key];
+        if ([number isKindOfClass:NSNumber.class] && isfinite(number.doubleValue)) values[key] = number;
     }
-    NSNumber *storedSensitivity = json[@"sensitivity"];
-    if ([storedSensitivity isKindOfClass:NSNumber.class] && isfinite(storedSensitivity.doubleValue)) {
-        sensitivity = MAX(0.5, MIN(NCLRTouchpadMaximumSensitivity, storedSensitivity.doubleValue));
+    return values;
+}
+
+- (void)openPanel {
+    UIViewController *root = self.window.rootViewController;
+    if (!root || self.panel) return;
+    UIControl *shade = [[UIControl alloc] init];
+    shade.translatesAutoresizingMaskIntoConstraints = NO;
+    shade.backgroundColor = [UIColor colorWithWhite:0 alpha:0.48];
+    [shade addTarget:self action:@selector(closeEngineHub) forControlEvents:UIControlEventTouchUpInside];
+    [root.view addSubview:shade];
+    [NSLayoutConstraint activateConstraints:@[
+        [shade.leadingAnchor constraintEqualToAnchor:root.view.leadingAnchor],
+        [shade.trailingAnchor constraintEqualToAnchor:root.view.trailingAnchor],
+        [shade.topAnchor constraintEqualToAnchor:root.view.topAnchor],
+        [shade.bottomAnchor constraintEqualToAnchor:root.view.bottomAnchor],
+    ]];
+    __weak typeof(self) weakSelf = self;
+    self.panelContent = [[NCLRGamePanelContent alloc] initWithValues:[self panelValues]
+        colors:NCLRLauncherPageColors() action:^(NSString *name, NSDictionary *values) {
+            if ([name isEqualToString:@"close"]) [weakSelf closeEngineHub];
+            else if ([name isEqualToString:@"layoutEdit"]) [weakSelf openNativeLayoutEditor];
+            else if ([name isEqualToString:@"setting"]) [weakSelf changePanelSetting:values];
+        }];
+    UIViewController *child = self.panelContent.controller;
+    [root addChildViewController:child];
+    child.view.translatesAutoresizingMaskIntoConstraints = NO;
+    child.view.backgroundColor = UIColor.clearColor;
+    [shade addSubview:child.view];
+    UILayoutGuide *safe = root.view.safeAreaLayoutGuide;
+    NSLayoutConstraint *preferredWidth = [child.view.widthAnchor constraintEqualToConstant:560.0];
+    preferredWidth.priority = UILayoutPriorityDefaultHigh;
+    [NSLayoutConstraint activateConstraints:@[
+        preferredWidth,
+        [child.view.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor constant:-24.0],
+        [child.view.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
+        [child.view.topAnchor constraintEqualToAnchor:safe.topAnchor constant:12.0],
+        [child.view.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-12.0],
+    ]];
+    [child didMoveToParentViewController:root];
+    self.panel = shade;
+    self.engineHubOpen = YES;
+    horizon_ios_set_touch_hub(1);
+    [root.view bringSubviewToFront:self.bubble];
+}
+
+- (void)changePanelSetting:(NSDictionary *)values {
+    NSString *key = values[@"key"];
+    NSNumber *number = values[@"value"];
+    if (![key isKindOfClass:NSString.class] || ![number isKindOfClass:NSNumber.class] ||
+        !isfinite(number.doubleValue)) return;
+    if ([key isEqualToString:@"virtualMouse"]) {
+        NCLRVirtualMouseMode = number.boolValue;
+        [self writeKeymapValue:@(NCLRVirtualMouseMode) forKey:key];
+        NCLRSaveGameMouseSpeed(NCLRMouseSensitivity);
+        [NCLRVirtualMouse.shared refresh];
+    } else if ([key isEqualToString:@"virtualMouseSpeed"]) {
+        [self applyVirtualMouseSpeed:number.doubleValue];
+    } else {
+        NSDictionary *options = @{@"hitbox": @1, @"attackSpeed": @2, @"sensitivity": @4,
+                                  @"cursorScale": @6, @"hotbarScale": @7,
+                                  @"lookDamping": @8, @"accelerationSensitivity": @11};
+        NSDictionary *minimums = @{@"hitbox": @1, @"attackSpeed": @0, @"sensitivity": @0.5,
+                                   @"cursorScale": @0.5, @"hotbarScale": @0.75,
+                                   @"lookDamping": @0.3, @"accelerationSensitivity": @0};
+        NSDictionary *maximums = @{@"hitbox": @2.25, @"attackSpeed": @12, @"sensitivity": @10,
+                                   @"cursorScale": @2.5, @"hotbarScale": @1.5,
+                                   @"lookDamping": @1, @"accelerationSensitivity": @2};
+        NSNumber *option = options[key];
+        if (!option) return;
+        CGFloat value = MAX([minimums[key] doubleValue], MIN([maximums[key] doubleValue], number.doubleValue));
+        if ([key isEqualToString:@"attackSpeed"]) {
+            value = round(value);
+            if (value > 0 && value < 5) value = 5;
+        }
+        [self writeKeymapValue:@(value) forKey:key];
+        if ([key isEqualToString:@"sensitivity"]) {
+            NCLRSyncKeymapSensitivity(value);
+            if ([NCLRActiveTouchController() isEqualToString:@"touchpad"]) {
+                NCLRTouchpadProfile *profile = NCLRReadTouchpadProfile();
+                profile.sensitivity = value;
+                [profile saveWithError:nil];
+            }
+        }
+        horizon_ios_set_touch_option(option.intValue, value);
     }
-    BOOL layout = [json[@"layoutEditor"] boolValue];
-    self.virtualMouseSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(width - 66.0, 40.0, 51.0, 31.0)];
-    self.virtualMouseSwitch.on = NCLRVirtualMouseMode;
-    [self.virtualMouseSwitch addTarget:self action:@selector(virtualMouseChanged:) forControlEvents:UIControlEventValueChanged];
-    [panel addSubview:self.virtualMouseSwitch];
-    [panel addSubview:[self rowLabel:@"虚拟鼠标" y:40.0 width:width]];
-    self.layoutEditorSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(width - 66.0, 78.0, 51.0, 31.0)];
-    self.layoutEditorSwitch.on = layout;
-    [self.layoutEditorSwitch addTarget:self action:@selector(layoutEditorChanged:) forControlEvents:UIControlEventValueChanged];
-    [panel addSubview:self.layoutEditorSwitch];
-    [panel addSubview:[self rowLabel:@"布局编辑" y:78.0 width:width]];
-    self.hitboxValue = [[UILabel alloc] initWithFrame:CGRectMake(width - 76.0, 116.0, 60.0, 20.0)];
-    self.hitboxValue.font = [UIFont monospacedDigitSystemFontOfSize:12.0 weight:UIFontWeightRegular];
-    self.hitboxValue.textColor = [UIColor colorWithWhite:1.0 alpha:0.7];
-    self.hitboxValue.text = [NSString stringWithFormat:@"%.2f", hitbox];
-    [panel addSubview:self.hitboxValue];
-    [panel addSubview:[self rowLabel:@"加宽瞄准" y:116.0 width:width]];
-    self.hitboxSlider = [[UISlider alloc] initWithFrame:CGRectMake(16.0, 138.0, width - 92.0, 28.0)];
-    self.hitboxSlider.minimumValue = 1.0;
-    self.hitboxSlider.maximumValue = 2.25;
-    self.hitboxSlider.value = hitbox;
-    [self.hitboxSlider addTarget:self action:@selector(hitboxChanged:) forControlEvents:UIControlEventValueChanged];
-    [panel addSubview:self.hitboxSlider];
-    self.attackValue = [[UILabel alloc] initWithFrame:CGRectMake(width - 76.0, 176.0, 60.0, 20.0)];
-    self.attackValue.font = [UIFont monospacedDigitSystemFontOfSize:12.0 weight:UIFontWeightRegular];
-    self.attackValue.textColor = [UIColor colorWithWhite:1.0 alpha:0.7];
-    self.attackValue.text = attack == 0.0 ? @"关" : [NSString stringWithFormat:@"%.0f/s", attack];
-    [panel addSubview:self.attackValue];
-    [panel addSubview:[self rowLabel:@"按住攻速" y:176.0 width:width]];
-    self.attackSlider = [[UISlider alloc] initWithFrame:CGRectMake(16.0, 198.0, width - 92.0, 28.0)];
-    self.attackSlider.minimumValue = 0.0;
-    self.attackSlider.maximumValue = 12.0;
-    self.attackSlider.value = attack;
-    [self.attackSlider addTarget:self action:@selector(attackChanged:) forControlEvents:UIControlEventValueChanged];
-    [panel addSubview:self.attackSlider];
-    self.sensitivityValue = [[UILabel alloc] initWithFrame:CGRectMake(width - 76.0, 236.0, 60.0, 20.0)];
-    self.sensitivityValue.font = [UIFont monospacedDigitSystemFontOfSize:12.0 weight:UIFontWeightRegular];
-    self.sensitivityValue.textColor = [UIColor colorWithWhite:1.0 alpha:0.7];
-    self.sensitivityValue.text = [NSString stringWithFormat:@"%.2fx", sensitivity];
-    [panel addSubview:self.sensitivityValue];
-    [panel addSubview:[self rowLabel:@"视角灵敏度" y:236.0 width:width]];
-    self.sensitivitySlider = [[UISlider alloc] initWithFrame:CGRectMake(16.0, 258.0, width - 92.0, 28.0)];
-    self.sensitivitySlider.minimumValue = 0.5;
-    self.sensitivitySlider.maximumValue = NCLRTouchpadMaximumSensitivity;
-    self.sensitivitySlider.value = sensitivity;
-    [self.sensitivitySlider addTarget:self action:@selector(sensitivityChanged:) forControlEvents:UIControlEventValueChanged];
-    [panel addSubview:self.sensitivitySlider];
-    [host addSubview:panel];
-    self.panel = panel;
-    NCLRLog(@"bubble: shell panel open");
-}
-- (UILabel *)rowLabel:(NSString *)text y:(CGFloat)y width:(CGFloat)width {
-    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(16.0, y + 4.0, width - 90.0, 20.0)];
-    label.text = text;
-    label.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular];
-    label.textColor = [UIColor colorWithWhite:1.0 alpha:0.88];
-    return label;
+    [self.panelContent updateValues:[self panelValues]];
 }
 
-- (void)virtualMouseChanged:(UISwitch *)sender {
-    NCLRVirtualMouseMode = sender.on;
-    [self writeKeymapValue:@(sender.on) forKey:@"virtualMouse"];
-    [NCLRVirtualMouse.shared refresh];
+- (void)openNativeLayoutEditor {
+    UIViewController *root = self.window.rootViewController;
+    if (self.editingLayout || root.presentedViewController) return;
+    self.editingLayout = YES;
+    self.panel.hidden = YES;
+    self.previousKeyWindow = [self gameWindow];
+    self.window.editorAllowsKeyWindow = YES;
+    [self.window makeKeyWindow];
+    NCLRPresentGameLayoutEditor(root);
 }
 
-- (void)layoutEditorChanged:(UISwitch *)sender {
-    [self writeKeymapValue:@(sender.on) forKey:@"layoutEditor"];
-    horizon_ios_set_touch_option(3, sender.on ? 1.0 : 0.0);
+- (void)layoutEditorReturned {
+    if (!self.editingLayout || self.window.rootViewController.presentedViewController) return;
+    self.editingLayout = NO;
+    self.window.editorAllowsKeyWindow = NO;
+    [self.previousKeyWindow makeKeyWindow];
+    self.previousKeyWindow = nil;
+    self.panel.hidden = NO;
+    [self.panelContent updateValues:[self panelValues]];
+    horizon_ios_set_touch_option(12, 1.0);
 }
 
-- (void)hitboxChanged:(UISlider *)sender {
-    CGFloat value = round(sender.value * 20.0) / 20.0;
-    self.hitboxValue.text = [NSString stringWithFormat:@"%.2f", value];
-    [self writeKeymapValue:@(value) forKey:@"hitbox"];
-    horizon_ios_set_touch_option(1, value);
-}
-
-- (void)attackChanged:(UISlider *)sender {
-    CGFloat value = round(sender.value);
-    self.attackValue.text = value == 0.0 ? @"关" : [NSString stringWithFormat:@"%.0f/s", value];
-    [self writeKeymapValue:@(value) forKey:@"attackSpeed"];
-    horizon_ios_set_touch_option(2, value);
-}
-
-- (void)sensitivityChanged:(UISlider *)sender {
-    CGFloat value = round(sender.value * 20.0) / 20.0;
-    self.sensitivityValue.text = [NSString stringWithFormat:@"%.2fx", value];
-    [self writeKeymapValue:@(value) forKey:@"sensitivity"];
-    NCLRSyncKeymapSensitivity(value);
-    if ([NCLRActiveTouchController() isEqualToString:@"touchpad"]) {
-        NCLRTouchpadProfile *profile = NCLRReadTouchpadProfile();
-        profile.sensitivity = value;
-        [profile saveWithError:nil];
-    }
-    horizon_ios_set_touch_option(4, value);
-}
 @end
 
 @interface NCLRMod : NSObject
@@ -9916,6 +9904,28 @@ static BOOL NCLRIsKeyboardKey(NSString *picked) {
     [self presentViewController:editor animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
 }
 @end
+
+static void NCLRPresentGameLayoutEditor(UIViewController *presenter) {
+    BOOL touchpad = [NCLRActiveTouchController() isEqualToString:@"touchpad"];
+    UIViewController *editor;
+    if (touchpad) {
+        editor = [[NCLRTouchpadEditorController alloc] initWithProfile:NCLRReadTouchpadProfile()
+                                                                             palette:NCLRLauncherPalette()];
+    } else {
+        [NCLRKeymap.shared load];
+        editor = [[NCLRKeymapController alloc] init];
+    }
+    editor.modalPresentationStyle = UIModalPresentationFullScreen;
+    editor.view.tintColor = NCLRAccent();
+    [presenter presentViewController:editor animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+}
+
+static void NCLRSaveGameMouseSpeed(CGFloat speed) {
+    NCLRInputPreferences *preferences = NCLRInputPreferences.shared;
+    preferences.mouseSensitivity = speed;
+    preferences.virtualMouse = NCLRVirtualMouseMode;
+    [preferences save];
+}
 
 #pragma mark - Root
 

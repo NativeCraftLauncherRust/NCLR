@@ -24,6 +24,148 @@ final class NCLRLauncherPageContent: NSObject {
 }
 
 @MainActor
+@objc(NCLRGamePanelContent)
+final class NCLRGamePanelContent: NSObject {
+    private let model: LauncherPageModel
+    @objc let controller: UIViewController
+
+    @objc(initWithValues:colors:action:)
+    init(values: [String: Any], colors: [String: UIColor],
+         action: @escaping (String, [String: Any]) -> Void) {
+        let model = LauncherPageModel(values: values, colors: colors, action: action)
+        self.model = model
+        let host = UIHostingController(rootView: GamePanel(model: model))
+        host.view.backgroundColor = .clear
+        controller = host
+        super.init()
+    }
+
+    @objc func updateValues(_ values: [String: Any]) {
+        model.values.merge(values) { _, updated in updated }
+    }
+}
+
+private struct GamePanel: View {
+    @ObservedObject var model: LauncherPageModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text("触控设置")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundColor(model.color("ink"))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button { model.action("close", [:]) } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                }
+                .foregroundColor(model.color("ink"))
+                .background(model.color("raised"), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityLabel("关闭触控设置")
+                .accessibilityIdentifier("nclr.gamePanel.close")
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
+
+            ScrollView {
+                VStack(spacing: 12) {
+                    card {
+                        slider("视角灵敏度", key: "sensitivity", range: 0.5...10, fallback: 1)
+                        slider("加速度灵敏度", key: "accelerationSensitivity", range: 0...2, fallback: 0)
+                        slider("加宽瞄准", key: "hitbox", range: 1...2.25, fallback: 1)
+                        slider("按住攻速", key: "attackSpeed", range: 0...12, fallback: 0, step: 1)
+                        slider("交互减速", key: "lookDamping", range: 0.3...1, fallback: 1)
+                    }
+                    card {
+                        slider("指针大小", key: "cursorScale", range: 0.5...2.5, fallback: 1)
+                        slider("快捷栏大小", key: "hotbarScale", range: 0.75...1.5, fallback: 1)
+                        Toggle("虚拟鼠标", isOn: flagBinding("virtualMouse"))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(model.color("ink"))
+                            .tint(model.color("accent"))
+                            .accessibilityIdentifier("nclr.gamePanel.virtualMouse")
+                        slider("虚拟鼠标速度", key: "virtualMouseSpeed", range: 0.5...10, fallback: 1)
+                    }
+                    Button { model.action("layoutEdit", [:]) } label: {
+                        Label("编辑按键布局", systemImage: "slider.horizontal.3")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(LauncherButtonStyle(ink: model.color("primaryInk"), fill: model.color("accent")))
+                    .accessibilityIdentifier("nclr.gamePanel.layoutEdit")
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+            }
+        }
+        .frame(maxWidth: 560)
+        .background(model.color("canvas"), in: RoundedRectangle(cornerRadius: 22))
+    }
+
+    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14, content: content)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(model.color("surface"), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func slider(_ title: String, key: String, range: ClosedRange<Double>,
+                        fallback: Double, step: Double? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(model.color("ink"))
+                Spacer()
+                Text(number(key, range: range, fallback: fallback), format: .number.precision(.fractionLength(step == nil ? 2 : 0)))
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundColor(model.color("accent"))
+            }
+            if let step {
+                Slider(value: numberBinding(key, range: range, fallback: fallback), in: range, step: step)
+                    .tint(model.color("accent"))
+                    .accessibilityLabel(title)
+                    .accessibilityIdentifier("nclr.gamePanel." + key)
+            } else {
+                Slider(value: numberBinding(key, range: range, fallback: fallback), in: range)
+                    .tint(model.color("accent"))
+                    .accessibilityLabel(title)
+                    .accessibilityIdentifier("nclr.gamePanel." + key)
+            }
+        }
+    }
+
+    private func number(_ key: String, range: ClosedRange<Double>, fallback: Double) -> Double {
+        let value = (model.values[key] as? NSNumber)?.doubleValue ?? fallback
+        return value.isFinite ? min(range.upperBound, max(range.lowerBound, value)) : fallback
+    }
+
+    private func numberBinding(_ key: String, range: ClosedRange<Double>, fallback: Double) -> Binding<Double> {
+        Binding(
+            get: { number(key, range: range, fallback: fallback) },
+            set: { value in
+                model.values[key] = value
+                model.action("setting", ["key": key, "value": value])
+            }
+        )
+    }
+
+    private func flagBinding(_ key: String) -> Binding<Bool> {
+        Binding(
+            get: { model.flag(key) },
+            set: { value in
+                model.values[key] = value
+                model.action("setting", ["key": key, "value": value])
+            }
+        )
+    }
+}
+
+@MainActor
 private final class LauncherPageModel: ObservableObject {
     @Published var values: [String: Any]
     let colors: [String: UIColor]
