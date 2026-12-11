@@ -315,36 +315,12 @@ private struct LauncherPage: View {
                         touchOptions(stacked: true).frame(width: 228)
                         touchPreview
                     }
-                    touchGamePanelOptions()
                 }
             } else {
                 VStack(spacing: 12) {
                     touchOptions(stacked: width < 330)
                     touchPreview
-                    touchGamePanelOptions()
                 }
-            }
-        }
-    }
-
-    /// The settings behind the in-game bubble's panel: the same keymap.json,
-    /// so both sides show one value.
-    private func touchGamePanelOptions() -> some View {
-        settingsCard(spacing: 5, horizontal: 14, vertical: 10) {
-            inputHeader("游戏内触控", icon: "slider.horizontal.3") { EmptyView() }
-            text("和游戏里悬浮球打开的面板是同一份设置；改这里，游戏内立即生效，下次启动也保留。",
-                 11, .regular, "body")
-            inputSlider("touchHitbox", value: "touchHitboxValue", valueWidth: 46)
-            inputSlider("touchAttack", value: "touchAttackValue", valueWidth: 46)
-            HStack(spacing: 12) {
-                text("视角反转", 13, .medium, "caption")
-                Spacer()
-                control("touchInvert", intrinsic: true)
-            }
-            HStack(spacing: 12) {
-                text("只放一面", 13, .medium, "caption")
-                Spacer()
-                control("touchUseOnce", intrinsic: true)
             }
         }
     }
@@ -373,6 +349,15 @@ private struct LauncherPage: View {
                         .frame(width: 56, alignment: .trailing)
                 }
                 text("拖动场景时的视角转速，可调 50%～1000%；100% 为默认，调低更便于精细瞄准。", 11, .regular, "subdued")
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                text("加速度灵敏度", 14, .semibold, "ink").accessibilityHidden(true)
+                HStack(spacing: 10) {
+                    control("accelerationSensitivity", height: 44)
+                    text(model.text("accelerationSensitivityValue"), 11, .semibold, "current")
+                        .frame(width: 56, alignment: .trailing)
+                }
+                text("快速拖动时增强视角转速，可调 0～2；0 为关闭加速。", 11, .regular, "subdued")
             }
         }
     }

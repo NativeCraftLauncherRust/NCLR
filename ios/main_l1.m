@@ -3574,7 +3574,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     (void)event;
     UITouch *touch = touches.anyObject;
     if (!touch) return;
-    _start = [touch locationInView:self];
+    _start = [touch locationInView:self.superview];
     _last = _start;
     _dragging = NO;
     _held = NO;
@@ -3593,7 +3593,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     (void)event;
     UITouch *touch = touches.anyObject;
     if (!touch || _held) return;
-    CGPoint point = [touch locationInView:self];
+    CGPoint point = [touch locationInView:self.superview];
     if (!_dragging) {
         CGFloat dx = point.x - _start.x;
         CGFloat dy = point.y - _start.y;
@@ -3626,6 +3626,10 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     if (_dragging && self.onDragEnd) self.onDragEnd();
 }
 @end
+
+static NSString *NCLRActiveTouchController(void);
+static NCLRTouchpadProfile *NCLRReadTouchpadProfile(void);
+static void NCLRSyncKeymapSensitivity(CGFloat sensitivity);
 
 /// A round, draggable bubble over the game: HPE's Control Hub, for the touch
 /// settings the launcher has no page for. The values live in `keymap.json`
@@ -3871,6 +3875,8 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 
 - (void)writeKeymapValue:(id)value forKey:(NSString *)key {
     NSMutableDictionary *json = [self keymap];
+    [json removeObjectForKey:@"invertY"];
+    [json removeObjectForKey:@"useOnce"];
     json[key] = value;
     NSData *data = [NSJSONSerialization dataWithJSONObject:json options:NSJSONWritingPrettyPrinted error:nil];
     [data writeToFile:[self keymapPath] atomically:YES];
@@ -3896,7 +3902,14 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     CGFloat hitbox = [json[@"hitbox"] doubleValue] ?: 1.0;
     if (hitbox < 1.0 || hitbox > 2.25) hitbox = 1.0;
     CGFloat attack = [json[@"attackSpeed"] doubleValue] ?: 0.0;
-    CGFloat sensitivity = [json[@"sensitivity"] doubleValue] ?: 1.0;
+    CGFloat sensitivity = 1.0;
+    if ([NCLRActiveTouchController() isEqualToString:@"touchpad"]) {
+        sensitivity = NCLRReadTouchpadProfile().sensitivity;
+    }
+    NSNumber *storedSensitivity = json[@"sensitivity"];
+    if ([storedSensitivity isKindOfClass:NSNumber.class] && isfinite(storedSensitivity.doubleValue)) {
+        sensitivity = MAX(0.5, MIN(NCLRTouchpadMaximumSensitivity, storedSensitivity.doubleValue));
+    }
     BOOL layout = [json[@"layoutEditor"] boolValue];
     self.virtualMouseSwitch = [[UISwitch alloc] initWithFrame:CGRectMake(width - 66.0, 40.0, 51.0, 31.0)];
     self.virtualMouseSwitch.on = NCLRVirtualMouseMode;
@@ -3940,7 +3953,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     [panel addSubview:[self rowLabel:@"视角灵敏度" y:236.0 width:width]];
     self.sensitivitySlider = [[UISlider alloc] initWithFrame:CGRectMake(16.0, 258.0, width - 92.0, 28.0)];
     self.sensitivitySlider.minimumValue = 0.5;
-    self.sensitivitySlider.maximumValue = 2.0;
+    self.sensitivitySlider.maximumValue = NCLRTouchpadMaximumSensitivity;
     self.sensitivitySlider.value = sensitivity;
     [self.sensitivitySlider addTarget:self action:@selector(sensitivityChanged:) forControlEvents:UIControlEventValueChanged];
     [panel addSubview:self.sensitivitySlider];
@@ -3985,6 +3998,12 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     CGFloat value = round(sender.value * 20.0) / 20.0;
     self.sensitivityValue.text = [NSString stringWithFormat:@"%.2fx", value];
     [self writeKeymapValue:@(value) forKey:@"sensitivity"];
+    NCLRSyncKeymapSensitivity(value);
+    if ([NCLRActiveTouchController() isEqualToString:@"touchpad"]) {
+        NCLRTouchpadProfile *profile = NCLRReadTouchpadProfile();
+        profile.sensitivity = value;
+        [profile saveWithError:nil];
+    }
     horizon_ios_set_touch_option(4, value);
 }
 @end
@@ -4027,22 +4046,23 @@ static NSDictionary *NCLRReadKeypadConfiguration(void) {
     return NCLRKeypadConfiguration([NSData dataWithContentsOfFile:NCLRKeypadPath()]);
 }
 
+static NSMutableDictionary *NCLRReadRawKeymap(void) {
+    NSData *data = [NSData dataWithContentsOfFile:NCLRKeypadPath()];
+    id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil] : nil;
+    return [parsed isKindOfClass:NSMutableDictionary.class] ? parsed : [NSMutableDictionary dictionary];
+}
+
 /// The in-game panel's settings live in the same keymap.json the launcher
 /// edits, so both sides see one value.
 static CGFloat NCLRKeymapNumber(NSString *key, CGFloat fallback) {
-    NSNumber *value = NCLRReadKeypadConfiguration()[key];
-    return [value isKindOfClass:NSNumber.class] ? value.doubleValue : fallback;
-}
-
-static BOOL NCLRKeymapBool(NSString *key, BOOL fallback) {
-    NSDictionary *json = NCLRReadKeypadConfiguration();
-    NSNumber *value = json[key];
-    return [value isKindOfClass:NSNumber.class] ? value.boolValue : fallback;
+    NSNumber *value = NCLRReadRawKeymap()[key];
+    return [value isKindOfClass:NSNumber.class] && isfinite(value.doubleValue) ? value.doubleValue : fallback;
 }
 
 static void NCLRKeymapSetValue(NSString *key, id value) {
-    NSDictionary *current = NCLRReadKeypadConfiguration() ?: @{};
-    NSMutableDictionary *json = [current mutableCopy];
+    NSMutableDictionary *json = NCLRReadRawKeymap();
+    [json removeObjectForKey:@"invertY"];
+    [json removeObjectForKey:@"useOnce"];
     json[key] = value;
     NSData *data = [NSJSONSerialization dataWithJSONObject:json
                                                    options:NSJSONWritingPrettyPrinted
@@ -4260,6 +4280,10 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
 
 static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size) {
     return [[NCLRKeymap shared] touchesControlAtPoint:point inSize:size];
+}
+
+static void NCLRSyncKeymapSensitivity(CGFloat sensitivity) {
+    NCLRKeymap.shared.sensitivity = sensitivity;
 }
 
 @implementation NCLRKeymap
@@ -4651,28 +4675,29 @@ static BOOL NCLRTouchPointOnControl(CGPoint point, CGSize size) {
 }
 
 - (BOOL)saveWithError:(NSError **)error {
-    NSDictionary *json = @{
-        @"layoutVersion" : @(self.layoutVersion),
-        @"buttonSize" : @(self.buttonSize),
-        @"opacity" : @(self.opacity),
-        @"touchMode" : self.touchMode ?: @"crosshair",
-        @"splitControls" : @(self.splitControls),
-        @"dynamicJoystick" : @(self.dynamicJoystick),
-        @"leftHanded" : @(self.leftHanded),
-        @"joystickSprint" : @(self.joystickSprint),
-        @"sensitivity" : @(self.sensitivity),
-        @"joystickDeadzone" : @(self.joystickDeadzone),
-        @"sprintButton" : @(self.sprintButton),
-        @"buttonStyle" : @(self.buttonStyle),
-        @"iconLabels" : @(self.iconLabels),
-        @"hidden" : self.hiddenKeys.allObjects ?: @[],
-        @"deletedKeys" : self.deletedKeys.allObjects ?: @[],
-        @"menuKeys" : self.menuKeys ?: @[],
-        @"bindings" : self.bindings ?: @{},
-        @"layout" : self.positions ?: @{},
-        @"triggerModes" : self.triggerModes ?: @{},
-        @"swipeThrough" : self.swipeThroughKeys.allObjects ?: @[],
-    };
+    NSMutableDictionary *json = NCLRReadRawKeymap();
+    [json removeObjectForKey:@"invertY"];
+    [json removeObjectForKey:@"useOnce"];
+    json[@"layoutVersion"] = @(self.layoutVersion);
+    json[@"buttonSize"] = @(self.buttonSize);
+    json[@"opacity"] = @(self.opacity);
+    json[@"touchMode"] = self.touchMode ?: @"crosshair";
+    json[@"splitControls"] = @(self.splitControls);
+    json[@"dynamicJoystick"] = @(self.dynamicJoystick);
+    json[@"leftHanded"] = @(self.leftHanded);
+    json[@"joystickSprint"] = @(self.joystickSprint);
+    json[@"sensitivity"] = @(self.sensitivity);
+    json[@"joystickDeadzone"] = @(self.joystickDeadzone);
+    json[@"sprintButton"] = @(self.sprintButton);
+    json[@"buttonStyle"] = @(self.buttonStyle);
+    json[@"iconLabels"] = @(self.iconLabels);
+    json[@"hidden"] = self.hiddenKeys.allObjects ?: @[];
+    json[@"deletedKeys"] = self.deletedKeys.allObjects ?: @[];
+    json[@"menuKeys"] = self.menuKeys ?: @[];
+    json[@"bindings"] = self.bindings ?: @{};
+    json[@"layout"] = self.positions ?: @{};
+    json[@"triggerModes"] = self.triggerModes ?: @{};
+    json[@"swipeThrough"] = self.swipeThroughKeys.allObjects ?: @[];
     NSData *data = [NSJSONSerialization dataWithJSONObject:json
                                                    options:NSJSONWritingPrettyPrinted
                                                      error:error];
@@ -9562,8 +9587,7 @@ static BOOL NCLRIsKeyboardKey(NSString *picked) {
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *savedSceneOpacities;
 @property (nonatomic, strong) UISegmentedControl *previewSceneControl;
 @property (nonatomic, strong) UIView *layoutPreview;
-@property (nonatomic, strong) UISlider *touchHitboxSlider;
-@property (nonatomic, strong) UISlider *touchAttackSlider;
+@property (nonatomic, strong) UISlider *accelerationSensitivitySlider;
 @end
 
 @implementation NCLRTouchPageController
@@ -9613,71 +9637,43 @@ static BOOL NCLRIsKeyboardKey(NSString *picked) {
     [self.touchSensitivitySlider addTarget:self action:@selector(commitTouchSensitivity:)
                           forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
 
-    // The in-game bubble panel's settings, read from the same keymap.json.
-    self.touchHitboxSlider = [self sliderWithMinimum:1.0 maximum:2.25
-                                               value:NCLRKeymapNumber(@"hitbox", 1.0)
-                                               label:@"加宽瞄准"
-                                              action:@selector(touchHitboxChanged:)];
-    self.touchAttackSlider = [self sliderWithMinimum:0.0 maximum:12.0
-                                               value:NCLRKeymapNumber(@"attackSpeed", 0.0)
-                                               label:@"按住攻速"
-                                              action:@selector(touchAttackChanged:)];
-    UISwitch *touchInvert = [[UISwitch alloc] init];
-    touchInvert.on = NCLRKeymapBool(@"invertY", NO);
-    touchInvert.onTintColor = NCLRAccent();
-    touchInvert.accessibilityLabel = @"视角反转";
-    [touchInvert addTarget:self action:@selector(touchInvertChanged:)
-          forControlEvents:UIControlEventValueChanged];
-    UISwitch *touchUseOnce = [[UISwitch alloc] init];
-    touchUseOnce.on = NCLRKeymapBool(@"useOnce", NO);
-    touchUseOnce.onTintColor = NCLRAccent();
-    touchUseOnce.accessibilityLabel = @"只放一面";
-    [touchUseOnce addTarget:self action:@selector(touchUseOnceChanged:)
-           forControlEvents:UIControlEventValueChanged];
+    self.accelerationSensitivitySlider = [[UISlider alloc] init];
+    self.accelerationSensitivitySlider.minimumValue = 0.0f;
+    self.accelerationSensitivitySlider.maximumValue = 2.0f;
+    self.accelerationSensitivitySlider.value = NCLRKeymapNumber(@"accelerationSensitivity", 0.0);
+    self.accelerationSensitivitySlider.accessibilityLabel = @"加速度灵敏度";
+    self.accelerationSensitivitySlider.accessibilityIdentifier = @"nclr.touch.accelerationSensitivity";
+    self.accelerationSensitivitySlider.minimumTrackTintColor = NCLRColor(.95, .95, .95, 1);
+    [self.accelerationSensitivitySlider addTarget:self action:@selector(accelerationSensitivityChanged:)
+                                  forControlEvents:UIControlEventValueChanged];
 
     __weak typeof(self) weakSelf = self;
     [self hostPage:@"touch" values:@{
         @"controller": self.controllerControl, @"movement": self.movementControl,
         @"interaction": self.interactionControl, @"scene": self.previewSceneControl,
         @"sensitivity": self.touchSensitivitySlider, @"opacityControls": controls,
-        @"touchHitbox": self.touchHitboxSlider, @"touchAttack": self.touchAttackSlider,
-        @"touchInvert": touchInvert, @"touchUseOnce": touchUseOnce,
-        @"touchHitboxValue": [NSString stringWithFormat:@"%.2f", self.touchHitboxSlider.value],
-        @"touchAttackValue": [NSString stringWithFormat:@"%.0f/s", self.touchAttackSlider.value],
+        @"accelerationSensitivity": self.accelerationSensitivitySlider,
+        @"accelerationSensitivityValue": [NSString stringWithFormat:@"%.2f", self.accelerationSensitivitySlider.value],
     } action:^(NSString *action, NSDictionary *unused) {
         if ([action isEqual:@"edit"]) [weakSelf openLayoutEditor];
     }];
     [self loadController:NCLRActiveTouchController()];
 }
 
-- (void)touchHitboxChanged:(UISlider *)sender {
-    CGFloat value = round(sender.value * 20.0) / 20.0;
-    NCLRKeymapSetValue(@"hitbox", @(value));
-    horizon_ios_set_touch_option(1, value);
-    [self.pageContent updateValues:@{@"touchHitboxValue": [NSString stringWithFormat:@"%.2f", value]}];
-}
-
-- (void)touchAttackChanged:(UISlider *)sender {
-    CGFloat value = round(sender.value);
-    if (value > 0.0 && value < 5.0) value = 5.0;
-    NCLRKeymapSetValue(@"attackSpeed", @(value));
-    horizon_ios_set_touch_option(2, value);
-    [self.pageContent updateValues:@{@"touchAttackValue": [NSString stringWithFormat:@"%.0f/s", value]}];
-}
-
-- (void)touchInvertChanged:(UISwitch *)sender {
-    NCLRKeymapSetValue(@"invertY", @(sender.on));
-    horizon_ios_set_touch_option(5, sender.on ? 1.0 : 0.0);
-}
-
-- (void)touchUseOnceChanged:(UISwitch *)sender {
-    NCLRKeymapSetValue(@"useOnce", @(sender.on));
-    horizon_ios_set_touch_option(9, sender.on ? 1.0 : 0.0);
+- (void)accelerationSensitivityChanged:(UISlider *)sender {
+    CGFloat value = round(sender.value * 100.0) / 100.0;
+    NCLRKeymapSetValue(@"accelerationSensitivity", @(value));
+    horizon_ios_set_touch_option(11, value);
+    sender.accessibilityValue = [NSString stringWithFormat:@"%.2f", value];
+    [self.pageContent updateValues:@{@"accelerationSensitivityValue": sender.accessibilityValue}];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    if (self.controllerName) [self updatePreview];
+    if (self.controllerName) [self loadController:NCLRActiveTouchController()];
+    self.accelerationSensitivitySlider.value = NCLRKeymapNumber(@"accelerationSensitivity", 0.0);
+    self.accelerationSensitivitySlider.accessibilityValue = [NSString stringWithFormat:@"%.2f", self.accelerationSensitivitySlider.value];
+    [self.pageContent updateValues:@{@"accelerationSensitivityValue": self.accelerationSensitivitySlider.accessibilityValue}];
 }
 
 - (UISegmentedControl *)selectorWithItems:(NSArray<NSString *> *)items label:(NSString *)label action:(SEL)action {
@@ -9694,6 +9690,8 @@ static BOOL NCLRIsKeyboardKey(NSString *picked) {
     BOOL isTouchpad = [name isEqualToString:@"touchpad"];
     if (isTouchpad) {
         self.touchpad = NCLRReadTouchpadProfile();
+        CGFloat sharedSensitivity = NCLRKeymapNumber(@"sensitivity", self.touchpad.sensitivity);
+        self.touchpad.sensitivity = MAX(0.5, MIN(NCLRTouchpadMaximumSensitivity, sharedSensitivity));
     } else {
         self.touchpad = nil;
         [NCLRKeymap.shared load];
@@ -9746,6 +9744,9 @@ static BOOL NCLRIsKeyboardKey(NSString *picked) {
         return;
     }
     CGFloat sensitivity = [self currentTouchSensitivity];
+    NCLRKeymap.shared.sensitivity = sensitivity;
+    NCLRKeymapSetValue(@"sensitivity", @(sensitivity));
+    horizon_ios_set_touch_option(4, sensitivity);
     sender.accessibilityValue = [NSString stringWithFormat:@"%.0f%%", sensitivity * 100.0];
     [self.pageContent updateValues:@{@"sensitivityValue": sender.accessibilityValue}];
 }
@@ -9760,12 +9761,12 @@ static BOOL NCLRIsKeyboardKey(NSString *picked) {
         if (!saved) self.touchpad.sensitivity = self.savedTouchSensitivity;
     } else {
         saved = [NCLRKeymap.shared saveWithError:&error];
-        if (!saved) {
-            NCLRKeymap.shared.sensitivity = self.savedTouchSensitivity;
-            [NCLRKeymap.shared load];
-        }
+        if (!saved) [NCLRKeymap.shared load];
     }
     if (!saved) {
+        NCLRKeymap.shared.sensitivity = self.savedTouchSensitivity;
+        NCLRKeymapSetValue(@"sensitivity", @(self.savedTouchSensitivity));
+        horizon_ios_set_touch_option(4, self.savedTouchSensitivity);
         [self syncTouchSensitivity];
         if (showError) [self showTouchError:error];
         return NO;

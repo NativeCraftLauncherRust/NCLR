@@ -201,6 +201,8 @@ touch_patches=(
     ios-touch-hub-input
     # The panel's title, group separators and width: the game's own UI style.
     ios-touch-hub-style
+    # Shared touch sensitivity, acceleration, and modal hub input/drawing.
+    ios-touch-panel-redesign
 )
 removed_touch_patches=()
 restore_touch_overlay() {

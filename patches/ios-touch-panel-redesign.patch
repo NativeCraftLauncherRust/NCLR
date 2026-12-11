@@ -1,0 +1,970 @@
+diff --git a/crates/horizon-client-render/src/touch/aim.rs b/crates/horizon-client-render/src/touch/aim.rs
+index 9c6ef69..fed1c76 100644
+--- a/crates/horizon-client-render/src/touch/aim.rs
++++ b/crates/horizon-client-render/src/touch/aim.rs
+@@ -67,11 +67,20 @@ pub fn projectile_crosshair(item: &str) -> bool {
+ /// axis, in landscape and in portrait; a drag across the long side is 180°.
+ pub fn camera_delta(delta: [f32; 2], width: u32, height: u32, s: &Settings) -> [f32; 2] {
+     let scale = width.max(height).max(1) as f32;
+-    // A reversed pitch: the same drag turns the other way.
+-    let pitch = if s.invert_y { -1.0 } else { 1.0 };
++    let accelerate = |distance: f32| {
++        let gain = s.acceleration_sensitivity;
++        if gain <= 0.0 || !distance.is_finite() {
++            distance
++        } else {
++            // Smoothly accelerates long swipes without magnifying tiny aiming moves.
++            let magnitude = distance.abs();
++            let curve = (magnitude / 0.1).clamp(0.0, 1.0);
++            distance * (1.0 + gain * curve * curve)
++        }
++    };
+     [
+-        delta[0] * width as f32 / scale * 180.0 * s.sensitivity * s.sensitivity_horizontal,
+-        delta[1] * height as f32 / scale * 180.0 * s.sensitivity * s.sensitivity_vertical * pitch,
++        accelerate(delta[0]) * width as f32 / scale * 180.0 * s.sensitivity * s.sensitivity_horizontal,
++        accelerate(delta[1]) * height as f32 / scale * 180.0 * s.sensitivity * s.sensitivity_vertical,
+     ]
+ }
+ 
+diff --git a/crates/horizon-client-render/src/touch/layout.rs b/crates/horizon-client-render/src/touch/layout.rs
+index 6323577..114847b 100644
+--- a/crates/horizon-client-render/src/touch/layout.rs
++++ b/crates/horizon-client-render/src/touch/layout.rs
+@@ -263,18 +263,18 @@ pub struct Settings {
+     /// The in-game layout editor (`layoutEditor` in keymap.json): a finger on
+     /// a built-in control moves it, and `touch-overrides.json` keeps it.
+     pub layout_editor: bool,
+-    /// A look drag's vertical turn goes the other way (`invertY`).
+-    pub invert_y: bool,
+     /// The hotbar is drawn this many times its size (hotbarScale).
+     pub hotbar_scale: f32,
+     /// The scene the in-game editor works on (0 world, 1 inventory, 2 pause,
+     /// 3 chat; editScene).
+     pub edit_scene: u8,
+-    /// The use button places once per press (useOnce), not repeatedly.
++    /// Retained for existing touch runtime callers. Disabled by default.
+     pub use_once: bool,
+     /// A look drag turns this much while the use button is held
+     /// (`lookDamping`): 1.0 is off, lower steadies the aim.
+     pub look_damping: f32,
++    /// Touch look acceleration, applied as a bounded curve (`accelerationSensitivity`).
++    pub acceleration_sensitivity: f32,
+     /// The menu cursor is drawn this many times its size (cursorScale).
+     pub cursor_scale: f32,
+     /// Use short symbol labels instead of key names.
+@@ -364,10 +364,10 @@ impl Default for Settings {
+             joystick_deadzone: 0.16,
+             button_style: 0,
+             layout_editor: false,
+-            invert_y: false,
+             edit_scene: 0,
+             use_once: false,
+             look_damping: 1.0,
++            acceleration_sensitivity: 0.0,
+             hotbar_scale: 1.0,
+             cursor_scale: 1.0,
+             icon_labels: false,
+@@ -427,13 +427,12 @@ impl Settings {
+                 }
+             }
+             3 => self.layout_editor = value > 0.5,
+-            4 => self.sensitivity = value.clamp(0.5, 2.0),
+-            5 => self.invert_y = value > 0.5,
++            4 => self.sensitivity = value.clamp(0.5, 10.0),
+             6 => self.cursor_scale = value.clamp(0.5, 2.5),
+             7 => self.hotbar_scale = value.clamp(0.75, 1.5),
+             8 => self.look_damping = value.clamp(0.3, 1.0),
+-            9 => self.use_once = value > 0.5,
+             10 => self.edit_scene = (value as u8).min(3),
++            11 => self.acceleration_sensitivity = value.clamp(0.0, 2.0),
+             _ => {}
+         }
+     }
+@@ -482,7 +481,10 @@ impl Settings {
+             self.sprint_with_joystick = sprint;
+         }
+         if let Some(sensitivity) = json.get("sensitivity").and_then(|v| v.as_f64()) {
+-            self.sensitivity = (sensitivity as f32).clamp(0.5, 2.0);
++            self.sensitivity = (sensitivity as f32).clamp(0.5, 10.0);
++        }
++        if let Some(acceleration) = json.get("accelerationSensitivity").and_then(|v| v.as_f64()) {
++            self.acceleration_sensitivity = (acceleration as f32).clamp(0.0, 2.0);
+         }
+         if let Some(hitbox) = json.get("hitbox").and_then(|v| v.as_f64()) {
+             self.hitbox = (hitbox as f32).clamp(1.0, 2.25);
+@@ -512,9 +514,6 @@ impl Settings {
+         if let Some(scene) = json.get("editScene").and_then(|v| v.as_u64()) {
+             self.edit_scene = (scene as u8).min(3);
+         }
+-        if let Some(once) = json.get("useOnce").and_then(|v| v.as_bool()) {
+-            self.use_once = once;
+-        }
+         if let Some(damping) = json.get("lookDamping").and_then(|v| v.as_f64()) {
+             self.look_damping = (damping as f32).clamp(0.3, 1.0);
+         }
+@@ -524,9 +523,6 @@ impl Settings {
+         if let Some(scale) = json.get("cursorScale").and_then(|v| v.as_f64()) {
+             self.cursor_scale = (scale as f32).clamp(0.5, 2.5);
+         }
+-        if let Some(invert) = json.get("invertY").and_then(|v| v.as_bool()) {
+-            self.invert_y = invert;
+-        }
+         if let Some(icons) = json.get("iconLabels").and_then(|v| v.as_bool()) {
+             self.icon_labels = icons;
+         }
+@@ -731,8 +727,9 @@ impl Settings {
+         for p in self.layouts.iter_mut().flatten() {
+             p.sanitize();
+         }
++        self.sensitivity = finite_or(self.sensitivity, 1.0).clamp(0.5, 10.0);
++        self.acceleration_sensitivity = finite_or(self.acceleration_sensitivity, 0.0).clamp(0.0, 2.0);
+         for v in [
+-            &mut self.sensitivity,
+             &mut self.sensitivity_horizontal,
+             &mut self.sensitivity_vertical,
+         ] {
+diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon-client-render/src/touch/touchpad.rs
+index aa48fdf..d5b07d0 100644
+--- a/crates/horizon-client-render/src/touch/touchpad.rs
++++ b/crates/horizon-client-render/src/touch/touchpad.rs
+@@ -150,11 +150,11 @@ fn default_touch_sensitivity() -> f32 {
+     1.0
+ }
+ 
+-/// The launcher's 50%..200% look-drag speed. Missing or bad values keep the
++/// The launcher's 50%..1000% look-drag speed. Missing or bad values keep the
+ /// stock turn, and older files without the field stay at 100%.
+ fn touch_sensitivity(value: f32) -> f32 {
+     if value.is_finite() {
+-        value.clamp(0.5, 2.0)
++        value.clamp(0.5, 10.0)
+     } else {
+         default_touch_sensitivity()
+     }
+@@ -1001,7 +1001,7 @@ impl TouchControls {
+         let mut controls = Self::default();
+         controls.home = home.map(Path::to_path_buf);
+         if selection == Some("touchpad") {
+-            let profile = home.map_or_else(Profile::default, Profile::load);
++            let mut profile = home.map_or_else(Profile::default, Profile::load);
+             controls.settings.experimental_pixel_touch = true;
+             controls.settings.sensitivity = profile.sensitivity();
+             controls.settings.bedrock_joystick = matches!(profile.movement, Movement::Joystick);
+@@ -1020,6 +1020,14 @@ impl TouchControls {
+                 probe.apply_launcher_keymap(&home.join("keymap.json"));
+                 controls.settings.hitbox = probe.hitbox;
+                 controls.settings.attack_speed = probe.attack_speed;
++                controls.settings.acceleration_sensitivity = probe.acceleration_sensitivity;
++                if let Ok(bytes) = std::fs::read(home.join("keymap.json"))
++                    && let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes)
++                    && let Some(sensitivity) = json.get("sensitivity").and_then(|v| v.as_f64())
++                {
++                    profile.sensitivity = touch_sensitivity(sensitivity as f32);
++                    controls.settings.sensitivity = profile.sensitivity;
++                }
+             }
+             controls.touchpad = Some(profile);
+             log::info!("Horizon: touchpad button modes enabled");
+@@ -1040,10 +1048,32 @@ impl TouchControls {
+     /// Writes one of the in-game panel's settings back to `keymap.json`,
+     /// keeping the file's other keys (the launcher's own save may drop the
+     /// ones it does not know).
+-    pub fn save_touch_option(&self, key: &str, value: serde_json::Value) {
++    pub fn save_touch_option(&mut self, key: &str, value: serde_json::Value) {
+         let Some(home) = &self.home else {
+             return;
+         };
++        if key == "sensitivity" {
++            if let Some(value) = value.as_f64() {
++                let sensitivity = touch_sensitivity(value as f32);
++                self.settings.sensitivity = sensitivity;
++                if let Some(profile) = self.touchpad.as_mut() {
++                    profile.sensitivity = sensitivity;
++                    let path = home.join("touchpad.json");
++                    if let Ok(bytes) = std::fs::read(&path)
++                        && let Ok(mut profile_json) = serde_json::from_slice::<serde_json::Value>(&bytes)
++                        && profile_json.get("version").and_then(|v| v.as_u64()) == Some(1)
++                        && let Some(map) = profile_json.as_object_mut()
++                    {
++                        map.insert("sensitivity".to_owned(), serde_json::json!(sensitivity));
++                        if let Ok(text) = serde_json::to_string_pretty(&profile_json)
++                            && let Err(error) = std::fs::write(path, text)
++                        {
++                            log::warn!("touchpad sensitivity was not saved: {error}");
++                        }
++                    }
++                }
++            }
++        };
+         let path = home.join("keymap.json");
+         let mut json: serde_json::Value = std::fs::read(&path)
+             .ok()
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+index b4c5ef9..8703d3c 100644
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -184,6 +184,9 @@ pub fn ios_pointer_hidden() -> bool {
+ #[cfg(target_os = "ios")]
+ static IOS_TOUCH_OPTION: AtomicU64 = AtomicU64::new(0);
+ 
++#[cfg(target_os = "ios")]
++static IOS_TOUCH_HUB_OWNER: AtomicU64 = AtomicU64::new(0);
++
+ /// A live touch setting the shell's floating panel changed: the option in the
+ /// low 16 bits, the value's bits above. Applied on the next frame; the shell
+ /// keeps the file.
+@@ -195,6 +198,19 @@ pub fn push_ios_touch_option(option: u16, value: f32) {
+     );
+ }
+ 
++#[cfg(target_os = "ios")]
++pub fn ios_touch_hub_owner() -> Option<u64> {
++    // Encode id + 1 so a real touch id of 0 is distinct from no owner.
++    IOS_TOUCH_HUB_OWNER
++        .load(Ordering::SeqCst)
++        .checked_sub(1)
++}
++
++#[cfg(target_os = "ios")]
++pub fn set_ios_touch_hub_owner(owner: Option<u64>) {
++    IOS_TOUCH_HUB_OWNER.store(owner.map_or(0, |id| id.saturating_add(1)), Ordering::SeqCst);
++}
++
+ #[cfg(target_os = "ios")]
+ pub fn take_ios_touch_option() -> Option<(u16, f32)> {
+     let packed = IOS_TOUCH_OPTION.swap(0, Ordering::SeqCst);
+@@ -695,6 +711,19 @@ pub fn ios_touch_hub_open() -> bool {
+     IOS_TOUCH_HUB.load(Ordering::SeqCst)
+ }
+ 
++#[cfg(target_os = "ios")]
++static IOS_TOUCH_HUB_PAGE: AtomicU32 = AtomicU32::new(0);
++
++#[cfg(target_os = "ios")]
++pub fn ios_touch_hub_page() -> u32 {
++    IOS_TOUCH_HUB_PAGE.load(Ordering::SeqCst)
++}
++
++#[cfg(target_os = "ios")]
++pub fn set_ios_touch_hub_page(page: u32) {
++    IOS_TOUCH_HUB_PAGE.store(page.min(2), Ordering::SeqCst);
++}
++
+ #[cfg(target_os = "ios")]
+ static IOS_HUB_ACTION: AtomicU32 = AtomicU32::new(0);
+ 
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index b26496b..2692d20 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4856,6 +4856,10 @@ impl Game<'_> {
+         self.frame_graph
+             .draw(self.settings.horizon.overlay, &mut batch, &self.gui.atlas);
+         self.draw_pad_over_hud(&mut batch);
++        #[cfg(target_os = "ios")]
++        if crate::entry::ios_touch_hub_open() {
++            self.draw_touch_hub(&mut batch);
++        }
+         self.touch.viewport(size[0], size[1]);
+         if let Some(bounds) = self.keyboard_button_rect(batch.width, batch.height) {
+             self.touch.draw_keyboard_overlay(&mut batch, &self.gui.atlas, bounds);
+@@ -4874,28 +4878,27 @@ impl Game<'_> {
+         batch
+     }
+     /// The floating bubble's panel: the touch settings drawn by the game
+-    /// itself, so it matches the rest of the UI. Ten compact rows, so the
+-    /// panel still fits a phone's GUI height.
++    /// itself, in the game's standard options-screen style.
+     #[cfg(target_os = "ios")]
+-    const TOUCH_HUB_ROWS: usize = 18;
++    const TOUCH_HUB_ROWS_PER_PAGE: usize = 6;
++    #[cfg(target_os = "ios")]
++    const TOUCH_HUB_PAGE_COUNT: u32 = 3;
+ 
+     #[cfg(target_os = "ios")]
+-    fn touch_hub_layout(&self, batch: &HudBatch) -> ([f32; 4], [f32; 4]) {
++    fn touch_hub_layout(&self, batch: &HudBatch) -> ([f32; 4], [f32; 4], f32) {
+         let (width, height) = (batch.width, batch.height);
+-        let panel_width = 240.0f32.min(width - 12.0);
+-        let title_height = 20.0;
+-        let done_height = 18.0;
+-        // A small GUI height squeezes the rows instead of running off screen.
+-        let row_height =
+-            ((height - title_height - done_height - 6.0) / Self::TOUCH_HUB_ROWS as f32)
+-                .clamp(6.0, 20.0);
+-        let rows_height = Self::TOUCH_HUB_ROWS as f32 * row_height;
+-        let panel_height = title_height + rows_height + done_height;
++        let panel_width = 264.0f32.min(width - 16.0);
++        let title_height = 34.0;
++        let footer_height = 34.0;
++        let row_height = ((height - title_height - footer_height - 8.0) / Self::TOUCH_HUB_ROWS_PER_PAGE as f32)
++            .clamp(14.0, 22.0);
++        let rows_height = Self::TOUCH_HUB_ROWS_PER_PAGE as f32 * row_height;
++        let panel_height = title_height + rows_height + footer_height;
+         let x = ((width - panel_width) / 2.0).max(0.0);
+         let y = ((height - panel_height) / 2.0).max(0.0);
+         (
+             [x, y, panel_width, panel_height],
+-            [x + 8.0, y + title_height, panel_width - 16.0, rows_height],
++            [x + 10.0, y + title_height, panel_width - 20.0, rows_height],
+             row_height,
+         )
+     }
+@@ -4904,9 +4907,10 @@ impl Game<'_> {
+     fn draw_touch_hub(&self, batch: &mut HudBatch) {
+         let atlas = &self.gui.atlas;
+         let ([x, y, w, h], [rx, ry, rw, _], row_height) = self.touch_hub_layout(batch);
+-        batch.fill(atlas, x, y, w, h, 0xF0101010);
+-        batch.fill(atlas, x, y, w, 1.0, 0x60FFFFFF);
+-        batch.fill(atlas, x, y + h - 1.0, w, 1.0, 0x60FFFFFF);
++        batch.fill(atlas, x + 3.0, y + 3.0, w, h, 0x70000000);
++        batch.fill(atlas, x, y, w, h, 0xE91B1C20);
++        batch.fill(atlas, x, y, w, 1.0, 0xFF4A4C52);
++        batch.fill(atlas, x, y + h - 1.0, w, 1.0, 0xFF4A4C52);
+         let label = |batch: &mut HudBatch, text: &str, px: f32, py: f32, color: u32| {
+             horizon_client_render::ui::text_scaled(
+                 batch,
+@@ -4918,78 +4922,150 @@ impl Game<'_> {
+                 color,
+             );
+         };
++        let page = crate::entry::ios_touch_hub_page().min(Self::TOUCH_HUB_PAGE_COUNT - 1) as usize;
++        let page_titles = ["触控选项 1 / 3", "触控选项 2 / 3", "布局工具"];
+         horizon_client_render::ui::centered_text(
+             batch,
+             atlas,
+-            &horizon_client::text::Text::literal("触控设置"),
++            &horizon_client::text::Text::literal(page_titles[page]),
+             x,
+-            y + 6.0,
++            y + 8.0,
+             w,
+             0xFFFFFFFF,
+         );
+-        batch.fill(atlas, x + 6.0, ry - 4.0, w - 12.0, 1.0, 0x40FFFFFF);
++        batch.fill(atlas, x + 8.0, ry - 3.0, w - 16.0, 1.0, 0xFF4A4C52);
+         let settings = &self.touch.settings;
+-        let rows: [(&str, String); Self::TOUCH_HUB_ROWS] = [
++        let rows: [(&str, String); 17] = [
+             ("视角灵敏度", format!("{:.2}x", settings.sensitivity)),
++            ("加速度灵敏度", format!("{:.2}x", settings.acceleration_sensitivity)),
+             ("加宽瞄准", format!("{:.2}", settings.hitbox)),
+-            (
+-                "按住攻速",
+-                if settings.attack_speed == 0 {
+-                    "关".to_owned()
+-                } else {
+-                    format!("{}/s", settings.attack_speed)
+-                },
+-            ),
+-            (
+-                "布局编辑",
+-                if settings.layout_editor { "开" } else { "关" }.to_owned(),
+-            ),
+-            ("视角反转", if settings.invert_y { "开" } else { "关" }.to_owned()),
++            ("按住攻速", if settings.attack_speed == 0 { "关".to_owned() } else { format!("{}/s", settings.attack_speed) }),
++            ("布局编辑", if settings.layout_editor { "开" } else { "关" }.to_owned()),
+             ("指针大小", format!("{:.2}x", settings.cursor_scale)),
+             ("快捷栏大小", format!("{:.2}x", settings.hotbar_scale)),
+             ("交互减速", format!("{:.2}x", settings.look_damping)),
+-            ("只放一面", if settings.use_once { "开" } else { "关" }.to_owned()),
+-            (
+-                "虚拟鼠标速度",
+-                match crate::entry::ios_virtual_mouse_speed() {
+-                    speed if speed > 0.0 => format!("{speed:.2}x"),
+-                    _ => "…".to_owned(),
+-                },
+-            ),
++            ("虚拟鼠标速度", match crate::entry::ios_virtual_mouse_speed() { speed if speed > 0.0 => format!("{speed:.2}x"), _ => "…".to_owned() }),
+             ("虚拟鼠标", "…".to_owned()),
+             ("撤销布局", "一步".to_owned()),
+-            ("编辑场景", match settings.edit_scene {
+-                1 => "背包".to_owned(),
+-                2 => "暂停".to_owned(),
+-                3 => "聊天".to_owned(),
+-                _ => "世界".to_owned(),
+-            }),
++            ("编辑场景", match settings.edit_scene { 1 => "背包".to_owned(), 2 => "暂停".to_owned(), 3 => "聊天".to_owned(), _ => "世界".to_owned() }),
+             ("恢复默认", "清空".to_owned()),
+             ("保存预设", "写入".to_owned()),
+             ("加载预设", "读取".to_owned()),
+             ("导出布局", "分享".to_owned()),
+             ("导入布局", "读取".to_owned()),
+         ];
+-        for (i, (name, value)) in rows.iter().enumerate() {
+-            let row_y = ry + i as f32 * row_height;
+-            if i == 10 || i == 11 || i == 14 {
+-                batch.fill(atlas, rx + 4.0, row_y - 1.0, rw - 8.0, 1.0, 0x30FFFFFF);
+-            }
++        let visible_rows: Vec<(&str, String)> = match page {
++            0 => rows[0..6].to_vec(),
++            1 => rows[6..12].to_vec(),
++            _ => rows[12..17].to_vec(),
++        };
++        for (local, (name, value_text)) in visible_rows.iter().enumerate() {
++            let row_y = ry + local as f32 * row_height;
++            let text_y = row_y + (row_height - 8.0) / 2.0;
+             let hover = self.cursor.0 >= rx
+                 && self.cursor.0 < rx + rw
+                 && self.cursor.1 >= row_y
+                 && self.cursor.1 < row_y + row_height;
+-            if hover {
+-                batch.fill(atlas, rx, row_y, rw, row_height, 0x30FFFFFF);
+-            }
+-            label(batch, name, rx + 4.0, row_y + 4.0, 0xFFE0E0E0);
+-            label(batch, value, rx + rw - 46.0, row_y + 4.0, 0xFFFFFFFF);
++            let row_label = horizon_client::text::Text::literal("");
++            horizon_client_render::ui::button(
++                batch,
++                atlas,
++                rx,
++                row_y,
++                rw,
++                row_height - 1.0,
++                &row_label,
++                true,
++                hover,
++            );
++            label(batch, name, rx + 8.0, text_y, 0xFFE5E7EB);
++            let value = horizon_client::text::Text::literal(value_text.as_str());
++            let value_width = atlas.font.width_text(&value);
++            horizon_client_render::ui::text_scaled(
++                batch,
++                atlas,
++                &value,
++                rx + rw - value_width - 8.0,
++                text_y,
++                1.0,
++                0xFFFFFFFF,
++            );
++        }
++        let footer_y = y + h - 28.0;
++        let button_w = (w - 36.0) / 3.0;
++        let footer_titles = ["‹ 上页", "完成", "下页 ›"];
++        for (index, title) in footer_titles.iter().enumerate() {
++            let bx = x + 9.0 + index as f32 * (button_w + 9.0);
++            let rect = [bx, footer_y, button_w, 22.0];
++            let hover = self.cursor.0 >= rect[0] && self.cursor.0 < rect[0] + rect[2]
++                && self.cursor.1 >= rect[1] && self.cursor.1 < rect[1] + rect[3];
++            let label = if (index == 0 && page == 0)
++                || (index == 2 && page == Self::TOUCH_HUB_PAGE_COUNT as usize - 1)
++            {
++                " "
++            } else {
++                title
++            };
++            horizon_client_render::ui::button(batch, atlas, rect[0], rect[1], rect[2], rect[3], &horizon_client::text::Text::literal(label), index == 1 || !(index == 0 && page == 0) && !(index == 2 && page == Self::TOUCH_HUB_PAGE_COUNT as usize - 1), hover);
+         }
+-        let done_y = y + h - 18.0;
+-        batch.fill(atlas, x + 8.0, done_y, w - 16.0, 16.0, 0x40FFFFFF);
+-        label(batch, "完成", x + w / 2.0 - 14.0, done_y + 4.0, 0xFFFFFFFF);
++    }
++    /// Raw UIKit contacts for the hub: handle them before touch controls, menu
++    /// shortcuts and the shell's touch-to-mouse adapter can consume the start.
++    #[cfg(target_os = "ios")]
++    pub(super) fn ios_touch_hub_open(&self) -> bool {
++        crate::entry::ios_touch_hub_open()
+     }
+ 
++    #[cfg(target_os = "ios")]
++    pub(super) fn touch_hub_event_raw(
++        &mut self,
++        event: &WindowEvent,
++        offset: (f64, f64),
++    ) -> bool {
++        if !crate::entry::ios_touch_hub_open() {
++            return false;
++        }
++        let WindowEvent::Touch(touch) = event else {
++            return false;
++        };
++        let size = self
++            .renderer
++            .as_ref()
++            .map_or([1, 1], |renderer| [renderer.config.width, renderer.config.height]);
++        let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
++        let x = ((touch.location.x - offset.0) / f64::from(size[0].max(1))) as f32 * batch.width;
++        let y = ((touch.location.y - offset.1) / f64::from(size[1].max(1))) as f32 * batch.height;
++        let owner = crate::entry::ios_touch_hub_owner();
++        if owner.is_some() && owner != Some(touch.id as u64) {
++            return true;
++        }
++        self.cursor = (x, y);
++        match touch.phase {
++            winit::event::TouchPhase::Started => {
++                if let Some(owner) = crate::entry::ios_touch_hub_owner() {
++                    return owner == touch.id as u64;
++                }
++                self.touch.clear();
++                self.menu_mouse_touch = None;
++                self.menu_escape_touch = None;
++                crate::entry::set_ios_touch_hub_owner(Some(touch.id as u64));
++                true
++            }
++            winit::event::TouchPhase::Moved => {
++                crate::entry::ios_touch_hub_owner() == Some(touch.id as u64)
++            }
++            winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => {
++                if crate::entry::ios_touch_hub_owner() != Some(touch.id as u64) {
++                    return false;
++                }
++                crate::entry::set_ios_touch_hub_owner(None);
++                if touch.phase == winit::event::TouchPhase::Ended {
++                    self.touch_hub_click();
++                }
++                true
++            }
++        }
++    }
+     /// A click on the panel: the row under the cursor changes, the rest of the
+     /// panel closes it.
+     #[cfg(target_os = "ios")]
+@@ -5001,64 +5077,90 @@ impl Game<'_> {
+         let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
+         let ([x, y, w, h], [rx, ry, rw, _], row_height) = self.touch_hub_layout(&batch);
+         let (cx, cy) = self.cursor;
+-        if cx < x || cy < y || cx >= x + w || cy >= y + h || cy >= y + h - 18.0 {
++        let page = crate::entry::ios_touch_hub_page().min(Self::TOUCH_HUB_PAGE_COUNT - 1) as usize;
++        if cx < x || cy < y || cx >= x + w || cy >= y + h {
+             crate::entry::request_ios_hub_action(2);
+             return;
+         }
+-        let row = ((cy - ry) / row_height).floor() as i32;
+-        if !(0..Self::TOUCH_HUB_ROWS as i32).contains(&row) || cx < rx || cx >= rx + rw {
++        let footer_y = y + h - 28.0;
++        if cy >= footer_y && cy < footer_y + 22.0 {
++            let button_w = (w - 36.0) / 3.0;
++            let button_index = ((cx - (x + 9.0)) / (button_w + 9.0)).floor() as i32;
++            match button_index {
++                0 if page > 0 => crate::entry::set_ios_touch_hub_page((page - 1) as u32),
++                1 => crate::entry::request_ios_hub_action(2),
++                2 if page + 1 < Self::TOUCH_HUB_PAGE_COUNT as usize => crate::entry::set_ios_touch_hub_page((page + 1) as u32),
++                _ => {}
++            }
+             return;
+         }
+-        // Undo and reset are actions, not settings: they change the layout.
+-        if row == 11 {
+-            self.touch.layout_undo();
++        if cy < ry || cx < rx || cx >= rx + rw {
+             return;
+         }
+-        if row == 12 {
+-            let settings = &mut self.touch.settings;
+-            settings.edit_scene = (settings.edit_scene + 1) % 4;
+-            let scene = settings.edit_scene;
+-            self.touch
+-                .save_touch_option("editScene", serde_json::json!(scene));
++        let local_row = ((cy - ry) / row_height).floor() as usize;
++        if local_row >= Self::TOUCH_HUB_ROWS_PER_PAGE {
+             return;
+         }
+-        if row == 13 {
+-            self.touch.layout_reset();
++        let row = (page * Self::TOUCH_HUB_ROWS_PER_PAGE + local_row) as i32;
++        if row >= 17 {
+             return;
+         }
+-        match row {
+-            14 => {
+-                self.touch.layout_save_preset();
+-                return;
+-            }
+-            15 => {
+-                self.touch.layout_load_preset();
+-                return;
+-            }
+-            16 => {
+-                self.touch.layout_export();
+-                return;
+-            }
+-            17 => {
+-                self.touch.layout_import();
+-                return;
++        if row == 9 {
++            crate::entry::request_ios_hub_action(1);
++            return;
++        }
++        if row >= 10 {
++            match row {
++                10 => { self.touch.layout_undo(); return; }
++                11 => {
++                    let scene = {
++                        let settings = &mut self.touch.settings;
++                        settings.edit_scene = (settings.edit_scene + 1) % 4;
++                        settings.edit_scene
++                    };
++                    self.touch.save_touch_option("editScene", serde_json::json!(scene));
++                    return;
++                }
++                12 => { self.touch.layout_reset(); return; }
++                13 => { self.touch.layout_save_preset(); return; }
++                14 => { self.touch.layout_load_preset(); return; }
++                15 => { self.touch.layout_export(); return; }
++                16 => { self.touch.layout_import(); return; }
++                _ => return,
+             }
+-            _ => {}
+         }
+         let (key, value) = {
+             let settings = &mut self.touch.settings;
+             match row {
+                 0 => {
+-                    let next = (settings.sensitivity + 0.1).min(2.0);
+-                    settings.sensitivity = if next <= 0.5 { 2.0 } else { next };
++                    settings.sensitivity = if settings.sensitivity >= 9.95 {
++                        0.5
++                    } else {
++                        (settings.sensitivity + 0.5).min(10.0)
++                    };
+                     ("sensitivity", serde_json::json!(settings.sensitivity))
+                 }
+                 1 => {
+-                    let next = (settings.hitbox + 0.25).min(2.25);
+-                    settings.hitbox = if next <= 1.0 { 2.25 } else { next };
+-                    ("hitbox", serde_json::json!(settings.hitbox))
++                    settings.acceleration_sensitivity =
++                        if settings.acceleration_sensitivity >= 1.95 {
++                            0.0
++                        } else {
++                            (settings.acceleration_sensitivity + 0.25).min(2.0)
++                        };
++                    (
++                        "accelerationSensitivity",
++                        serde_json::json!(settings.acceleration_sensitivity),
++                    )
+                 }
+                 2 => {
++                    settings.hitbox = if settings.hitbox >= 2.24 {
++                        1.0
++                    } else {
++                        (settings.hitbox + 0.25).min(2.25)
++                    };
++                    ("hitbox", serde_json::json!(settings.hitbox))
++                }
++                3 => {
+                     settings.attack_speed = match settings.attack_speed {
+                         0 => 5,
+                         5 => 6,
+@@ -5069,14 +5171,10 @@ impl Game<'_> {
+                     };
+                     ("attackSpeed", serde_json::json!(settings.attack_speed))
+                 }
+-                3 => {
++                4 => {
+                     settings.layout_editor = !settings.layout_editor;
+                     ("layoutEditor", serde_json::json!(settings.layout_editor))
+                 }
+-                4 => {
+-                    settings.invert_y = !settings.invert_y;
+-                    ("invertY", serde_json::json!(settings.invert_y))
+-                }
+                 5 => {
+                     let next = settings.cursor_scale + 0.25;
+                     settings.cursor_scale = if next > 2.0 { 0.75 } else { next };
+@@ -5093,10 +5191,6 @@ impl Game<'_> {
+                     ("lookDamping", serde_json::json!(settings.look_damping))
+                 }
+                 8 => {
+-                    settings.use_once = !settings.use_once;
+-                    ("useOnce", serde_json::json!(settings.use_once))
+-                }
+-                9 => {
+                     // The shell owns the speed: the panel asks for the next
+                     // step and the shell keeps it in its own preferences.
+                     let current = crate::entry::ios_virtual_mouse_speed();
+@@ -5125,6 +5219,18 @@ impl Game<'_> {
+     #[cfg(target_os = "ios")]
+     pub(super) fn touch_hub_event(&mut self, event: &WindowEvent) -> bool {
+         match event {
++            WindowEvent::CursorMoved { position, .. } => {
++                let size = self
++                    .renderer
++                    .as_ref()
++                    .map_or([1, 1], |renderer| [renderer.config.width, renderer.config.height]);
++                let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
++                self.cursor = (
++                    position.x as f32 / batch.scale,
++                    position.y as f32 / batch.scale,
++                );
++                true
++            }
+             WindowEvent::MouseInput {
+                 state: winit::event::ElementState::Pressed,
+                 button: winit::event::MouseButton::Left,
+@@ -5133,6 +5239,7 @@ impl Game<'_> {
+                 self.touch_hub_click();
+                 true
+             }
++            WindowEvent::MouseInput { .. } => true,
+             WindowEvent::KeyboardInput { event, .. }
+                 if event.state == winit::event::ElementState::Pressed
+                     && event.physical_key
+@@ -5682,10 +5789,6 @@ impl Game<'_> {
+                 batch.fill(&self.gui.atlas, x - 2.0, y - 2.0, 4.0, 4.0, rgba(255, 255, 255, 230));
+             }
+         }
+-        #[cfg(target_os = "ios")]
+-        if crate::entry::ios_touch_hub_open() {
+-            self.draw_touch_hub(&mut batch);
+-        }
+         batch
+     }
+ 
+@@ -10708,6 +10811,12 @@ impl Game<'_> {
+                         // apply it now instead of at the next start.
+                         while let Some((option, value)) = crate::entry::take_ios_touch_option() {
+                             self.touch.settings.apply_ios_option(option, value);
++                            if option == 4 {
++                                self.touch.save_touch_option(
++                                    "sensitivity",
++                                    serde_json::json!(self.touch.settings.sensitivity),
++                                );
++                            }
+                         }
+                     }
+                     let now = Instant::now();
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+index 7b008a4..aa56fdf 100644
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -89,8 +89,6 @@ impl Game<'_> {
+     /// controls; everywhere else a finger has to click like a mouse, or the
+     /// overlay's buttons cannot be pressed.
+     pub(super) fn gui_takes_touch(&self) -> bool {
+-        // The floating panel is a game-drawn screen: while it is open a finger
+-        // has to click like a mouse, as it does in a menu, or no row answers.
+         #[cfg(target_os = "ios")]
+         if crate::entry::ios_touch_hub_open() {
+             return true;
+diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
+index b8d357a..d25395f 100644
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -5,8 +5,7 @@ use super::*;
+ 
+ /// The loading screen's heartbeat for the iOS port: the last line before a
+ /// freeze says whether it was still looping and whether rest was ready.
+-static LOADING_HEARTBEAT: std::sync::atomic::AtomicU64 =
+-    std::sync::atomic::AtomicU64::new(0);
++static LOADING_HEARTBEAT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+ 
+ /// The window system ended the event loop with a failure (on Linux, a compositor dropping the
+ /// connection after a protocol error) while fullscreen was on: the next start opens windowed, so a
+@@ -284,9 +283,7 @@ impl Loading {
+         }
+         self.poll_menu_realms(event_loop);
+         if let Some(w) = &self.window {
+-            if self.options.as_ref().is_some_and(|o| o.offscreen)
+-                || cfg!(target_os = "ios")
+-            {
++            if self.options.as_ref().is_some_and(|o| o.offscreen) || cfg!(target_os = "ios") {
+                 self.draw();
+             } else {
+                 w.request_redraw();
+@@ -447,11 +444,12 @@ fn touch_as_mouse(event: &WindowEvent, offset: (f64, f64)) -> Option<Vec<WindowE
+         return None;
+     };
+     let device_id = touch.device_id.clone();
+-    let position = winit::dpi::PhysicalPosition::new(
+-        touch.location.x - offset.0,
+-        touch.location.y - offset.1,
+-    );
+-    let cursor = WindowEvent::CursorMoved { device_id: device_id.clone(), position };
++    let position =
++        winit::dpi::PhysicalPosition::new(touch.location.x - offset.0, touch.location.y - offset.1);
++    let cursor = WindowEvent::CursorMoved {
++        device_id: device_id.clone(),
++        position,
++    };
+     Some(match touch.phase {
+         winit::event::TouchPhase::Started => vec![
+             cursor,
+@@ -471,7 +469,7 @@ fn touch_as_mouse(event: &WindowEvent, offset: (f64, f64)) -> Option<Vec<WindowE
+                     button: winit::event::MouseButton::Left,
+                 },
+             ]
+-        },
++        }
+     })
+ }
+ 
+@@ -570,6 +568,21 @@ impl ApplicationHandler for App {
+                 );
+             }
+             if let App::Ready(game) = self {
++                #[cfg(target_os = "ios")]
++                if game.host.ios_touch_hub_open() {
++                    let size = game.host.renderer.as_ref().map_or([1, 1], |renderer| {
++                        [renderer.config.width, renderer.config.height]
++                    });
++                    let offset = game.host.window.as_ref().map_or((0.0, 0.0), |window| {
++                        let outer = window.outer_size();
++                        (
++                            ((outer.width as f64 - size[0] as f64) / 2.0).max(0.0),
++                            ((outer.height as f64 - size[1] as f64) / 2.0).max(0.0),
++                        )
++                    });
++                    game.host.touch_hub_event_raw(&event, offset);
++                    return;
++                }
+                 #[cfg(target_os = "ios")]
+                 game.host.track_ios_touch(event_loop, touch);
+                 if (game.host.gui_takes_touch()
+@@ -581,7 +594,10 @@ impl ApplicationHandler for App {
+                     return;
+                 }
+                 if game.host.menu_escape_touch == Some(touch.id as u64) {
+-                    if matches!(touch.phase, winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled) {
++                    if matches!(
++                        touch.phase,
++                        winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
++                    ) {
+                         game.host.menu_escape_touch = None;
+                     }
+                     if touch.phase != winit::event::TouchPhase::Started {
+@@ -662,8 +678,15 @@ impl ApplicationHandler for App {
+                 })
+             }
+         };
++        #[cfg(target_os = "ios")]
++        if let App::Ready(game) = self
++            && game.host.touch_hub_event_raw(&event, offset)
++        {
++            return;
++        }
+         if let App::Ready(game) = self {
+             if let WindowEvent::Touch(touch) = &event
++                && !game.host.ios_touch_hub_open()
+                 && game.host.gui_takes_touch()
+                 && game.host.touchpad_menu_context().is_none()
+                 && touch.phase == winit::event::TouchPhase::Started
+@@ -673,9 +696,14 @@ impl ApplicationHandler for App {
+                     .renderer
+                     .as_ref()
+                     .map_or([1, 1], |r| [r.config.width, r.config.height]);
+-                let gui = horizon_client_render::hud::HudBatch::new(size, game.host.settings.gui_scale_inputs());
+-                let x = ((touch.location.x - offset.0) / f64::from(size[0].max(1))) as f32 * gui.width;
+-                let y = ((touch.location.y - offset.1) / f64::from(size[1].max(1))) as f32 * gui.height;
++                let gui = horizon_client_render::hud::HudBatch::new(
++                    size,
++                    game.host.settings.gui_scale_inputs(),
++                );
++                let x =
++                    ((touch.location.x - offset.0) / f64::from(size[0].max(1))) as f32 * gui.width;
++                let y =
++                    ((touch.location.y - offset.1) / f64::from(size[1].max(1))) as f32 * gui.height;
+                 let menu_screen = match game.host.screen {
+                     Screen::Inventory | Screen::Creative => Some(0),
+                     Screen::Paused => Some(1),
+@@ -739,12 +767,15 @@ impl ApplicationHandler for App {
+                 if game.host.title.is_none()
+                     && game.host.screen != Screen::Playing
+                     && !game.host.default_touch_ui_hidden()
+-                    && game.host.touchpad_menu_context() != Some(horizon_client_render::touch::touchpad::Context::Chat)
++                    && game.host.touchpad_menu_context()
++                        != Some(horizon_client_render::touch::touchpad::Context::Chat)
+                 {
+                     let menu_inventory =
+                         matches!(game.host.screen, Screen::Inventory | Screen::Creative);
+                     let [left, top, width, height] = game.host.touch.settings.menu_escape_rect(
+-                        menu_inventory, gui.width, gui.height,
++                        menu_inventory,
++                        gui.width,
++                        gui.height,
+                     );
+                     if x >= left && x < left + width && y >= top && y < top + height {
+                         game.host.menu_escape_touch = Some(touch.id as u64);
+@@ -770,7 +801,10 @@ impl ApplicationHandler for App {
+                 return;
+             }
+             if !route_menu_mouse_touch(
+-                &mut game.host.menu_mouse_touch, touch.id as u64, touch.phase, menu,
++                &mut game.host.menu_mouse_touch,
++                touch.id as u64,
++                touch.phase,
++                menu,
+             ) {
+                 return;
+             }
+diff --git a/crates/horizon-client/src/game/runtime/window_handler.rs b/crates/horizon-client/src/game/runtime/window_handler.rs
+index b4d993a..da67a52 100644
+--- a/crates/horizon-client/src/game/runtime/window_handler.rs
++++ b/crates/horizon-client/src/game/runtime/window_handler.rs
+@@ -318,15 +318,18 @@ impl Game<'_> {
+             return;
+         }
+         let mut touch_attack = false;
+-        let (flying, swimming, sneaking) = self.player.as_ref().map_or(
+-            (false, false, false),
+-            |player| (
+-                player.flying,
+-                player.swimming || player.fluids.was_touching_water,
+-                player.pose == horizon_client::pose::Pose::Crouching,
+-            ),
+-        );
+-        self.touch.set_player_context(flying, swimming, self.riding.is_some(), sneaking);
++        let (flying, swimming, sneaking) =
++            self.player
++                .as_ref()
++                .map_or((false, false, false), |player| {
++                    (
++                        player.flying,
++                        player.swimming || player.fluids.was_touching_water,
++                        player.pose == horizon_client::pose::Pose::Crouching,
++                    )
++                });
++        self.touch
++            .set_player_context(flying, swimming, self.riding.is_some(), sneaking);
+         self.prepare_pixel_touch();
+         self.tick_touchpad(event_loop);
+         if !self.focused || !matches!(self.screen, Screen::Inventory | Screen::Creative) {
+@@ -407,7 +410,9 @@ impl Game<'_> {
+             // The frame is drawn directly in `AboutToWait`. Poll instead of
+             // waiting 16 ms: iOS presents at the display's refresh rate, and
+             // the old 60 Hz wait capped 120 Hz ProMotion devices too.
+-            event_loop.set_control_flow(if self.focused { ControlFlow::Poll } else {
++            event_loop.set_control_flow(if self.focused {
++                ControlFlow::Poll
++            } else {
+                 ControlFlow::WaitUntil(Instant::now() + std::time::Duration::from_millis(33))
+             });
+         } else {
+@@ -481,12 +486,13 @@ impl ApplicationHandler for Game<'_> {
+         self.previous = Instant::now();
+     }
+     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+-        // The floating bubble's panel takes the mouse while it is open.
++        let this_window = self.window.as_ref().is_some_and(|window| window.id() == id);
++        // The floating panel is modal on every page, including the title page.
+         #[cfg(target_os = "ios")]
+-        if crate::entry::ios_touch_hub_open() && self.touch_hub_event(&event) {
++        if this_window && crate::entry::ios_touch_hub_open() && self.touch_hub_event(&event) {
+             return;
+         }
+-        let key = if self.window.as_ref().is_some_and(|w| w.id() == id)
++        let key = if this_window
+             && !self.scripted_run()
+             && !self.unclaimed_window
+             && let WindowEvent::KeyboardInput {
+@@ -531,8 +537,7 @@ impl ApplicationHandler for Game<'_> {
+         if self.pending_save.is_none()
+             && !self.scripted_run()
+             && !self.unclaimed_window
+-            && (self.captured
+-                || (cfg!(target_os = "ios") && crate::entry::ios_virtual_mouse()))
++            && (self.captured || (cfg!(target_os = "ios") && crate::entry::ios_virtual_mouse()))
+             && (self.focused || cfg!(target_os = "ios"))
+             && self.keyboard_mouse
+             && (!self.options.offscreen || self.split_window)
+@@ -540,7 +545,8 @@ impl ApplicationHandler for Game<'_> {
+             && let DeviceEvent::MouseMotion { delta: (x, y) } = event
+         {
+             if self.pad_radial_captures()
+-                || cfg!(target_os = "ios") && crate::entry::ios_virtual_mouse()
++                || cfg!(target_os = "ios")
++                    && crate::entry::ios_virtual_mouse()
+                     && self.touch.touchpad_has_contacts()
+             {
+                 return;
