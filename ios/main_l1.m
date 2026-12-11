@@ -3610,6 +3610,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
                                        userInfo:nil
                                         repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.timer forMode:NSRunLoopCommonModes];
+    NCLRLog(@"bubble: start");
     horizon_ios_set_virtual_mouse_speed(NCLRMouseSensitivity);
     [self attach];
 }
@@ -3677,12 +3678,25 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
         [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragged:)];
     pan.delegate = self;
     [bubble addGestureRecognizer:pan];
-    UITapGestureRecognizer *tap =
-        [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
-    [tap requireGestureRecognizerToFail:pan];
-    [bubble addGestureRecognizer:tap];
+    // A plain button is the most reliable tap target over the game view; the
+    // pan above still drags it, and the button's touch is cancelled by the pan.
+    UIButton *hit = [UIButton buttonWithType:UIButtonTypeCustom];
+    hit.frame = bubble.bounds;
+    hit.backgroundColor = UIColor.clearColor;
+    hit.accessibilityLabel = @"触控设置";
+    [hit addTarget:self action:@selector(tapped:) forControlEvents:UIControlEventTouchUpInside];
+    [bubble addSubview:hit];
+    // A press and hold falls back to the shell's own panel, so the settings
+    // stay reachable even if the game's panel cannot draw.
+    UILongPressGestureRecognizer *hold =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
+    hold.minimumPressDuration = 0.6;
+    [bubble addGestureRecognizer:hold];
     [host addSubview:bubble];
     self.bubble = bubble;
+    NCLRLog(@"bubble: window %@ at %.0f,%.0f (host %.0f x %.0f)",
+            NSStringFromClass(window.class), x, y, host.bounds.size.width,
+            host.bounds.size.height);
 }
 
 - (void)removeBubbleWindow {
@@ -3716,11 +3730,37 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     }
 }
 
-- (void)tapped:(UITapGestureRecognizer *)tap {
-    (void)tap;
+- (void)held:(UILongPressGestureRecognizer *)hold {
+    if (hold.state != UIGestureRecognizerStateBegan) {
+        return;
+    }
+    NCLRLog(@"bubble: hold -> shell panel");
+    if (self.panel) {
+        [self.panel removeFromSuperview];
+        self.panel = nil;
+        return;
+    }
+    [self openPanel];
+}
+
+- (void)tapped:(id)sender {
+    (void)sender;
     // The panel itself is the game's: the bubble only opens and closes it.
     self.engineHubOpen = !self.engineHubOpen;
     horizon_ios_set_touch_hub(self.engineHubOpen ? 1 : 0);
+    NCLRLog(@"bubble: tap -> hub %d", self.engineHubOpen ? 1 : 0);
+    // A short flash proves the tap landed even if the panel cannot draw.
+    [UIView animateWithDuration:0.1
+                     animations:^{
+                         self.bubble.alpha = 0.55;
+                     }
+                     completion:^(BOOL finished) {
+                         (void)finished;
+                         [UIView animateWithDuration:0.1
+                                          animations:^{
+                                              self.bubble.alpha = 1.0;
+                                          }];
+                     }];
 }
 
 - (void)applyVirtualMouseSpeed:(CGFloat)speed {
@@ -3838,6 +3878,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     [panel addSubview:self.sensitivitySlider];
     [host addSubview:panel];
     self.panel = panel;
+    NCLRLog(@"bubble: shell panel open");
 }
 - (UILabel *)rowLabel:(NSString *)text y:(CGFloat)y width:(CGFloat)width {
     UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(16.0, y + 4.0, width - 90.0, 20.0)];
