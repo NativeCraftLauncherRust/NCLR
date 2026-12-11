@@ -26,148 +26,230 @@ final class NCLRLauncherPageContent: NSObject {
 @MainActor
 @objc(NCLRGamePanelContent)
 final class NCLRGamePanelContent: NSObject {
-    private let model: LauncherPageModel
+    private let panel: GamePanelController
     @objc let controller: UIViewController
 
     @objc(initWithValues:colors:action:)
     init(values: [String: Any], colors: [String: UIColor],
          action: @escaping (String, [String: Any]) -> Void) {
-        let model = LauncherPageModel(values: values, colors: colors, action: action)
-        self.model = model
-        let host = UIHostingController(rootView: GamePanel(model: model))
-        host.view.backgroundColor = .clear
-        controller = host
+        let panel = GamePanelController(values: values, colors: colors, action: action)
+        self.panel = panel
+        controller = panel
         super.init()
     }
 
     @objc func updateValues(_ values: [String: Any]) {
-        model.values.merge(values) { _, updated in updated }
+        panel.updateValues(values)
     }
 }
 
-private struct GamePanel: View {
-    @ObservedObject var model: LauncherPageModel
-    @State private var section = 0
+@MainActor
+private final class GamePanelController: UIViewController {
+    private var values: [String: Any]
+    private let colors: [String: UIColor]
+    private let action: (String, [String: Any]) -> Void
+    private let sections = UISegmentedControl(items: ["视角", "操作", "显示", "鼠标"])
+    private let rows = UIStackView()
+    private let scroll = UIScrollView()
+    private var sliders: [String: UISlider] = [:]
+    private var valueLabels: [String: UILabel] = [:]
+    private var mouseSwitch: UISwitch?
 
-    var body: some View {
-        GeometryReader { geometry in
-            let compact = geometry.size.height < 340
-            VStack(spacing: compact ? 8 : 12) {
-                HStack(spacing: 12) {
-                    Text("触控设置")
-                        .font(.system(size: compact ? 18 : 20, weight: .bold))
-                        .foregroundColor(model.color("ink"))
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Button { model.action("layoutEdit", [:]) } label: {
-                        Label("编辑按键", systemImage: "slider.horizontal.3")
-                            .font(.system(size: 13, weight: .semibold))
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 44)
-                    }
-                    .buttonStyle(LauncherButtonStyle(ink: model.color("primaryInk"), fill: model.color("accent")))
-                    .accessibilityIdentifier("nclr.gamePanel.layoutEdit")
-                    Button { model.action("close", [:]) } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(LauncherButtonStyle(ink: model.color("ink"), fill: model.color("raised")))
-                    .accessibilityLabel("关闭触控设置")
-                    .accessibilityIdentifier("nclr.gamePanel.close")
-                }
-                Picker("设置分组", selection: $section) {
-                    Text("视角").tag(0)
-                    Text("操作").tag(1)
-                    Text("显示").tag(2)
-                    Text("鼠标").tag(3)
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("nclr.gamePanel.sections")
+    init(values: [String: Any], colors: [String: UIColor],
+         action: @escaping (String, [String: Any]) -> Void) {
+        self.values = values
+        self.colors = colors
+        self.action = action
+        super.init(nibName: nil, bundle: nil)
+    }
 
-                VStack(alignment: .leading, spacing: compact ? 8 : 16) {
-                    switch section {
-                    case 0:
-                        slider("视角灵敏度", key: "sensitivity", range: 0.5...10, fallback: 1)
-                        slider("加速度灵敏度", key: "accelerationSensitivity", range: 0...2, fallback: 0)
-                    case 1:
-                        slider("加宽瞄准", key: "hitbox", range: 1...2.25, fallback: 1)
-                        slider("按住攻速", key: "attackSpeed", range: 0...12, fallback: 0, step: 1)
-                        slider("交互减速", key: "lookDamping", range: 0.3...1, fallback: 1)
-                    case 2:
-                        slider("指针大小", key: "cursorScale", range: 0.5...2.5, fallback: 1)
-                        slider("快捷栏大小", key: "hotbarScale", range: 0.75...1.5, fallback: 1)
-                    default:
-                        Toggle("虚拟鼠标", isOn: flagBinding("virtualMouse"))
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(model.color("ink"))
-                            .tint(model.color("accent"))
-                            .accessibilityIdentifier("nclr.gamePanel.virtualMouse")
-                        slider("虚拟鼠标速度", key: "virtualMouseSpeed", range: 0.5...10, fallback: 1)
-                    }
-                }
-                .padding(compact ? 12 : 16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(model.color("surface"), in: RoundedRectangle(cornerRadius: 16))
-                Spacer(minLength: 0)
-            }
-            .padding(compact ? 12 : 16)
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
-            .background(model.color("canvas"), in: RoundedRectangle(cornerRadius: 22))
-            .clipShape(RoundedRectangle(cornerRadius: 22))
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = color("canvas", fallback: .systemBackground)
+        view.isUserInteractionEnabled = true
+        view.layer.cornerRadius = 22
+        view.clipsToBounds = true
+        let title = UILabel()
+        title.text = "触控设置"
+        title.font = .systemFont(ofSize: 20, weight: .bold)
+        title.textColor = color("ink", fallback: .label)
+        title.accessibilityTraits.insert(.header)
+        let edit = UIButton(type: .system)
+        edit.setTitle("编辑按键", for: .normal)
+        edit.setImage(UIImage(systemName: "slider.horizontal.3"), for: .normal)
+        edit.backgroundColor = color("accent", fallback: .systemMint)
+        edit.tintColor = color("primaryInk", fallback: .white)
+        edit.addAction(UIAction { [weak self] _ in self?.sendAction("layoutEdit") }, for: .touchUpInside)
+        edit.accessibilityIdentifier = "nclr.gamePanel.layoutEdit"
+        let close = UIButton(type: .system)
+        close.setImage(UIImage(systemName: "xmark"), for: .normal)
+        close.backgroundColor = color("raised", fallback: .secondarySystemBackground)
+        close.tintColor = color("ink", fallback: .label)
+        close.addAction(UIAction { [weak self] _ in self?.sendAction("close") }, for: .touchUpInside)
+        close.accessibilityLabel = "关闭触控设置"
+        close.accessibilityIdentifier = "nclr.gamePanel.close"
+        for button in [edit, close] {
+            button.layer.cornerRadius = 12
+            button.heightAnchor.constraint(equalToConstant: 44).isActive = true
         }
+        edit.widthAnchor.constraint(greaterThanOrEqualToConstant: 112).isActive = true
+        close.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        let header = UIStackView(arrangedSubviews: [title, edit, close])
+        header.alignment = .center
+        header.spacing = 12
+        sections.selectedSegmentIndex = 0
+        sections.accessibilityIdentifier = "nclr.gamePanel.sections"
+        sections.selectedSegmentTintColor = color("accent", fallback: .systemMint)
+        sections.setTitleTextAttributes([.foregroundColor: color("ink", fallback: .label)], for: .normal)
+        sections.setTitleTextAttributes([.foregroundColor: color("primaryInk", fallback: .white)], for: .selected)
+        sections.addTarget(self, action: #selector(sectionChanged), for: .valueChanged)
+        scroll.alwaysBounceVertical = true
+        scroll.canCancelContentTouches = true
+        scroll.showsVerticalScrollIndicator = true
+        scroll.contentInsetAdjustmentBehavior = .never
+        rows.axis = .vertical
+        rows.spacing = 14
+        rows.isLayoutMarginsRelativeArrangement = true
+        rows.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14)
+        rows.backgroundColor = color("surface", fallback: .secondarySystemBackground)
+        rows.layer.cornerRadius = 16
+        for item in [header, sections, scroll, rows] { item.translatesAutoresizingMaskIntoConstraints = false }
+        view.addSubview(header)
+        view.addSubview(sections)
+        view.addSubview(scroll)
+        scroll.addSubview(rows)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
+            header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            sections.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 12),
+            sections.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            sections.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: sections.bottomAnchor, constant: 12),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12),
+            rows.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            rows.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            rows.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            rows.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            rows.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+        ])
+        rebuildRows()
     }
 
-    private func slider(_ title: String, key: String, range: ClosedRange<Double>,
-                        fallback: Double, step: Double? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 10) {
-                Text(title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(model.color("ink"))
-                Spacer()
-                Text(number(key, range: range, fallback: fallback), format: .number.precision(.fractionLength(step == nil ? 2 : 0)))
-                    .font(.system(size: 12, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundColor(model.color("accent"))
-            }
-            if let step {
-                Slider(value: numberBinding(key, range: range, fallback: fallback), in: range, step: step)
-                    .tint(model.color("accent"))
-                    .accessibilityLabel(title)
-                    .accessibilityIdentifier("nclr.gamePanel." + key)
-            } else {
-                Slider(value: numberBinding(key, range: range, fallback: fallback), in: range)
-                    .tint(model.color("accent"))
-                    .accessibilityLabel(title)
-                    .accessibilityIdentifier("nclr.gamePanel." + key)
-            }
+    func updateValues(_ updated: [String: Any]) {
+        values.merge(updated) { _, value in value }
+        guard isViewLoaded else { return }
+        for (key, slider) in sliders {
+            let value = number(key, minimum: slider.minimumValue, maximum: slider.maximumValue)
+            if !slider.isTracking { slider.value = value }
+            valueLabels[key]?.text = formatted(value, key: key)
         }
+        mouseSwitch?.setOn((values["virtualMouse"] as? NSNumber)?.boolValue ?? false, animated: false)
     }
 
-    private func number(_ key: String, range: ClosedRange<Double>, fallback: Double) -> Double {
-        let value = (model.values[key] as? NSNumber)?.doubleValue ?? fallback
-        return value.isFinite ? min(range.upperBound, max(range.lowerBound, value)) : fallback
+    private func color(_ key: String, fallback: UIColor) -> UIColor { colors[key] ?? fallback }
+
+    private func sendAction(_ name: String) {
+        NSLog("NCLR panel action=%@", name)
+        action(name, [:])
     }
 
-    private func numberBinding(_ key: String, range: ClosedRange<Double>, fallback: Double) -> Binding<Double> {
-        Binding(
-            get: { number(key, range: range, fallback: fallback) },
-            set: { value in
-                model.values[key] = value
-                model.action("setting", ["key": key, "value": value])
-            }
-        )
+    @objc private func sectionChanged() {
+        NSLog("NCLR panel section=%ld", sections.selectedSegmentIndex)
+        rebuildRows()
     }
 
-    private func flagBinding(_ key: String) -> Binding<Bool> {
-        Binding(
-            get: { model.flag(key) },
-            set: { value in
-                model.values[key] = value
-                model.action("setting", ["key": key, "value": value])
-            }
-        )
+    private func rebuildRows() {
+        for row in rows.arrangedSubviews {
+            rows.removeArrangedSubview(row)
+            row.removeFromSuperview()
+        }
+        sliders.removeAll()
+        valueLabels.removeAll()
+        mouseSwitch = nil
+        switch sections.selectedSegmentIndex {
+        case 0:
+            addSlider("视角灵敏度", key: "sensitivity", minimum: 0.5, maximum: 10)
+            addSlider("加速度灵敏度", key: "accelerationSensitivity", minimum: 0, maximum: 2)
+        case 1:
+            addSlider("加宽瞄准", key: "hitbox", minimum: 1, maximum: 2.25)
+            addSlider("按住攻速", key: "attackSpeed", minimum: 0, maximum: 12)
+            addSlider("交互减速", key: "lookDamping", minimum: 0.3, maximum: 1)
+        case 2:
+            addSlider("指针大小", key: "cursorScale", minimum: 0.5, maximum: 2.5)
+            addSlider("快捷栏大小", key: "hotbarScale", minimum: 0.75, maximum: 1.5)
+        default:
+            let toggle = UISwitch()
+            toggle.onTintColor = color("accent", fallback: .systemMint)
+            toggle.isOn = (values["virtualMouse"] as? NSNumber)?.boolValue ?? false
+            toggle.addTarget(self, action: #selector(mouseChanged(_:)), for: .valueChanged)
+            toggle.accessibilityIdentifier = "nclr.gamePanel.virtualMouse"
+            let row = UIStackView(arrangedSubviews: [label("虚拟鼠标"), toggle])
+            row.alignment = .center
+            rows.addArrangedSubview(row)
+            mouseSwitch = toggle
+            addSlider("虚拟鼠标速度", key: "virtualMouseSpeed", minimum: 0.5, maximum: 10)
+        }
+        scroll.setContentOffset(.zero, animated: false)
+    }
+
+    private func addSlider(_ title: String, key: String, minimum: Float, maximum: Float) {
+        let slider = UISlider()
+        slider.minimumValue = minimum
+        slider.maximumValue = maximum
+        slider.value = number(key, minimum: minimum, maximum: maximum)
+        slider.minimumTrackTintColor = color("accent", fallback: .systemMint)
+        slider.accessibilityLabel = title
+        slider.accessibilityIdentifier = "nclr.gamePanel." + key
+        slider.addTarget(self, action: #selector(sliderChanged(_:)), for: .valueChanged)
+        let value = label(formatted(slider.value, key: key))
+        value.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        value.textColor = color("accent", fallback: .systemMint)
+        value.setContentHuggingPriority(.required, for: .horizontal)
+        let heading = UIStackView(arrangedSubviews: [label(title), value])
+        let row = UIStackView(arrangedSubviews: [heading, slider])
+        row.axis = .vertical
+        row.spacing = 4
+        rows.addArrangedSubview(row)
+        sliders[key] = slider
+        valueLabels[key] = value
+    }
+
+    private func label(_ text: String) -> UILabel {
+        let label = UILabel()
+        label.text = text
+        label.textColor = color("ink", fallback: .label)
+        label.font = .systemFont(ofSize: 14, weight: .semibold)
+        return label
+    }
+
+    private func number(_ key: String, minimum: Float, maximum: Float) -> Float {
+        let fallback: Float = key == "accelerationSensitivity" || key == "attackSpeed" ? 0 : 1
+        let value = (values[key] as? NSNumber)?.floatValue ?? fallback
+        return value.isFinite ? min(maximum, max(minimum, value)) : fallback
+    }
+
+    private func formatted(_ value: Float, key: String) -> String {
+        String(format: key == "attackSpeed" ? "%.0f" : "%.2f", Double(value))
+    }
+
+    @objc private func sliderChanged(_ sender: UISlider) {
+        guard let key = sliders.first(where: { $0.value === sender })?.key else { return }
+        let value = key == "attackSpeed" ? sender.value.rounded() : sender.value
+        values[key] = NSNumber(value: value)
+        valueLabels[key]?.text = formatted(value, key: key)
+        NSLog("NCLR panel setting key=%@ value=%.3f", key, Double(value))
+        action("setting", ["key": key, "value": NSNumber(value: value)])
+    }
+
+    @objc private func mouseChanged(_ sender: UISwitch) {
+        values["virtualMouse"] = NSNumber(value: sender.isOn)
+        NSLog("NCLR panel setting key=virtualMouse value=%d", sender.isOn ? 1 : 0)
+        action("setting", ["key": "virtualMouse", "value": NSNumber(value: sender.isOn)])
     }
 }
 

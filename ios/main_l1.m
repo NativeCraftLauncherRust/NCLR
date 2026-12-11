@@ -3602,6 +3602,7 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
     __weak typeof(self) weakSelf = self;
     self.panelContent = [[NCLRGamePanelContent alloc] initWithValues:[self panelValues]
         colors:NCLRLauncherPageColors() action:^(NSString *name, NSDictionary *values) {
+            NCLRLog(@"panel action: %@ values=%@", name, values);
             if ([name isEqualToString:@"close"]) [weakSelf closeEngineHub];
             else if ([name isEqualToString:@"layoutEdit"]) [weakSelf openNativeLayoutEditor];
             else if ([name isEqualToString:@"setting"]) [weakSelf changePanelSetting:values];
