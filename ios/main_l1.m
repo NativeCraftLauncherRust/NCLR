@@ -3553,6 +3553,80 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 }
 @end
 
+/// The bubble's circle: it moves itself from raw touches, so no gesture
+/// recognizer has to win against the game view under it.
+@interface NCLRBubbleView : UIView
+@property (nonatomic, copy) void (^onTap)(void);
+@property (nonatomic, copy) void (^onHold)(void);
+@property (nonatomic, copy) void (^onDrag)(CGPoint delta);
+@property (nonatomic, copy) void (^onDragEnd)(void);
+@end
+
+@implementation NCLRBubbleView {
+    CGPoint _start;
+    CGPoint _last;
+    BOOL _dragging;
+    BOOL _held;
+    NSTimer *_holdTimer;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    UITouch *touch = touches.anyObject;
+    if (!touch) return;
+    _start = [touch locationInView:self];
+    _last = _start;
+    _dragging = NO;
+    _held = NO;
+    [_holdTimer invalidate];
+    _holdTimer = [NSTimer scheduledTimerWithTimeInterval:0.6
+                                                 repeats:NO
+                                                   block:^(NSTimer *timer) {
+                                                       (void)timer;
+                                                       if (self->_dragging || self->_held) return;
+                                                       self->_held = YES;
+                                                       if (self.onHold) self.onHold();
+                                                   }];
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    UITouch *touch = touches.anyObject;
+    if (!touch || _held) return;
+    CGPoint point = [touch locationInView:self];
+    if (!_dragging) {
+        CGFloat dx = point.x - _start.x;
+        CGFloat dy = point.y - _start.y;
+        if (dx * dx + dy * dy < 64.0) return;
+        _dragging = YES;
+        [_holdTimer invalidate];
+    }
+    CGPoint delta = CGPointMake(point.x - _last.x, point.y - _last.y);
+    _last = point;
+    if (self.onDrag) self.onDrag(delta);
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)touches;
+    (void)event;
+    [_holdTimer invalidate];
+    _holdTimer = nil;
+    if (_dragging) {
+        if (self.onDragEnd) self.onDragEnd();
+    } else if (!_held) {
+        if (self.onTap) self.onTap();
+    }
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)touches;
+    (void)event;
+    [_holdTimer invalidate];
+    _holdTimer = nil;
+    if (_dragging && self.onDragEnd) self.onDragEnd();
+}
+@end
+
 /// A round, draggable bubble over the game: HPE's Control Hub, for the touch
 /// settings the launcher has no page for. The values live in `keymap.json`
 /// (`hitbox`, `attackSpeed`, `layoutEditor`, `virtualMouse`); the virtual
@@ -3650,7 +3724,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
         x = host.bounds.size.width - size - 18.0;
         y = host.bounds.size.height * 0.28;
     }
-    UIView *bubble = [[UIView alloc] initWithFrame:CGRectMake(x, y, size, size)];
+    NCLRBubbleView *bubble = [[NCLRBubbleView alloc] initWithFrame:CGRectMake(x, y, size, size)];
     bubble.layer.cornerRadius = size / 2.0;
     bubble.clipsToBounds = YES;
     bubble.layer.borderWidth = 1.0;
@@ -3674,27 +3748,21 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
         letter.userInteractionEnabled = NO;
         [bubble addSubview:letter];
     }
-    UIPanGestureRecognizer *pan =
-        [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragged:)];
-    pan.delegate = self;
-    [bubble addGestureRecognizer:pan];
-    // A plain button is the most reliable tap target over the game view; the
-    // pan above still drags it, and the button's touch is cancelled by the pan.
-    UIButton *hit = [UIButton buttonWithType:UIButtonTypeCustom];
-    hit.frame = bubble.bounds;
-    hit.backgroundColor = UIColor.clearColor;
-    hit.accessibilityLabel = @"触控设置";
-    [hit addTarget:self action:@selector(tapped:) forControlEvents:UIControlEventTouchUpInside];
-    [bubble addSubview:hit];
-    // A press and hold falls back to the shell's own panel, so the settings
-    // stay reachable even if the game's panel cannot draw.
-    UILongPressGestureRecognizer *hold =
-        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
-    hold.minimumPressDuration = 0.6;
-    [bubble addGestureRecognizer:hold];
+    __weak NCLRGameBubble *weakSelf = self;
+    bubble.onTap = ^{
+        [weakSelf tapped:nil];
+    };
+    bubble.onHold = ^{
+        [weakSelf held];
+    };
+    bubble.onDrag = ^(CGPoint delta) {
+        [weakSelf draggedBy:delta];
+    };
+    bubble.onDragEnd = ^{
+        [weakSelf dragEnded];
+    };
     [host addSubview:bubble];
-    self.bubble = bubble;
-    NCLRLog(@"bubble: window %@ at %.0f,%.0f (host %.0f x %.0f)",
+    self.bubble = bubble;    NCLRLog(@"bubble: window %@ at %.0f,%.0f (host %.0f x %.0f)",
             NSStringFromClass(window.class), x, y, host.bounds.size.width,
             host.bounds.size.height);
 }
@@ -3715,25 +3783,25 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     return YES;
 }
 
-- (void)dragged:(UIPanGestureRecognizer *)pan {
+- (void)draggedBy:(CGPoint)delta {
     UIWindow *host = self.window;
-    if (!host) return;
-    CGPoint point = [pan translationInView:host];
-    [pan setTranslation:CGPointZero inView:host];
+    if (!host || !self.bubble) return;
     CGFloat size = self.bubble.bounds.size.width;
-    CGFloat x = MIN(MAX(self.bubble.frame.origin.x + point.x, 0.0), host.bounds.size.width - size);
-    CGFloat y = MIN(MAX(self.bubble.frame.origin.y + point.y, 0.0), host.bounds.size.height - size);
+    CGFloat x = MIN(MAX(self.bubble.frame.origin.x + delta.x, 0.0), host.bounds.size.width - size);
+    CGFloat y = MIN(MAX(self.bubble.frame.origin.y + delta.y, 0.0), host.bounds.size.height - size);
     self.bubble.frame = CGRectMake(x, y, size, size);
-    if (pan.state == UIGestureRecognizerStateEnded) {
-        [NSUserDefaults.standardUserDefaults setDouble:x forKey:@"NCLRBubbleX"];
-        [NSUserDefaults.standardUserDefaults setDouble:y forKey:@"NCLRBubbleY"];
-    }
 }
 
-- (void)held:(UILongPressGestureRecognizer *)hold {
-    if (hold.state != UIGestureRecognizerStateBegan) {
-        return;
-    }
+- (void)dragEnded {
+    if (!self.bubble) return;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setDouble:self.bubble.frame.origin.x forKey:@"NCLRBubbleX"];
+    [defaults setDouble:self.bubble.frame.origin.y forKey:@"NCLRBubbleY"];
+    NCLRLog(@"bubble: moved to %.0f,%.0f", self.bubble.frame.origin.x,
+            self.bubble.frame.origin.y);
+}
+
+- (void)held {
     NCLRLog(@"bubble: hold -> shell panel");
     if (self.panel) {
         [self.panel removeFromSuperview];

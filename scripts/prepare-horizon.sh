@@ -199,6 +199,8 @@ touch_patches=(
     ios-touch-layout-presets
     # While the panel is open a finger clicks it like a menu, or no row answers.
     ios-touch-hub-input
+    # The panel's title, group separators and width: the game's own UI style.
+    ios-touch-hub-style
 )
 removed_touch_patches=()
 restore_touch_overlay() {

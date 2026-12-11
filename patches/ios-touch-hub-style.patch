@@ -1,0 +1,41 @@
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index a0bd9c2..b26496b 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -4882,7 +4882,7 @@ impl Game<'_> {
+     #[cfg(target_os = "ios")]
+     fn touch_hub_layout(&self, batch: &HudBatch) -> ([f32; 4], [f32; 4]) {
+         let (width, height) = (batch.width, batch.height);
+-        let panel_width = 216.0f32.min(width - 12.0);
++        let panel_width = 240.0f32.min(width - 12.0);
+         let title_height = 20.0;
+         let done_height = 18.0;
+         // A small GUI height squeezes the rows instead of running off screen.
+@@ -4918,7 +4918,16 @@ impl Game<'_> {
+                 color,
+             );
+         };
+-        label(batch, "触控设置", x + 8.0, y + 6.0, 0xFFFFFFFF);
++        horizon_client_render::ui::centered_text(
++            batch,
++            atlas,
++            &horizon_client::text::Text::literal("触控设置"),
++            x,
++            y + 6.0,
++            w,
++            0xFFFFFFFF,
++        );
++        batch.fill(atlas, x + 6.0, ry - 4.0, w - 12.0, 1.0, 0x40FFFFFF);
+         let settings = &self.touch.settings;
+         let rows: [(&str, String); Self::TOUCH_HUB_ROWS] = [
+             ("视角灵敏度", format!("{:.2}x", settings.sensitivity)),
+@@ -4963,6 +4972,9 @@ impl Game<'_> {
+         ];
+         for (i, (name, value)) in rows.iter().enumerate() {
+             let row_y = ry + i as f32 * row_height;
++            if i == 10 || i == 11 || i == 14 {
++                batch.fill(atlas, rx + 4.0, row_y - 1.0, rw - 8.0, 1.0, 0x30FFFFFF);
++            }
+             let hover = self.cursor.0 >= rx
+                 && self.cursor.0 < rx + rw
+                 && self.cursor.1 >= row_y
