@@ -78,3 +78,6 @@ apply(root / "patches/0023-wasm-runtime-stability.patch")
 
 # Preserve touchpad controls while the shell owns virtual-mouse look.
 apply(root / "patches/0024-ios-virtual-mouse-input.patch")
+
+# Route the virtual menu pointer through the engine's raw touch ownership.
+apply(root / "patches/0025-ios-unified-touch-input.patch")

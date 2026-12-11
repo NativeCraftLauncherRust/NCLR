@@ -1,0 +1,552 @@
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -759,3 +759,14 @@
+         assert!(super::installation_refusals(&[]).is_empty());
+     }
+ }
++
++#[cfg(target_os = "ios")]
++static IOS_VIRTUAL_MOUSE_MODE: AtomicBool = AtomicBool::new(false);
++#[cfg(target_os = "ios")]
++pub fn set_ios_virtual_mouse_mode(enabled: bool) {
++    IOS_VIRTUAL_MOUSE_MODE.store(enabled, Ordering::SeqCst);
++}
++#[cfg(target_os = "ios")]
++pub fn ios_virtual_mouse_mode() -> bool {
++    IOS_VIRTUAL_MOUSE_MODE.load(Ordering::SeqCst)
++}
+diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -586,6 +586,23 @@
+                 }
+                 #[cfg(target_os = "ios")]
+                 game.host.track_ios_touch(event_loop, touch);
++                #[cfg(target_os = "ios")]
++                if game.host.ios_menu_pointer_owns(touch.id as u64) {
++                    let size = game
++                        .host
++                        .renderer
++                        .as_ref()
++                        .map_or([1, 1], |r| [r.config.width, r.config.height]);
++                    let offset = game.host.window.as_ref().map_or((0.0, 0.0), |w| {
++                        let outer = w.outer_size();
++                        (
++                            ((outer.width as f64 - size[0] as f64) / 2.0).max(0.0),
++                            ((outer.height as f64 - size[1] as f64) / 2.0).max(0.0),
++                        )
++                    });
++                    game.host.route_ios_menu_pointer(event_loop, touch, offset);
++                    return;
++                }
+                 if (game.host.gui_takes_touch()
+                     || (touch.phase != winit::event::TouchPhase::Started
+                         && game.host.touch.touchpad_contact_was_reset(touch.id as u64)))
+@@ -786,6 +803,13 @@
+                 }
+             }
+         }
++        #[cfg(target_os = "ios")]
++        if let WindowEvent::Touch(touch) = &event
++            && let App::Ready(game) = self
++            && game.host.route_ios_menu_pointer(event_loop, touch, offset)
++        {
++            return;
++        }
+         if matches!(&event, WindowEvent::Touch(_))
+             && let App::Ready(game) = self
+             && game.host.default_touch_ui_hidden()
+diff --git a/crates/horizon-client/src/game/runtime/window_handler.rs b/crates/horizon-client/src/game/runtime/window_handler.rs
+--- a/crates/horizon-client/src/game/runtime/window_handler.rs
++++ b/crates/horizon-client/src/game/runtime/window_handler.rs
+@@ -579,6 +579,8 @@
+         }
+     }
+     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
++        #[cfg(target_os = "ios")]
++        self.tick_ios_menu_pointer(event_loop);
+         // Every event-loop pass, drawn or not: a window that stops redrawing (a lost
+         // device, an occluded window) must still end after a server crash.
+         self.exit_after_server_crash();
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -60,6 +60,9 @@
+     }
+ }
+ include!(concat!(env!("OUT_DIR"), "/game_modules.rs"));
++#[cfg(target_os = "ios")]
++#[path = "ios_menu_pointer.rs"]
++mod ios_menu_pointer;
+ /// Installs the dispatcher of each injection point a mod listens at as its function's entry,
+ /// once the points are sealed. The prebuilt game's staging pass writes the call; a build without
+ /// points has none to arm.
+@@ -1233,6 +1236,10 @@
+     menu_escape_touch: Option<u64>,
+     /// The iOS menu finger whose synthetic mouse press still needs its release.
+     menu_mouse_touch: Option<u64>,
++    #[cfg(target_os = "ios")]
++    ios_menu_pointer: ios_menu_pointer::Pointer,
++    #[cfg(target_os = "ios")]
++    ios_menu_pointer_context: Option<(Screen, bool)>,
+     frames: u64,
+     /// The glint clock and options, read once per frame (game/interface/item_draw.rs).
+     glint_frame: horizon_client::item_render::GlintFrame,
+@@ -4879,12 +4886,31 @@
+         self.frame_graph
+             .draw(self.settings.horizon.overlay, &mut batch, &self.gui.atlas);
+         self.draw_pad_over_hud(&mut batch);
++    #[cfg(target_os = "ios")]
++    if self.ios_menu_pointer_enabled() {
++        for (index, [x, y, w, h]) in ios_menu_pointer::Pointer::buttons([batch.width, batch.height])
++            .into_iter()
++            .enumerate()
++        {
++            horizon_client_render::ui::button(
++                &mut batch,
++                &self.gui.atlas,
++                x,
++                y,
++                w,
++                h,
++                &horizon_client::text::Text::literal(if index == 0 { "L" } else { "R" }),
++                true,
++                false,
++            );
++        }
++    }
+         self.touch.viewport(size[0], size[1]);
+         if let Some(bounds) = self.keyboard_button_rect(batch.width, batch.height) {
+             self.touch.draw_keyboard_overlay(&mut batch, &self.gui.atlas, bounds);
+         }
+         #[cfg(target_os = "ios")]
+-        if crate::entry::ios_locked_mouse_cursor()
++        if (crate::entry::ios_locked_mouse_cursor() || self.ios_menu_pointer_enabled())
+             && (!self.captured || self.gui_takes_touch() || self.server_packs.prompt.is_some())
+         {
+             let pixels_per_point = self.window.as_ref().map_or(1.0, |w| w.scale_factor()) as f32;
+@@ -4896,10 +4922,135 @@
+         }
+         batch
+     }
++    #[cfg(target_os = "ios")]
++    fn ios_menu_pointer_enabled(&self) -> bool {
++        crate::entry::ios_virtual_mouse_mode()
++            && self.gui_takes_touch()
++            && !crate::entry::ios_touch_hub_open()
++            && self.focused
++    }
++
++    #[cfg(target_os = "ios")]
++    fn apply_ios_menu_pointer(
++        &mut self,
++        event_loop: &dyn EventLoopCtl,
++        actions: Vec<ios_menu_pointer::Action>,
++    ) {
++        use ios_menu_pointer::Action;
++        let device_id = winit::event::DeviceId::dummy();
++        for action in actions {
++            let event = match action {
++                Action::Cursor(point) => {
++                    self.cursor = (point[0], point[1]);
++                    let size = self
++                        .renderer
++                        .as_ref()
++                        .map_or([1, 1], |r| [r.config.width, r.config.height]);
++                    let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
++                    WindowEvent::CursorMoved {
++                        device_id: device_id.clone(),
++                        position: winit::dpi::PhysicalPosition::new(
++                            f64::from(point[0] * batch.scale),
++                            f64::from(point[1] * batch.scale),
++                        ),
++                    }
++                }
++                Action::Button(button, down) => WindowEvent::MouseInput {
++                    device_id: device_id.clone(),
++                    state: if down {
++                        ElementState::Pressed
++                    } else {
++                        ElementState::Released
++                    },
++                    button: if button == 0 {
++                        MouseButton::Left
++                    } else {
++                        MouseButton::Right
++                    },
++                },
++                Action::Wheel(lines) => WindowEvent::MouseWheel {
++                    device_id: device_id.clone(),
++                    delta: winit::event::MouseScrollDelta::LineDelta(0.0, lines),
++                    phase: winit::event::TouchPhase::Moved,
++                },
++            };
++            self.handle_window_event_inner(event_loop, event);
++        }
++    }
++
++    #[cfg(target_os = "ios")]
++    pub(super) fn reset_ios_menu_pointer(&mut self, event_loop: &dyn EventLoopCtl) {
++        let actions = self.ios_menu_pointer.reset();
++        self.ios_menu_pointer_context = None;
++        self.apply_ios_menu_pointer(event_loop, actions);
++    }
++
++    #[cfg(target_os = "ios")]
++    pub(super) fn tick_ios_menu_pointer(&mut self, event_loop: &dyn EventLoopCtl) {
++        let context = self
++            .ios_menu_pointer_enabled()
++            .then_some((self.screen, self.title.is_some()));
++        if self.ios_menu_pointer_context != context {
++            self.reset_ios_menu_pointer(event_loop);
++        }
++        self.ios_menu_pointer_context = context;
++        if context.is_some() {
++            let actions = self.ios_menu_pointer.tick(Instant::now());
++            self.apply_ios_menu_pointer(event_loop, actions);
++        }
++    }
++
++    #[cfg(target_os = "ios")]
++    pub(super) fn ios_menu_pointer_owns(&self, id: u64) -> bool {
++        self.ios_menu_pointer.owns(id)
++    }
++
++    #[cfg(target_os = "ios")]
++    pub(super) fn route_ios_menu_pointer(
++        &mut self,
++        event_loop: &dyn EventLoopCtl,
++        touch: &winit::event::Touch,
++        offset: (f64, f64),
++    ) -> bool {
++        self.tick_ios_menu_pointer(event_loop);
++        if !self.ios_menu_pointer_enabled() {
++            return false;
++        }
++        let size = self
++            .renderer
++            .as_ref()
++            .map_or([1, 1], |r| [r.config.width, r.config.height]);
++        let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
++        let point = [
++            ((touch.location.x - offset.0) / f64::from(batch.scale)) as f32,
++            ((touch.location.y - offset.1) / f64::from(batch.scale)) as f32,
++        ];
++        if !self.ios_menu_pointer.active() && self.cursor == (0.0, 0.0) {
++            self.cursor = (batch.width / 2.0, batch.height / 2.0);
++        }
++        let phase = match touch.phase {
++            winit::event::TouchPhase::Started => ios_menu_pointer::Phase::Start,
++            winit::event::TouchPhase::Moved => ios_menu_pointer::Phase::Move,
++            winit::event::TouchPhase::Ended => ios_menu_pointer::Phase::End,
++            winit::event::TouchPhase::Cancelled => ios_menu_pointer::Phase::Cancel,
++        };
++        let actions = self.ios_menu_pointer.event(
++            touch.id as u64,
++            phase,
++            point,
++            [self.cursor.0, self.cursor.1],
++            [batch.width, batch.height],
++            crate::entry::ios_virtual_mouse_speed(),
++            Instant::now(),
++        );
++        self.apply_ios_menu_pointer(event_loop, actions);
++        true
++    }
+     /// The SwiftUI panel owns input while it is visible. Release state each
+     /// frame as well as at input dispatch, since UIKit may consume every touch.
+     #[cfg(target_os = "ios")]
+     pub(super) fn clear_native_touch_panel_input(&mut self, event_loop: &dyn EventLoopCtl) {
++        self.reset_ios_menu_pointer(event_loop);
+         self.reset_touchpad_context(event_loop, None);
+         self.touch.clear();
+         self.touch.settings.layout_editor = false;
+@@ -11034,6 +11185,10 @@
+             ios_hardware_mouse: false,
+             menu_escape_touch: None,
+             menu_mouse_touch: None,
++            #[cfg(target_os = "ios")]
++            ios_menu_pointer: Default::default(),
++            #[cfg(target_os = "ios")]
++            ios_menu_pointer_context: None,
+             frames: 0,
+             glint_frame: Default::default(),
+             kept_block_entities: Default::default(),
+diff --git a/crates/horizon-client/src/ios_menu_pointer.rs b/crates/horizon-client/src/ios_menu_pointer.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/horizon-client/src/ios_menu_pointer.rs
+@@ -0,0 +1,272 @@
++//! Raw menu contacts share one owner and one cursor, independent of UIKit gestures.
++use std::collections::HashMap;
++use std::time::{Duration, Instant};
++
++#[derive(Clone, Copy)]
++pub enum Phase {
++    Start,
++    Move,
++    End,
++    Cancel,
++}
++#[derive(Debug, PartialEq)]
++pub enum Action {
++    Cursor([f32; 2]),
++    Button(u8, bool),
++    Wheel(f32),
++}
++struct Contact {
++    point: [f32; 2],
++    origin: [f32; 2],
++    since: Instant,
++    dragged: bool,
++    button: Option<u8>,
++    right_sent: bool,
++}
++#[derive(Default)]
++pub struct Pointer {
++    contacts: HashMap<u64, Contact>,
++    owner: Option<u64>,
++    secondary: Option<u64>,
++    scrolling: bool,
++}
++impl Pointer {
++    pub fn reset(&mut self) -> Vec<Action> {
++        let releases = self
++            .contacts
++            .values()
++            .filter_map(|c| c.button)
++            .map(|b| Action::Button(b, false))
++            .collect();
++        *self = Self::default();
++        releases
++    }
++    pub fn active(&self) -> bool {
++        !self.contacts.is_empty()
++    }
++    pub fn owns(&self, id: u64) -> bool {
++        self.contacts.contains_key(&id)
++    }
++    pub fn buttons(size: [f32; 2]) -> [[f32; 4]; 2] {
++        let side = 24.0f32.min(size[1] / 4.0);
++        [
++            [size[0] - side * 2.0 - 12.0, size[1] * 0.42, side, side],
++            [size[0] - side - 8.0, size[1] * 0.42, side, side],
++        ]
++    }
++    pub fn event(
++        &mut self,
++        id: u64,
++        phase: Phase,
++        point: [f32; 2],
++        cursor: [f32; 2],
++        size: [f32; 2],
++        speed: f32,
++        now: Instant,
++    ) -> Vec<Action> {
++        let mut output = Vec::new();
++        if matches!(phase, Phase::Start) {
++            if self.owns(id) {
++                return output;
++            }
++            let button = Self::buttons(size)
++                .iter()
++                .position(|r| {
++                    point[0] >= r[0]
++                        && point[0] < r[0] + r[2]
++                        && point[1] >= r[1]
++                        && point[1] < r[1] + r[3]
++                })
++                .map(|b| b as u8);
++            if let Some(button) = button {
++                if self
++                    .contacts
++                    .values()
++                    .any(|contact| contact.button == Some(button))
++                {
++                    self.contacts.insert(
++                        id,
++                        Contact {
++                            point,
++                            origin: point,
++                            since: now,
++                            dragged: true,
++                            button: None,
++                            right_sent: true,
++                        },
++                    );
++                    return output;
++                }
++                output.push(Action::Button(button, true));
++            } else if self.owner.is_none() && !self.scrolling {
++                self.owner = Some(id);
++            } else if self.secondary.is_none() {
++                self.secondary = Some(id);
++                self.scrolling = true;
++                if let Some(owner) = self.owner.and_then(|key| self.contacts.get_mut(&key)) {
++                    owner.dragged = true;
++                }
++            }
++            self.contacts.insert(
++                id,
++                Contact {
++                    point,
++                    origin: point,
++                    since: now,
++                    dragged: false,
++                    button,
++                    right_sent: false,
++                },
++            );
++            return output;
++        }
++        let Some(contact) = self.contacts.get_mut(&id) else {
++            return output;
++        };
++        if matches!(phase, Phase::Move) {
++            let delta = [point[0] - contact.point[0], point[1] - contact.point[1]];
++            contact.point = point;
++            if contact.button.is_some() {
++                return output;
++            }
++            if self.secondary == Some(id) {
++                output.push(Action::Wheel(-delta[1] / 9.0));
++            } else if self.owner == Some(id) && !self.scrolling {
++                contact.dragged |=
++                    (point[0] - contact.origin[0]).hypot(point[1] - contact.origin[1]) > 3.0;
++                let speed = if speed.is_finite() {
++                    speed.clamp(0.5, 10.0)
++                } else {
++                    1.0
++                };
++                output.push(Action::Cursor([
++                    (cursor[0] + delta[0] * speed).clamp(0.0, (size[0] - 1.0).max(0.0)),
++                    (cursor[1] + delta[1] * speed).clamp(0.0, (size[1] - 1.0).max(0.0)),
++                ]));
++            }
++            return output;
++        }
++        if let Some(button) = contact.button {
++            output.push(Action::Button(button, false));
++        } else if matches!(phase, Phase::End)
++            && self.owner == Some(id)
++            && !self.scrolling
++            && !contact.dragged
++            && !contact.right_sent
++        {
++            let button = u8::from(now.duration_since(contact.since) >= Duration::from_millis(500));
++            output.extend([Action::Button(button, true), Action::Button(button, false)]);
++        }
++        self.contacts.remove(&id);
++        if self.owner == Some(id) {
++            self.owner = None;
++        }
++        if self.secondary == Some(id) {
++            self.secondary = None;
++        }
++        if self.contacts.is_empty() {
++            *self = Self::default();
++        }
++        output
++    }
++    pub fn tick(&mut self, now: Instant) -> Vec<Action> {
++        if self.scrolling {
++            return Vec::new();
++        }
++        let Some(contact) = self.owner.and_then(|key| self.contacts.get_mut(&key)) else {
++            return Vec::new();
++        };
++        if contact.button.is_none()
++            && !contact.dragged
++            && !contact.right_sent
++            && now.duration_since(contact.since) >= Duration::from_millis(500)
++        {
++            contact.right_sent = true;
++            return vec![Action::Button(1, true), Action::Button(1, false)];
++        }
++        Vec::new()
++    }
++}
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn event(p: &mut Pointer, id: u64, phase: Phase, at: [f32; 2], now: Instant) -> Vec<Action> {
++        p.event(id, phase, at, [50.0, 50.0], [300.0, 200.0], 2.0, now)
++    }
++    #[test]
++    fn relative_drag_and_tap() {
++        let n = Instant::now();
++        let mut p = Pointer::default();
++        event(&mut p, 0, Phase::Start, [10.0, 10.0], n);
++        assert_eq!(
++            event(&mut p, 0, Phase::Move, [20.0, 15.0], n),
++            vec![Action::Cursor([70.0, 60.0])]
++        );
++        assert!(event(&mut p, 0, Phase::End, [20.0, 15.0], n).is_empty());
++        event(&mut p, 0, Phase::Start, [10.0, 10.0], n);
++        assert_eq!(
++            event(&mut p, 0, Phase::End, [10.0, 10.0], n),
++            vec![Action::Button(0, true), Action::Button(0, false)]
++        );
++    }
++    #[test]
++    fn hold_once_and_cancel() {
++        let n = Instant::now();
++        let mut p = Pointer::default();
++        event(&mut p, 1, Phase::Start, [10.0, 10.0], n);
++        assert_eq!(
++            p.tick(n + Duration::from_millis(501)),
++            vec![Action::Button(1, true), Action::Button(1, false)]
++        );
++        assert!(
++            event(
++                &mut p,
++                1,
++                Phase::End,
++                [10.0, 10.0],
++                n + Duration::from_secs(1)
++            )
++            .is_empty()
++        );
++        event(&mut p, 1, Phase::Start, [10.0, 10.0], n);
++        assert!(event(&mut p, 1, Phase::Cancel, [10.0, 10.0], n).is_empty());
++    }
++    #[test]
++    fn two_fingers_scroll_without_clicking() {
++        let n = Instant::now();
++        let mut p = Pointer::default();
++        event(&mut p, 1, Phase::Start, [10.0, 10.0], n);
++        event(&mut p, 2, Phase::Start, [20.0, 20.0], n);
++        assert_eq!(
++            event(&mut p, 2, Phase::Move, [20.0, 38.0], n),
++            vec![Action::Wheel(-2.0)]
++        );
++        assert!(event(&mut p, 2, Phase::End, [20.0, 38.0], n).is_empty());
++        assert!(event(&mut p, 1, Phase::End, [10.0, 10.0], n).is_empty());
++    }
++    #[test]
++    fn duplicate_button_contact_is_owned_without_early_release() {
++        let now = Instant::now();
++        let mut pointer = Pointer::default();
++        event(&mut pointer, 1, Phase::Start, [245.0, 90.0], now);
++        assert!(event(&mut pointer, 2, Phase::Start, [245.0, 90.0], now).is_empty());
++        assert!(pointer.owns(2));
++        assert!(event(&mut pointer, 2, Phase::End, [245.0, 90.0], now).is_empty());
++        assert_eq!(
++            event(&mut pointer, 1, Phase::End, [245.0, 90.0], now),
++            vec![Action::Button(0, false)]
++        );
++    }
++
++    #[test]
++    fn explicit_button_releases_on_reset() {
++        let n = Instant::now();
++        let mut p = Pointer::default();
++        assert_eq!(
++            event(&mut p, 3, Phase::Start, [245.0, 90.0], n),
++            vec![Action::Button(0, true)]
++        );
++        assert_eq!(p.reset(), vec![Action::Button(0, false)]);
++        assert!(!p.active());
++    }
++}

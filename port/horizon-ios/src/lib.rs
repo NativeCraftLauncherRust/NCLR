@@ -255,6 +255,15 @@ pub extern "C" fn horizon_ios_hardware_mouse_scroll(dx: f64, dy: f64) {
     let _ = (dx, dy);
 }
 
+/// Selects the engine-owned relative menu pointer. Gameplay retains native touch.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_set_virtual_mouse_mode(enabled: i32) {
+    #[cfg(target_os = "ios")]
+    horizon_client::entry::set_ios_virtual_mouse_mode(enabled != 0);
+    #[cfg(not(target_os = "ios"))]
+    let _ = enabled;
+}
+
 /// Reset the iOS gamepad input when the native profile changes or stops.
 #[unsafe(no_mangle)]
 pub extern "C" fn horizon_ios_gamepad_device(family: i32) {
