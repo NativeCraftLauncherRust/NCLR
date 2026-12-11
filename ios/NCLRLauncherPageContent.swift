@@ -45,147 +45,59 @@ final class NCLRGamePanelContent: NSObject {
     }
 }
 
-private struct GamePanelScroll<Content: View>: UIViewControllerRepresentable {
-    let content: Content
-
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
-
-    func makeUIViewController(context: Context) -> GamePanelScrollController<Content> {
-        GamePanelScrollController(content: content)
-    }
-
-    func updateUIViewController(_ controller: GamePanelScrollController<Content>, context: Context) {
-        controller.host.rootView = content
-        controller.host.view.invalidateIntrinsicContentSize()
-        controller.view.setNeedsLayout()
-    }
-}
-
-private final class GamePanelScrollView: UIScrollView {
-    override func touchesShouldCancel(in view: UIView) -> Bool { true }
-
-    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        let allowed = super.gestureRecognizerShouldBegin(gestureRecognizer)
-        if gestureRecognizer === panGestureRecognizer {
-            NSLog("NCLR panel scroll pan allowed=%d viewport=%.1f content=%.1f offset=%.1f", allowed ? 1 : 0,
-                  bounds.height, contentSize.height, contentOffset.y)
-        }
-        return allowed
-    }
-}
-
-private final class GamePanelScrollController<Content: View>: UIViewController {
-    let host: UIHostingController<Content>
-    private let scroll = GamePanelScrollView()
-    private var contentHeight: NSLayoutConstraint!
-
-    init(content: Content) {
-        host = UIHostingController(rootView: content)
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .clear
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.alwaysBounceVertical = true
-        scroll.showsVerticalScrollIndicator = true
-        scroll.isDirectionalLockEnabled = true
-        scroll.delaysContentTouches = true
-        scroll.canCancelContentTouches = true
-        scroll.contentInsetAdjustmentBehavior = .never
-        scroll.panGestureRecognizer.addTarget(self, action: #selector(traceScrollPan(_:)))
-        view.addSubview(scroll)
-        addChild(host)
-        host.view.backgroundColor = .clear
-        host.view.translatesAutoresizingMaskIntoConstraints = false
-        scroll.addSubview(host.view)
-        contentHeight = host.view.heightAnchor.constraint(equalToConstant: 1)
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: view.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            host.view.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
-            host.view.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
-            host.view.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            host.view.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            host.view.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
-            contentHeight,
-        ])
-        host.didMove(toParent: self)
-    }
-
-    @objc private func traceScrollPan(_ pan: UIPanGestureRecognizer) {
-        guard pan.state != .changed else { return }
-        let translation = pan.translation(in: scroll)
-        NSLog("NCLR panel scroll state=%ld dy=%.1f viewport=%.1f content=%.1f offset=%.1f",
-              pan.state.rawValue, translation.y, scroll.bounds.height, scroll.contentSize.height,
-              scroll.contentOffset.y)
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        let width = scroll.bounds.width
-        guard width > 0 else { return }
-        let size = host.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
-        let height = max(1, ceil(size.height))
-        if abs(contentHeight.constant - height) > 0.5 {
-            contentHeight.constant = height
-            NSLog("NCLR panel scroll layout width=%.1f viewport=%.1f measured=%.1f", width,
-                  scroll.bounds.height, height)
-        }
-    }
-}
-
 private struct GamePanel: View {
     @ObservedObject var model: LauncherPageModel
+    @State private var section = 0
 
     var body: some View {
         GeometryReader { geometry in
-            panel
-                .frame(width: geometry.size.width, height: geometry.size.height)
-        }
-    }
-
-    private var panel: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text("触控设置")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundColor(model.color("ink"))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button { model.action("close", [:]) } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 44, height: 44)
+            let compact = geometry.size.height < 340
+            VStack(spacing: compact ? 8 : 12) {
+                HStack(spacing: 12) {
+                    Text("触控设置")
+                        .font(.system(size: compact ? 18 : 20, weight: .bold))
+                        .foregroundColor(model.color("ink"))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button { model.action("layoutEdit", [:]) } label: {
+                        Label("编辑按键", systemImage: "slider.horizontal.3")
+                            .font(.system(size: 13, weight: .semibold))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(LauncherButtonStyle(ink: model.color("primaryInk"), fill: model.color("accent")))
+                    .accessibilityIdentifier("nclr.gamePanel.layoutEdit")
+                    Button { model.action("close", [:]) } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(LauncherButtonStyle(ink: model.color("ink"), fill: model.color("raised")))
+                    .accessibilityLabel("关闭触控设置")
+                    .accessibilityIdentifier("nclr.gamePanel.close")
                 }
-                .foregroundColor(model.color("ink"))
-                .background(model.color("raised"), in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityLabel("关闭触控设置")
-                .accessibilityIdentifier("nclr.gamePanel.close")
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 10)
+                Picker("设置分组", selection: $section) {
+                    Text("视角").tag(0)
+                    Text("操作").tag(1)
+                    Text("显示").tag(2)
+                    Text("鼠标").tag(3)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("nclr.gamePanel.sections")
 
-            GamePanelScroll {
-                VStack(spacing: 12) {
-                    card {
+                VStack(alignment: .leading, spacing: compact ? 8 : 16) {
+                    switch section {
+                    case 0:
                         slider("视角灵敏度", key: "sensitivity", range: 0.5...10, fallback: 1)
                         slider("加速度灵敏度", key: "accelerationSensitivity", range: 0...2, fallback: 0)
+                    case 1:
                         slider("加宽瞄准", key: "hitbox", range: 1...2.25, fallback: 1)
                         slider("按住攻速", key: "attackSpeed", range: 0...12, fallback: 0, step: 1)
                         slider("交互减速", key: "lookDamping", range: 0.3...1, fallback: 1)
-                    }
-                    card {
+                    case 2:
                         slider("指针大小", key: "cursorScale", range: 0.5...2.5, fallback: 1)
                         slider("快捷栏大小", key: "hotbarScale", range: 0.75...1.5, fallback: 1)
+                    default:
                         Toggle("虚拟鼠标", isOn: flagBinding("virtualMouse"))
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(model.color("ink"))
@@ -193,32 +105,17 @@ private struct GamePanel: View {
                             .accessibilityIdentifier("nclr.gamePanel.virtualMouse")
                         slider("虚拟鼠标速度", key: "virtualMouseSpeed", range: 0.5...10, fallback: 1)
                     }
-                    Button { model.action("layoutEdit", [:]) } label: {
-                        Label("编辑按键布局", systemImage: "slider.horizontal.3")
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                    .buttonStyle(LauncherButtonStyle(ink: model.color("primaryInk"), fill: model.color("accent")))
-                    .accessibilityIdentifier("nclr.gamePanel.layoutEdit")
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
-                .frame(maxWidth: .infinity)
-                .fixedSize(horizontal: false, vertical: true)
+                .padding(compact ? 12 : 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(model.color("surface"), in: RoundedRectangle(cornerRadius: 16))
+                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .layoutPriority(1)
+            .padding(compact ? 12 : 16)
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+            .background(model.color("canvas"), in: RoundedRectangle(cornerRadius: 22))
+            .clipShape(RoundedRectangle(cornerRadius: 22))
         }
-        .frame(maxWidth: 560, maxHeight: .infinity, alignment: .top)
-        .background(model.color("canvas"), in: RoundedRectangle(cornerRadius: 22))
-        .clipShape(RoundedRectangle(cornerRadius: 22))
-    }
-
-    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 14, content: content)
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(model.color("surface"), in: RoundedRectangle(cornerRadius: 18))
     }
 
     private func slider(_ title: String, key: String, range: ClosedRange<Double>,
