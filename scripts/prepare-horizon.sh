@@ -197,6 +197,8 @@ touch_patches=(
     ios-touch-edit-scenes
     # Presets and sharing: touch-preset.json, touch-layout-export.json.
     ios-touch-layout-presets
+    # While the panel is open a finger clicks it like a menu, or no row answers.
+    ios-touch-hub-input
 )
 removed_touch_patches=()
 restore_touch_overlay() {
