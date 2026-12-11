@@ -45,6 +45,83 @@ final class NCLRGamePanelContent: NSObject {
     }
 }
 
+private struct GamePanelScroll<Content: View>: UIViewControllerRepresentable {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    func makeUIViewController(context: Context) -> GamePanelScrollController<Content> {
+        GamePanelScrollController(content: content)
+    }
+
+    func updateUIViewController(_ controller: GamePanelScrollController<Content>, context: Context) {
+        controller.host.rootView = content
+        controller.host.view.invalidateIntrinsicContentSize()
+        controller.view.setNeedsLayout()
+    }
+}
+
+private final class GamePanelScrollView: UIScrollView {
+    override func touchesShouldCancel(in view: UIView) -> Bool { true }
+}
+
+private final class GamePanelScrollController<Content: View>: UIViewController {
+    let host: UIHostingController<Content>
+    private let scroll = GamePanelScrollView()
+    private var contentHeight: NSLayoutConstraint!
+
+    init(content: Content) {
+        host = UIHostingController(rootView: content)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.alwaysBounceVertical = true
+        scroll.showsVerticalScrollIndicator = true
+        scroll.isDirectionalLockEnabled = true
+        scroll.delaysContentTouches = true
+        scroll.canCancelContentTouches = true
+        scroll.contentInsetAdjustmentBehavior = .never
+        view.addSubview(scroll)
+        addChild(host)
+        host.view.backgroundColor = .clear
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(host.view)
+        contentHeight = host.view.heightAnchor.constraint(equalToConstant: 1)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            host.view.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            host.view.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            host.view.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+            contentHeight,
+        ])
+        host.didMove(toParent: self)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let width = scroll.bounds.width
+        guard width > 0 else { return }
+        let size = host.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        let height = max(1, ceil(size.height))
+        if abs(contentHeight.constant - height) > 0.5 {
+            contentHeight.constant = height
+        }
+    }
+}
+
 private struct GamePanel: View {
     @ObservedObject var model: LauncherPageModel
 
@@ -77,7 +154,7 @@ private struct GamePanel: View {
             .padding(.top, 12)
             .padding(.bottom, 10)
 
-            ScrollView(.vertical, showsIndicators: true) {
+            GamePanelScroll {
                 VStack(spacing: 12) {
                     card {
                         slider("视角灵敏度", key: "sensitivity", range: 0.5...10, fallback: 1)
