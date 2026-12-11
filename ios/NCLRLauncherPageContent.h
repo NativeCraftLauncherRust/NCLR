@@ -13,14 +13,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)updateValues:(NSDictionary<NSString *, id> *)values;
 @end
 
-@interface NCLRGamePanelContent : NSObject
-@property (nonatomic, readonly) UIViewController *controller;
-- (instancetype)initWithValues:(NSDictionary<NSString *, id> *)values
-                        colors:(NSDictionary<NSString *, UIColor *> *)colors
-                        action:(void (^)(NSString *name, NSDictionary<NSString *, id> *values))action;
-- (void)updateValues:(NSDictionary<NSString *, id> *)values;
-@end
-
 @interface NCLRLauncherModalToolbar : NSObject
 - (instancetype)initWithTitle:(NSString *)title
                       content:(UIView *)content

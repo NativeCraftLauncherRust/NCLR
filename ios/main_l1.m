@@ -49,17 +49,12 @@ extern void horizon_ios_gamepad_state(uint32_t buttons, float left_x, float left
 extern void horizon_ios_gamepad_device(int family);
 extern unsigned long long horizon_ios_take_rumble(void);
 extern void horizon_ios_set_touch_option(int option, double value);
-extern void horizon_ios_set_touch_hub(int open);
-extern unsigned int horizon_ios_take_touch_hub_action(void);
-extern unsigned long long horizon_ios_take_hub_value(void);
 extern void horizon_ios_set_virtual_mouse_speed(double speed);
 extern void horizon_ios_text_commit(const char *text);
 extern void horizon_ios_set_text_input_hooks(void (*begin)(void), void (*end)(void));
 extern void horizon_ios_touch(uint64_t touch_id, int phase, double x, double y);
 extern void horizon_ios_set_virtual_mouse(int active);
 extern void horizon_ios_set_virtual_mouse_mode(int enabled);
-
-static BOOL NCLRNativeModalActive(void);
 
 static BOOL NCLRPointerLockWanted = NO;
 static BOOL NCLRHardwareGameActive = NO;
@@ -1039,7 +1034,6 @@ static void NCLRLogLegacyTouchEvent(UIEvent *event, UIWindow *overlay, UIWindow 
 }
 
 - (void)forwardTouches:(NSSet<UITouch *> *)touches phase:(NSInteger)phase {
-    if (NCLRNativeModalActive() && phase != 3) return;
     UIView *view = self.gameView;
     if (!view) {
         for (UITouch *touch in touches) [self logLegacyTouchResult:@"no game view" touch:touch phase:phase];
@@ -1085,7 +1079,7 @@ static void NCLRLogLegacyTouchEvent(UIEvent *event, UIWindow *overlay, UIWindow 
 
 - (void)dispatchLegacyTouchEvent:(UIEvent *)event {
     UIWindow *overlay = self.window;
-    if (!overlay || overlay.hidden || NCLRNativeModalActive() || event.type != UIEventTypeTouches) return;
+    if (!overlay || overlay.hidden || event.type != UIEventTypeTouches) return;
     NSSet<UITouch *> *touches = [event touchesForWindow:overlay];
     if (touches.count == 0) return;
     UIWindow *gameWindow = self.gameView.window;
@@ -1120,7 +1114,6 @@ static void NCLRLogLegacyTouchEvent(UIEvent *event, UIWindow *overlay, UIWindow 
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
-    if (NCLRNativeModalActive()) return;
     UIWindow *window = self.gameView.window;
     if (window && !window.isKeyWindow) [window makeKeyWindow];
     [self forwardTouches:touches phase:0];
@@ -1664,7 +1657,6 @@ static void NCLRRefreshGamepad(void) {
     [NSRunLoop.mainRunLoop addTimer:self.buttonWatch forMode:NSRunLoopCommonModes];
     [self refreshDevices];
     [NCLRVirtualMouse.shared start];
-    [NCLRGameBubble.shared start];
 }
 
 - (void)stop {
@@ -1677,7 +1669,6 @@ static void NCLRRefreshGamepad(void) {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self removeTouchBridge];
     [NCLRVirtualMouse.shared stop];
-    [NCLRGameBubble.shared stop];
     [self detachKeyboard:YES];
     NCLRStopGamepad();
     [self refreshPointerLock];
@@ -1763,7 +1754,6 @@ static void NCLRRefreshGamepad(void) {
 }
 
 - (void)setTouchOverlayEnabled:(BOOL)enabled {
-    enabled = enabled && !NCLRNativeModalActive();
     if (!enabled) [self.touchForwarder cancelActiveTouches];
     self.touchOverlayWindow.hidden = !enabled || self.touchForwarder == nil;
 }
@@ -1773,7 +1763,7 @@ static void NCLRRefreshGamepad(void) {
 /// reports) use it, so a window created a moment ago does not depend on the
 /// scene list catching up.
 - (void)ensureTouchBridgeOnWindow:(UIWindow *)window {
-    if (!NCLRHardwareGameActive || !NCLRNeedsTouchBridge() || NCLRNativeModalActive()) return;
+    if (!NCLRHardwareGameActive || !NCLRNeedsTouchBridge()) return;
     if (!window || window.hidden || window.alpha < 0.01) {
         static BOOL logged;
         if (!logged && self.running) {
@@ -1856,21 +1846,7 @@ static void NCLRRefreshGamepad(void) {
     if (NCLRGamepadProfile && NCLRHardwareGameActive) {
         [NCLRPadHaptics playPendingPulseForPad:NCLRGamepadProfile];
     }
-    unsigned int hubAction = horizon_ios_take_touch_hub_action();
-    if (hubAction != 0) {
-        [NCLRGameBubble.shared handleHubAction:hubAction];
-    }
-    unsigned long long hubValue = horizon_ios_take_hub_value();
-    if (hubValue != 0) {
-        union {
-            unsigned int bits;
-            float value;
-        } unpack;
-        unpack.bits = (unsigned int)(hubValue >> 16);
-        if ((hubValue & 0xFFFFu) == 1) {
-            [NCLRGameBubble.shared applyVirtualMouseSpeed:unpack.value];
-        }
-    }
+    [NCLRVirtualMouse.shared attach];
 }
 
 - (void)updatePadEscapeResponderInView:(UIView *)view {
@@ -1891,7 +1867,7 @@ static void NCLRRefreshGamepad(void) {
 - (void)refreshPointerLock {
     UIWindow *window = [self keyWindowForPointer];
     UIWindowScene *scene = window.windowScene;
-    BOOL focused = self.running && NCLRHardwareGameActive && !NCLRNativeModalActive() && window.isKeyWindow &&
+    BOOL focused = self.running && NCLRHardwareGameActive && window.isKeyWindow &&
         [NSStringFromClass(window.class) containsString:@"Winit"] &&
         scene.activationState == UISceneActivationStateForegroundActive &&
         UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
@@ -2277,7 +2253,6 @@ static void NCLRRefreshGamepad(void) {
     self.phoneMouseCaptured = YES;
     [self.touchForwarder cancelActiveTouches];
     [NCLRVirtualMouse.shared stop];
-    [NCLRGameBubble.shared stop];
     horizon_ios_set_locked_mouse_cursor(1);
     if (!self.mouseLook) [self publishMenuCursorInView:self.gamePointerWindow.rootViewController.view];
     NCLRLog(@"input: iPhone game mouse captured from GameController");
@@ -2509,7 +2484,6 @@ static void NCLRRefreshGamepad(void) {
     [NSRunLoop.mainRunLoop addTimer:self.buttonWatch forMode:NSRunLoopCommonModes];
     [self refreshDevices];
     [NCLRVirtualMouse.shared start];
-    [NCLRGameBubble.shared start];
 }
 
 - (void)stop {
@@ -2522,7 +2496,6 @@ static void NCLRRefreshGamepad(void) {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self removeTouchBridge];
     [NCLRVirtualMouse.shared stop];
-    [NCLRGameBubble.shared stop];
     [self detachKeyboard:YES];
     [self detachMouse];
     NCLRStopGamepad();
@@ -2594,7 +2567,6 @@ static void NCLRRefreshGamepad(void) {
 }
 
 - (void)setTouchOverlayEnabled:(BOOL)enabled {
-    enabled = enabled && !NCLRNativeModalActive();
     if (!enabled) {
         [self.touchForwarder cancelActiveTouches];
         if (self.touchForwarder.mouseContact) {
@@ -2606,7 +2578,7 @@ static void NCLRRefreshGamepad(void) {
 }
 
 - (void)ensureTouchBridgeOnWindow:(UIWindow *)window {
-    if (!NCLRHardwareGameActive || !NCLRNeedsTouchBridge() || NCLRNativeModalActive()) return;
+    if (!NCLRHardwareGameActive || !NCLRNeedsTouchBridge()) return;
     if (!window || window.hidden || window.alpha < 0.01) {
         static BOOL logged;
         if (!logged && self.running) {
@@ -2665,7 +2637,7 @@ static void NCLRRefreshGamepad(void) {
 - (void)refreshPointerLock {
     UIWindow *window = [self keyWindowForPointer];
     UIWindowScene *scene = window.windowScene;
-    BOOL focused = self.running && NCLRHardwareGameActive && !NCLRNativeModalActive() && window.isKeyWindow &&
+    BOOL focused = self.running && NCLRHardwareGameActive && window.isKeyWindow &&
         [NSStringFromClass(window.class) containsString:@"Winit"] &&
         scene.activationState == UISceneActivationStateForegroundActive &&
         UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
@@ -3055,7 +3027,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 
 - (void)attach {
     BOOL enabled = NCLRVirtualMouseMode && NCLRHardwareGameActive &&
-        NCLRHardwareInput.shared.running && !NCLRNativeModalActive() &&
+        NCLRHardwareInput.shared.running &&
         UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
     horizon_ios_set_virtual_mouse_mode(enabled ? 1 : 0);
     horizon_ios_set_virtual_mouse_speed(NCLRMouseSensitivity);
@@ -3093,9 +3065,9 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 }
 
 - (void)refresh {
-    if (NCLRVirtualMouseMode || NCLRNativeModalActive() ||
+    if (NCLRVirtualMouseMode ||
         UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
-        // The engine virtual pointer or native modal owns these contacts.
+        // The engine virtual pointer owns these contacts.
         [self detach];
         return;
     }
@@ -3131,7 +3103,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
        shouldReceiveTouch:(UITouch *)touch {
     (void)gestureRecognizer;
-    if (NCLRNativeModalActive() || NCLRVirtualMouseMode) return NO;
+    if (NCLRVirtualMouseMode) return NO;
     for (UIView *view = touch.view; view; view = view.superview) {
         if ([view isKindOfClass:UIControl.class] || [view isKindOfClass:UITextView.class]) return NO;
     }
@@ -3148,7 +3120,7 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 - (void)panned:(UIPanGestureRecognizer *)pan {
     // Only a screen that owns the fingers scrolls: in the world two fingers
     // are the game's own touch controls.
-    if (NCLRNativeModalActive() || NCLRVirtualMouseMode || !horizon_ios_menu_open()) return;
+    if (NCLRVirtualMouseMode || !horizon_ios_menu_open()) return;
     UIView *view = pan.view;
     if (!view) return;
     CGPoint translation = [pan translationInView:view];
@@ -3173,554 +3145,6 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
     }
 }
 @end
-
-/// The bubble's own window: it sits above the game's, and only the bubble and
-/// its panel take touches (the container says nil elsewhere, so the rest of
-/// the screen stays with the game).
-@interface NCLRBubbleContainer : UIView
-@end
-
-@implementation NCLRBubbleContainer
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *view = [super hitTest:point withEvent:event];
-    return view == self ? nil : view;
-}
-@end
-
-@interface NCLRBubbleController : UIViewController
-@property (nonatomic, copy) dispatch_block_t onAppear;
-@end
-
-@implementation NCLRBubbleController
-- (void)loadView {
-    self.view = [[NCLRBubbleContainer alloc] initWithFrame:CGRectZero];
-    self.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.view.backgroundColor = UIColor.clearColor;
-}
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskLandscape;
-}
-- (BOOL)shouldAutorotate { return YES; }
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    UIWindow *window = self.view.window;
-    if (window && !CGSizeEqualToSize(self.view.bounds.size, window.bounds.size)) {
-        NCLRLog(@"panel geometry: correcting root=%@ window=%@",
-                NSStringFromCGRect(self.view.bounds), NSStringFromCGRect(window.bounds));
-        self.view.frame = window.bounds;
-    }
-}
-- (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];
-    if (self.onAppear) self.onAppear();
-}
-@end
-
-@interface NCLRBubbleWindow : UIWindow
-@property (nonatomic, assign) BOOL editorAllowsKeyWindow;
-@end
-
-@implementation NCLRBubbleWindow
-- (BOOL)canBecomeKeyWindow {
-    return self.editorAllowsKeyWindow;
-}
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *view = [super hitTest:point withEvent:event];
-    return view == self ? nil : view;
-}
-@end
-
-/// The bubble's circle: it moves itself from raw touches, so no gesture
-/// recognizer has to win against the game view under it.
-@interface NCLRBubbleView : UIView
-@property (nonatomic, copy) void (^onTap)(void);
-@property (nonatomic, copy) void (^onHold)(void);
-@property (nonatomic, copy) void (^onDrag)(CGPoint delta);
-@property (nonatomic, copy) void (^onDragEnd)(void);
-@end
-
-@implementation NCLRBubbleView {
-    CGPoint _start;
-    CGPoint _last;
-    BOOL _dragging;
-    BOOL _held;
-    NSTimer *_holdTimer;
-}
-
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    (void)event;
-    UITouch *touch = touches.anyObject;
-    if (!touch) return;
-    _start = [touch locationInView:self.superview];
-    _last = _start;
-    _dragging = NO;
-    _held = NO;
-    [_holdTimer invalidate];
-    _holdTimer = [NSTimer scheduledTimerWithTimeInterval:0.6
-                                                 repeats:NO
-                                                   block:^(NSTimer *timer) {
-                                                       (void)timer;
-                                                       if (self->_dragging || self->_held) return;
-                                                       self->_held = YES;
-                                                       if (self.onHold) self.onHold();
-                                                   }];
-}
-
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    (void)event;
-    UITouch *touch = touches.anyObject;
-    if (!touch || _held) return;
-    CGPoint point = [touch locationInView:self.superview];
-    if (!_dragging) {
-        CGFloat dx = point.x - _start.x;
-        CGFloat dy = point.y - _start.y;
-        if (dx * dx + dy * dy < 64.0) return;
-        _dragging = YES;
-        [_holdTimer invalidate];
-    }
-    CGPoint delta = CGPointMake(point.x - _last.x, point.y - _last.y);
-    _last = point;
-    if (self.onDrag) self.onDrag(delta);
-}
-
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    (void)touches;
-    (void)event;
-    [_holdTimer invalidate];
-    _holdTimer = nil;
-    if (_dragging) {
-        if (self.onDragEnd) self.onDragEnd();
-    } else if (!_held) {
-        if (self.onTap) self.onTap();
-    }
-}
-
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    (void)touches;
-    (void)event;
-    [_holdTimer invalidate];
-    _holdTimer = nil;
-    if (_dragging && self.onDragEnd) self.onDragEnd();
-}
-@end
-
-static NSString *NCLRActiveTouchController(void);
-static NCLRTouchpadProfile *NCLRReadTouchpadProfile(void);
-static void NCLRSyncKeymapSensitivity(CGFloat sensitivity);
-static NSDictionary<NSString *, UIColor *> *NCLRLauncherPageColors(void);
-static void NCLRPresentGameLayoutEditor(UIViewController *presenter);
-static void NCLRSaveGameMouseSpeed(CGFloat speed);
-
-/// Hosts the game's native settings card above the game window.
-@interface NCLRGameBubble : NSObject
-@property (nonatomic, strong) UIView *bubble;
-@property (nonatomic, strong) UIView *panel;
-@property (nonatomic, strong) NCLRGamePanelContent *panelContent;
-@property (nonatomic, strong) NCLRBubbleWindow *window;
-@property (nonatomic, strong) NSTimer *timer;
-@property (nonatomic, weak) UIWindow *previousKeyWindow;
-@property (nonatomic, assign) BOOL engineHubOpen;
-@property (nonatomic, assign) BOOL editingLayout;
-+ (instancetype)shared;
-- (void)start;
-- (void)stop;
-- (void)handleHubAction:(unsigned int)action;
-- (void)applyVirtualMouseSpeed:(CGFloat)speed;
-- (void)closeEngineHub;
-- (void)writeKeymapValue:(id)value forKey:(NSString *)key;
-- (void)layoutEditorReturned;
-@end
-
-@implementation NCLRGameBubble
-
-+ (instancetype)shared {
-    static NCLRGameBubble *bubble;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ bubble = [[NCLRGameBubble alloc] init]; });
-    return bubble;
-}
-
-- (UIWindow *)gameWindow {
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:UIWindowScene.class]) continue;
-        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-            if (window.hidden || window.alpha < 0.01) continue;
-            if (![NSStringFromClass(window.class) containsString:@"Winit"]) continue;
-            return window;
-        }
-    }
-    return nil;
-}
-
-- (void)start {
-    if (self.timer) return;
-    self.timer = [NSTimer timerWithTimeInterval:0.5
-                                         target:self
-                                       selector:@selector(tick:)
-                                       userInfo:nil
-                                        repeats:YES];
-    [NSRunLoop.mainRunLoop addTimer:self.timer forMode:NSRunLoopCommonModes];
-    NCLRLog(@"bubble: start");
-    horizon_ios_set_virtual_mouse_speed(NCLRMouseSensitivity);
-    [self attach];
-}
-
-- (void)stop {
-    [self.timer invalidate];
-    self.timer = nil;
-    [self closeEngineHub];
-    [self removeBubbleWindow];
-}
-
-- (void)tick:(NSTimer *)timer {
-    (void)timer;
-    [self attach];
-    [NCLRVirtualMouse.shared attach];
-    [self restoreInputOwnership];
-    [self updateBubbleVisibility];
-}
-
-- (void)restoreInputOwnership {
-    if (!self.engineHubOpen && !self.editingLayout) return;
-    NCLRHardwareInput *input = NCLRHardwareInput.shared;
-    [input setTouchOverlayEnabled:NO];
-    [input releaseAllButtons];
-    [NCLRVirtualMouse.shared attach];
-    [NCLRMenuWheel.shared refresh];
-    BOOL foreground = UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
-        self.window.windowScene.activationState == UISceneActivationStateForegroundActive;
-    self.window.editorAllowsKeyWindow = foreground;
-    if (foreground && !self.window.isKeyWindow) [self.window makeKeyWindow];
-    [input refreshPointerLock];
-}
-
-- (void)updateBubbleVisibility {
-    BOOL visible = horizon_ios_menu_open() != 0 || self.panel != nil || self.editingLayout;
-    self.bubble.hidden = !visible;
-}
-
-- (void)attach {
-    UIWindow *game = [self gameWindow];
-    if (!game) return;
-    UIWindowScene *scene = game.windowScene;
-    if (!scene) return;
-    if (self.window && self.window.windowScene == scene) {
-        CGRect bounds = scene.coordinateSpace.bounds;
-        if (!CGRectEqualToRect(self.window.frame, bounds)) self.window.frame = bounds;
-        UIView *rootView = self.window.rootViewController.view;
-        if (!CGSizeEqualToSize(rootView.bounds.size, self.window.bounds.size)) {
-            rootView.frame = self.window.bounds;
-        }
-        return;
-    }
-    [self removeBubbleWindow];
-    NCLRBubbleWindow *window = [[NCLRBubbleWindow alloc] initWithWindowScene:scene];
-    window.frame = scene.coordinateSpace.bounds;
-    window.windowLevel = UIWindowLevelNormal + 2;
-    window.backgroundColor = UIColor.clearColor;
-    NCLRBubbleController *root = [NCLRBubbleController new];
-    __weak NCLRGameBubble *weakBubble = self;
-    root.onAppear = ^{ [weakBubble layoutEditorReturned]; };
-    window.rootViewController = root;
-    window.hidden = NO;
-    self.window = window;
-    UIView *host = window.rootViewController.view;
-    host.frame = window.bounds;
-    CGFloat size = 52.0;
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    CGFloat x = [defaults doubleForKey:@"NCLRBubbleX"];
-    CGFloat y = [defaults doubleForKey:@"NCLRBubbleY"];
-    if (x <= 0.0 || y <= 0.0) {
-        x = host.bounds.size.width - size - 18.0;
-        y = host.bounds.size.height * 0.28;
-    }
-    NCLRBubbleView *bubble = [[NCLRBubbleView alloc] initWithFrame:CGRectMake(x, y, size, size)];
-    bubble.layer.cornerRadius = size / 2.0;
-    bubble.clipsToBounds = YES;
-    bubble.layer.borderWidth = 1.0;
-    bubble.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.55].CGColor;
-    bubble.backgroundColor = [UIColor colorWithRed:0.55 green:0.92 blue:0.80 alpha:0.95];
-    bubble.userInteractionEnabled = YES;
-    NSString *icon = [NSBundle.mainBundle pathForResource:@"NCLRBubble" ofType:@"jpg"];
-    UIImage *image = icon ? [UIImage imageWithContentsOfFile:icon] : nil;
-    if (image) {
-        UIImageView *face = [[UIImageView alloc] initWithImage:image];
-        face.frame = bubble.bounds;
-        face.contentMode = UIViewContentModeScaleAspectFill;
-        face.userInteractionEnabled = NO;
-        [bubble addSubview:face];
-    } else {
-        UILabel *letter = [[UILabel alloc] initWithFrame:bubble.bounds];
-        letter.text = @"N";
-        letter.textAlignment = NSTextAlignmentCenter;
-        letter.font = [UIFont systemFontOfSize:26.0 weight:UIFontWeightBold];
-        letter.textColor = UIColor.whiteColor;
-        letter.userInteractionEnabled = NO;
-        [bubble addSubview:letter];
-    }
-    __weak NCLRGameBubble *weakSelf = self;
-    bubble.onTap = ^{
-        [weakSelf tapped:nil];
-    };
-    bubble.onHold = ^{
-        [weakSelf held];
-    };
-    bubble.onDrag = ^(CGPoint delta) {
-        [weakSelf draggedBy:delta];
-    };
-    bubble.onDragEnd = ^{
-        [weakSelf dragEnded];
-    };
-    [host addSubview:bubble];
-    self.bubble = bubble;
-    [self updateBubbleVisibility];
-    NCLRLog(@"bubble: window %@ at %.0f,%.0f (host %.0f x %.0f)",
-            NSStringFromClass(window.class), x, y, host.bounds.size.width,
-            host.bounds.size.height);
-}
-
-- (void)removeBubbleWindow {
-    self.editingLayout = NO;
-    ((NCLRBubbleController *)self.window.rootViewController).onAppear = nil;
-    [self.window.rootViewController dismissViewControllerAnimated:NO completion:nil];
-    [self closeEngineHub];
-    [self.bubble removeFromSuperview];
-    self.bubble = nil;
-    self.window.hidden = YES;
-    self.window = nil;
-}
-
-- (void)draggedBy:(CGPoint)delta {
-    UIWindow *host = self.window;
-    if (!host || !self.bubble) return;
-    CGFloat size = self.bubble.bounds.size.width;
-    CGFloat x = MIN(MAX(self.bubble.frame.origin.x + delta.x, 0.0), host.bounds.size.width - size);
-    CGFloat y = MIN(MAX(self.bubble.frame.origin.y + delta.y, 0.0), host.bounds.size.height - size);
-    self.bubble.frame = CGRectMake(x, y, size, size);
-}
-
-- (void)dragEnded {
-    if (!self.bubble) return;
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    [defaults setDouble:self.bubble.frame.origin.x forKey:@"NCLRBubbleX"];
-    [defaults setDouble:self.bubble.frame.origin.y forKey:@"NCLRBubbleY"];
-    NCLRLog(@"bubble: moved to %.0f,%.0f", self.bubble.frame.origin.x,
-            self.bubble.frame.origin.y);
-}
-
-- (void)held {
-    [self tapped:nil];
-}
-
-- (void)tapped:(id)sender {
-    (void)sender;
-    if (self.editingLayout) return;
-    if (self.panel) [self closeEngineHub];
-    else [self openPanel];
-}
-
-- (void)applyVirtualMouseSpeed:(CGFloat)speed {
-    NCLRMouseSensitivity = MAX(0.5, MIN(10.0, speed));
-    NCLRSaveGameMouseSpeed(NCLRMouseSensitivity);
-    horizon_ios_set_virtual_mouse_speed(NCLRMouseSensitivity);
-    [self.panelContent updateValues:@{@"virtualMouseSpeed": @(NCLRMouseSensitivity)}];
-}
-
-- (void)closeEngineHub {
-    if (self.editingLayout) return;
-    UIViewController *child = self.panelContent.controller;
-    [child willMoveToParentViewController:nil];
-    [child.view removeFromSuperview];
-    [child removeFromParentViewController];
-    self.panelContent = nil;
-    [self.panel removeFromSuperview];
-    self.panel = nil;
-    self.engineHubOpen = NO;
-    horizon_ios_set_touch_hub(0);
-    self.window.editorAllowsKeyWindow = NO;
-    UIWindow *game = self.previousKeyWindow ?: [self gameWindow];
-    self.previousKeyWindow = nil;
-    BOOL foreground = UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
-        game.windowScene.activationState == UISceneActivationStateForegroundActive;
-    if (foreground && !game.hidden && NCLRHardwareInput.shared.running && NCLRHardwareGameActive) {
-        [game makeKeyWindow];
-        [NCLRHardwareInput.shared ensureTouchBridgeOnWindow:game];
-        [NCLRHardwareInput.shared setTouchOverlayEnabled:YES];
-    }
-    [NCLRVirtualMouse.shared refresh];
-    [self updateBubbleVisibility];
-}
-
-- (void)handleHubAction:(unsigned int)action {
-    if (action == 1) {
-        NCLRVirtualMouseMode = !NCLRVirtualMouseMode;
-        [self writeKeymapValue:@(NCLRVirtualMouseMode) forKey:@"virtualMouse"];
-        [NCLRVirtualMouse.shared refresh];
-    } else if (action == 2) {
-        [self closeEngineHub];
-    }
-}
-
-- (NSString *)keymapPath {
-    return [NCLRDocuments() stringByAppendingPathComponent:@"keymap.json"];
-}
-
-- (NSMutableDictionary *)keymap {
-    NSData *data = [NSData dataWithContentsOfFile:[self keymapPath]];
-    id json = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil] : nil;
-    return [json isKindOfClass:NSMutableDictionary.class] ? json : [NSMutableDictionary dictionary];
-}
-
-- (void)writeKeymapValue:(id)value forKey:(NSString *)key {
-    NSMutableDictionary *json = [self keymap];
-    [json removeObjectForKey:@"invertY"];
-    [json removeObjectForKey:@"useOnce"];
-    json[key] = value;
-    NSData *data = [NSJSONSerialization dataWithJSONObject:json options:NSJSONWritingPrettyPrinted error:nil];
-    [data writeToFile:[self keymapPath] atomically:YES];
-}
-
-- (NSDictionary *)panelValues {
-    NSDictionary *json = [self keymap];
-    CGFloat sensitivity = [NCLRActiveTouchController() isEqualToString:@"touchpad"]
-        ? NCLRReadTouchpadProfile().sensitivity : 1.0;
-    NSMutableDictionary *values = [@{
-        @"sensitivity": @(sensitivity), @"accelerationSensitivity": @0,
-        @"hitbox": @1, @"attackSpeed": @0, @"cursorScale": @1,
-        @"lookDamping": @1,
-        @"virtualMouseSpeed": @(NCLRMouseSensitivity),
-        @"virtualMouse": @(NCLRVirtualMouseMode),
-    } mutableCopy];
-    for (NSString *key in @[@"sensitivity", @"accelerationSensitivity", @"hitbox",
-                            @"attackSpeed", @"cursorScale", @"lookDamping"]) {
-        NSNumber *number = json[key];
-        if ([number isKindOfClass:NSNumber.class] && isfinite(number.doubleValue)) values[key] = number;
-    }
-    return values;
-}
-
-- (void)openPanel {
-    UIViewController *root = self.window.rootViewController;
-    if (!root || self.panel) return;
-    UIView *shade = [[UIView alloc] init];
-    shade.translatesAutoresizingMaskIntoConstraints = NO;
-    shade.backgroundColor = [UIColor colorWithWhite:0 alpha:0.48];
-    UIControl *dismissBackground = [[UIControl alloc] init];
-    dismissBackground.translatesAutoresizingMaskIntoConstraints = NO;
-    [dismissBackground addTarget:self action:@selector(closeEngineHub) forControlEvents:UIControlEventTouchUpInside];
-    [shade addSubview:dismissBackground];
-    [NSLayoutConstraint activateConstraints:@[
-        [dismissBackground.leadingAnchor constraintEqualToAnchor:shade.leadingAnchor],
-        [dismissBackground.trailingAnchor constraintEqualToAnchor:shade.trailingAnchor],
-        [dismissBackground.topAnchor constraintEqualToAnchor:shade.topAnchor],
-        [dismissBackground.bottomAnchor constraintEqualToAnchor:shade.bottomAnchor],
-    ]];
-    [root.view addSubview:shade];
-    [NSLayoutConstraint activateConstraints:@[
-        [shade.leadingAnchor constraintEqualToAnchor:root.view.leadingAnchor],
-        [shade.trailingAnchor constraintEqualToAnchor:root.view.trailingAnchor],
-        [shade.topAnchor constraintEqualToAnchor:root.view.topAnchor],
-        [shade.bottomAnchor constraintEqualToAnchor:root.view.bottomAnchor],
-    ]];
-    __weak typeof(self) weakSelf = self;
-    self.panelContent = [[NCLRGamePanelContent alloc] initWithValues:[self panelValues]
-        colors:NCLRLauncherPageColors() action:^(NSString *name, NSDictionary *values) {
-            NCLRLog(@"panel action: %@ values=%@", name, values);
-            if ([name isEqualToString:@"close"]) [weakSelf closeEngineHub];
-            else if ([name isEqualToString:@"layoutEdit"]) [weakSelf openNativeLayoutEditor];
-            else if ([name isEqualToString:@"setting"]) [weakSelf changePanelSetting:values];
-        }];
-    UIViewController *child = self.panelContent.controller;
-    [root addChildViewController:child];
-    child.view.translatesAutoresizingMaskIntoConstraints = NO;
-    child.view.backgroundColor = UIColor.clearColor;
-    [shade addSubview:child.view];
-    UILayoutGuide *safe = root.view.safeAreaLayoutGuide;
-    NSLayoutConstraint *preferredWidth = [child.view.widthAnchor constraintEqualToConstant:560.0];
-    preferredWidth.priority = UILayoutPriorityDefaultHigh;
-    [NSLayoutConstraint activateConstraints:@[
-        preferredWidth,
-        [child.view.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor constant:-24.0],
-        [child.view.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
-        [child.view.topAnchor constraintEqualToAnchor:safe.topAnchor constant:12.0],
-        [child.view.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-12.0],
-    ]];
-    [child didMoveToParentViewController:root];
-    self.panel = shade;
-    self.previousKeyWindow = [self gameWindow];
-    self.engineHubOpen = YES;
-    horizon_ios_set_touch_hub(1);
-    [self restoreInputOwnership];
-    [root.view bringSubviewToFront:self.bubble];
-}
-
-- (void)changePanelSetting:(NSDictionary *)values {
-    NSString *key = values[@"key"];
-    NSNumber *number = values[@"value"];
-    if (![key isKindOfClass:NSString.class] || ![number isKindOfClass:NSNumber.class] ||
-        !isfinite(number.doubleValue)) return;
-    if ([key isEqualToString:@"virtualMouse"]) {
-        NCLRVirtualMouseMode = number.boolValue;
-        [self writeKeymapValue:@(NCLRVirtualMouseMode) forKey:key];
-        NCLRSaveGameMouseSpeed(NCLRMouseSensitivity);
-        [NCLRVirtualMouse.shared refresh];
-    } else if ([key isEqualToString:@"virtualMouseSpeed"]) {
-        [self applyVirtualMouseSpeed:number.doubleValue];
-    } else {
-        NSDictionary *options = @{@"hitbox": @1, @"attackSpeed": @2, @"sensitivity": @4,
-                                  @"cursorScale": @6,
-                                  @"lookDamping": @8, @"accelerationSensitivity": @11};
-        NSDictionary *minimums = @{@"hitbox": @1, @"attackSpeed": @0, @"sensitivity": @0.5,
-                                   @"cursorScale": @0.5,
-                                   @"lookDamping": @0.3, @"accelerationSensitivity": @0};
-        NSDictionary *maximums = @{@"hitbox": @2.25, @"attackSpeed": @12, @"sensitivity": @10,
-                                   @"cursorScale": @2.5,
-                                   @"lookDamping": @1, @"accelerationSensitivity": @2};
-        NSNumber *option = options[key];
-        if (!option) return;
-        CGFloat value = MAX([minimums[key] doubleValue], MIN([maximums[key] doubleValue], number.doubleValue));
-        if ([key isEqualToString:@"attackSpeed"]) {
-            value = round(value);
-            if (value > 0 && value < 5) value = 5;
-        }
-        [self writeKeymapValue:@(value) forKey:key];
-        if ([key isEqualToString:@"sensitivity"]) {
-            NCLRSyncKeymapSensitivity(value);
-            if ([NCLRActiveTouchController() isEqualToString:@"touchpad"]) {
-                NCLRTouchpadProfile *profile = NCLRReadTouchpadProfile();
-                profile.sensitivity = value;
-                [profile saveWithError:nil];
-            }
-        }
-        horizon_ios_set_touch_option(option.intValue, value);
-    }
-    [self.panelContent updateValues:[self panelValues]];
-}
-
-- (void)openNativeLayoutEditor {
-    UIViewController *root = self.window.rootViewController;
-    if (self.editingLayout || root.presentedViewController) return;
-    self.editingLayout = YES;
-    self.panel.hidden = YES;
-    [self restoreInputOwnership];
-    NCLRPresentGameLayoutEditor(root);
-}
-
-- (void)layoutEditorReturned {
-    if (!self.editingLayout || self.window.rootViewController.presentedViewController) return;
-    self.editingLayout = NO;
-    [self restoreInputOwnership];
-    self.panel.hidden = NO;
-    [self.panelContent updateValues:[self panelValues]];
-    horizon_ios_set_touch_option(12, 1.0);
-}
-
-@end
-
-static BOOL NCLRNativeModalActive(void) {
-    NCLRGameBubble *bubble = NCLRGameBubble.shared;
-    return bubble.engineHubOpen || bubble.editingLayout;
-}
 
 @interface NCLRMod : NSObject
 @property (nonatomic, copy) NSString *name;
@@ -3992,9 +3416,6 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
 - (void)resetLayout;
 @end
 
-static void NCLRSyncKeymapSensitivity(CGFloat sensitivity) {
-    NCLRKeymap.shared.sensitivity = sensitivity;
-}
 
 @implementation NCLRKeymap
 + (instancetype)shared {
@@ -9627,28 +9048,6 @@ static BOOL NCLRIsKeyboardKey(NSString *picked) {
 }
 @end
 
-static void NCLRPresentGameLayoutEditor(UIViewController *presenter) {
-    BOOL touchpad = [NCLRActiveTouchController() isEqualToString:@"touchpad"];
-    UIViewController *editor;
-    if (touchpad) {
-        editor = [[NCLRTouchpadEditorController alloc] initWithProfile:NCLRReadTouchpadProfile()
-                                                                             palette:NCLRLauncherPalette()];
-    } else {
-        [NCLRKeymap.shared load];
-        editor = [[NCLRKeymapController alloc] init];
-    }
-    editor.modalPresentationStyle = UIModalPresentationFullScreen;
-    editor.view.tintColor = NCLRAccent();
-    [presenter presentViewController:editor animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
-}
-
-static void NCLRSaveGameMouseSpeed(CGFloat speed) {
-    NCLRInputPreferences *preferences = NCLRInputPreferences.shared;
-    preferences.mouseSensitivity = speed;
-    preferences.virtualMouse = NCLRVirtualMouseMode;
-    [preferences save];
-}
-
 #pragma mark - Root
 
 typedef void (^NCLRResourceReport)(NSString *line, float progress);
@@ -10843,26 +10242,6 @@ static void NCLRWarmUpNetwork(void) {
 
 @implementation NCLRApplication
 - (void)sendEvent:(UIEvent *)event {
-    if (event.type == UIEventTypeTouches) {
-        for (UITouch *touch in event.allTouches) {
-            UIWindow *window = touch.window ?: touch.view.window;
-            if ([window isKindOfClass:NCLRBubbleWindow.class]) {
-                if (touch.phase == UITouchPhaseBegan || touch.phase == UITouchPhaseEnded ||
-                    touch.phase == UITouchPhaseCancelled) {
-                    NSMutableArray<NSString *> *path = [NSMutableArray array];
-                    for (UIView *view = touch.view; view && path.count < 10; view = view.superview) {
-                        [path addObject:NSStringFromClass(view.class)];
-                    }
-                    NCLRLog(@"panel touch: phase=%ld key=%d path=%@", (long)touch.phase,
-                            window.isKeyWindow, [path componentsJoinedByString:@" > "]);
-                }
-            }
-        }
-    }
-    if (NCLRNativeModalActive()) {
-        [super sendEvent:event];
-        return;
-    }
     NCLRHardwareInput *input = NCLRHardwareInput.shared;
     BOOL legacyTouch = NCLRLegacyTouchDispatch();
     if (legacyTouch) {
