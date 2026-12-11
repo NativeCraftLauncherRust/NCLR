@@ -434,6 +434,23 @@ private struct LauncherPage: View {
                 axisRows("gyroAxes")
             }
             settingsCard(spacing: 5, horizontal: 14, vertical: 10) {
+                inputHeader("游戏内触控", icon: "slider.horizontal.3") { EmptyView() }
+                text("和游戏里悬浮球打开的面板是同一份设置；改这里，游戏内立即生效，下次启动也保留。",
+                     11, .regular, "body")
+                inputSlider("touchHitbox", value: "touchHitboxValue", valueWidth: 46)
+                inputSlider("touchAttack", value: "touchAttackValue", valueWidth: 46)
+                HStack(spacing: 12) {
+                    text("视角反转", 13, .medium, "caption")
+                    Spacer()
+                    control("touchInvert", intrinsic: true)
+                }
+                HStack(spacing: 12) {
+                    text("只放一面", 13, .medium, "caption")
+                    Spacer()
+                    control("touchUseOnce", intrinsic: true)
+                }
+            }
+            settingsCard(spacing: 5, horizontal: 14, vertical: 10) {
                 inputHeader("外接鼠标", icon: "computermouse") { EmptyView() }
                 text("键鼠接入时触控键自动隐藏。视角方向不合适时在这里校正，设置会保存。", 11, .regular, "mouseHint")
                 if !model.text("diagnostics").isEmpty {

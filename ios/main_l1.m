@@ -4027,6 +4027,29 @@ static NSDictionary *NCLRReadKeypadConfiguration(void) {
     return NCLRKeypadConfiguration([NSData dataWithContentsOfFile:NCLRKeypadPath()]);
 }
 
+/// The in-game panel's settings live in the same keymap.json the launcher
+/// edits, so both sides see one value.
+static CGFloat NCLRKeymapNumber(NSString *key, CGFloat fallback) {
+    NSNumber *value = NCLRReadKeypadConfiguration()[key];
+    return [value isKindOfClass:NSNumber.class] ? value.doubleValue : fallback;
+}
+
+static BOOL NCLRKeymapBool(NSString *key, BOOL fallback) {
+    NSDictionary *json = NCLRReadKeypadConfiguration();
+    NSNumber *value = json[key];
+    return [value isKindOfClass:NSNumber.class] ? value.boolValue : fallback;
+}
+
+static void NCLRKeymapSetValue(NSString *key, id value) {
+    NSDictionary *current = NCLRReadKeypadConfiguration() ?: @{};
+    NSMutableDictionary *json = [current mutableCopy];
+    json[key] = value;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:json
+                                                   options:NSJSONWritingPrettyPrinted
+                                                     error:nil];
+    [data writeToFile:NCLRKeypadPath() atomically:YES];
+}
+
 static BOOL NCLRInputFlag(NSDictionary *json, NSString *key) {
     NSNumber *value = json[key];
     return [value isKindOfClass:NSNumber.class] && value.boolValue;
@@ -7881,6 +7904,8 @@ static BOOL NCLRIsKeyboardKey(NSString *picked) {
 @property (nonatomic, strong) UISwitch *mouseSwapAxesSwitch;
 @property (nonatomic, strong) UISlider *mouseSensitivitySlider;
 @property (nonatomic, strong) UISegmentedControl *mouseCursorStyleControl;
+@property (nonatomic, strong) UISlider *touchHitboxSlider;
+@property (nonatomic, strong) UISlider *touchAttackSlider;
 @property (nonatomic, copy) NSString *lastMouseDiagnostics;
 @property (nonatomic, strong) NSTimer *mouseDiagnosticTimer;
 @end
@@ -7988,6 +8013,28 @@ static BOOL NCLRIsKeyboardKey(NSString *picked) {
     self.mouseInvertYSwitch = [self mouseAxisSwitch:preferences.mouseInvertY label:@"反转 Y 轴（上下）"];
     self.mouseSwapAxesSwitch = [self mouseAxisSwitch:preferences.mouseSwapAxes label:@"交换 X / Y 轴"];
 
+    // The in-game panel's settings, read from the same keymap.json.
+    self.touchHitboxSlider = [self sliderWithMinimum:1.0 maximum:2.25
+                                               value:NCLRKeymapNumber(@"hitbox", 1.0)
+                                               label:@"加宽瞄准"
+                                              action:@selector(touchHitboxChanged:)];
+    self.touchAttackSlider = [self sliderWithMinimum:0.0 maximum:12.0
+                                               value:NCLRKeymapNumber(@"attackSpeed", 0.0)
+                                               label:@"按住攻速"
+                                              action:@selector(touchAttackChanged:)];
+    UISwitch *touchInvert = [[UISwitch alloc] init];
+    touchInvert.on = NCLRKeymapBool(@"invertY", NO);
+    touchInvert.onTintColor = NCLRAccent();
+    touchInvert.accessibilityLabel = @"视角反转";
+    [touchInvert addTarget:self action:@selector(touchInvertChanged:)
+         forControlEvents:UIControlEventValueChanged];
+    UISwitch *touchUseOnce = [[UISwitch alloc] init];
+    touchUseOnce.on = NCLRKeymapBool(@"useOnce", NO);
+    touchUseOnce.onTintColor = NCLRAccent();
+    touchUseOnce.accessibilityLabel = @"只放一面";
+    [touchUseOnce addTarget:self action:@selector(touchUseOnceChanged:)
+          forControlEvents:UIControlEventValueChanged];
+
     NSString *bundleVersion = [NSBundle mainBundle].infoDictionary[@"NCLRVersionName"] ?: @"V1.1.1";
     __weak typeof(self) weakSelf = self;
     [self hostPage:@"settings" values:@{
@@ -7996,6 +8043,10 @@ static BOOL NCLRIsKeyboardKey(NSString *picked) {
         @"gyroAxes": @[self.gyroInvertXSwitch, self.gyroInvertYSwitch], @"gyroAvailable": @(gyroAvailable),
         @"mouseCursor": self.mouseCursorStyleControl, @"mouse": self.mouseSensitivitySlider,
         @"mouseAxes": @[self.mouseInvertXSwitch, self.mouseInvertYSwitch, self.mouseSwapAxesSwitch],
+        @"touchHitbox": self.touchHitboxSlider, @"touchAttack": self.touchAttackSlider,
+        @"touchInvert": touchInvert, @"touchUseOnce": touchUseOnce,
+        @"touchHitboxValue": [NSString stringWithFormat:@"%.2f", self.touchHitboxSlider.value],
+        @"touchAttackValue": [NSString stringWithFormat:@"%.0f/s", self.touchAttackSlider.value],
         @"concurrencyValue": [NSString stringWithFormat:@"%ld 路", (long)concurrency],
         @"wasmValue": wasm.accessibilityValue,
         @"gyroValue": [NSString stringWithFormat:@"%.2f×", self.gyroSlider.value],
@@ -8090,6 +8141,31 @@ static BOOL NCLRIsKeyboardKey(NSString *picked) {
     input.mouseInvertY = self.mouseInvertYSwitch.on;
     input.mouseSwapAxes = self.mouseSwapAxesSwitch.on;
     [input save];
+}
+
+- (void)touchHitboxChanged:(UISlider *)sender {
+    CGFloat value = round(sender.value * 20.0) / 20.0;
+    NCLRKeymapSetValue(@"hitbox", @(value));
+    horizon_ios_set_touch_option(1, value);
+    [self.pageContent updateValues:@{@"touchHitboxValue": [NSString stringWithFormat:@"%.2f", value]}];
+}
+
+- (void)touchAttackChanged:(UISlider *)sender {
+    CGFloat value = round(sender.value);
+    if (value > 0.0 && value < 5.0) value = 5.0;
+    NCLRKeymapSetValue(@"attackSpeed", @(value));
+    horizon_ios_set_touch_option(2, value);
+    [self.pageContent updateValues:@{@"touchAttackValue": [NSString stringWithFormat:@"%.0f/s", value]}];
+}
+
+- (void)touchInvertChanged:(UISwitch *)sender {
+    NCLRKeymapSetValue(@"invertY", @(sender.on));
+    horizon_ios_set_touch_option(5, sender.on ? 1.0 : 0.0);
+}
+
+- (void)touchUseOnceChanged:(UISwitch *)sender {
+    NCLRKeymapSetValue(@"useOnce", @(sender.on));
+    horizon_ios_set_touch_option(9, sender.on ? 1.0 : 0.0);
 }
 
 - (void)mouseSensitivityChanged:(UISlider *)sender {
