@@ -3844,6 +3844,9 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
     self.panel = nil;
     self.engineHubOpen = NO;
     horizon_ios_set_touch_hub(0);
+    self.window.editorAllowsKeyWindow = NO;
+    [self.previousKeyWindow makeKeyWindow];
+    self.previousKeyWindow = nil;
     [self updateBubbleVisibility];
 }
 
@@ -3898,10 +3901,19 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
 - (void)openPanel {
     UIViewController *root = self.window.rootViewController;
     if (!root || self.panel) return;
-    UIControl *shade = [[UIControl alloc] init];
+    UIView *shade = [[UIView alloc] init];
     shade.translatesAutoresizingMaskIntoConstraints = NO;
     shade.backgroundColor = [UIColor colorWithWhite:0 alpha:0.48];
-    [shade addTarget:self action:@selector(closeEngineHub) forControlEvents:UIControlEventTouchUpInside];
+    UIControl *dismissBackground = [[UIControl alloc] init];
+    dismissBackground.translatesAutoresizingMaskIntoConstraints = NO;
+    [dismissBackground addTarget:self action:@selector(closeEngineHub) forControlEvents:UIControlEventTouchUpInside];
+    [shade addSubview:dismissBackground];
+    [NSLayoutConstraint activateConstraints:@[
+        [dismissBackground.leadingAnchor constraintEqualToAnchor:shade.leadingAnchor],
+        [dismissBackground.trailingAnchor constraintEqualToAnchor:shade.trailingAnchor],
+        [dismissBackground.topAnchor constraintEqualToAnchor:shade.topAnchor],
+        [dismissBackground.bottomAnchor constraintEqualToAnchor:shade.bottomAnchor],
+    ]];
     [root.view addSubview:shade];
     [NSLayoutConstraint activateConstraints:@[
         [shade.leadingAnchor constraintEqualToAnchor:root.view.leadingAnchor],
@@ -3933,6 +3945,9 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
     ]];
     [child didMoveToParentViewController:root];
     self.panel = shade;
+    self.previousKeyWindow = [self gameWindow];
+    self.window.editorAllowsKeyWindow = YES;
+    [self.window makeKeyWindow];
     self.engineHubOpen = YES;
     horizon_ios_set_touch_hub(1);
     [root.view bringSubviewToFront:self.bubble];
@@ -3995,9 +4010,8 @@ static void NCLRSaveGameMouseSpeed(CGFloat speed);
 - (void)layoutEditorReturned {
     if (!self.editingLayout || self.window.rootViewController.presentedViewController) return;
     self.editingLayout = NO;
-    self.window.editorAllowsKeyWindow = NO;
-    [self.previousKeyWindow makeKeyWindow];
-    self.previousKeyWindow = nil;
+    self.window.editorAllowsKeyWindow = YES;
+    [self.window makeKeyWindow];
     self.panel.hidden = NO;
     [self.panelContent updateValues:[self panelValues]];
     horizon_ios_set_touch_option(12, 1.0);
@@ -11130,6 +11144,15 @@ static void NCLRWarmUpNetwork(void) {
 
 @implementation NCLRApplication
 - (void)sendEvent:(UIEvent *)event {
+    if (event.type == UIEventTypeTouches) {
+        for (UITouch *touch in event.allTouches) {
+            UIWindow *window = touch.window ?: touch.view.window;
+            if ([window isKindOfClass:NCLRBubbleWindow.class]) {
+                [super sendEvent:event];
+                return;
+            }
+        }
+    }
     NCLRHardwareInput *input = NCLRHardwareInput.shared;
     BOOL legacyTouch = NCLRLegacyTouchDispatch();
     if (legacyTouch) {
