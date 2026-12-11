@@ -49,6 +49,13 @@ private struct GamePanel: View {
     @ObservedObject var model: LauncherPageModel
 
     var body: some View {
+        GeometryReader { geometry in
+            panel
+                .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+    }
+
+    private var panel: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text("触控设置")
@@ -70,7 +77,7 @@ private struct GamePanel: View {
             .padding(.top, 12)
             .padding(.bottom, 10)
 
-            ScrollView {
+            ScrollView(.vertical, showsIndicators: true) {
                 VStack(spacing: 12) {
                     card {
                         slider("视角灵敏度", key: "sensitivity", range: 0.5...10, fallback: 1)
@@ -98,11 +105,16 @@ private struct GamePanel: View {
                     .accessibilityIdentifier("nclr.gamePanel.layoutEdit")
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 16)
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity)
+                .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .layoutPriority(1)
         }
-        .frame(maxWidth: 560)
+        .frame(maxWidth: 560, maxHeight: .infinity, alignment: .top)
         .background(model.color("canvas"), in: RoundedRectangle(cornerRadius: 22))
+        .clipShape(RoundedRectangle(cornerRadius: 22))
     }
 
     private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
