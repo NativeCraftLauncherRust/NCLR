@@ -1,0 +1,17 @@
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+index f65336b..7b008a4 100644
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -89,6 +89,12 @@ impl Game<'_> {
+     /// controls; everywhere else a finger has to click like a mouse, or the
+     /// overlay's buttons cannot be pressed.
+     pub(super) fn gui_takes_touch(&self) -> bool {
++        // The floating panel is a game-drawn screen: while it is open a finger
++        // has to click like a mouse, as it does in a menu, or no row answers.
++        #[cfg(target_os = "ios")]
++        if crate::entry::ios_touch_hub_open() {
++            return true;
++        }
+         self.screen != Screen::Playing
+             || self.title.is_some()
+             || self.sign_edit.is_some()
