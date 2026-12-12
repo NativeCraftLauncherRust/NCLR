@@ -1225,6 +1225,14 @@ typedef NS_ENUM(int, NCLRGamepadFamily) {
 
 static GCExtendedGamepad *NCLRGamepadProfile;
 static BOOL NCLRGamepadSuspended;
+/// Bumped whenever the pad the game reads changes, or the pad goes away. A
+/// Core Haptics engine belongs to one controller, so an engine from an older
+/// generation is thrown away rather than played on a pad nobody holds.
+static uint64_t NCLRGamepadGeneration;
+/// Refreshes in a row with no controller. A Bluetooth pad can drop out of
+/// GameController for a moment while it rekeys; keeping the last pad for a few
+/// ticks is better than flapping the touch controls and the pad UI for it.
+static NSInteger NCLRGamepadMissTicks;
 
 /// iOS gives a game pad no motor call: a DualSense/DualShock plays haptics
 /// through Core Haptics, one engine per controller. The engine queues a pulse
@@ -1232,7 +1240,9 @@ static BOOL NCLRGamepadSuspended;
 @interface NCLRPadHaptics : NSObject
 @property (nonatomic, strong) CHHapticEngine *engine;
 @property (nonatomic, weak) GCController *controller;
-+ (void)playPendingPulseForPad:(GCExtendedGamepad *)pad;
+/// The pad selection this engine was built for.
+@property (nonatomic, assign) uint64_t generation;
++ (void)playPendingPulseForPad:(GCExtendedGamepad *)pad generation:(uint64_t)generation;
 + (void)stop;
 @end
 
@@ -1245,27 +1255,69 @@ static BOOL NCLRGamepadSuspended;
     return haptics;
 }
 
-+ (void)playPendingPulseForPad:(GCExtendedGamepad *)pad {
+/// Throw the engine away without starting anything. The next pulse builds one
+/// for the pad it is played on, which is what keeps a controller that went
+/// away, or a media server that restarted, from leaving a dead engine behind.
+- (void)discardEngine {
+    self.engine.stoppedHandler = nil;
+    self.engine.resetHandler = nil;
+    [self.engine stopWithCompletionHandler:nil];
+    self.engine = nil;
+    self.controller = nil;
+    self.generation = 0;
+}
+
+/// Core Haptics reports a stopped or reset engine on its own queue. Only mark
+/// the engine unusable here; recovery happens on the next pulse, on the main
+/// thread, for whichever pad is current then.
+- (void)installHandlers {
+    __weak NCLRPadHaptics *weakSelf = self;
+    __weak CHHapticEngine *weakEngine = self.engine;
+    dispatch_block_t discardStoppedEngine = ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NCLRPadHaptics *haptics = weakSelf;
+            CHHapticEngine *engine = weakEngine;
+            if (engine && haptics.engine == engine) [haptics discardEngine];
+        });
+    };
+    self.engine.stoppedHandler = ^(CHHapticEngineStoppedReason reason) {
+        (void)reason;
+        discardStoppedEngine();
+    };
+    self.engine.resetHandler = discardStoppedEngine;
+}
+
++ (void)playPendingPulseForPad:(GCExtendedGamepad *)pad generation:(uint64_t)generation {
     uint64_t pulse = horizon_ios_take_rumble();
     if (pulse == 0) return;
-    GCController *controller = pad.controller;
-    if (!controller || !controller.haptics) return;
-    float intensity = (float)(pulse & 0xFFFFu) / 65535.0f;
-    UInt32 millis = (UInt32)((pulse >> 16) & 0xFFFFu);
-    if (millis == 0) millis = 100;
     NCLRPadHaptics *haptics = [self shared];
+    GCController *controller = pad.controller;
+    // A pad without haptics takes the pulse and nothing else: no engine is
+    // built (or kept) for it.
+    if (!controller || !controller.haptics) {
+        [haptics discardEngine];
+        return;
+    }
+    if (haptics.engine && (haptics.controller != controller || haptics.generation != generation)) {
+        [haptics discardEngine];
+    }
     NSError *error = nil;
-    if (!haptics.engine || haptics.controller != controller) {
-        [haptics.engine stopWithCompletionHandler:nil];
-        haptics.engine = [controller.haptics createEngineWithLocality:GCHapticsLocalityDefault];
+    if (!haptics.engine) {
+        CHHapticEngine *engine = [controller.haptics createEngineWithLocality:GCHapticsLocalityDefault];
+        if (!engine) return;
+        haptics.engine = engine;
         haptics.controller = controller;
-        if (!haptics.engine) return;
-        [haptics.engine startAndReturnError:&error];
-        if (error) {
-            haptics.engine = nil;
+        haptics.generation = generation;
+        [haptics installHandlers];
+        if (![engine startAndReturnError:&error]) {
+            NCLRLog(@"gamepad: haptics refused to start: %@", error.localizedDescription);
+            [haptics discardEngine];
             return;
         }
     }
+    float intensity = (float)(pulse & 0xFFFFu) / 65535.0f;
+    UInt32 millis = (UInt32)((pulse >> 16) & 0xFFFFu);
+    if (millis == 0) millis = 100;
     CHHapticEventParameter *strength =
         [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticIntensity
                                                       value:intensity];
@@ -1282,13 +1334,20 @@ static BOOL NCLRGamepadSuspended;
                                                                 error:&error];
     if (!pattern) return;
     id<CHHapticPatternPlayer> player = [haptics.engine createPlayerWithPattern:pattern error:&error];
-    [player startAtTime:0 error:&error];
+    // An engine that stopped between the check above and here refuses the
+    // player; drop it so the next pulse starts a fresh one.
+    if (!player) {
+        [haptics discardEngine];
+        return;
+    }
+    if (![player startAtTime:0 error:&error]) {
+        NCLRLog(@"gamepad: haptics refused the pulse: %@", error.localizedDescription);
+        [haptics discardEngine];
+    }
 }
 
 + (void)stop {
-    [[self shared].engine stopWithCompletionHandler:nil];
-    [self shared].engine = nil;
-    [self shared].controller = nil;
+    [[self shared] discardEngine];
 }
 @end
 
@@ -1351,45 +1410,85 @@ static void NCLRSampleGamepad(GCExtendedGamepad *pad) {
         pad.leftTrigger.value, pad.rightTrigger.value);
 }
 
-static void NCLRStopGamepad(void) {
-    NCLRGamepadSuspended = YES;
+/// Drop the pad: forget its profile, tell the engine there is none and take
+/// away any pulse nobody can play. A pulse queued before a background pause or
+/// an unplug must not come out of whichever pad shows up next.
+static void NCLRDetachGamepad(void) {
+    (void)horizon_ios_take_rumble();
+    NCLRGamepadGeneration += 1;
     NCLRGamepadProfile.valueChangedHandler = nil;
     NCLRGamepadProfile = nil;
+    NCLRGamepadMissTicks = 0;
     horizon_ios_gamepad_device(NCLRGamepadNone);
     [NCLRPadHaptics stop];
+}
+
+static void NCLRStopGamepad(void) {
+    NCLRGamepadSuspended = YES;
+    NCLRDetachGamepad();
+}
+
+/// The pad the game should read now, or nil. Horizon PE reads the controller
+/// the player is actually using (`GCController.current`), not the first one
+/// that ever connected; the pad already selected stays only while it is still
+/// present, and a pad with no extended profile is never chosen over one with it.
+static GCExtendedGamepad *NCLRActiveGamepad(GCController **outController) {
+    NSArray<GCController *> *controllers = GCController.controllers;
+    GCController *active = nil;
+    if (@available(iOS 14.0, *)) {
+        active = GCController.current;
+    }
+    if (active.extendedGamepad && [controllers containsObject:active]) {
+        *outController = active;
+        return active.extendedGamepad;
+    }
+    GCController *held = NCLRGamepadProfile.controller;
+    if (held.extendedGamepad && [controllers containsObject:held]) {
+        *outController = held;
+        return held.extendedGamepad;
+    }
+    for (GCController *candidate in controllers) {
+        if (candidate.extendedGamepad) {
+            *outController = candidate;
+            return candidate.extendedGamepad;
+        }
+    }
+    *outController = nil;
+    return nil;
 }
 
 static void NCLRRefreshGamepad(void) {
     if (NCLRGamepadSuspended ||
         UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
 
-    NSArray<GCController *> *controllers = GCController.controllers;
-    GCController *controller = NCLRGamepadProfile.controller;
-    if (!controller || ![controllers containsObject:controller]) {
-        controller = GCController.current;
-        if (!controller.extendedGamepad || ![controllers containsObject:controller]) {
-            controller = nil;
-            for (GCController *candidate in controllers) {
-                if (candidate.extendedGamepad) {
-                    controller = candidate;
-                    break;
-                }
-            }
+    GCController *controller = nil;
+    GCExtendedGamepad *profile = NCLRActiveGamepad(&controller);
+    if (!profile) {
+        // GameController can lose a Bluetooth pad for a moment while it rekeys.
+        // Keep the last pad through that, but never keep one that has actually
+        // disconnected: its handlers see nothing and the engine is not sampled.
+        if (!NCLRGamepadProfile) return;
+        BOOL gone = ![GCController.controllers containsObject:NCLRGamepadProfile.controller];
+        NCLRGamepadMissTicks = gone ? 3 : NCLRGamepadMissTicks + 1;
+        if (NCLRGamepadMissTicks >= 3) {
+            NCLRLog(@"gamepad: no controller, the pad is released");
+            NCLRDetachGamepad();
         }
+        return;
     }
-
-    GCExtendedGamepad *profile = controller.extendedGamepad;
+    NCLRGamepadMissTicks = 0;
     if (NCLRGamepadProfile != profile) {
+        // A new pad, or the same one chosen again after a detach: its haptic
+        // engine belongs to the old selection and cannot be reused.
+        NCLRGamepadGeneration += 1;
+        [NCLRPadHaptics stop];
         NCLRGamepadProfile.valueChangedHandler = nil;
         NCLRGamepadProfile = profile;
-        NCLRGamepadFamily family = profile ? NCLRGamepadFamilyForProfile(profile) : NCLRGamepadNone;
-        horizon_ios_gamepad_device(family);
-        if (profile) {
-            NCLRLog(@"gamepad: %@ (%@), iOS remapping %@", controller.vendorName ?: @"Controller",
-                    controller.productCategory, profile.hasRemappedElements ? @"on" : @"off");
-        }
+        horizon_ios_gamepad_device(NCLRGamepadFamilyForProfile(profile));
+        NCLRLog(@"gamepad: %@ (%@), iOS remapping %@", controller.vendorName ?: @"Controller",
+                controller.productCategory, profile.hasRemappedElements ? @"on" : @"off");
     }
-    if (profile && !profile.valueChangedHandler) {
+    if (!profile.valueChangedHandler) {
         controller.handlerQueue = dispatch_get_main_queue();
         profile.valueChangedHandler = ^(GCExtendedGamepad *pad, GCControllerElement *element) {
             (void)element;
@@ -1397,6 +1496,19 @@ static void NCLRRefreshGamepad(void) {
         };
     }
     NCLRSampleGamepad(profile);
+}
+
+/// GameController posts this when the system makes another pad current (the
+/// player picked one up): re-read the pad at once instead of waiting for the
+/// watchdog. The notification exists from iOS 14, so the registration is
+/// guarded; older systems keep the polling path only.
+static void NCLRObserveGamepadCurrent(id target) {
+    if (@available(iOS 14.0, *)) {
+        [NSNotificationCenter.defaultCenter addObserver:target
+                                              selector:@selector(gamepadBecameCurrent:)
+                                                  name:GCControllerDidBecomeCurrentNotification
+                                                object:nil];
+    }
 }
 
 // GameController delivers the key to Horizon independently of UIKit. Claim
@@ -1471,6 +1583,9 @@ static void NCLRRefreshGamepad(void) {
 @property (nonatomic) NSUInteger rawMouseScrolls;
 @property (nonatomic) NSUInteger gameMouseMoves;
 @property (nonatomic, strong) NSMutableSet<NSNumber *> *keysDown;
+@property (nonatomic, strong) NSNumber *repeatKey;
+@property (nonatomic, strong) NSTimer *keyRepeatTimer;
+@property (nonatomic, assign) CFTimeInterval nextKeyRepeat;
 @property (nonatomic, assign) BOOL capsLock;
 @property (nonatomic, assign) BOOL running;
 @property (nonatomic, strong) NSTimer *watchdog;
@@ -1656,6 +1771,7 @@ static void NCLRRefreshGamepad(void) {
                    name:GCControllerDidConnectNotification object:nil];
     [center addObserver:self selector:@selector(devicesChanged:)
                    name:GCControllerDidDisconnectNotification object:nil];
+    NCLRObserveGamepadCurrent(self);
     [center addObserver:self selector:@selector(devicesChanged:)
                    name:UIApplicationDidBecomeActiveNotification object:nil];
     [center addObserver:self selector:@selector(devicesChanged:)
@@ -1710,6 +1826,13 @@ static void NCLRRefreshGamepad(void) {
     self.imeActive = NO;
     horizon_ios_set_hardware_input(0, 0);
     self.cursorReady = NO;
+}
+
+/// The system made another pad current: read it now rather than at the next
+/// watchdog tick, so the pad the player just picked up takes over at once.
+- (void)gamepadBecameCurrent:(NSNotification *)note {
+    (void)note;
+    NCLRRunOnMain(^{ NCLRRefreshGamepad(); });
 }
 
 - (void)devicesChanged:(NSNotification *)note {
@@ -1879,7 +2002,12 @@ static void NCLRRefreshGamepad(void) {
     [self refreshPointerLock];
     [self reconcileButtons];
     if (NCLRGamepadProfile && NCLRHardwareGameActive) {
-        [NCLRPadHaptics playPendingPulseForPad:NCLRGamepadProfile];
+        [NCLRPadHaptics playPendingPulseForPad:NCLRGamepadProfile
+                                    generation:NCLRGamepadGeneration];
+    } else {
+        // No pad can play a pulse now: take it so it cannot fire later on a pad
+        // that was not the one it was meant for.
+        (void)horizon_ios_take_rumble();
     }
     [NCLRVirtualMouse.shared attach];
 }
@@ -2106,15 +2234,67 @@ static void NCLRRefreshGamepad(void) {
             BOOL repeat = pressed && [strongSelf.keysDown containsObject:code];
             if (pressed) {
                 [strongSelf.keysDown addObject:code];
+                // GameController reports button edges. UIKit's presses repeat
+                // while held, so reproduce that behavior for text/navigation
+                // keys while retaining the existing physical-key transport.
+                BOOL repeatable = (keyCode >= 0x04 && keyCode <= 0x38 && keyCode != 0x29) ||
+                                  (keyCode >= 0x4A && keyCode <= 0x52) ||
+                                  (keyCode >= 0x54 && keyCode <= 0x63);
+                if (repeatable && !repeat && !strongSelf.imeActive) {
+                    [strongSelf beginKeyRepeat:code];
+                }
             } else {
                 [strongSelf.keysDown removeObject:code];
+                if ([strongSelf.repeatKey isEqual:code]) [strongSelf stopKeyRepeat];
             }
             horizon_ios_hardware_key((uint16_t)keyCode, pressed ? 1 : 0, repeat ? 1 : 0, modifiers);
         });
     };
 }
 
+- (void)stopKeyRepeat {
+    [self.keyRepeatTimer invalidate];
+    self.keyRepeatTimer = nil;
+    self.repeatKey = nil;
+    self.nextKeyRepeat = 0.0;
+}
+
+- (void)beginKeyRepeat:(NSNumber *)code {
+    [self stopKeyRepeat];
+    self.repeatKey = code;
+    self.nextKeyRepeat = CACurrentMediaTime() + 0.4;
+    __weak typeof(self) weakSelf = self;
+    self.keyRepeatTimer = [NSTimer timerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *timer) {
+        NCLRHardwareInput *input = weakSelf;
+        if (!input) {
+            [timer invalidate];
+            return;
+        }
+        NSNumber *key = input.repeatKey;
+        if (!key || !input.keyboard || !input.running || !NCLRHardwareGameActive || input.imeActive ||
+            UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
+            ![input.keysDown containsObject:key]) {
+            [input stopKeyRepeat];
+            return;
+        }
+        UIWindow *window = [input keyWindowForPointer];
+        if (!window.isKeyWindow || ![NSStringFromClass(window.class) containsString:@"Winit"] ||
+            window.rootViewController.presentedViewController) {
+            [input stopKeyRepeat];
+            return;
+        }
+        CFTimeInterval now = CACurrentMediaTime();
+        if (now < input.nextKeyRepeat) return;
+        // Do not catch up missed repeats after a busy frame or system pause.
+        input.nextKeyRepeat = now + 0.05;
+        uint8_t modifiers = [input modifiersForInput:input.keyboard.keyboardInput];
+        horizon_ios_hardware_key((uint16_t)key.unsignedIntegerValue, 1, 1, modifiers);
+    }];
+    [NSRunLoop.mainRunLoop addTimer:self.keyRepeatTimer forMode:NSRunLoopCommonModes];
+}
+
 - (void)detachKeyboard:(BOOL)releaseKeys {
+    [self stopKeyRepeat];
     GCKeyboard *keyboard = self.keyboard;
     if (keyboard) {
         keyboard.keyboardInput.keyChangedHandler = nil;
@@ -2483,6 +2663,7 @@ static void NCLRRefreshGamepad(void) {
                    name:GCControllerDidConnectNotification object:nil];
     [center addObserver:self selector:@selector(devicesChanged:)
                    name:GCControllerDidDisconnectNotification object:nil];
+    NCLRObserveGamepadCurrent(self);
     [center addObserver:self selector:@selector(devicesChanged:)
                    name:UIApplicationDidBecomeActiveNotification object:nil];
     [center addObserver:self selector:@selector(devicesChanged:)

@@ -94,3 +94,6 @@ apply(root / "patches/0028-ios-title-ready-handoff.patch")
 
 # Keep the touchpad runtime compiling after the layout-editor overlays.
 apply(root / "patches/0029-ios-touchpad-compile-fix.patch")
+
+# Keep the menu pointer's drawn buttons and movable grip on the same geometry.
+apply(root / "patches/0030-ios-menu-pointer-improvements.patch")
