@@ -50,6 +50,7 @@ extern void horizon_ios_gamepad_device(int family);
 extern unsigned long long horizon_ios_take_rumble(void);
 extern void horizon_ios_set_touch_option(int option, double value);
 extern void horizon_ios_set_virtual_mouse_speed(double speed);
+extern void horizon_ios_audio_output_changed(void);
 extern void horizon_ios_text_commit(const char *text);
 extern void horizon_ios_set_text_input_hooks(void (*begin)(void), void (*end)(void));
 extern void horizon_ios_touch(uint64_t touch_id, int phase, double x, double y);
@@ -433,7 +434,7 @@ static void NCLRLog(NSString *format, ...) {
 /// while the game runs instead of waking a silent session up in the launcher.
 static BOOL NCLRGameAudioActive = NO;
 
-static void NCLRConfigureAudioSessionForMixing(void) {
+static BOOL NCLRConfigureAudioSessionForMixing(void) {
     AVAudioSession *audio = AVAudioSession.sharedInstance;
     NSError *error = nil;
     if (![audio setCategory:AVAudioSessionCategoryPlayback
@@ -448,7 +449,41 @@ static void NCLRConfigureAudioSessionForMixing(void) {
     error = nil;
     if (![audio setActive:YES error:&error]) {
         NCLRLog(@"audio: activation refused: %@", error.localizedDescription);
+        return NO;
     }
+    return YES;
+}
+
+/// After a call, keyboard dictation or a route change iOS deactivates the session and stops
+/// the Core Audio unit; cpal does not always report that as an error, so the engine keeps a
+/// silent stream that looks healthy. Reactivating the session is not enough: the output has
+/// to be opened again, which the shell asks of the engine (`horizon_ios_audio_output_changed`).
+/// One request per event: several notifications can arrive for one dictation, and reopening
+/// the stream each time would crackle. The engine repeats a failed open on its own.
+static CFTimeInterval NCLRLastAudioRecovery = 0.0;
+static NSInteger NCLRAudioRetryPending = 0;
+
+static void NCLRRecoverGameAudio(NSString *why) {
+    if (!NCLRGameAudioActive) return;
+    if (NCLRAudioRetryPending > 0) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - NCLRLastAudioRecovery < 0.25) return;
+    NCLRLastAudioRecovery = now;
+    if (!NCLRConfigureAudioSessionForMixing()) {
+        // A call can still hold the session: one delayed retry, then the engine's own
+        // two-second retry covers the rest.
+        NCLRAudioRetryPending = 1;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            NCLRAudioRetryPending = 0;
+            if (!NCLRGameAudioActive) return;
+            NCLRConfigureAudioSessionForMixing();
+            horizon_ios_audio_output_changed();
+        });
+        return;
+    }
+    horizon_ios_audio_output_changed();
+    NCLRLog(@"audio: recovered after %@", why);
 }
 
 static char NCLRCrashLogPath[PATH_MAX];
@@ -10228,12 +10263,12 @@ static void NCLRWarmUpNetwork(void) {
     }
 }
 
-// Returning from the background leaves the session deactivated on some
-// devices; the game's output is silent until it is activated again. Activating
-// the mixable category here does not take the output from another player.
+// Returning from the background, or from the keyboard's dictation screen, leaves the
+// session deactivated on some devices; the game's output stays silent until it is armed
+// again and the engine reopens its stream. Activating the mixable category here does not
+// take the output from another player.
 - (void)sceneDidBecomeActive:(UIScene *)scene {
-    if (!NCLRGameAudioActive) return;
-    NCLRConfigureAudioSessionForMixing();
+    NCLRRecoverGameAudio(@"returning to the foreground");
 }
 @end
 
@@ -10438,12 +10473,21 @@ static void NCLRTextInputEndHook(void) {
             UIDevice.currentDevice.model);
     [NCLRHardwareInput.shared startMouseObservation];
     horizon_ios_set_text_input_hooks(NCLRTextInputBeginHook, NCLRTextInputEndHook);
-    // A call or Siri interrupts the mixable session; when the system says the
-    // game may resume, re-arm the same category so the engine gets its output
-    // back without taking Apple Music or a picture-in-picture player down.
+    // A call, Siri or keyboard dictation interrupts the mixable session and stops the
+    // engine's output; a route change or a media-services reset does the same. Each
+    // recovery re-arms the category and asks the engine to open its stream again,
+    // without taking Apple Music or a picture-in-picture player down.
     [NSNotificationCenter.defaultCenter addObserver:self
                                            selector:@selector(audioSessionInterrupted:)
                                                name:AVAudioSessionInterruptionNotification
+                                             object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(audioRouteChanged:)
+                                               name:AVAudioSessionRouteChangeNotification
+                                             object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(audioMediaServicesReset:)
+                                               name:AVAudioSessionMediaServicesWereResetNotification
                                              object:nil];
     if ([NCLRActiveTouchController() isEqualToString:@"touchpad"] &&
         ![NSFileManager.defaultManager fileExistsAtPath:NCLRTouchpadPath()]) {
@@ -10475,9 +10519,24 @@ static void NCLRTextInputEndHook(void) {
     if (!NCLRGameAudioActive) return;
     NSNumber *type = note.userInfo[AVAudioSessionInterruptionTypeKey];
     if (type.unsignedIntegerValue != AVAudioSessionInterruptionTypeEnded) return;
-    NSNumber *options = note.userInfo[AVAudioSessionInterruptionOptionKey];
-    if (!(options.unsignedIntegerValue & AVAudioSessionInterruptionOptionShouldResume)) return;
-    NCLRConfigureAudioSessionForMixing();
+    // Dictation and some calls end the interruption without the ShouldResume
+    // option, and the session still has to be re-armed or the game stays silent.
+    NCLRRecoverGameAudio(@"the interruption");
+}
+
+- (void)audioRouteChanged:(NSNotification *)note {
+    if (!NCLRGameAudioActive) return;
+    NSNumber *reason = note.userInfo[AVAudioSessionRouteChangeReasonKey];
+    if (reason.unsignedIntegerValue != AVAudioSessionRouteChangeReasonOldDeviceUnavailable) return;
+    NCLRRecoverGameAudio(@"losing the output route");
+}
+
+- (void)audioMediaServicesReset:(NSNotification *)note {
+    (void)note;
+    if (!NCLRGameAudioActive) return;
+    // AirPods picking another device, a headset unplugged mid-call: the media
+    // server restarted and every audio object the engine held is gone.
+    NCLRRecoverGameAudio(@"a media-services reset");
 }
 @end
 

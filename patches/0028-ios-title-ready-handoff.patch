@@ -1,0 +1,48 @@
+diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -86,13 +86,27 @@
+ /// world renderer anyway (a hidden window may never be asked to redraw).
+ pub(super) const TITLE_FRAME_WAIT: Duration = Duration::from_secs(1);
+ impl Loading {
++    /// Whether the background load of the world tables (`Resources::rest`) has
++    /// finished, or there is nothing to wait for. The title reads those tables as
++    /// soon as it draws (its music, the recipes behind "Create World"), and
++    /// `Resources::rest` waits on the render thread until they are published. On a
++    /// phone's storage that wait froze input, music and menus for seconds after the
++    /// title appeared, so the game is handed over only once the loader is done.
++    pub(super) fn rest_ready(&self) -> bool {
++        self.loaded
++            .as_ref()
++            .and_then(|loaded| loaded.as_ref().ok())
++            .and_then(|loaded| loaded.rest_loader.as_ref())
++            .is_none_or(|loader| loader.ready().unwrap_or(false))
++    }
+     /// The world renderer is built on the main thread, so building it before
+     /// the title is on the screen holds the title back by that build. Wait for
+     /// one title frame first, unless a world is waiting to open.
+     pub(super) fn ready_for_handoff(&self) -> bool {
+-        self.title_drawn
+-            || self.menu.pending.is_some()
+-            || self.ui_at.is_none_or(|at| at.elapsed() >= TITLE_FRAME_WAIT)
++        self.rest_ready()
++            && (self.title_drawn
++                || self.menu.pending.is_some()
++                || self.ui_at.is_none_or(|at| at.elapsed() >= TITLE_FRAME_WAIT))
+     }
+     pub(super) fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+         if self.window.is_some() {
+@@ -264,12 +278,7 @@
+         }
+         let beat = LOADING_HEARTBEAT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+         if beat % 120 == 0 {
+-            let rest_ready = self
+-                .loaded
+-                .as_ref()
+-                .and_then(|loaded| loaded.as_ref().ok())
+-                .and_then(|loaded| loaded.rest_loader.as_ref())
+-                .is_none_or(|loader| loader.ready().unwrap_or(false));
++            let rest_ready = self.rest_ready();
+             log::info!(
+                 "Horizon: iOS loading {beat} title_drawn={} loaded={} rest_ready={rest_ready}",
+                 self.title_drawn,

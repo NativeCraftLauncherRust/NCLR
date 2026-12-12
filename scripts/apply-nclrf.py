@@ -84,3 +84,10 @@ apply(root / "patches/0025-ios-unified-touch-input.patch")
 
 # Keep the hotbar at the standard size for current and previously saved profiles.
 apply(root / "patches/0026-ios-fixed-hotbar-scale.patch")
+
+# Reopen the audio output after an iOS session interruption or media-services reset.
+apply(root / "patches/0027-ios-audio-recovery.patch")
+
+# Hand the game over only once the title's world tables are loaded, so the title
+# cannot wait on them (and freeze input and music) after it is drawn.
+apply(root / "patches/0028-ios-title-ready-handoff.patch")

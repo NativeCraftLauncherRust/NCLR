@@ -115,6 +115,15 @@ pub extern "C" fn horizon_ios_set_virtual_mouse_speed(speed: f64) {
     let _ = speed;
 }
 
+/// The shell reactivated the audio session after a call, keyboard dictation or a
+/// route change: open the output again, since the Core Audio unit may have stopped
+/// without an error cpal can see.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_audio_output_changed() {
+    #[cfg(target_os = "ios")]
+    horizon_client::audio::request_output_reopen();
+}
+
 /// The shell's bubble opened or closed the in-game touch settings panel.
 #[unsafe(no_mangle)]
 pub extern "C" fn horizon_ios_set_touch_hub(open: i32) {

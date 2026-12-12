@@ -1,0 +1,73 @@
+diff --git a/crates/horizon-client-render/src/audio.rs b/crates/horizon-client-render/src/audio.rs
+--- a/crates/horizon-client-render/src/audio.rs
++++ b/crates/horizon-client-render/src/audio.rs
+@@ -1486,6 +1486,22 @@
+     Vec::new()
+ }
+ 
++/// A shell request to open the output again although cpal reported nothing: iOS stops the
++/// Core Audio unit when the audio session is interrupted (a call, keyboard dictation) and the
++/// stream's callback does not always see an error. The shell asks after reactivating the
++/// session; `Audio::tick` takes the request once.
++static OUTPUT_REOPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/// Ask the next `Audio::tick` to open the output again on the chosen device.
++pub fn request_output_reopen() {
++    OUTPUT_REOPEN.store(true, std::sync::atomic::Ordering::Release);
++}
++
++#[cfg_attr(not(feature = "audio"), allow(dead_code))]
++fn take_output_reopen() -> bool {
++    OUTPUT_REOPEN.swap(false, std::sync::atomic::Ordering::AcqRel)
++}
++
+ impl Audio {
+     pub fn new(root: &ResourceSource) -> Self {
+         Self::with_device(root, "")
+@@ -1513,6 +1529,9 @@
+         self.engine.notify_loaded();
+     }
+     fn with_output(root: &ResourceSource, output: bool, target_device: &str) -> Self {
++        // A request that arrived before this output existed (the route change of the
++        // launch itself) is stale: the stream opened below is the answer to it.
++        let _ = take_output_reopen();
+         let registry = SoundRegistry::load(root);
+         if output && registry.is_empty() {
+             // The game then plays nothing on a working output (#1035, #1076).
+@@ -1903,14 +1922,16 @@
+                     .mixer
+                     .lock()
+                     .is_ok_and(|mut m| m.take_stopped_stream());
++            let reopen_requested = take_output_reopen();
+             if self.should_change_device() {
+                 // SoundEngine.reload: stop every sound, open the output again.
+                 self.stop_all();
+                 self.reopen_output(false);
+-            } else if stopped {
+-                // The device is still there (`Lost::Stream`): only the stream is opened again.
+-                // The mixer keeps its channels, so the sounds playing go on where they were.
+-                // If it doesn't open, they stop as on a reload.
++            } else if stopped || (reopen_requested && self.backend.owner == 0) {
++                // The stream stopped where the device is still there (`Lost::Stream`), or the
++                // shell's session stopped without an error cpal sees (a call, dictation): open
++                // the stream again. The mixer keeps its channels, so sounds go on where they
++                // were; if it doesn't open, they stop as on a reload and the usual retry runs.
+                 if !self.reopen_output(false) {
+                     self.stop_all();
+                 }
+@@ -2400,6 +2421,15 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    /// The shell asks once per interruption; one tick takes the request, so several frames of a
++    /// call or dictation cannot reopen the stream over and over.
++    #[test]
++    fn an_output_reopen_request_is_taken_once() {
++        request_output_reopen();
++        assert!(take_output_reopen());
++        assert!(!take_output_reopen());
++    }
+ 
+     /// A run of backend errors close together is a dead stream; one or two, or errors far apart,
+     /// are hiccups.
