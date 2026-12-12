@@ -281,6 +281,16 @@ pub extern "C" fn horizon_ios_set_virtual_mouse_mode(enabled: i32) {
     let _ = enabled;
 }
 
+/// Whether UIKit's indirect pointer is the only pointer: the shell reports no
+/// GCMouse, so AssistiveTouch or an iPad trackpad has to act as the mouse.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_set_indirect_pointer_as_mouse(enabled: i32) {
+    #[cfg(target_os = "ios")]
+    winit::platform::ios::set_indirect_pointer_as_mouse(enabled != 0);
+    #[cfg(not(target_os = "ios"))]
+    let _ = enabled;
+}
+
 /// Reset the iOS gamepad input when the native profile changes or stops.
 #[unsafe(no_mangle)]
 pub extern "C" fn horizon_ios_gamepad_device(family: i32) {

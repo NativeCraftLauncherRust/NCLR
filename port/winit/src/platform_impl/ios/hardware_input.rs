@@ -6,6 +6,7 @@
 //! same winit event stream as a desktop keyboard and mouse.
 use objc2_foundation::MainThreadMarker;
 use smol_str::SmolStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::app_state::{self, EventWrapper};
 use super::DEVICE_ID;
@@ -18,6 +19,20 @@ use crate::keyboard::{
     Key, KeyCode, KeyLocation, ModifiersState, NamedKey, PhysicalKey,
 };
 use crate::platform_impl::KeyEventExtra;
+
+/// Whether a UIKit indirect-pointer contact is the player's only pointer: the
+/// shell reports no GCMouse, so AssistiveTouch or an iPad trackpad has to act
+/// as the mouse. With a real mouse attached, GameController already sends it
+/// and a second copy from UIKit would double every click.
+static INDIRECT_POINTER_AS_MOUSE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_indirect_pointer_as_mouse(enabled: bool) {
+    INDIRECT_POINTER_AS_MOUSE.store(enabled, Ordering::Relaxed);
+}
+
+pub(crate) fn indirect_pointer_as_mouse() -> bool {
+    INDIRECT_POINTER_AS_MOUSE.load(Ordering::Relaxed)
+}
 
 const MOD_SHIFT: u8 = 1;
 const MOD_CONTROL: u8 = 2;

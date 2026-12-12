@@ -34,6 +34,7 @@
 extern int horizon_ios_run(const char *resources, const char *game_dir);
 extern void horizon_ios_add_motion(double dx, double dy);
 extern void horizon_ios_set_hardware_input(int attached, int mouse);
+extern void horizon_ios_set_indirect_pointer_as_mouse(int enabled);
 extern int horizon_ios_pointer_hidden(void);
 extern int horizon_ios_menu_open(void);
 extern void horizon_ios_hardware_key(uint16_t usage, int pressed, int repeat, uint8_t modifiers);
@@ -1918,6 +1919,9 @@ static void NCLRObserveGamepadCurrent(id target) {
     BOOL hasKeyboard = self.keyboard != nil;
     BOOL hasMouse = self.mouse != nil;
     horizon_ios_set_hardware_input((hasKeyboard || hasMouse) ? 1 : 0, hasMouse ? 1 : 0);
+    // With no GCMouse, AssistiveTouch or an iPad trackpad is the pointer: its
+    // UIKit contacts become the mouse. With one attached, GameController sends it.
+    horizon_ios_set_indirect_pointer_as_mouse(hasMouse ? 0 : 1);
     [self refreshPointerLock];
     [self reconcileButtons];
 }
@@ -2862,6 +2866,9 @@ static void NCLRObserveGamepadCurrent(id target) {
     BOOL hasKeyboard = self.keyboard != nil;
     BOOL hasMouse = self.mouse != nil;
     horizon_ios_set_hardware_input((hasKeyboard || hasMouse) ? 1 : 0, hasMouse ? 1 : 0);
+    // With no GCMouse, AssistiveTouch or an iPad trackpad is the pointer: its
+    // UIKit contacts become the mouse. With one attached, GameController sends it.
+    horizon_ios_set_indirect_pointer_as_mouse(hasMouse ? 0 : 1);
     [self refreshPointerLock];
     [self reconcileButtons];
 }

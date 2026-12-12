@@ -297,6 +297,14 @@ pub fn send_hardware_mouse_scroll(dx: f64, dy: f64) {
     crate::platform_impl::hardware_input::send_mouse_scroll(dx, dy);
 }
 
+/// Whether UIKit's indirect pointer (AssistiveTouch, an iPad trackpad) should
+/// act as the game's mouse. The shell turns this on while it reports no
+/// GCMouse, so the pointer's taps and moves are not lost, and off with a real
+/// mouse attached, whose events GameController delivers already.
+pub fn set_indirect_pointer_as_mouse(enabled: bool) {
+    crate::platform_impl::hardware_input::set_indirect_pointer_as_mouse(enabled);
+}
+
 /// Committed text from the shell's IME view (Chinese composition included).
 pub fn send_ime_commit(text: &str) {
     crate::platform_impl::hardware_input::send_ime_commit(text);

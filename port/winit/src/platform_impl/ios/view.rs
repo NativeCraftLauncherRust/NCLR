@@ -480,6 +480,32 @@ impl WinitView {
         let os_supports_force = app_state::os_capabilities().force_touch;
         for touch in touches {
             let touch_type = touch.r#type();
+            // An indirect pointer (AssistiveTouch, an iPad trackpad) is the
+            // player's mouse when the shell reports no GCMouse: its position
+            // moves the menu cursor and its press clicks, as Horizon PE does.
+            // With a real mouse attached GameController sends the same pointer
+            // itself, so translating here would double every click.
+            if touch_type == UITouchType::IndirectPointer {
+                if super::hardware_input::indirect_pointer_as_mouse() {
+                    let location = touch.locationInView(Some(self));
+                    let scale_factor = self.contentScaleFactor();
+                    let point = PhysicalPosition::<f64>::from_logical::<(f64, f64), f64>(
+                        (location.x as _, location.y as _),
+                        scale_factor as f64,
+                    );
+                    super::hardware_input::send_mouse_position(point.x, point.y);
+                    match touch.phase() {
+                        UITouchPhase::Began => {
+                            super::hardware_input::send_mouse_button(0, true);
+                        }
+                        UITouchPhase::Ended | UITouchPhase::Cancelled => {
+                            super::hardware_input::send_mouse_button(0, false);
+                        }
+                        _ => {}
+                    }
+                }
+                continue;
+            }
             // GameController delivers the external pointer separately. A
             // UIKit pointer contact cannot switch the game to touch controls.
             if !matches!(touch_type, UITouchType::Direct | UITouchType::Pencil) {
