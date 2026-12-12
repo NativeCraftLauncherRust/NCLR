@@ -1,0 +1,20 @@
+diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon-client-render/src/touch/touchpad.rs
+--- a/crates/horizon-client-render/src/touch/touchpad.rs
++++ b/crates/horizon-client-render/src/touch/touchpad.rs
+@@ -1040,7 +1040,7 @@
+             // A widened touch aim and a held-attack rate have no switch in the
+             // launcher yet: the keymap carries them for either controller.
+             if let Some(home) = home {
+-                let mut probe = Settings::default();
++                let mut probe = layout::Settings::default();
+                 probe.apply_launcher_keymap(&home.join("keymap.json"));
+                 controls.settings.hitbox = probe.hitbox;
+                 controls.settings.attack_speed = probe.attack_speed;
+@@ -1159,6 +1159,7 @@
+         if !self.settings.layout_editor {
+             return false;
+         }
++        let (scene, context) = self.edit_context();
+         match phase {
+             TouchPhase::Started => {
+                 if let Some(edit) = self.edit.as_mut() {

@@ -91,3 +91,6 @@ apply(root / "patches/0027-ios-audio-recovery.patch")
 # Hand the game over only once the title's world tables are loaded, so the title
 # cannot wait on them (and freeze input and music) after it is drawn.
 apply(root / "patches/0028-ios-title-ready-handoff.patch")
+
+# Keep the touchpad runtime compiling after the layout-editor overlays.
+apply(root / "patches/0029-ios-touchpad-compile-fix.patch")
