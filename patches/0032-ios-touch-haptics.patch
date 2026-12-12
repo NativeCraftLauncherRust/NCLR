@@ -1,0 +1,77 @@
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -5,7 +5,7 @@
+ use horizon_mod_package::selection::{Argument, LaunchArguments};
+ use std::path::PathBuf;
+ #[cfg(target_os = "ios")]
+-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+ pub(crate) mod dedicated_arguments;
+ pub(crate) mod runtime_environment;
+ 
+@@ -171,6 +171,31 @@
+ #[cfg(target_os = "ios")]
+ pub fn take_ios_rumble() -> u64 {
+     IOS_RUMBLE.swap(0, Ordering::SeqCst)
++}
++
++#[cfg(target_os = "ios")]
++static IOS_TOUCH_HAPTIC: AtomicU8 = AtomicU8::new(0);
++
++/// A finger pressed a control on the touch screen: Horizon PE answers with a
++/// UIKit haptic tick, which is the phone's own feedback. The latest style wins
++/// (`0` light, `1` medium, `2` selection) and the shell plays it.
++#[cfg(target_os = "ios")]
++pub fn push_ios_touch_haptic(style: u8) {
++    IOS_TOUCH_HAPTIC.store(style, Ordering::SeqCst);
++}
++
++#[cfg(target_os = "ios")]
++pub fn take_ios_touch_haptic() -> u8 {
++    IOS_TOUCH_HAPTIC.swap(0, Ordering::SeqCst)
++}
++
++/// Off iOS there is no phone to tick: the touch controls have no haptics.
++#[cfg(not(target_os = "ios"))]
++pub fn push_ios_touch_haptic(_style: u8) {}
++
++#[cfg(not(target_os = "ios"))]
++pub fn take_ios_touch_haptic() -> u8 {
++    0
+ }
+ 
+ #[cfg(target_os = "ios")]
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -1103,6 +1103,9 @@
+         for edge in edges {
+             match edge {
+                 TouchpadEdge::Press(input) | TouchpadEdge::ComboPress(input) => {
++                    // A control that went down under the finger ticks, as on the phone's
++                    // own touch controls. The shell plays it on the device's haptics.
++                    crate::entry::push_ios_touch_haptic(0);
+                     self.set_touchpad_input(event_loop, context, input, true)
+                 }
+                 TouchpadEdge::Release(input) => {
+diff --git a/crates/horizon-client/src/game/runtime/pixel_touch.rs b/crates/horizon-client/src/game/runtime/pixel_touch.rs
+--- a/crates/horizon-client/src/game/runtime/pixel_touch.rs
++++ b/crates/horizon-client/src/game/runtime/pixel_touch.rs
+@@ -323,6 +323,8 @@
+             && let Some(slot) = slot
+         {
+             self.hotbar_presses.push(slot);
++            // Choosing a slot answers with the selection tick, as Horizon PE's hotbar does.
++            crate::entry::push_ios_touch_haptic(2);
+             self.pixel_touch.hotbar.insert(
+                 id,
+                 HotbarTouch {
+@@ -347,6 +349,7 @@
+                         gesture.since = std::time::Instant::now();
+                         gesture.dropped = false;
+                         self.hotbar_presses.push(slot);
++                        crate::entry::push_ios_touch_haptic(2);
+                     }
+                 } else {
+                     // Leaving the bar cancels the destructive hold until a new slot is selected.

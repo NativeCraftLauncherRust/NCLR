@@ -101,3 +101,6 @@ apply(root / "patches/0030-ios-menu-pointer-improvements.patch")
 # Keep the shared look and touch paths compiling off iOS: those three answers
 # are the shell's, so other targets answer the neutral value.
 apply(root / "patches/0031-ios-cross-target-stubs.patch")
+
+# Tick the phone's haptics under the touch controls, as Horizon PE does.
+apply(root / "patches/0032-ios-touch-haptics.patch")

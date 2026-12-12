@@ -175,6 +175,14 @@ pub extern "C" fn horizon_ios_take_rumble() -> u64 {
     }
 }
 
+/// A touch control's haptic tick waiting for the shell: 0 none, 1 light,
+/// 2 selection, 3 rigid, cleared once taken. The shell reads it every frame
+/// and plays it on the phone's own haptics, as Horizon PE does.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_take_touch_haptic() -> u32 {
+    u32::from(horizon_client::entry::take_ios_touch_haptic())
+}
+
 /// A hardware key from GCKeyboard. `usage` is a USB HID keyboard usage code.
 #[unsafe(no_mangle)]
 pub extern "C" fn horizon_ios_hardware_key(

@@ -50,6 +50,7 @@ extern void horizon_ios_gamepad_device(int family);
 extern unsigned long long horizon_ios_take_rumble(void);
 extern void horizon_ios_set_touch_option(int option, double value);
 extern void horizon_ios_set_virtual_mouse_speed(double speed);
+extern uint32_t horizon_ios_take_touch_haptic(void);
 extern void horizon_ios_audio_output_changed(void);
 extern void horizon_ios_text_commit(const char *text);
 extern void horizon_ios_set_text_input_hooks(void (*begin)(void), void (*end)(void));
@@ -863,6 +864,17 @@ static NSArray<NSNumber *> *NCLRMouseCursorStyleOrder(void) {
 /// `virtual-mouse.txt` flag in Documents.
 static BOOL NCLRVirtualMouseMode = NO;
 
+/// Whether the touch controls tick the phone's haptics: on unless the keymap
+/// says `touchHaptics: false`. Read once per game start, like the touch layout.
+static BOOL NCLRTouchHapticsPreference(void) {
+    NSData *data = [NSData dataWithContentsOfFile:
+        [NCLRDocuments() stringByAppendingPathComponent:@"keymap.json"]];
+    id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    if (![json isKindOfClass:NSDictionary.class]) return YES;
+    NSNumber *enabled = json[@"touchHaptics"];
+    return [enabled isKindOfClass:NSNumber.class] ? enabled.boolValue : YES;
+}
+
 /// A window that resigned key stops the engine's mouse-look events until it
 /// becomes key again. iOS can leave the game window resigned with nothing
 /// taking its place after system UI or returning from the background, so a
@@ -1621,6 +1633,10 @@ static void NCLRObserveGamepadCurrent(id target) {
 @property (nonatomic, assign) BOOL rightLockout;
 @property (nonatomic, assign) BOOL middleLockout;
 @property (nonatomic, strong) NSTimer *buttonWatch;
+/// Plays the engine's pending touch-control tick once per frame; nil when the
+/// player turned touch haptics off.
+@property (nonatomic, strong) NSTimer *hapticWatch;
+@property (nonatomic, assign) BOOL touchHapticsEnabled;
 /// The iOS 17/18 window-level touch bridge, when it is installed.
 @property (nonatomic, strong) NCLRTouchForwarder *touchForwarder;
 @property (nonatomic, weak) UIWindow *touchForwarderWindow;
@@ -1655,6 +1671,11 @@ static void NCLRObserveGamepadCurrent(id target) {
 - (void)removeTouchBridge;
 - (void)setTouchOverlayEnabled:(BOOL)enabled;
 - (UIWindow *)keyWindowForPointer;
+/// The phone's own tick under a touch control, as Horizon PE gives it: the
+/// engine records the style, and this reads it each frame and plays it.
+- (void)startTouchHaptics;
+- (void)stopTouchHaptics;
+- (void)hapticWatchTick:(NSTimer *)timer;
 /// GameController reports key edges only, so a held text or navigation key
 /// needs its own repeat: this starts one for `code`, and stops whichever was
 /// running. Both are no-ops once the key has been released.
@@ -1811,6 +1832,7 @@ static void NCLRObserveGamepadCurrent(id target) {
                                              userInfo:nil
                                               repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.buttonWatch forMode:NSRunLoopCommonModes];
+    [self startTouchHaptics];
     [self refreshDevices];
     [NCLRVirtualMouse.shared start];
 }
@@ -1822,6 +1844,7 @@ static void NCLRObserveGamepadCurrent(id target) {
     self.watchdog = nil;
     [self.buttonWatch invalidate];
     self.buttonWatch = nil;
+    [self stopTouchHaptics];
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self removeTouchBridge];
     [NCLRVirtualMouse.shared stop];
@@ -2018,6 +2041,57 @@ static void NCLRObserveGamepadCurrent(id target) {
         (void)horizon_ios_take_rumble();
     }
     [NCLRVirtualMouse.shared attach];
+}
+
+- (void)startTouchHaptics {
+    [self stopTouchHaptics];
+    // The keymap may say `touchHaptics: false`; it is read at each game start,
+    // like the touch layout itself.
+    self.touchHapticsEnabled = NCLRTouchHapticsPreference();
+    if (!self.touchHapticsEnabled) return;
+    self.hapticWatch = [NSTimer timerWithTimeInterval:1.0 / 60.0
+                                               target:self
+                                             selector:@selector(hapticWatchTick:)
+                                             userInfo:nil
+                                              repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:self.hapticWatch forMode:NSRunLoopCommonModes];
+}
+
+- (void)stopTouchHaptics {
+    [self.hapticWatch invalidate];
+    self.hapticWatch = nil;
+    // A tick nobody will play must not fire after the controls are gone.
+    (void)horizon_ios_take_touch_haptic();
+}
+
+/// One play per frame: a press queues a style and this answers it. The
+/// generators are made per tick, as Horizon PE does, so a tick lands at once
+/// instead of after a generator has to wake up.
+- (void)hapticWatchTick:(NSTimer *)timer {
+    (void)timer;
+    uint32_t style = horizon_ios_take_touch_haptic();
+    if (style == 0) return;
+    if (!NCLRHardwareGameActive || self.imeActive ||
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    switch (style) {
+        case 1:
+            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium]
+                impactOccurred];
+            break;
+        case 2: {
+            UISelectionFeedbackGenerator *selection = [[UISelectionFeedbackGenerator alloc] init];
+            [selection selectionChanged];
+            break;
+        }
+        case 3:
+            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid]
+                impactOccurred];
+            break;
+        default:
+            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight]
+                impactOccurred];
+            break;
+    }
 }
 
 - (void)updatePadEscapeResponderInView:(UIView *)view {
@@ -2706,6 +2780,7 @@ static void NCLRObserveGamepadCurrent(id target) {
                                              userInfo:nil
                                               repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:self.buttonWatch forMode:NSRunLoopCommonModes];
+    [self startTouchHaptics];
     [self refreshDevices];
     [NCLRVirtualMouse.shared start];
 }
@@ -2717,6 +2792,7 @@ static void NCLRObserveGamepadCurrent(id target) {
     self.watchdog = nil;
     [self.buttonWatch invalidate];
     self.buttonWatch = nil;
+    [self stopTouchHaptics];
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self removeTouchBridge];
     [NCLRVirtualMouse.shared stop];
