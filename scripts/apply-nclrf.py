@@ -97,3 +97,7 @@ apply(root / "patches/0029-ios-touchpad-compile-fix.patch")
 
 # Keep the menu pointer's drawn buttons and movable grip on the same geometry.
 apply(root / "patches/0030-ios-menu-pointer-improvements.patch")
+
+# Keep the shared look and touch paths compiling off iOS: those three answers
+# are the shell's, so other targets answer the neutral value.
+apply(root / "patches/0031-ios-cross-target-stubs.patch")

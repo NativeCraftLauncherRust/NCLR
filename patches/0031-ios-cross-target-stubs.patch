@@ -1,0 +1,51 @@
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -148,6 +148,13 @@
+ #[cfg(target_os = "ios")]
+ pub(crate) fn ios_hardware_mouse() -> bool {
+     IOS_HARDWARE_MOUSE.load(Ordering::SeqCst)
++}
++
++/// Other targets have no shell telling them a hardware mouse is attached, and
++/// the code that asks is shared: the game draws its own pointer there.
++#[cfg(not(target_os = "ios"))]
++pub(crate) fn ios_hardware_mouse() -> bool {
++    false
+ }
+ 
+ #[cfg(target_os = "ios")]
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -5099,6 +5099,13 @@
+         crate::entry::ios_touch_hub_open()
+     }
+ 
++    /// Only the shell's panel opens this, and only on iOS: the loading screen's
++    /// shared touch path still asks, so other targets answer no.
++    #[cfg(not(target_os = "ios"))]
++    pub(super) fn ios_touch_hub_open(&self) -> bool {
++        false
++    }
++
+     #[cfg(target_os = "ios")]
+     pub(super) fn touch_hub_event_raw(&mut self, event: &WindowEvent, _offset: (f64, f64)) -> bool {
+         crate::entry::ios_touch_hub_open() && matches!(event, WindowEvent::Touch(_))
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -211,6 +211,13 @@
+         } else {
+             1.0
+         }
++    }
++
++    /// The damping is the touch layer's iOS setting; other targets turn as far
++    /// as the drag says, and the shared look path asks for the factor anyway.
++    #[cfg(not(target_os = "ios"))]
++    fn touch_look_damping(&self) -> f64 {
++        1.0
+     }
+ 
+     pub(super) fn look_turn(&mut self, x: f64, y: f64) {
