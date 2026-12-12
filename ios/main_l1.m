@@ -1655,6 +1655,11 @@ static void NCLRObserveGamepadCurrent(id target) {
 - (void)removeTouchBridge;
 - (void)setTouchOverlayEnabled:(BOOL)enabled;
 - (UIWindow *)keyWindowForPointer;
+/// GameController reports key edges only, so a held text or navigation key
+/// needs its own repeat: this starts one for `code`, and stops whichever was
+/// running. Both are no-ops once the key has been released.
+- (void)beginKeyRepeat:(NSNumber *)code;
+- (void)stopKeyRepeat;
 @end
 
 // iPhone <=18 uses the input behavior shipped in build 202612060447.
@@ -1842,6 +1847,9 @@ static void NCLRObserveGamepadCurrent(id target) {
         // Leaving the app is another place a release never arrives; the game
         // must not keep mining behind the launcher.
         [self.touchForwarder cancelActiveTouches];
+        // A held key's repeat must go with the key itself: the keys are released
+        // below, and the timer would otherwise fire once before it noticed.
+        [self stopKeyRepeat];
         [self releaseAllButtons];
         for (NSNumber *code in self.keysDown) {
             if (NCLRHardwareGameActive) {
