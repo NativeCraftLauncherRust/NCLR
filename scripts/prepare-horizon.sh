@@ -240,6 +240,10 @@ touch_patches=(
     mod-api-block-entity-openness
     # First-person use and mining tick state (issue #38).
     mod-api-first-person-use-state
+    # A fake player a mod makes can be shown: `fake_player_shown` sends its
+    # body (`minecraft:player`, with the skin of the profile it is given) to the
+    # clients of its level, with no tab-list row and off the online count.
+    mod-api-fake-player-shown
     # Desktop cargo-check stub for the iOS-only hardware getter.
     # Review follow-ups: change note ids, texture hash, base64 strictness, partial clamp.
     api-hardening

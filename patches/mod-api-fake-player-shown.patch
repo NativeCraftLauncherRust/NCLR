@@ -1,0 +1,255 @@
+diff --git a/crates/horizon-client/src/game/modding/native_server.rs b/crates/horizon-client/src/game/modding/native_server.rs
+--- a/crates/horizon-client/src/game/modding/native_server.rs
++++ b/crates/horizon-client/src/game/modding/native_server.rs
+@@ -483,6 +483,46 @@
+         ))
+     }
+ 
++    /// Create or retrieve a connectionless player the clients of `level` see: the record
++    /// [`Self::fake_player`] makes, whose body is sent and drawn as the `minecraft:player`
++    /// of `profile` (its skin comes from the profile's `textures` property) at `position`.
++    /// It is still not a listed player and does not count as online, and it is removed with
++    /// `player_remove_fake` like any other fake.
++    pub(super) fn fake_player_shown(
++        &mut self,
++        level: LevelRef,
++        profile: &mod_api::GameProfile,
++        position: [f64; 3],
++    ) -> Option<PlayerRef> {
++        let player = self.fake_player(level, profile.uuid, &profile.name)?;
++        let properties: Vec<horizon_protocol::packets::login::Property> = profile
++            .properties
++            .iter()
++            .map(|p| horizon_protocol::packets::login::Property {
++                name: p.name.clone(),
++                value: p.value.clone(),
++                signature: p.signature.clone(),
++            })
++            .collect();
++        let dimension = level.dimension_id().to_owned();
++        let host = self.lan.as_mut()?;
++        let conn = host
++            .hub
++            .guests
++            .iter()
++            .find(|g| g.uuid == profile.uuid && g.is_fake() && g.dimension == dimension)?
++            .conn;
++        host.hub.guests.update_connection(conn, |g| {
++            g.shown = true;
++            g.properties = properties;
++            g.position = position;
++            g.previous_position = position;
++            g.last_reported = (position, [g.yaw, g.pitch]);
++        });
++        host.hub.announce_shown(conn);
++        Some(player)
++    }
++
+     /// Discard state belonging to an already removed connectionless guest.
+     pub(super) fn cleanup_fake_player(&mut self, host: &mut super::lan::LanHost, guest: &Guest) {
+         host.play.remove(&guest.conn);
+@@ -491,6 +531,11 @@
+         host.mob_players.retain(|_, conn| *conn != guest.conn);
+         self.destroying.remove(&guest.entity_id);
+         self.guest_combat.remove(&guest.conn);
++        // A body the clients were shown leaves with its profile, so no client keeps an
++        // entry for a player that is gone.
++        if guest.shown {
++            host.hub.forget_shown(guest.uuid);
++        }
+     }
+ 
+     /// Remove a fake without treating it as a disconnect or saving it.
+diff --git a/crates/horizon-client/src/lan/guest.rs b/crates/horizon-client/src/lan/guest.rs
+--- a/crates/horizon-client/src/lan/guest.rs
++++ b/crates/horizon-client/src/lan/guest.rs
+@@ -161,6 +161,11 @@
+     /// Identity generation and journal binding travel with the actual player record.
+     pub residency: crate::join_seq::residency::member::Member,
+     pub kind: GuestKind,
++    /// Whether the clients of the guest's level are sent its body although it has no
++    /// connection: what `PlayersServerHost::fake_player_shown` sets. It never makes the
++    /// record a listed or counted player; it only puts a `minecraft:player` body in the
++    /// world for the clients around it.
++    pub shown: bool,
+     pub conn: u32,
+     /// The client's address (IP bans, `list`).
+     pub address: std::net::SocketAddr,
+@@ -654,10 +659,23 @@
+     pub fn is_fake(&self) -> bool {
+         self.kind == GuestKind::Fake
+     }
++    /// Whether the clients of its level are sent this record's body. A network player's
++    /// always is; a connectionless one a mod showed
++    /// (`PlayersServerHost::fake_player_shown`) is too, while a plain `fake_player` stays
++    /// the invisible actor it was.
++    pub fn shows_body(&self) -> bool {
++        self.participates_online() || self.shown
++    }
+     /// Whether the guest is online and placed in level `dimension`: one of the
+     /// level's players (`ServerLevel.players`).
+     pub fn placed_in(&self, dimension: &str) -> bool {
+         self.participates_online() && self.placed && self.dimension == dimension
++    }
++    /// Whether the clients of level `dimension` are sent this record's body
++    /// ([`Self::shows_body`]) because it is placed in it. A shown fake is drawn like a
++    /// player there, but is not one of the level's players ([`Self::placed_in`]).
++    pub fn body_shown_in(&self, dimension: &str) -> bool {
++        self.placed && self.dimension == dimension && self.shows_body()
+     }
+     /// Whether the guest is sent level `dimension`: placed in it, or held, which
+     /// looks at it without being part of it.
+@@ -693,6 +711,7 @@
+         Self {
+             residency: Default::default(),
+             kind,
++            shown: false,
+             conn: j.conn,
+             address: j.address,
+             last_action_tick: 0,
+diff --git a/crates/horizon-client/src/lan/hub.rs b/crates/horizon-client/src/lan/hub.rs
+--- a/crates/horizon-client/src/lan/hub.rs
++++ b/crates/horizon-client/src/lan/hub.rs
+@@ -1046,6 +1046,12 @@
+     pub fn here(&self, g: &Guest) -> bool {
+         g.placed_in(&self.config.dimension)
+     }
++    /// Whether the clients of the level in place are sent this record's body: a player
++    /// placed in it, or a connectionless one a mod showed. It is only about the body; a
++    /// shown fake stays out of the player list and off the online count.
++    pub fn body_here(&self, g: &Guest) -> bool {
++        g.body_shown_in(&self.config.dimension)
++    }
+     /// How many passes the level in place's entity tracking has run (None before its first).
+     pub fn tracking_ticks(&self) -> Option<u32> {
+         self.entities
+@@ -1427,6 +1433,56 @@
+             show_hat: Some(guest.is_none_or(|g| g.info.model_customisation & 0x40 != 0)),
+         }
+     }
++
++    /// The player list entry a shown fake player's body needs on the clients that see it:
++    /// its profile (`textures`, the skin) and its name, with the LISTED action off, so it
++    /// takes no tab-list row and counts as nobody. A client draws a player only for a
++    /// profile it has, so this entry goes with the body.
++    fn shown_player_info(&self, g: &Guest) -> play::PlayerInfo {
++        play::PlayerInfo {
++            uuid: g.uuid,
++            name: Some(g.name.clone()),
++            properties: listed_properties(&g.properties, false, None),
++            chat_session: None,
++            game_mode: Some(g.game_mode),
++            listed: Some(false),
++            latency: Some(0),
++            display_name: None,
++            list_order: Some(0),
++            show_hat: Some(g.info.model_customisation & 0x40 != 0),
++        }
++    }
++
++    /// `PlayerList.addPlayer` for a body a mod showed: its profile reaches every client
++    /// watching its level, with no tab-list row (ClientboundPlayerInfoUpdate, LISTED off).
++    pub fn announce_shown(&mut self, conn: u32) {
++        let Some(i) = self.guests.connection_index(conn) else {
++            return;
++        };
++        let packet = C::PlayerInfoUpdate(play::PlayerInfoUpdate {
++            actions: Self::INFO_ACTIONS,
++            entries: vec![self.shown_player_info(&self.guests[i])],
++        })
++        .encode();
++        let dimension = self.guests[i].dimension.clone();
++        self.guests.update_all(|g| {
++            if g.participates_online() && (g.placed || g.held) && g.dimension == dimension {
++                g.sender.send(packet.clone());
++            }
++        });
++    }
++
++    /// [`Self::announce_shown`]'s reverse: the profile leaves with the body
++    /// (ClientboundPlayerInfoRemove).
++    pub fn forget_shown(&mut self, uuid: u128) {
++        let packet = C::PlayerInfoRemove(play::PlayerInfoRemove { uuids: vec![uuid] }).encode();
++        self.guests.update_all(|g| {
++            if g.participates_online() && (g.placed || g.held) {
++                g.sender.send(packet.clone());
++            }
++        });
++    }
++
+     /// ServerPlayer.getTabListDisplayName: the nickname, if any, as mods format it.
+     fn tab_list_name(&self, uuid: u128, name: &str) -> Option<Tag> {
+         let mut display_name = self.nicknames.get(&uuid).map(crate::text::Text::literal);
+@@ -1585,6 +1641,26 @@
+             ));
+         }
+         self.guests.update(i, |g| g.tab_hidden.extend(hidden));
++        // A body a mod showed takes no tab-list row, but this client draws it only if it
++        // has the profile: the shown fakes of this level go in without the LISTED action.
++        let shown: Vec<_> = self
++            .guests
++            .iter()
++            .filter(|o| {
++                o.conn != conn
++                    && o.shown
++                    && o.placed
++                    && o.dimension == self.config.dimension
++                    && self.sees(permission, o.uuid)
++            })
++            .map(|o| self.shown_player_info(o))
++            .collect();
++        if !shown.is_empty() {
++            self.guests[i].send(&C::PlayerInfoUpdate(play::PlayerInfoUpdate {
++                actions: Self::INFO_ACTIONS,
++                entries: shown,
++            }));
++        }
+         self.guests[i].send(&C::PlayerInfoUpdate(play::PlayerInfoUpdate {
+             actions: Self::INFO_ACTIONS,
+             entries,
+@@ -3321,7 +3397,7 @@
+         let modified_particles =
+             mod_api::__private::listened(mod_api::HookId::EffectParticleModification);
+         let placed: Vec<usize> = (0..self.guests.len())
+-            .filter(|&i| self.here(&self.guests[i]) && self.guests[i].body_present())
++            .filter(|&i| self.body_here(&self.guests[i]) && self.guests[i].body_present())
+             .collect();
+         let guest_states: Vec<_> = placed
+             .into_iter()
+diff --git a/crates/horizon-mod-vocab/changes/fake-player-shown.toml b/crates/horizon-mod-vocab/changes/fake-player-shown.toml
+new file mode 100644
+--- /dev/null
++++ b/crates/horizon-mod-vocab/changes/fake-player-shown.toml
+@@ -0,0 +1,3 @@
++ids = ["fn:fake_player_shown"]
++why = "A mod can now put a fake player's body in the world: `fake_player_shown` makes the connectionless record `fake_player` makes, and the clients of its level are sent a `minecraft:player` entity for it at a position, with the skin of the profile's `textures` property. The record still has no connection: it takes no tab-list row, does not count as online and is not a target of `player`. A plain `fake_player` stays invisible, as before."
++migrate = "Existing mods compile unchanged. A mod that wants a visible body calls `server.fake_player_shown(level, &profile, position)` with the profile it wants drawn, for instance the one `player_profile` gives for its owner, and removes the body with `player_remove_fake` as before. The host sends the profile entry the client needs to draw the player (LISTED off), so a client never lists the body in its tab list. `Guest` keeps the new `shown` flag, so host and mod must stay on matching versions."
+diff --git a/crates/horizon-mod-vocab/src/host/players.rs b/crates/horizon-mod-vocab/src/host/players.rs
+--- a/crates/horizon-mod-vocab/src/host/players.rs
++++ b/crates/horizon-mod-vocab/src/host/players.rs
+@@ -24,6 +24,25 @@
+     /// Create or retrieve a connectionless player for the level currently in place.
+     #[access(WorldOnly)]
+     fn fake_player(&mut self, level: LevelRef, uuid: u128, name: &str) -> Option<PlayerRef>;
++    /// Side: server.
++    /// Create or retrieve a connectionless player the clients of `level` see: the record
++    /// [`Self::fake_player`] makes, whose body is sent and drawn as the
++    /// `minecraft:player` of `profile` at `position`. The skin is the profile's
++    /// `textures` property, so pass the properties of the player whose skin it wears
++    /// (`player_profile`); with none the default skin is drawn. The record stays out of
++    /// the player list (no tab-list row) and off the online count, and `player_remove_fake`
++    /// removes it.
++    ///
++    /// The same UUID in the same level returns the player made before, with the new
++    /// profile and position written to it. A level not in place, the host's own UUID, a
++    /// name another player or fake already uses, or no room for another entity: None.
++    #[access(WorldOnly)]
++    fn fake_player_shown(
++        &mut self,
++        level: LevelRef,
++        profile: &GameProfile,
++        position: [f64; 3],
++    ) -> Option<PlayerRef>;
+     /// Side: server.
+     /// The most players who may be on at once (`PlayerList.getMaxPlayers`,
+     /// `max-players`), as the server list shows it and logins are refused
