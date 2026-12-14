@@ -107,6 +107,11 @@ touch_patches=(
     # held item, cape, head item, parrot, elytra, ears). Shares no files with the
     # touch patches; appended last so it sits on top of the iOS overlays.
     mod-api-hidden-layers
+    # A fake player's body in the world: `fake_player_shown` makes the record
+    # `fake_player` makes and sends the clients of its level a `minecraft:player`
+    # for it, with the skin of the profile it is given. Shares no file with the
+    # other mod-api patches; appended last so it sits on top of them.
+    mod-api-fake-player-shown
 )
 removed_touch_patches=()
 restore_touch_overlay() {
