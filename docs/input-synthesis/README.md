@@ -18,10 +18,10 @@
 - 新增 `NCLRKeyMouseSynthHost`：安装不抢 key 的 overlay `UIWindow`；轮询 `horizon_ios_menu_open()`，菜单/IME/后台时 `reset` 并隐藏，让 raw touch 回到引擎既有菜单路径；回世界再显示。
 - 新增纯逻辑核心 `NCLRKeyMouseSynth`（无 UIKit，Mac 可单测）：键鼠输出、组合键顺序、hold 锁存、repeat、多指所有权、组合/取消/reset 释放。
 - 新增 C ABI：`horizon_ios_synthetic_key`（winit `is_synthetic=true` 键盘输入，不误切硬件键鼠模式）、`horizon_ios_synthetic_mouse_button`；鼠标位置/滚轮/look 复用既有 `horizon_ios_hardware_mouse_position`、`horizon_ios_hardware_mouse_scroll`、`horizon_ios_add_motion`。
-- `main_l1.m` 在游戏启动时安装宿主（默认开；`touchpad` 控制器）；旧 `force-touch-bridge` 在接管时禁用，避免双发。可用 `Documents/disable-native-synth.txt` 或 `NCLR_NATIVE_KEYMOUSE_SYNTH=0` 回退。
+- `main_l1.m` 在游戏启动时安装宿主（默认开；`touchpad` 控制器）；旧 `force-touch-bridge` 在接管时禁用，避免双发。可用 `Documents/disable-native-synth.txt` 或 `NCLR_NATIVE_KEYMOUSE_SYNTH=0` 回退；检测到已启用的 TouchController 模组或已连接实体键盘/鼠标时，宿主自动让路给现有引擎/硬件路径。
 - 独立模拟器预览 harness（同一 `NCLRKeyMouseSynthView`，脚本化四指手势 + HUD）。
 
-**还没搬的**：菜单/标题虚拟鼠标仍是引擎 `ios_menu_pointer`（overlay 在菜单时隐藏）；keypad/pixel/legacy 触控、TouchController hmod 认领、实体键鼠的独立 `Source` 仍走旧行为；RML 的声明式动作/布局导入未做。详见 [goal.md](goal.md) 与 [implementation.md](implementation.md)。
+**还没搬的**：菜单/标题虚拟鼠标仍是引擎 `ios_menu_pointer`（overlay 在菜单时隐藏）；keypad/pixel/legacy 触控、实体键鼠的独立 `Source` 仍走旧行为；RML 的声明式动作/布局导入未做。TouchController 模组启用时会自动回退旧路径（避免 overlay 截住 `touch_input` 认领）。详见 [goal.md](goal.md) 与 [implementation.md](implementation.md)。
 
 ## 现在能看的“效果”
 
@@ -57,6 +57,6 @@ iPad Pro 11-inch（M4）/ iOS 18.6 Simulator 上独立预览：`NCLRKeyMouseSynt
 - 原生 overlay window 在真机上的触摸/焦点/键盘/旋转行为未经真机验证；
 - 菜单边界靠 80ms 轮询，存在切换瞬间竞态；
 - 触控合成的键走 `Source::Keyboard`，与实体键鼠不是独立 Source；
-- TouchController hmod 的 `touch_input` 当前会被原生 overlay 截断（未兼容）；
+- TouchController hmod 启用时当前自动回退旧路径（未把 `touch_input` 认领先移到原生层，故不能用原生视图 + 该模组同时）；
 - `touch` 交互直触“点哪打哪”在真实引擎中的效果未验证；
 - 上述任一都不能用单测/模拟器/编译通过替代。

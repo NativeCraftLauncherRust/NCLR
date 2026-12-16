@@ -2,6 +2,7 @@
 #import "NCLRKeyMouseSynthView.h"
 #import "NCLRTouchpad.h"
 #import <UIKit/UIKit.h>
+#import <GameController/GameController.h>
 #import <QuartzCore/QuartzCore.h>
 
 extern void horizon_ios_synthetic_key(uint16_t usage, int pressed, int repeat);
@@ -51,13 +52,47 @@ static BOOL NCLRSynthDebugHUD(void) {
     return NCLRSynthFlagFile(@"native-synth-debug.txt");
 }
 
+/// TouchController is its own engine-side control system with a `touch_input`
+/// claim hook. The native overlay would consume fingers before that hook, so
+/// step aside whenever an enabled TouchController mod is installed. A mod
+/// explicitly disabled in horizon-mods.txt / NCLRModsEnabled does not count.
+static BOOL NCLRSynthTouchControllerEnabled(void) {
+    NSString *mods = [NCLRSynthDocuments() stringByAppendingPathComponent:@"horizon-mods"];
+    NSArray<NSString *> *files = [NSFileManager.defaultManager contentsOfDirectoryAtPath:mods error:nil];
+    NSDictionary<NSString *, NSNumber *> *stored =
+        [NSUserDefaults.standardUserDefaults dictionaryForKey:@"NCLRModsEnabled"];
+    NSString *switches = [NSString stringWithContentsOfFile:
+        [NCLRSynthDocuments() stringByAppendingPathComponent:@"horizon-mods.txt"]
+        encoding:NSUTF8StringEncoding error:nil];
+    for (NSString *file in files) {
+        NSString *lower = file.lowercaseString;
+        if (![file.pathExtension.lowercaseString isEqualToString:@"hmod"] ||
+            !([lower containsString:@"touch_controller"] || [lower containsString:@"touch-controller"] ||
+              [lower containsString:@"touchcontroller"])) continue;
+        NSNumber *pref = stored[file];
+        if (pref && !pref.boolValue) continue;
+        if (switches) {
+            BOOL explicitlyDisabled = NO;
+            for (NSString *line in [switches componentsSeparatedByString:@"\n"]) {
+                if (![line hasPrefix:@"mod."] || ![line.lowercaseString containsString:@"touch"]) continue;
+                if ([line hasSuffix:@":false"]) explicitlyDisabled = YES;
+                if ([line hasSuffix:@":true"]) explicitlyDisabled = NO;
+            }
+            if (explicitlyDisabled) continue;
+        }
+        return YES;
+    }
+    return NO;
+}
+
 BOOL NCLRKeyMouseSynthEnabled(void) {
     static BOOL enabled;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSString *value = NSProcessInfo.processInfo.environment[@"NCLR_NATIVE_KEYMOUSE_SYNTH"];
         BOOL forcedOff = [value isEqualToString:@"0"] || [value isEqualToString:@"false"];
-        enabled = !forcedOff && !NCLRSynthFlagFile(@"disable-native-synth.txt");
+        enabled = !forcedOff && !NCLRSynthFlagFile(@"disable-native-synth.txt") &&
+            !NCLRSynthTouchControllerEnabled();
     });
     return enabled;
 }
@@ -306,6 +341,12 @@ static NSString *NCLRSynthProfileStamp(NCLRTouchpadProfile *profile) {
 - (void)refresh {
     if (!_running) return;
     if (_suspended || _imeVisible) {
+        [self flushAndHide];
+        return;
+    }
+    // A real keyboard or mouse keeps the existing winit/GameController path:
+    // it is richer than this touch view and must not be second-guessed.
+    if (GCKeyboard.coalescedKeyboard != nil || GCMouse.mice.count > 0) {
         [self flushAndHide];
         return;
     }

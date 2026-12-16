@@ -40,7 +40,7 @@
 
 - **菜单/标题虚拟鼠标搬到原生 view**（当前仍走引擎 `ios_menu_pointer` + `NCLRMenuWheel`；overlay 在这些界面隐藏）。
 - **keypad / pixel touch / legacy touch** 的合成迁移（当前仍是引擎路径；原生视图只接管 `touchpad`）。
-- **TouchController hmod**：`touch_input` claim 目前不会由原生 overlay 转发；world 中该模组无法认领触点。需决定“mod 存在时回退旧路径 / 把 claim 前移到原生层”的方案。
+- **TouchController hmod**：`touch_input` claim 无法由原生 overlay 直接完成；当前检测到启用该模组时整个合成器回退旧引擎路径。后续可把 claim 前移到原生层以支持两者同时。
 - RML 的声明式 `ControlAction`/多动作/长按双击/图层/通用布局导入（M3）。
 - 实体键鼠/手柄与合成键的**独立 Source**（当前走 `Source::Keyboard`；见风险）。
 - 第二指右键、双指 tap、菜单 L/R 重做等 RML 手势。
@@ -157,8 +157,8 @@ UIKeyboard 出现 / horizon_ios_menu_open()==YES
 | crosshair tap / hold；touch 直触 | tap 点击、hold 挖掘；直触“点哪打哪”成立 | 未测 |
 | 菜单虚拟鼠标、双指滚动 | overlay 隐藏后原路径可用；回世界不误点 | 未测 |
 | 开关 overlay 边界 | 进入/离开菜单的 80ms 窗口无误触/粘键 | 未测 |
-| 外接键盘/鼠标、手柄 | 两者共存/切换，无重复输入或卡键 | 未测 |
-| TouchController hmod | 当前预期被 overlay 阻断；需决定后测 | 未测/已知限制 |
+| 外接键盘/鼠标、手柄 | 连接时原生 overlay 自动隐藏回退；无重复输入或卡键 | 未测 |
+| TouchController hmod | 启用时原生 overlay 自动回退；旧路径可用 | 未测 |
 | 前后台/失焦/旋转/来电 | 全 release；恢复后空状态；布局重读 | 未测 |
 | 性能 | 输入延迟、帧时间不劣化 | 未测 |
 
@@ -196,7 +196,7 @@ UIKeyboard 出现 / horizon_ios_menu_open()==YES
 | 原生 overlay 的 `UIWindow` 触碰/焦点行为与 winit 冲突 | 菜单/键盘无响应、焦点被抢 | `canBecomeKeyWindow=NO`、菜单/IME 隐藏 overlay；真机必须测 |
 | `horizon_ios_menu_open` 80ms 轮询窗口 | 切菜单瞬间旧手势/新触点竞争 | reset-before-hide、后续改显式模式事件；真机测 |
 | 合成键走 `Source::Keyboard` | 实体键盘+触控同时按时所有权合并 | 回退开关；后续 typed source；真机对照 |
-| TouchController hmod 被阻断 | NCLR 模组能力回退 | 已知限制；需自动回退或 claim 迁移 |
+| TouchController hmod 与原生 overlay 冲突 | 两者不能同时；模组认领被截 | 已加自动回退（启用该模组时不启动 overlay）；后续 claim 迁移 |
 | 世界 look 用 `horizon_ios_add_motion` 的符号/缩放 | 方向反转或速度不对 | 按引擎公式换算；真机调校 |
 | touch 交互直触依赖“无 capture 世界 MouseInput” | 点哪不打哪 | 与 crosshair 分离；真机对照；必要时回退 |
 | 模拟器/主机测试不等于 iOS 真机 | 假阳性 | 真机矩阵单列；不写“通过” |
@@ -205,6 +205,6 @@ UIKeyboard 出现 / horizon_ios_menu_open()==YES
 
 ## 8. 本轮边界
 
-- 代码已写入分支，但真机未跑、菜单仍走引擎、TouchController 未兼容；**不能称功能验收通过或可玩版本完成**。
+- 代码已写入分支，但真机未跑、菜单仍走引擎、TouchController 仅自动回退未做 claim 前移；**不能称功能验收通过或可玩版本完成**。
 - **回退**：`Documents/disable-native-synth.txt` 或 `NCLR_NATIVE_KEYMOUSE_SYNTH=0` 恢复原引擎触控。
 - 下一步优先级：先把世界切片在真机上走通（方向/灵敏度/菜单切换），再做 M2 菜单迁移和 M3 模组/所有权。
