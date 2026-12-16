@@ -168,7 +168,7 @@
 | Launcher ObjC/Swift 编译检查 | `bash scripts/check-launcher-source.sh --compile` | **通过**：`UI object compilation passed: arm64-apple-ios15.0`，`source check passed`（含新 synth/view/host 对象；既有 Swift/deprecated 警告未新增错误） |
 | 模拟器预览 | `bash tools/keymouse-synth-preview/build-preview.sh /tmp/nclr-native-synth-preview.png` | 编译、安装、启动、截图成功；见 `docs/input-synthesis/native-synth-preview.png` |
 | 引擎 iOS 库构建 | `cargo +1.100.0 build -p horizon-ios --target aarch64-apple-ios --profile fast`（`HORIZON_DIR=.local/horizon-keymouse`，干净 prepare + apply-nclrf；全量约 12 分钟后增量 3.27s） | **通过**：`libhorizon_ios.a` 434 MB；`nm` 确认 `_horizon_ios_synthetic_key`、`_horizon_ios_synthetic_mouse_button`、`_horizon_ios_menu_open`、`_horizon_ios_add_motion` 均在 |
-| 整包链接/IPA | `bash scripts/build-launcher.sh`（`PROFILE=fast`、`BUILD_NUMBER=2026121702`、`IPA_NAME=NCLR-native-keymouse-synth-20261217.ipa`） | **通过**：`dist/native-keymouse-synth-20261217/NCLR-native-keymouse-synth-20261217.ipa`，85,062,771 字节，SHA-256 `a1e224065cf94c5424a3c42c12e5eca1960f7fb89f219656de0bd361758c614e`（构建时工作树有未提交改动，manifest `dirty=true`，commit 字段=基线 `4c8c2232`；manifest 内含每个源文件 SHA-256） |
+| 整包链接/IPA | `bash scripts/build-launcher.sh`（`PROFILE=fast`、`BUILD_NUMBER=2026121703`、`IPA_NAME=NCLR-native-keymouse-synth-20261217.ipa`；在 commit `8a109a97` 的干净工作树上重编） | **通过**：`dist/native-keymouse-synth-20261217/NCLR-native-keymouse-synth-20261217.ipa`，85,062,781 字节，SHA-256 `631dee03be870b14240d14188e3b7841bd60e8e56d4b01ec5862875b16cddfa6`；manifest `commit=8a109a97b5608c83b27438ab6d7f8eb34dc7a89a`、`dirty=false`，`built_at=2026-12-16T18:12:29Z` |
 | IPA 验证 | `scripts/verify-launcher-ipa.sh`（由 `build-launcher.sh` 自动调用） | **通过**：WASM、source、codesign/zip、SwiftUI 侧栏、新 C ABI/ObjC 类检查；`artifact check passed`。IPA 为 ad-hoc unsigned，不是已签名安装包；**未装真机** |
 | 真机 | — | **未测** |
 
@@ -189,7 +189,7 @@
 - 性能/内存/掉帧；
 - IPA 在真机上的安装、启动与运行行为（新符号已由 `nm` 确认在包内，但未安装）。
 
-> 收敛（2026-12-17 02:10 +08:00）：库构建/IPA 链接及自动验证已通过（见 §8.1 上表）；新符号已由 `nm` 与 verify 脚本确认，**但真机安装、触控/菜单/外设/性能仍未验证**。IPA 的 manifest 是 dirty 构建，manifest 的 source_sha256 可追溯；不是干净 commit 构建。
+> 收敛（2026-12-17 02:12 +08:00）：库构建/IPA 链接及自动验证已通过（见 §8.1 上表）；新符号已由 `nm` 与 verify 脚本确认，**但真机安装、触控/菜单/外设/性能仍未验证**。最终 IPA 已从干净 commit `8a109a97` 重建（manifest `dirty=false`）；后续仅追加 docs/evidence 记录，不再改运行时代码。
 
 ## 9. 已知限制与下一步
 

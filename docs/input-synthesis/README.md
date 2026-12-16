@@ -38,7 +38,7 @@ iPad Pro 11-inch（M4）/ iOS 18.6 Simulator 上独立预览：`NCLRKeyMouseSynt
 | `tests/test_keymouse_synth.m`（12 组/66 CHECK） | **PASSED**，0 failures |
 | `scripts/check-launcher-source.sh --compile` | **通过**（arm64-apple-ios15.0 ObjC/Swift 对象，包含新视图/核心/宿主） |
 | 模拟器预览 | 编译/安装/启动/截图成功；见上图 |
-| 引擎 iOS 库 & IPA | **通过**：`libhorizon_ios.a` 构建成功；未签名 IPA 85,062,771 字节，SHA-256 `a1e224...c614e`，`verify-launcher-ipa.sh` 通过；详见 [implementation.md](implementation.md) §8 |
+| 引擎 iOS 库 & IPA | **通过**：`libhorizon_ios.a` 构建成功；干净 commit 的未签名 IPA 85,062,781 字节，SHA-256 `631dee03...cddfa6`，`verify-launcher-ipa.sh` 通过；详见 [implementation.md](implementation.md) §8 |
 | 真机 / 手感 / 菜单切换 / 模组 / 外设 | **未测** |
 
 ## 文档
