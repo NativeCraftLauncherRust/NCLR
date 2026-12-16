@@ -111,6 +111,46 @@ pub(crate) fn send_ime_key(usage: u16, pressed: bool) {
     );
 }
 
+/// A key synthesized by the UIKit shell's native key/mouse controls. It uses
+/// the same physical key table as a hardware keyboard, so game bindings see
+/// one kind of event, but it is marked synthetic: `ios_input` must not mistake
+/// an on-screen W for a physical keyboard taking the player into keyboard/mouse
+/// mode.
+pub(crate) fn send_synthetic_key(usage: u16, pressed: bool, repeat: bool) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(window_id) = app_state::key_window_id() else {
+        return;
+    };
+    let physical_key = super::hardware_keyboard::physical_key(usize::from(usage));
+    let logical_key = super::hardware_keyboard::logical_key(physical_key, "");
+    let location = super::hardware_keyboard::location(physical_key);
+    app_state::handle_nonuser_event(
+        mtm,
+        EventWrapper::StaticEvent(Event::WindowEvent {
+            window_id,
+            event: WindowEvent::KeyboardInput {
+                device_id: DEVICE_ID,
+                event: KeyEvent {
+                    physical_key,
+                    logical_key,
+                    text: None,
+                    location,
+                    state: if pressed {
+                        ElementState::Pressed
+                    } else {
+                        ElementState::Released
+                    },
+                    repeat,
+                    platform_specific: KeyEventExtra {},
+                },
+                is_synthetic: true,
+            },
+        }),
+    );
+}
+
 /// The shell's virtual mouse: motion in points, its position in physical pixels,
 /// and its buttons and wheel. The shell owns the pointer there (a touch drag on
 /// an iPhone), so these are the events it would have sent itself; GameController

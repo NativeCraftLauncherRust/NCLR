@@ -336,6 +336,13 @@ pub fn send_ime_key(usage: u16, pressed: bool) {
     crate::platform_impl::hardware_input::send_ime_key(usage, pressed);
 }
 
+/// A key from the UIKit shell's native key/mouse synthesizer (USB HID usage).
+/// Unlike a hardware key it is marked synthetic, so it drives the game's
+/// bindings without changing the phone into hardware keyboard/mouse mode.
+pub fn send_synthetic_key(usage: u16, pressed: bool, repeat: bool) {
+    crate::platform_impl::hardware_input::send_synthetic_key(usage, pressed, repeat);
+}
+
 /// Hands the text-input view to the UIKit shell: `begin` shows it and makes it
 /// first responder (system keyboard with real IME composition), `end` hides
 /// it. Without hooks, winit falls back to its own plain key-input view.

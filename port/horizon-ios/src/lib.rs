@@ -82,6 +82,36 @@ pub extern "C" fn horizon_ios_hardware_key(usage: u16, pressed: i32, repeat: i32
     let _ = (usage, pressed, repeat, modifiers);
 }
 
+/// A key synthesized by the UIKit shell's native touch-control view (USB HID
+/// usage). The game's bindings see the same physical-key event as a hardware
+/// keyboard, but it is marked synthetic so it cannot take an iPhone out of
+/// touch mode. On-screen click/ scroll/ look use the existing mouse and
+/// `horizon_ios_add_motion` entry points.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_synthetic_key(usage: u16, pressed: i32, repeat: i32) {
+    #[cfg(target_os = "ios")]
+    winit::platform::ios::send_synthetic_key(usage, pressed != 0, repeat != 0);
+    #[cfg(not(target_os = "ios"))]
+    let _ = (usage, pressed, repeat);
+}
+
+/// A mouse button from the shell's native touch controls. The patched world
+/// input path lets an iOS press act at once without first grabbing a pointer
+/// (Horizon PE behavior), so this is the same winit mouse-button event a
+/// hardware mouse sends.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_synthetic_mouse_button(button: i32, pressed: i32) {
+    #[cfg(target_os = "ios")]
+    {
+        if !(0..=2).contains(&button) {
+            return;
+        }
+        winit::platform::ios::send_mouse_button(button as u8, pressed != 0);
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = (button, pressed);
+}
+
 /// The shell's GameController mouse handlers are gone (winit's own `GCMouse`
 /// handlers in `hardware_mouse.rs` deliver the pointer), so these stay as
 /// linkable no-ops for the code the shell still carries.

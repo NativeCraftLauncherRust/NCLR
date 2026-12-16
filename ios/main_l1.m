@@ -7,6 +7,7 @@
 #import "NCLRAccountSheets.h"
 #import "NCLRAuthSession.h"
 #import "NCLRTouchpad.h"
+#import "NCLRKeyMouseSynthHost.h"
 #import "NCLRResourceDownloader.h"
 #import "NCLRDownloadCenter.h"
 #import "NCLRModCommunity.h"
@@ -972,6 +973,8 @@ static BOOL NCLRLegacyTouchDispatch(void) {
     return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion <= 18;
 }
 
+static NSString *NCLRActiveTouchController(void);
+
 /// Horizon PE's model first: winit's own view receives the fingers, as it does
 /// on every other platform. The transparent overlay is the fallback for a
 /// device whose game view truly gets none, and only `force-touch-bridge.txt`
@@ -985,6 +988,11 @@ static BOOL NCLRNeedsTouchBridge(void) {
             enabled = YES;
         }
         if (NCLRFlagFile(@"disable-touch-bridge.txt")) {
+            enabled = NO;
+        }
+        // The native synthesizer owns world touches itself. Keep the legacy
+        // forwarding window out of its way; menus still use winit directly.
+        if (NCLRKeyMouseSynthEnabled() && [NCLRActiveTouchController() isEqualToString:@"touchpad"]) {
             enabled = NO;
         }
         NCLRLog(@"touch bridge: %s (iOS %ld legacy=%d)", enabled ? "overlay" : "winit view",
@@ -6065,6 +6073,9 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     horizon_ios_set_mouse_look_sensitivity(input.mouseLookSensitivity);
     NCLRHardwareGameActive = YES;
     [[NCLRHardwareInput shared] start];
+    if (NCLRKeyMouseSynthEnabled() && [NCLRActiveTouchController() isEqualToString:@"touchpad"]) {
+        [[NCLRKeyMouseSynthHost shared] start];
+    }
     // The engine picks HDR10 whenever the surface's colorspaces list it, and an
     // SDR panel can still list it; on those screens the HDR10 frame presented
     // black. "off" matches no HDR output name, so the renderer stays SDR.
@@ -6092,6 +6103,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     unsetenv("HORIZON_IOS_TOUCH_CONTROLLER");
     NCLRLog(@"engine returned %d", result);
     NCLRHardwareGameActive = NO;
+    [[NCLRKeyMouseSynthHost shared] stop];
     [NCLRHardwareInput.shared refreshPointerLock];
     [NCLRHardwareInput.shared stop];
     [NCLRGyro.shared stop];

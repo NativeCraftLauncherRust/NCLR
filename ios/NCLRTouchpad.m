@@ -688,6 +688,21 @@ BOOL NCLRTouchpadWorldControlAtPoint(NCLRTouchpadProfile *profile, CGPoint point
     return NO;
 }
 
+NSArray<NSDictionary<NSString *, id> *> *NCLRTouchpadRuntimeWorldRecords(
+    NCLRTouchpadProfile *profile, CGSize viewport) {
+    if (!profile || viewport.width <= 0 || viewport.height <= 0) return @[];
+    NSArray<NCLRTouchpadRecord *> *records = NCLRTouchpadSceneRecords(
+        profile, NCLRTouchpadWorld, profile.layouts, viewport, NO);
+    NSMutableArray<NSDictionary<NSString *, id> *> *rows =
+        [NSMutableArray arrayWithCapacity:records.count];
+    for (NCLRTouchpadRecord *record in records) {
+        NSMutableDictionary *row = [record mutableCopy];
+        row[@"frame"] = [NSValue valueWithCGRect:NCLRTouchpadRect(record, viewport)];
+        [rows addObject:row];
+    }
+    return rows;
+}
+
 static UIImage *NCLRTouchpadSprite(NSString *name) {
     if (!name.length) return nil;
     static NSCache<NSString *, UIImage *> *cache;

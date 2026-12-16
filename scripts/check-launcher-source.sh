@@ -64,6 +64,15 @@ if nclr_uses_touchpad_layout "$MAIN_SOURCE"; then
     test -s "$ROOT/assets/bedrock-touch/native_so/esc_pressed.png"
 fi
 
+if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*["]NCLRKeyMouseSynthHost[.]h["]' "$MAIN_SOURCE"; then
+    for name in NCLRKeyMouseSynth.h NCLRKeyMouseSynth.m \
+                NCLRKeyMouseSynthView.h NCLRKeyMouseSynthView.m \
+                NCLRKeyMouseSynthHost.h NCLRKeyMouseSynthHost.m; do
+        test -s "$ROOT/ios/$name"
+    done
+    test -s "$ROOT/tests/test_keymouse_synth.m"
+fi
+
 if [ "$COMPILE" = 1 ]; then
     nclr_configure_ios_toolchain
     OBJECT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nclr-source-check.XXXXXX")"

@@ -108,6 +108,16 @@ nclr_compile_ios_sources() {
         IOS_OBJECTS+=("$objects/NCLRTouchpad.o")
     fi
 
+    if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*["]NCLRKeyMouseSynthHost[.]h["]' "$source"; then
+        for name in NCLRKeyMouseSynth NCLRKeyMouseSynthView NCLRKeyMouseSynthHost; do
+            xcrun --sdk "$SDK_NAME" clang \
+                -target "$IOS_TARGET" -isysroot "$SDK" \
+                -fobjc-arc -O2 -I "$ROOT/ios" \
+                -c "$ROOT/ios/$name.m" -o "$objects/$name.o"
+            IOS_OBJECTS+=("$objects/$name.o")
+        done
+    fi
+
     if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*["]NCLRAuthSession[.]h["]' "$source"; then
         xcrun --sdk "$SDK_NAME" clang \
             -target "$IOS_TARGET" -isysroot "$SDK" \

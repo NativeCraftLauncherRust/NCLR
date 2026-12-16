@@ -135,6 +135,17 @@ if nclr_uses_touchpad_layout "$SOURCE"; then
     cmp "$ROOT/assets/bedrock-touch/native_so/esc_pressed.png" "$APP/touchpad-assets/native_so/esc_pressed.png"
 fi
 
+if grep -Eq '^[[:space:]]*#[[:space:]]*import[[:space:]]*["]NCLRKeyMouseSynthHost[.]h["]' "$SOURCE"; then
+    for symbol in _horizon_ios_synthetic_key _horizon_ios_synthetic_mouse_button; do
+        grep -Eq "[[:space:]]$symbol$" "$UPLOAD/symbols.txt"
+    done
+    grep -Fq '_OBJC_CLASS_$_NCLRKeyMouseSynthHost' "$UPLOAD/symbols.txt"
+    grep -Fq '_OBJC_CLASS_$_NCLRKeyMouseSynthView' "$UPLOAD/symbols.txt"
+    grep -Fq '_OBJC_CLASS_$_NCLRKeyMouseSynth' "$UPLOAD/symbols.txt"
+    grep -Fq -- '-[NCLRKeyMouseSynth touch:phase:point:time:]' "$UPLOAD/symbols.txt"
+    grep -Fq -- '-[NCLRKeyMouseSynthHost refresh]' "$UPLOAD/symbols.txt"
+fi
+
 if nclr_uses_swift_sidebar "$SOURCE"; then
     grep -Eq '[[:space:]]_OBJC_CLASS_\$_NCLRSidebarController$' "$UPLOAD/symbols.txt"
     if nclr_uses_swift_page_content "$SOURCE"; then

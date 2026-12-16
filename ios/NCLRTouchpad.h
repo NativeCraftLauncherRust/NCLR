@@ -26,6 +26,12 @@ NSArray<NSString *> *NCLRTouchpadSceneIdentifiers(void);
 UIView *NCLRTouchpadPreview(NCLRTouchpadProfile *profile, NSUInteger sceneIndex);
 BOOL NCLRTouchpadWorldControlAtPoint(NCLRTouchpadProfile *profile, CGPoint point, CGSize viewport);
 
+/// The touchpad's runtime world rows, in view points. Each item is the saved
+/// record plus a `frame` (NSValue CGRect) for this viewport. The launcher's
+/// native synthesizer uses the same rows the engine draws.
+NSArray<NSDictionary<NSString *, id> *> *NCLRTouchpadRuntimeWorldRecords(
+    NCLRTouchpadProfile *profile, CGSize viewport);
+
 @class NCLRAccountPalette;
 
 @interface NCLRTouchpadEditorController : UIViewController
