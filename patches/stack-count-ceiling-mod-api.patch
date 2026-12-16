@@ -1,0 +1,152 @@
+diff --git a/crates/horizon-client/src/game/modding/api_values/stack_count.rs b/crates/horizon-client/src/game/modding/api_values/stack_count.rs
+--- a/crates/horizon-client/src/game/modding/api_values/stack_count.rs
++++ b/crates/horizon-client/src/game/modding/api_values/stack_count.rs
+@@ -67,7 +67,7 @@
+         } else {
+             1
+         };
+-        if !(1..=99).contains(&maximum) {
++        if !(1..=horizon_client_core::MAX_STACK_COUNT as u32).contains(&maximum) {
+             return Err(StackWriteError::InvalidMaximum);
+         }
+         if !horizon_world::item_template::durability_allows_stack_size(
+diff --git a/crates/horizon-client/src/game/modding/native_give_stack.rs b/crates/horizon-client/src/game/modding/native_give_stack.rs
+--- a/crates/horizon-client/src/game/modding/native_give_stack.rs
++++ b/crates/horizon-client/src/game/modding/native_give_stack.rs
+@@ -43,11 +43,11 @@
+         if !snbt.as_bytes()[end..].iter().all(u8::is_ascii_whitespace) {
+             return None;
+         }
+-        // `ItemStack.CODEC`'s `count` is 1 to 99 and is refused outside it: a stack read here
++        // `ItemStack.CODEC`'s `count` is 1 to MAX_STACK_COUNT and is refused outside it: a stack read here
+         // is never a different count from the one written.
+         if let Some(count) = tag.get("count")
+             && horizon_client_core::nbt_value::number(Some(count))
+-                .is_none_or(|n| !(1..=99).contains(&n))
++                .is_none_or(|n| !(1..=horizon_client_core::MAX_STACK_COUNT as i64).contains(&n))
+         {
+             return None;
+         }
+diff --git a/crates/horizon-client/src/game/modding/native_item_container.rs b/crates/horizon-client/src/game/modding/native_item_container.rs
+--- a/crates/horizon-client/src/game/modding/native_item_container.rs
++++ b/crates/horizon-client/src/game/modding/native_item_container.rs
+@@ -14,7 +14,7 @@
+ /// `ItemContainerContents`' limit on slots.
+ const MAX_SLOTS: u32 = 256;
+ /// `Container.getMaxStackSize`.
+-const CONTAINER_MAX: u32 = 99;
++const CONTAINER_MAX: u32 = horizon_client_core::MAX_STACK_COUNT as u32;
+ 
+ /// The slots of one item of `stack`, empty ones included; slots past `size`
+ /// are dropped, as the item has no room for them.
+@@ -183,14 +183,14 @@
+         self.native_item_container(item, &mut slots);
+         slots.filter(|s| *s >= 1).map(|s| s.min(MAX_SLOTS))
+     }
+-    /// `Container.getMaxStackSize(stack)`: the container's 99, or the stack's
++    /// `Container.getMaxStackSize(stack)`: the container's limit, or the stack's
+     /// own limit (its `max_stack_size` component, else the item's) when less.
+     fn item_container_limit(&self, stack: &ItemStack) -> u32 {
+         let own = match stack
+             .data()
+             .and_then(|d| d.other("minecraft:max_stack_size"))
+         {
+-            Some(Tag::Int(n)) => (*n).clamp(1, 99) as u32,
++            Some(Tag::Int(n)) => (*n).clamp(1, horizon_client_core::MAX_STACK_COUNT) as u32,
+             _ => self
+                 .res
+                 .items()
+@@ -212,7 +212,7 @@
+     /// `ResourceHandler.insert`: as much of `item` as fits into one item of
+     /// `stack`, topping up the slots that hold the same item and components
+     /// first, then the first empty ones (`SimpleContainer.addItem`'s order),
+-    /// no slot past its limit (99, or the item's own when less). A shulker
++    /// no slot past its limit (MAX_STACK_COUNT, or the item's own when less). A shulker
+     /// box goes in only when its parts say it fits (`can_fit_inside_container_items`).
+     /// The count that went in, and the single item it
+     /// becomes (the item itself when none did). The stack given is not
+diff --git a/crates/horizon-client/src/crafting/mod_kinds.rs b/crates/horizon-client/src/crafting/mod_kinds.rs
+--- a/crates/horizon-client/src/crafting/mod_kinds.rs
++++ b/crates/horizon-client/src/crafting/mod_kinds.rs
+@@ -118,7 +118,7 @@
+ }
+ fn from_api(stack: mod_api::ItemStack) -> Option<ItemStack> {
+     let item = mod_api::__private::item_key_id(stack.item())?;
+-    if stack.count() > 99 {
++    if stack.count() > horizon_client_core::MAX_STACK_COUNT as u32 {
+         return None;
+     }
+     let mut patch = stack.components().map(|p| p.as_nbt().clone());
+diff --git a/crates/horizon-client/src/game/modding/native_panel.rs b/crates/horizon-client/src/game/modding/native_panel.rs
+--- a/crates/horizon-client/src/game/modding/native_panel.rs
++++ b/crates/horizon-client/src/game/modding/native_panel.rs
+@@ -963,7 +963,7 @@
+     };
+     Some(ItemStack {
+         item: item.into(),
+-        count: s.count.clamp(1, 99),
++        count: s.count.clamp(1, horizon_client_core::MAX_STACK_COUNT as u32),
+         damage,
+         extra,
+     })
+diff --git a/crates/horizon-client/src/game/modding/native_recipes.rs b/crates/horizon-client/src/game/modding/native_recipes.rs
+--- a/crates/horizon-client/src/game/modding/native_recipes.rs
++++ b/crates/horizon-client/src/game/modding/native_recipes.rs
+@@ -285,7 +285,7 @@
+         if self.res.items().get(item).is_none() {
+             return Err(format!("no item {item}"));
+         }
+-        self.mod_give(item, count.clamp(1, 99), "");
++        self.mod_give(item, count.clamp(1, horizon_client_core::MAX_STACK_COUNT as u32), "");
+         Ok(())
+     }
+     /// `place_recipe`: refused as `recipes.place` refuses it.
+diff --git a/crates/horizon-client/src/game/modding/api_values.rs b/crates/horizon-client/src/game/modding/api_values.rs
+--- a/crates/horizon-client/src/game/modding/api_values.rs
++++ b/crates/horizon-client/src/game/modding/api_values.rs
+@@ -2238,7 +2238,7 @@
+     fn stack_maximum_respects_the_vanilla_codec_range() {
+         let items = catalog();
+         let key = mod_api::__private::item_key("minecraft:stick").unwrap();
+-        for maximum in [i32::MIN, -1, 0, 100, i32::MAX] {
++        for maximum in [i32::MIN, -1, 0, 10_000_001, i32::MAX] {
+             let mut stack = ApiStack::of(key);
+             stack
+                 .set_components(
+@@ -2255,7 +2255,7 @@
+                 "maximum {maximum}"
+             );
+         }
+-        for maximum in [1, 99] {
++        for maximum in [1, 99, 10_000_000] {
+             let mut stack = ApiStack::new(key, maximum).unwrap();
+             stack
+                 .set_components(
+diff --git a/crates/horizon-client/src/game/modding/native_give_stack_tests.rs b/crates/horizon-client/src/game/modding/native_give_stack_tests.rs
+--- a/crates/horizon-client/src/game/modding/native_give_stack_tests.rs
++++ b/crates/horizon-client/src/game/modding/native_give_stack_tests.rs
+@@ -42,7 +42,7 @@
+ 
+ /// This API refuses with None: text that is not one compound, text with anything but
+ /// whitespace after the compound, text over 2 MiB, nesting past 512 levels, air and an item
+-/// the world lacks, and a count outside 1 to 99.
++/// the world lacks, and a count outside 1 to MAX_STACK_COUNT.
+ #[test]
+ #[ignore = "daily"]
+ fn item_from_snbt_refuses_what_is_not_one_item_compound() {
+@@ -58,8 +58,14 @@
+         assert_eq!(count(r#"{id:"minecraft:stone",count:1}"#), Some(1));
+         assert_eq!(
+             count(r#"{id:"minecraft:stone",count:100}"#),
++            Some(100),
++            "a count past vanilla's 99 is kept"
++        );
++        assert_eq!(count(r#"{id:"minecraft:stone",count:10000000}"#), Some(10_000_000));
++        assert_eq!(
++            count(r#"{id:"minecraft:stone",count:10000001}"#),
+             None,
+-            "a count past 99 is refused, not clamped"
++            "a count past MAX_STACK_COUNT is refused, not clamped"
+         );
+         assert_eq!(count(r#"{id:"minecraft:stone",count:0}"#), None);
+         assert_eq!(count(r#"{id:"minecraft:stone",count:-1}"#), None);

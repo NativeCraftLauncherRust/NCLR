@@ -208,6 +208,9 @@ touch_patches=(
     ios-native-touch-panel
     # A stack mod may raise an item's ceiling above vanilla's 99 (PR #37, #36).
     stack-count-ceiling
+    # The mod API's stack conversion, SNBT reader and item containers also
+    # hard-coded 99, so mod writes failed once a stack mod raised the limit.
+    stack-count-ceiling-mod-api
     # A mod hides armour, held items, cape, ears, elytra, head item or parrot (PR #19).
     mod-api-hidden-layers
     # A mod turns and scales a living entity's whole model for a frame (issue #42).
