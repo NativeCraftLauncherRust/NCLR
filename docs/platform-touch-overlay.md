@@ -81,19 +81,21 @@ Horizon `87f37a` 升级不在本分支内。
 - 修改后的 winit fork 以独立 crate 方式通过
   `cargo check --lib --target aarch64-apple-ios`（新增的
   `send_platform_key` / `release_platform_keys` 在 iOS 目标下编译通过）。
-- 新改的 Rust 文件都能被 `rustfmt` 解析；`horizon-ios` 的完整 iOS 目标检查
-  会在 `ring` 的 `cc` 构建脚本处因缺少 `xcrun`/iOS SDK 停下（本机 Windows
-  环境限制），引擎 crate 的 Windows 检查则因 mimalloc 的 C++ 工具链失败而
-  无法作为验证依据，**尚未完成 NCLR iOS 目标的完整编译验证**。
-- `NCLRTouchpad.m`/`main_l1.m` 在本机没有 clang/iOS SDK 可编译，只做了改动
-  区的手工审查与括号配平检查；`tree-sitter-objc` 3.0.2 解析
-  `NCLRTouchpad.m` 无 ERROR（该语法器会在 `main_l1.m` 既有的 `NS_ENUM`
-  处整体报错，所以 `main_l1.m` 的 10 行接入未获同等覆盖）。
+- 2026-12-17 的 GitHub Actions `nclr-build` 运行
+  [#49948575996](https://github.com/NativeCraftLauncherRust/NCLR/actions/runs/49948575996)
+  在代码提交 `26f1c57` 上全流程通过：Xcode 27 / iPhoneOS 27.1 下
+  `NCLRTouchpad.m` 以 `-fobjc-arc -O2` 编译、链接进 NCLR，未新增告警；
+  static library、WASM smoke、两项回归和 IPA 打包均成功。生成的
+  `NCLR-V2.0.1-unsigned.ipa` sha256 为
+  `faea5bd6b52fa3d2a0cfd0d7991098d3054b96b29adfb2d976c6ad4b74330bf6`
+  （artifact 67,331,533 字节）。
+- 本机 Windows 没有 clang/iOS SDK，本地只做了 `rustfmt` 解析、括号配平和
+  tree-sitter-objc 语法检查；完整的 Rust/ObjC 目标编译由上述 CI 验证。
 
 未验证/未实现：
 
-- 没有在 iPhone/iPad 上实机运行；浮层窗口层级、触摸转发坐标、键盘按钮点击、
-  菜单切换时释放按键都依赖实机确认。
+- CI 只证明可以编译和打包，**尚未在 iPhone/iPad 上实机运行**；浮层窗口层级、
+  触摸转发坐标、键盘按钮点击、菜单切换时释放按键都依赖实机确认。
 - 键位固定为 Minecraft 默认键（W/A/S/D、Space、Shift、Ctrl、E/T/Esc、F3/F5/F）。
   引擎里玩家改键后的绑定尚未查询，遇到改键会不正确；自定义键按记录里的名字走，
   不受此限制。
