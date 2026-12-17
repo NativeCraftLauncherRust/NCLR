@@ -27,14 +27,14 @@ UIView *NCLRTouchpadPreview(NCLRTouchpadProfile *profile, NSUInteger sceneIndex)
 BOOL NCLRTouchpadWorldControlAtPoint(NCLRTouchpadProfile *profile, CGPoint point, CGSize viewport);
 
 /// The shell's platform touch overlay experiment. While the environment
-/// carries HORIZON_IOS_PLATFORM_TOUCH, the world scene of the launcher's
-/// touchpad is drawn by UIKit above the game window; its buttons synthesize
-/// keys and mouse buttons, and touches outside the buttons are forwarded to
-/// the engine for look and menus. The engine keeps the menu scenes and the
-/// persistent keyboard button.
+/// carries HORIZON_IOS_PLATFORM_TOUCH, every scene of the launcher's touchpad
+/// is drawn by UIKit above the game window; its buttons synthesize keys and
+/// mouse buttons (or ask the engine to toggle the keyboard), and touches
+/// outside the buttons are forwarded to the engine for look, hotbar taps and
+/// menu pointers. The engine keeps raw touches and those input actions.
 @interface NCLRPlatformTouchOverlay : NSObject
-/// Follows the game window and the engine's menu state. Call from the input
-/// heartbeat and whenever the game window becomes key.
+/// Follows the game window and the engine's touchpad scene. Call from the
+/// input heartbeat and whenever the game window becomes key.
 + (instancetype)shared;
 - (void)refresh;
 /// Drops the overlay window and releases every synthesized key.

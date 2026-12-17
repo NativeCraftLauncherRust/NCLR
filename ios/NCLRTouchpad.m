@@ -2315,17 +2315,18 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
 // ---------------------------------------------------------------------------
 // Platform touch overlay experiment
 //
-// The launcher's world touchpad drawn by UIKit above the game window. A touch
-// that lands on a record is consumed and translated into the key or mouse
-// button the record names; every other touch is forwarded to winit as a raw
-// touch, so the engine still turns the camera, opens the hotbar and accepts
-// its persistent keyboard button. Menu scenes stay with the engine.
+// The launcher's touchpad drawn by UIKit above the game window for every scene
+// (world, inventory, pause and chat). A touch that lands on a record is
+// consumed and translated into the key or mouse button the record names (the
+// keyboard record asks the engine to toggle its keyboard); every other touch
+// is forwarded to winit as a raw touch, so the engine still turns the camera,
+// taps the hotbar and drives menu pointers.
 // ---------------------------------------------------------------------------
 
 extern void horizon_ios_touch(uint64_t touch_id, int phase, double x, double y);
 extern int horizon_ios_platform_key(const char *name, int pressed);
 extern void horizon_ios_platform_release_keys(void);
-extern int horizon_ios_menu_open(void);
+extern int horizon_ios_touch_scene(void);
 
 static NSString * _Nullable NCLRPlatformBuiltinToken(NSString *identifier) {
     static NSDictionary<NSString *, NSString *> *tokens;
@@ -2346,7 +2347,7 @@ static NSString * _Nullable NCLRPlatformBuiltinToken(NSString *identifier) {
             @"perspective": @"f5",
             @"inventory": @"e",
             @"offhand": @"f",
-            @"keyboard": @"",
+            @"keyboard": @"keyboard",
             @"escape": @"escape",
         };
     });
@@ -2356,12 +2357,12 @@ static NSString * _Nullable NCLRPlatformBuiltinToken(NSString *identifier) {
 
 /// The names the shell's key synthesizer presses for one record. Custom keys
 /// carry their own binding; built-ins use the vanilla key each action has by
-/// default until the engine can report a player's remappings.
+/// default until the engine can report a player's remappings. The `keyboard`
+/// token is forwarded as an engine keyboard action rather than a key.
 static NSArray<NSString *> *NCLRPlatformTokensForRecord(NCLRTouchpadRecord *record) {
     NSString *identifier = record[@"id"];
     if (![identifier isKindOfClass:NSString.class] ||
-        [identifier isEqualToString:@"move"] ||
-        [identifier isEqualToString:@"keyboard"]) {
+        [identifier isEqualToString:@"move"]) {
         return @[];
     }
     NSMutableArray<NSString *> *tokens = [NSMutableArray array];
@@ -2416,16 +2417,18 @@ static NSArray<NSString *> *NCLRPlatformTokensForRecord(NCLRTouchpadRecord *reco
     return self;
 }
 
-/// The persistent keyboard button is drawn by the engine at the safe-area
-/// origin; tapping it still reaches the engine because this view forwards
-/// touches it does not consume.
+/// The engine keeps its safe-area-aware world keyboard button. Menu scenes
+/// have no such engine button, so the overlay draws and handles their keyboard
+/// records itself.
 - (NSArray<NCLRTouchpadRecord *> *)records {
-    NSMutableArray<NCLRTouchpadRecord *> *records = [[super records] mutableCopy];
-    [records filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id value, NSDictionary *bindings) {
+    NSArray<NCLRTouchpadRecord *> *records = [super records];
+    if (![self.scene isEqualToString:NCLRTouchpadWorld]) return records;
+    NSMutableArray<NCLRTouchpadRecord *> *filtered = [records mutableCopy];
+    [filtered filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id value, NSDictionary *bindings) {
         (void)bindings;
         return ![[(NSDictionary *)value objectForKey:@"id"] isEqualToString:@"keyboard"];
     }]];
-    return records;
+    return filtered;
 }
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
@@ -2510,11 +2513,6 @@ static NSArray<NSString *> *NCLRPlatformTokensForRecord(NCLRTouchpadRecord *reco
     (void)event;
     for (UITouch *touch in touches) {
         NSValue *touchKey = [self valueForTouch:touch];
-        if (horizon_ios_menu_open()) {
-            self.forwardedIDs[touchKey] = @([self identifierForTouch:touch]);
-            [self forwardTouch:touch phase:0];
-            continue;
-        }
         CGPoint point = [touch locationInView:self];
         NCLRTouchpadRecord *record = [self recordAtPoint:point];
         NSString *identifier = [record[@"id"] isKindOfClass:NSString.class] ? record[@"id"] : nil;
@@ -2653,6 +2651,17 @@ static NSArray<NSString *> *NCLRPlatformTokensForRecord(NCLRTouchpadRecord *reco
 - (BOOL)canBecomeKeyWindow { return NO; }
 @end
 
+/// The engine's touchpad scene code: 1 world, 2 inventory, 3 pause, 4 chat.
+static NSString * _Nullable NCLRPlatformSceneName(int scene) {
+    switch (scene) {
+        case 1: return NCLRTouchpadWorld;
+        case 2: return @"inventory";
+        case 3: return @"pause";
+        case 4: return NCLRTouchpadChat;
+        default: return nil;
+    }
+}
+
 @implementation NCLRPlatformTouchOverlay {
     UIWindow *_overlayWindow;
     UIWindow *_gameWindow;
@@ -2697,7 +2706,7 @@ static UIWindow *NCLRPlatformGameWindow(void) {
 - (void)setShown:(BOOL)shown {
     if (!_overlayWindow) return;
     if (!shown) {
-        [_liveView releaseEverything];
+        if (!_overlayWindow.hidden) [_liveView releaseEverything];
         _overlayWindow.hidden = YES;
         return;
     }
@@ -2749,8 +2758,9 @@ static UIWindow *NCLRPlatformGameWindow(void) {
     }
     [self startLink];
     UIWindow *gameWindow = NCLRPlatformGameWindow();
+    NSString *sceneName = NCLRPlatformSceneName(horizon_ios_touch_scene());
     BOOL active = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
-    BOOL show = gameWindow != nil && active && !horizon_ios_menu_open();
+    BOOL show = gameWindow != nil && active && sceneName != nil;
     if (!gameWindow) {
         [self setShown:NO];
         return;
@@ -2763,6 +2773,10 @@ static UIWindow *NCLRPlatformGameWindow(void) {
     _liveView.gameView = gameView;
     if (_overlayWindow.windowScene != gameWindow.windowScene) {
         [self buildForGameWindow:gameWindow];
+    }
+    if (sceneName && ![_liveView.scene isEqualToString:sceneName]) {
+        [_liveView releaseEverything];
+        _liveView.scene = sceneName;
     }
     _overlayWindow.frame = [gameWindow convertRect:gameWindow.bounds
                                   toCoordinateSpace:gameWindow.windowScene.coordinateSpace];

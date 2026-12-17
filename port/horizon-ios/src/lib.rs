@@ -110,9 +110,14 @@ pub extern "C" fn horizon_ios_platform_key(name: *const c_char, pressed: i32) ->
                 winit::platform::ios::send_mouse_button(2, pressed);
                 return 1;
             }
-            // The system keyboard is an engine action, not a key: the chat
-            // overlay handles it through the shell's own text view.
-            "keyboard" => return 0,
+            // The system keyboard is an engine action, not a key: ask the game
+            // to toggle it on the next frame. Releasing the touch does nothing.
+            "keyboard" | "键盘" | "系统键盘" => {
+                if pressed {
+                    horizon_client::entry::request_ios_platform_keyboard();
+                }
+                return 1;
+            }
             _ => {}
         }
         let key = if let Some(key) = label.strip_prefix("key.keyboard.") {
@@ -265,6 +270,21 @@ pub extern "C" fn horizon_ios_menu_open() -> i32 {
     #[cfg(target_os = "ios")]
     {
         i32::from(horizon_client::entry::ios_menu_open())
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        0
+    }
+}
+
+/// The touchpad scene the shell's platform overlay should draw: 0 when the
+/// engine hides its touch controls (title, dialogs, the shell's touch hub or an
+/// unfocused window), 1 world, 2 inventory, 3 pause, 4 chat.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_touch_scene() -> i32 {
+    #[cfg(target_os = "ios")]
+    {
+        i32::from(horizon_client::entry::ios_touch_scene())
     }
     #[cfg(not(target_os = "ios"))]
     {

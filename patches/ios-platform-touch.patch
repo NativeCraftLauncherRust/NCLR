@@ -5,9 +5,9 @@ diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon
  use winit::keyboard::KeyCode;
  
  pub const CONTROLLER_ENV: &str = "HORIZON_IOS_TOUCH_CONTROLLER";
-+/// The shell owns the world scene: it draws the same touchpad in UIKit and
-+/// synthesizes keys and mouse buttons. The engine keeps only the menu scenes
-+/// and the world's raw touches (look, the keyboard button and hotbar taps).
++/// The shell owns every touchpad scene: it draws the same touchpad in UIKit and
++/// synthesizes keys, mouse buttons and the keyboard action. The engine only
++/// keeps raw touches and its menu-mouse/IME actions.
 +pub const PLATFORM_TOUCH_ENV: &str = "HORIZON_IOS_PLATFORM_TOUCH";
  const DEFAULT_ART: &str = "horizon/touchpad/default";
  const UPLOAD_PREFIX: &str = "horizon/touchpad/upload/";
@@ -16,10 +16,10 @@ diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon
      sensitivity: f32,
      opacities: [f32; 4],
      layouts: [Layout; 4],
-+    /// The shell's platform overlay draws and handles the world scene itself.
-+    /// Menus still come from `layouts`; the world's controls are hidden from
-+    /// the engine without changing the launcher's profile.
-+    platform_world: bool,
++    /// The shell's platform overlay draws and handles every scene itself.
++    /// The engine hides the layouts and legacy buttons without changing the
++    /// launcher's profile, while raw touches and the keyboard path stay.
++    platform_overlay: bool,
  }
  
  impl Default for Profile {
@@ -27,7 +27,7 @@ diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon
                  Layout::default(),
                  default_chat_layout(),
              ],
-+            platform_world: false,
++            platform_overlay: false,
          }
      }
  }
@@ -35,15 +35,15 @@ diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon
                      parse(Context::Chat, rows)
                  }),
              ],
-+            platform_world: false,
++            platform_overlay: false,
          })
      }
  
      fn layout(&self, context: Context) -> &Layout {
-+        static PLATFORM_WORLD: std::sync::LazyLock<Layout> =
++        static PLATFORM_OVERLAY: std::sync::LazyLock<Layout> =
 +            std::sync::LazyLock::new(Layout::default);
-+        if self.platform_world && context.is_world() {
-+            return &PLATFORM_WORLD;
++        if self.platform_overlay {
++            return &PLATFORM_OVERLAY;
 +        }
          &self.layouts[context.layout_index()]
      }
@@ -53,10 +53,93 @@ diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon
                  if native { Profile::load_native(home) } else { Profile::load(home) }
              });
 +            if std::env::var_os(PLATFORM_TOUCH_ENV).is_some() {
-+                profile.platform_world = true;
++                profile.platform_overlay = true;
 +                controls.settings.button_visibility =
 +                    [crate::touch::layout::HIDDEN; crate::touch::layout::CONTROLS];
 +            }
              controls.settings.experimental_pixel_touch = true;
              controls.settings.sensitivity = profile.sensitivity();
              controls.settings.bedrock_joystick = matches!(profile.movement, Movement::Joystick);
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -312,6 +312,37 @@
+ #[cfg(target_os = "ios")]
+ pub fn ios_menu_open() -> bool {
+     IOS_MENU_OPEN.load(Ordering::SeqCst)
++}
++
++#[cfg(target_os = "ios")]
++static IOS_TOUCH_SCENE: AtomicU8 = AtomicU8::new(0);
++
++/// The touchpad scene the game currently shows, for the shell's platform
++/// overlay: 0 none, 1 world, 2 inventory, 3 pause, 4 chat. Zero also covers the
++/// title, dialogs, the shell's touch hub and an unfocused window.
++#[cfg(target_os = "ios")]
++pub fn set_ios_touch_scene(scene: u8) {
++    IOS_TOUCH_SCENE.store(scene, Ordering::SeqCst);
++}
++
++#[cfg(target_os = "ios")]
++pub fn ios_touch_scene() -> u8 {
++    IOS_TOUCH_SCENE.load(Ordering::SeqCst)
++}
++
++#[cfg(target_os = "ios")]
++static IOS_PLATFORM_KEYBOARD: AtomicBool = AtomicBool::new(false);
++
++/// The platform overlay's keyboard control: the next frame toggles the system
++/// keyboard (or, in the bare world, opens chat and asks for the keyboard).
++#[cfg(target_os = "ios")]
++pub fn request_ios_platform_keyboard() {
++    IOS_PLATFORM_KEYBOARD.store(true, Ordering::SeqCst);
++}
++
++#[cfg(target_os = "ios")]
++pub fn take_ios_platform_keyboard() -> bool {
++    IOS_PLATFORM_KEYBOARD.swap(false, Ordering::SeqCst)
+ }
+ 
+ #[cfg(target_os = "ios")]
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -10757,6 +10757,13 @@
+                         // A screen that owns the fingers is also what tells the
+                         // shell its virtual mouse may right click.
+                         crate::entry::set_ios_menu_open(self.gui_takes_touch());
++                        // The shell's platform overlay follows the touchpad
++                        // scene the engine would draw; its keyboard button is
++                        // an engine action rather than a synthetic key.
++                        crate::entry::set_ios_touch_scene(self.ios_touch_scene());
++                        if crate::entry::take_ios_platform_keyboard() {
++                            self.toggle_keyboard_input();
++                        }
+                         // The shell's floating panel changed a touch setting:
+                         // apply it now instead of at the next start.
+                         while let Some((option, value)) = crate::entry::take_ios_touch_option() {
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -1060,6 +1060,21 @@
+             } else {
+                 TouchpadContext::World
+             })
++        }
++    }
++
++    /// The touchpad scene the shell's platform overlay should draw: 0 when the
++    /// engine would hide its touch controls (title, dialogs, the shell's hub,
++    /// an unfocused window), 1 world, 2 inventory, 3 pause, 4 chat. World
++    /// shortcuts and the debug switcher stay in the world scene.
++    #[cfg(target_os = "ios")]
++    pub(super) fn ios_touch_scene(&self) -> u8 {
++        match self.active_touchpad_context() {
++            Some(TouchpadContext::World | TouchpadContext::WorldShortcuts) => 1,
++            Some(TouchpadContext::Inventory) => 2,
++            Some(TouchpadContext::Pause) => 3,
++            Some(TouchpadContext::Chat) => 4,
++            None => 0,
+         }
+     }
+ 
