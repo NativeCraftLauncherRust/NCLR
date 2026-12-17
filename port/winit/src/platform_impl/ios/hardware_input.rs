@@ -13,7 +13,59 @@ use crate::event::{
     DeviceEvent, ElementState, Event, Ime, KeyEvent, MouseButton, MouseScrollDelta, Touch,
     TouchPhase, WindowEvent,
 };
+use crate::keyboard::{KeyCode, PhysicalKey};
 use crate::platform_impl::KeyEventExtra;
+
+/// Keys the shell's platform touch controls are holding. They are tracked here
+/// so the modifier word follows the overlay's fingers, not a hardware keyboard.
+static PLATFORM_KEYS: std::sync::Mutex<Vec<KeyCode>> = std::sync::Mutex::new(Vec::new());
+
+fn is_modifier(code: KeyCode) -> bool {
+    matches!(
+        code,
+        KeyCode::ShiftLeft
+            | KeyCode::ShiftRight
+            | KeyCode::ControlLeft
+            | KeyCode::ControlRight
+            | KeyCode::AltLeft
+            | KeyCode::AltRight
+            | KeyCode::SuperLeft
+            | KeyCode::SuperRight
+    )
+}
+
+fn platform_key_event(code: KeyCode, pressed: bool) -> KeyEvent {
+    let physical_key = PhysicalKey::Code(code);
+    KeyEvent {
+        physical_key,
+        logical_key: super::hardware_keyboard::logical_key(physical_key, ""),
+        text: None,
+        location: super::hardware_keyboard::location(physical_key),
+        state: if pressed {
+            ElementState::Pressed
+        } else {
+            ElementState::Released
+        },
+        repeat: false,
+        platform_specific: KeyEventExtra {},
+    }
+}
+
+fn emit_modifiers(modifiers: crate::keyboard::ModifiersState) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(window_id) = app_state::key_window_id() else {
+        return;
+    };
+    app_state::handle_nonuser_event(
+        mtm,
+        EventWrapper::StaticEvent(Event::WindowEvent {
+            window_id,
+            event: WindowEvent::ModifiersChanged(modifiers.into()),
+        }),
+    );
+}
 
 /// A touch the shell's window-level forwarder took over: id, phase (0 started,
 /// 1 moved, 2 ended, 3 cancelled) and physical pixels. Used when iOS 17/18
@@ -109,6 +161,81 @@ pub(crate) fn send_ime_key(usage: u16, pressed: bool) {
             },
         }),
     );
+}
+
+/// A key held by the shell's platform touch controls. Unlike a hardware key it
+/// is marked synthetic, so it never switches the game to keyboard/mouse mode;
+/// the game still receives it as a normal physical key. Modifier keys also
+/// update the modifier word from the overlay's held keys.
+pub(crate) fn send_platform_key(code: KeyCode, pressed: bool) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(window_id) = app_state::key_window_id() else {
+        return;
+    };
+    let modifiers = {
+        let mut held = PLATFORM_KEYS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if pressed {
+            if !held.contains(&code) {
+                held.push(code);
+            }
+        } else {
+            held.retain(|held| *held != code);
+        }
+        is_modifier(code).then(|| {
+            super::hardware_keyboard::held_modifiers(held.iter().copied().map(PhysicalKey::Code))
+        })
+    };
+    if let Some(modifiers) = modifiers {
+        emit_modifiers(modifiers);
+    }
+    app_state::handle_nonuser_event(
+        mtm,
+        EventWrapper::StaticEvent(Event::WindowEvent {
+            window_id,
+            event: WindowEvent::KeyboardInput {
+                device_id: DEVICE_ID,
+                event: platform_key_event(code, pressed),
+                is_synthetic: true,
+            },
+        }),
+    );
+}
+
+/// Releases every key the platform touch controls left down, for example when
+/// the overlay closes or the app leaves the foreground.
+pub(crate) fn release_platform_keys() {
+    let held = std::mem::take(
+        &mut *PLATFORM_KEYS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
+    if held.is_empty() {
+        return;
+    }
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(window_id) = app_state::key_window_id() else {
+        return;
+    };
+    for code in held {
+        app_state::handle_nonuser_event(
+            mtm,
+            EventWrapper::StaticEvent(Event::WindowEvent {
+                window_id,
+                event: WindowEvent::KeyboardInput {
+                    device_id: DEVICE_ID,
+                    event: platform_key_event(code, false),
+                    is_synthetic: true,
+                },
+            }),
+        );
+    }
+    emit_modifiers(crate::keyboard::ModifiersState::empty());
 }
 
 /// The shell's virtual mouse: motion in points, its position in physical pixels,

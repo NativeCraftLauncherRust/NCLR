@@ -1927,6 +1927,7 @@ static BOOL NCLRVirtualMouseActive(void) {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self removeTouchBridge];
     [NCLRVirtualMouse.shared stop];
+    [NCLRPlatformTouchOverlay.shared stop];
     [self detachKeyboard:YES];
     NCLRStopGamepad();
     [self refreshPointerLock];
@@ -1989,6 +1990,7 @@ static BOOL NCLRVirtualMouseActive(void) {
     if (!self.running) return;
     NCLRRestoreVisibleKeyWindow();
     [self ensureTouchBridge];
+    [NCLRPlatformTouchOverlay.shared refresh];
     GCKeyboard *keyboard = GCKeyboard.coalescedKeyboard;
     self.keyboardMissTicks = keyboard ? 0 : self.keyboardMissTicks + 1;
     // A Bluetooth device can briefly drop off GameController while it rekeys.
@@ -2116,6 +2118,7 @@ static BOOL NCLRVirtualMouseActive(void) {
 
 - (void)windowBecameKey:(NSNotification *)note {
     [self ensureTouchBridgeOnWindow:note.object];
+    [NCLRPlatformTouchOverlay.shared refresh];
     [self refreshPointerLock];
 }
 
@@ -2163,6 +2166,7 @@ static BOOL NCLRVirtualMouseActive(void) {
 
 - (void)buttonWatchTick:(NSTimer *)timer {
     (void)timer;
+    [NCLRPlatformTouchOverlay.shared refresh];
     [self refreshPointerLock];
     [self reconcileButtons];
     if (NCLRGamepadKind != NCLRGamepadProfileKindNone && NCLRHardwareGameActive) {
@@ -6096,6 +6100,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
     unsetenv("NCLR_MENU_CURSOR_PNG");
     unsetenv("NCLR_MENU_CURSOR_SIZE_POINTS");
     unsetenv("HORIZON_IOS_TOUCH_CONTROLLER");
+    unsetenv("HORIZON_IOS_PLATFORM_TOUCH");
     NCLRLog(@"engine returned %d", result);
     NCLRHardwareGameActive = NO;
     [NCLRHardwareInput.shared refreshPointerLock];
@@ -6489,6 +6494,11 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     NSString *sessionPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"nclr-session.json"];
     setenv("HORIZON_HOME", game.UTF8String, 1);
     setenv("HORIZON_IOS_TOUCH_CONTROLLER", touchController.UTF8String, 1);
+    if ([touchController isEqualToString:@"touchpad"] && NCLRFlagFile(@"platform-touch.txt")) {
+        setenv("HORIZON_IOS_PLATFORM_TOUCH", "1", 1);
+    } else {
+        unsetenv("HORIZON_IOS_PLATFORM_TOUCH");
+    }
     unsetenv("HORIZON_OFFLINE_SKIN");
     unsetenv("HORIZON_OFFLINE_CAPE");
     unsetenv("HORIZON_OFFLINE_SKIN_MODEL");

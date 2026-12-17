@@ -276,3 +276,9 @@ subprocess.run([sys.executable, str(root / "scripts/check-media-abi.py"), str(h)
 # contract is created and frozen later in this script.
 apply(root / "patches/0073-nclr-nearby-entities.patch")
 subprocess.run([sys.executable, str(root / "scripts/check-media-abi.py"), str(h)], check=True)
+
+# The shell's UIKit touch overlay owns the world scene: the engine draws the
+# menu scenes and keeps raw touches (look, the keyboard button, hotbar taps),
+# while the overlay draws the world controls and synthesizes keys/mouse. The
+# launcher's touchpad.json stays the single source of the layout.
+apply(root / "patches/ios-platform-touch.patch")

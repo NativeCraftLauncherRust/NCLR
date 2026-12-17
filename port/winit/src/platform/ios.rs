@@ -80,6 +80,7 @@
 use std::os::raw::c_void;
 
 use crate::event_loop::EventLoop;
+use crate::keyboard::KeyCode;
 use crate::monitor::{MonitorHandle, VideoModeHandle};
 use crate::window::{Window, WindowAttributes};
 
@@ -334,6 +335,19 @@ pub fn send_ime_commit(text: &str) {
 /// through [`send_ime_commit`]).
 pub fn send_ime_key(usage: u16, pressed: bool) {
     crate::platform_impl::hardware_input::send_ime_key(usage, pressed);
+}
+
+/// A key pressed by the shell's platform touch controls. The event is marked
+/// synthetic, so it reaches the game's key bindings without switching it into
+/// keyboard/mouse mode. `code` is the physical key the game already maps its
+/// bindings to.
+pub fn send_platform_key(code: KeyCode, pressed: bool) {
+    crate::platform_impl::hardware_input::send_platform_key(code, pressed);
+}
+
+/// Releases every key the platform touch controls left down.
+pub fn release_platform_keys() {
+    crate::platform_impl::hardware_input::release_platform_keys();
 }
 
 /// Hands the text-input view to the UIKit shell: `begin` shows it and makes it

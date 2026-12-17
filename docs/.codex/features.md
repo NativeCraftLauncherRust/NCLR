@@ -90,6 +90,7 @@ Last reviewed 2026-12-16
 - `ios-gamemode-touchpad.patch` 在 F3 持有期间保持 `GameModeSwitcher` 的世界触控上下文，后续 F4 可继续切换，F3 释放沿用清理路径。`ios-workbench-right-click.patch` 让合成结果槽 200 跳过分堆预读，继续走原有合成点击入口，避免越界访问玩家物品栏。
 - iOS 菜单合成鼠标由单根手指持有，跨界面投递释放，其他手指独立隔离。世界点击和长按沿用此前的攻击释放修复。
 - `patches/pixel-touch-controls.patch` 提供基岩版按键、手势与场景动作，`patches/touchpad-layout.patch` 接入独立配置、自定义按键和背景。触控专项回归使用 `cargo test -p horizon-client-render --lib touch:: --profile fast -- --skip touch::draw::tests`。游戏级联机点击回归需要 `HORIZON_TEST_RESOURCES`。
+- 分支 `feat/ios-platform-touch` 试验平台浮层触控：`Documents/platform-touch.txt` 存在且控制器为 `touchpad` 时，启动器设置 `HORIZON_IOS_PLATFORM_TOUCH=1`，UIKit 浮层绘制并响应世界场景触控、合成键鼠，引擎只保留菜单场景、原始触摸与常驻键盘按钮。实现、开关与限制见 `docs/platform-touch-overlay.md`。
 
 ## 角色管理
 

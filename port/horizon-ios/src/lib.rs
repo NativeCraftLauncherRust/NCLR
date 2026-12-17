@@ -82,6 +82,83 @@ pub extern "C" fn horizon_ios_hardware_key(usage: u16, pressed: i32, repeat: i32
     let _ = (usage, pressed, repeat, modifiers);
 }
 
+/// A key or mouse button from the shell's platform touch overlay. The names
+/// are the ones the launcher's touchpad layout stores (`W`, `Esc`,
+/// `MouseLeft`, `key.mouse.right`, ...). Keys resolve through the engine's
+/// own key table to the physical key the game binds, then arrive as synthetic
+/// key events so the overlay does not switch the game into keyboard/mouse
+/// mode. Returns 1 when the name was understood, 0 otherwise.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_platform_key(name: *const c_char, pressed: i32) -> i32 {
+    let Some(name) = text(name) else {
+        return 0;
+    };
+    let label = name.trim().to_ascii_lowercase();
+    let pressed = pressed != 0;
+    #[cfg(target_os = "ios")]
+    {
+        match label.as_str() {
+            "mouseleft" | "key.mouse.left" => {
+                winit::platform::ios::send_mouse_button(0, pressed);
+                return 1;
+            }
+            "mouseright" | "key.mouse.right" => {
+                winit::platform::ios::send_mouse_button(1, pressed);
+                return 1;
+            }
+            "mousemiddle" | "key.mouse.middle" => {
+                winit::platform::ios::send_mouse_button(2, pressed);
+                return 1;
+            }
+            // The system keyboard is an engine action, not a key: the chat
+            // overlay handles it through the shell's own text view.
+            "keyboard" => return 0,
+            _ => {}
+        }
+        let key = if let Some(key) = label.strip_prefix("key.keyboard.") {
+            // Already a key name the launcher stored from the engine's table.
+            key
+        } else {
+            match label.as_str() {
+                "esc" => "escape",
+                "ctrl" | "control" => "left.control",
+                "shift" => "left.shift",
+                "alt" | "option" => "left.alt",
+                "cmd" | "command" | "super" | "win" => "left.win",
+                "return" => "enter",
+                "backtab" => "tab",
+                "arrowup" | "up" => "up",
+                "arrowdown" | "down" => "down",
+                "arrowleft" | "left" => "left",
+                "arrowright" | "right" => "right",
+                "pageup" => "page.up",
+                "pagedown" => "page.down",
+                "caps" => "caps.lock",
+                "del" => "delete",
+                other => other,
+            }
+        };
+        let Some(code) = horizon_client::keybinds::key_code(&format!("key.keyboard.{key}")) else {
+            return 0;
+        };
+        winit::platform::ios::send_platform_key(code, pressed);
+        1
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (label, pressed);
+        0
+    }
+}
+
+/// Releases every key the platform touch overlay left down, for example when
+/// the overlay closes or the app leaves the foreground.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_platform_release_keys() {
+    #[cfg(target_os = "ios")]
+    winit::platform::ios::release_platform_keys();
+}
+
 /// The shell's GameController mouse handlers are gone (winit's own `GCMouse`
 /// handlers in `hardware_mouse.rs` deliver the pointer), so these stay as
 /// linkable no-ops for the code the shell still carries.

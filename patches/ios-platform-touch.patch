@@ -1,0 +1,62 @@
+diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon-client-render/src/touch/touchpad.rs
+--- a/crates/horizon-client-render/src/touch/touchpad.rs
++++ b/crates/horizon-client-render/src/touch/touchpad.rs
+@@ -11,6 +11,10 @@
+ use winit::keyboard::KeyCode;
+ 
+ pub const CONTROLLER_ENV: &str = "HORIZON_IOS_TOUCH_CONTROLLER";
++/// The shell owns the world scene: it draws the same touchpad in UIKit and
++/// synthesizes keys and mouse buttons. The engine keeps only the menu scenes
++/// and the world's raw touches (look, the keyboard button and hotbar taps).
++pub const PLATFORM_TOUCH_ENV: &str = "HORIZON_IOS_PLATFORM_TOUCH";
+ const DEFAULT_ART: &str = "horizon/touchpad/default";
+ const UPLOAD_PREFIX: &str = "horizon/touchpad/upload/";
+ const MENU_ESCAPE: &str = "bedrock/native_so/esc";
+@@ -424,6 +428,10 @@
+     sensitivity: f32,
+     opacities: [f32; 4],
+     layouts: [Layout; 4],
++    /// The shell's platform overlay draws and handles the world scene itself.
++    /// Menus still come from `layouts`; the world's controls are hidden from
++    /// the engine without changing the launcher's profile.
++    platform_world: bool,
+ }
+ 
+ impl Default for Profile {
+@@ -439,6 +447,7 @@
+                 Layout::default(),
+                 default_chat_layout(),
+             ],
++            platform_world: false,
+         }
+     }
+ }
+@@ -536,10 +545,16 @@
+                     parse(Context::Chat, rows)
+                 }),
+             ],
++            platform_world: false,
+         })
+     }
+ 
+     fn layout(&self, context: Context) -> &Layout {
++        static PLATFORM_WORLD: std::sync::LazyLock<Layout> =
++            std::sync::LazyLock::new(Layout::default);
++        if self.platform_world && context.is_world() {
++            return &PLATFORM_WORLD;
++        }
+         &self.layouts[context.layout_index()]
+     }
+ 
+@@ -1025,6 +1040,11 @@
+             let mut profile = home.map_or_else(Profile::default, |home| {
+                 if native { Profile::load_native(home) } else { Profile::load(home) }
+             });
++            if std::env::var_os(PLATFORM_TOUCH_ENV).is_some() {
++                profile.platform_world = true;
++                controls.settings.button_visibility =
++                    [crate::touch::layout::HIDDEN; crate::touch::layout::CONTROLS];
++            }
+             controls.settings.experimental_pixel_touch = true;
+             controls.settings.sensitivity = profile.sensitivity();
+             controls.settings.bedrock_joystick = matches!(profile.movement, Movement::Joystick);

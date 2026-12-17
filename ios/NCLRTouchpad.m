@@ -6,6 +6,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <math.h>
 #import <stdint.h>
+#include <stdlib.h>
 #import <string.h>
 
 typedef NSDictionary<NSString *, id> NCLRTouchpadRecord;
@@ -2307,6 +2308,472 @@ static NSString *NCLRTouchpadKeysTitle(NSArray<NSString *> *keys) {
         [weakSelf dismissViewControllerAnimated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
+}
+
+@end
+
+// ---------------------------------------------------------------------------
+// Platform touch overlay experiment
+//
+// The launcher's world touchpad drawn by UIKit above the game window. A touch
+// that lands on a record is consumed and translated into the key or mouse
+// button the record names; every other touch is forwarded to winit as a raw
+// touch, so the engine still turns the camera, opens the hotbar and accepts
+// its persistent keyboard button. Menu scenes stay with the engine.
+// ---------------------------------------------------------------------------
+
+extern void horizon_ios_touch(uint64_t touch_id, int phase, double x, double y);
+extern int horizon_ios_platform_key(const char *name, int pressed);
+extern void horizon_ios_platform_release_keys(void);
+extern int horizon_ios_menu_open(void);
+
+static NSString * _Nullable NCLRPlatformBuiltinToken(NSString *identifier) {
+    static NSDictionary<NSString *, NSString *> *tokens;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        tokens = @{
+            @"move": @"",
+            @"jump": @"space",
+            @"sprint": @"left.control",
+            @"sneak": @"left.shift",
+            @"attack": @"mouseleft",
+            @"use": @"mouseright",
+            @"shield": @"mouseright",
+            @"pause": @"escape",
+            @"chat": @"t",
+            @"settings": @"f1",
+            @"debug": @"f3",
+            @"perspective": @"f5",
+            @"inventory": @"e",
+            @"offhand": @"f",
+            @"keyboard": @"",
+            @"escape": @"escape",
+        };
+    });
+    NSString *token = tokens[identifier];
+    return token.length > 0 ? token : nil;
+}
+
+/// The names the shell's key synthesizer presses for one record. Custom keys
+/// carry their own binding; built-ins use the vanilla key each action has by
+/// default until the engine can report a player's remappings.
+static NSArray<NSString *> *NCLRPlatformTokensForRecord(NCLRTouchpadRecord *record) {
+    NSString *identifier = record[@"id"];
+    if (![identifier isKindOfClass:NSString.class] ||
+        [identifier isEqualToString:@"move"] ||
+        [identifier isEqualToString:@"keyboard"]) {
+        return @[];
+    }
+    NSMutableArray<NSString *> *tokens = [NSMutableArray array];
+    NSArray *keys = record[@"keys"];
+    if ([keys isKindOfClass:NSArray.class]) {
+        for (id key in keys) {
+            if ([key isKindOfClass:NSString.class] && [(NSString *)key length] > 0) {
+                [tokens addObject:key];
+            }
+        }
+    }
+    if (tokens.count == 0) {
+        NSString *key = record[@"key"];
+        if ([key isKindOfClass:NSString.class] && key.length > 0) [tokens addObject:key];
+    }
+    if (tokens.count == 0) {
+        NSString *token = NCLRPlatformBuiltinToken(identifier);
+        if (token) [tokens addObject:token];
+    }
+    return tokens;
+}
+
+@interface NCLRTouchpadLiveView : NCLRTouchpadCanvas
+@property (nonatomic, weak) UIView *gameView;
+@property (nonatomic, strong) NSMutableDictionary<NSValue *, NSArray<NSString *> *> *touchTokens;
+@property (nonatomic, strong) NSMutableDictionary<NSValue *, NSString *> *touchRecords;
+@property (nonatomic, strong) NSMutableDictionary<NSValue *, NSNumber *> *forwardedIDs;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray<NSString *> *> *latchedTokens;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *tokenCounts;
+@property (nonatomic, weak) UITouch *moveTouch;
+@property (nonatomic, weak) UITouch *moveRecordTouch;
+@property (nonatomic, copy) NSArray<NSString *> *movementKeys;
+- (void)releaseEverything;
+@end
+
+@implementation NCLRTouchpadLiveView
+
+- (instancetype)initWithProfile:(NCLRTouchpadProfile *)profile {
+    self = [super initWithProfile:profile];
+    if (!self) return nil;
+    self.backgroundColor = UIColor.clearColor;
+    self.opaque = NO;
+    self.clipsToBounds = NO;
+    self.userInteractionEnabled = YES;
+    self.multipleTouchEnabled = YES;
+    _touchTokens = [NSMutableDictionary dictionary];
+    _touchRecords = [NSMutableDictionary dictionary];
+    _forwardedIDs = [NSMutableDictionary dictionary];
+    _latchedTokens = [NSMutableDictionary dictionary];
+    _tokenCounts = [NSMutableDictionary dictionary];
+    _movementKeys = @[];
+    return self;
+}
+
+/// The persistent keyboard button is drawn by the engine at the safe-area
+/// origin; tapping it still reaches the engine because this view forwards
+/// touches it does not consume.
+- (NSArray<NCLRTouchpadRecord *> *)records {
+    NSMutableArray<NCLRTouchpadRecord *> *records = [[super records] mutableCopy];
+    [records filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id value, NSDictionary *bindings) {
+        (void)bindings;
+        return ![[(NSDictionary *)value objectForKey:@"id"] isEqualToString:@"keyboard"];
+    }]];
+    return records;
+}
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    (void)point;
+    (void)event;
+    return self.hidden || self.alpha < 0.01 ? nil : self;
+}
+
+- (void)pressTokens:(NSArray<NSString *> *)tokens {
+    for (NSString *token in tokens) {
+        NSInteger count = [self.tokenCounts[token] integerValue];
+        self.tokenCounts[token] = @(count + 1);
+        if (count == 0) horizon_ios_platform_key(token.UTF8String, 1);
+    }
+}
+
+- (void)releaseTokens:(NSArray<NSString *> *)tokens {
+    for (NSString *token in tokens.reverseObjectEnumerator) {
+        NSInteger count = [self.tokenCounts[token] integerValue];
+        if (count <= 0) continue;
+        self.tokenCounts[token] = @(count - 1);
+        if (count == 1) horizon_ios_platform_key(token.UTF8String, 0);
+    }
+}
+
+- (NSValue *)valueForTouch:(UITouch *)touch {
+    return [NSValue valueWithPointer:(__bridge const void *)touch];
+}
+
+- (uint64_t)identifierForTouch:(UITouch *)touch {
+    return 0x6000000000000000ULL |
+        (uint64_t)(uintptr_t)(__bridge const void *)touch;
+}
+
+- (void)forwardTouch:(UITouch *)touch phase:(int)phase {
+    UIView *view = self.gameView;
+    if (!view) return;
+    CGFloat scale = view.contentScaleFactor;
+    if (scale <= 0.0) scale = 1.0;
+    CGPoint point = [touch locationInView:view];
+    horizon_ios_touch([self identifierForTouch:touch], phase,
+                      point.x * scale, point.y * scale);
+}
+
+- (void)refreshPressedRecord {
+    self.pressedIdentifier = self.touchRecords.allValues.lastObject;
+}
+
+- (void)updateMovementForTouch:(UITouch *)touch record:(NCLRTouchpadRecord *)record {
+    CGRect rect = NCLRTouchpadRect(record, self.bounds.size);
+    if (rect.size.width <= 0.0 || rect.size.height <= 0.0) return;
+    CGPoint point = [touch locationInView:self];
+    CGFloat nx = (point.x - CGRectGetMidX(rect)) / (rect.size.width * 0.5);
+    CGFloat ny = (point.y - CGRectGetMidY(rect)) / (rect.size.height * 0.5);
+    BOOL joystick = [self.profile.movement isEqualToString:@"joystick"];
+    // The engine's D-pad centre is a third of the half-size; the joystick's
+    // default dead zone is 0.16 (touch::layout::Settings::joystick_deadzone).
+    CGFloat threshold = joystick ? 0.16 : 1.0 / 3.0;
+    NSMutableArray<NSString *> *next = [NSMutableArray array];
+    if (ny < -threshold) [next addObject:@"w"];
+    if (nx < -threshold) [next addObject:@"a"];
+    if (ny > threshold) [next addObject:@"s"];
+    if (nx > threshold) [next addObject:@"d"];
+    NSArray<NSString *> *current = self.movementKeys ?: @[];
+    for (NSString *key in current) {
+        if (![next containsObject:key]) [self releaseTokens:@[key]];
+    }
+    for (NSString *key in next) {
+        if (![current containsObject:key]) [self pressTokens:@[key]];
+    }
+    self.movementKeys = next;
+}
+
+- (void)releaseMove {
+    if (self.movementKeys.count) [self releaseTokens:self.movementKeys];
+    self.movementKeys = @[];
+    self.moveTouch = nil;
+    self.moveRecordTouch = nil;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    for (UITouch *touch in touches) {
+        NSValue *touchKey = [self valueForTouch:touch];
+        if (horizon_ios_menu_open()) {
+            self.forwardedIDs[touchKey] = @([self identifierForTouch:touch]);
+            [self forwardTouch:touch phase:0];
+            continue;
+        }
+        CGPoint point = [touch locationInView:self];
+        NCLRTouchpadRecord *record = [self recordAtPoint:point];
+        NSString *identifier = [record[@"id"] isKindOfClass:NSString.class] ? record[@"id"] : nil;
+        if (!record || !identifier) {
+            self.forwardedIDs[touchKey] = @([self identifierForTouch:touch]);
+            [self forwardTouch:touch phase:0];
+            continue;
+        }
+        if ([identifier isEqualToString:@"move"]) {
+            if (self.moveTouch) {
+                // One steering finger, as in the engine's world route. Another
+                // finger on the pad turns the camera instead.
+                self.forwardedIDs[touchKey] = @([self identifierForTouch:touch]);
+                [self forwardTouch:touch phase:0];
+                continue;
+            }
+            self.moveTouch = touch;
+            self.moveRecordTouch = touch;
+            [self updateMovementForTouch:touch record:record];
+            [self refreshPressedRecord];
+            continue;
+        }
+        NSArray<NSString *> *tokens = NCLRPlatformTokensForRecord(record);
+        if (tokens.count == 0) continue;
+        NSString *trigger = NCLRTouchpadTrigger(record, self.profile.movement);
+        if ([trigger isEqualToString:@"hold"]) {
+            NSArray<NSString *> *latched = self.latchedTokens[identifier];
+            if (latched) {
+                [self releaseTokens:latched];
+                [self.latchedTokens removeObjectForKey:identifier];
+            } else {
+                [self pressTokens:tokens];
+                self.latchedTokens[identifier] = tokens;
+            }
+        } else {
+            [self pressTokens:tokens];
+            self.touchTokens[touchKey] = tokens;
+            self.touchRecords[touchKey] = identifier;
+            [self refreshPressedRecord];
+        }
+    }
+    [self setNeedsDisplay];
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    for (UITouch *touch in touches) {
+        NSValue *touchKey = [self valueForTouch:touch];
+        if (touch == self.moveTouch && self.moveRecordTouch) {
+            NCLRTouchpadRecord *record = nil;
+            for (NCLRTouchpadRecord *candidate in self.records) {
+                if ([candidate[@"id"] isEqualToString:@"move"]) {
+                    record = candidate;
+                    break;
+                }
+            }
+            if (record) [self updateMovementForTouch:touch record:record];
+            continue;
+        }
+        if (self.forwardedIDs[touchKey]) [self forwardTouch:touch phase:1];
+    }
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    for (UITouch *touch in touches) {
+        NSValue *touchKey = [self valueForTouch:touch];
+        if (self.forwardedIDs[touchKey]) {
+            [self forwardTouch:touch phase:2];
+            [self.forwardedIDs removeObjectForKey:touchKey];
+        } else if (touch == self.moveTouch) {
+            [self releaseMove];
+        } else {
+            NSArray<NSString *> *tokens = self.touchTokens[touchKey];
+            if (tokens) [self releaseTokens:tokens];
+            [self.touchTokens removeObjectForKey:touchKey];
+            [self.touchRecords removeObjectForKey:touchKey];
+        }
+    }
+    [self refreshPressedRecord];
+    [self setNeedsDisplay];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    for (UITouch *touch in touches) {
+        NSValue *touchKey = [self valueForTouch:touch];
+        if (self.forwardedIDs[touchKey]) {
+            [self forwardTouch:touch phase:3];
+            [self.forwardedIDs removeObjectForKey:touchKey];
+        } else if (touch == self.moveTouch) {
+            [self releaseMove];
+        } else {
+            NSArray<NSString *> *tokens = self.touchTokens[touchKey];
+            if (tokens) [self releaseTokens:tokens];
+            [self.touchTokens removeObjectForKey:touchKey];
+            [self.touchRecords removeObjectForKey:touchKey];
+        }
+    }
+    [self refreshPressedRecord];
+    [self setNeedsDisplay];
+}
+
+- (void)releaseEverything {
+    for (NSNumber *touchID in self.forwardedIDs.allValues) {
+        horizon_ios_touch(touchID.unsignedLongLongValue, 3, 0.0, 0.0);
+    }
+    for (NSArray<NSString *> *tokens in self.touchTokens.allValues) {
+        [self releaseTokens:tokens];
+    }
+    for (NSArray<NSString *> *tokens in self.latchedTokens.allValues) {
+        [self releaseTokens:tokens];
+    }
+    [self releaseMove];
+    [self.touchTokens removeAllObjects];
+    [self.touchRecords removeAllObjects];
+    [self.forwardedIDs removeAllObjects];
+    [self.latchedTokens removeAllObjects];
+    self.pressedIdentifier = nil;
+    // The token counts should already be at zero; this also clears the
+    // modifier word when a finger vanished without its release.
+    horizon_ios_platform_release_keys();
+    [self setNeedsDisplay];
+}
+
+- (void)willMoveToWindow:(UIWindow *)newWindow {
+    if (!newWindow) [self releaseEverything];
+    [super willMoveToWindow:newWindow];
+}
+
+@end
+
+@interface NCLRPlatformTouchWindow : UIWindow
+@end
+
+@implementation NCLRPlatformTouchWindow
+- (BOOL)canBecomeKeyWindow { return NO; }
+@end
+
+@implementation NCLRPlatformTouchOverlay {
+    UIWindow *_overlayWindow;
+    UIWindow *_gameWindow;
+    NCLRTouchpadLiveView *_liveView;
+    NCLRTouchpadProfile *_profile;
+    CADisplayLink *_link;
+}
+
++ (instancetype)shared {
+    static NCLRPlatformTouchOverlay *overlay;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ overlay = [[NCLRPlatformTouchOverlay alloc] init]; });
+    return overlay;
+}
+
+- (void)startLink {
+    if (_link) return;
+    _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(linkTick:)];
+    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+
+- (void)linkTick:(CADisplayLink *)link {
+    (void)link;
+    [self refresh];
+}
+
+static UIWindow *NCLRPlatformGameWindow(void) {
+    UIWindow *fallback = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if (window.hidden || window.alpha < 0.01) continue;
+            if (![NSStringFromClass(window.class) containsString:@"Winit"]) continue;
+            if (window.rootViewController.view == nil) continue;
+            if (window.isKeyWindow) return window;
+            if (!fallback) fallback = window;
+        }
+    }
+    return fallback;
+}
+
+- (void)setShown:(BOOL)shown {
+    if (!_overlayWindow) return;
+    if (!shown) {
+        [_liveView releaseEverything];
+        _overlayWindow.hidden = YES;
+        return;
+    }
+    _overlayWindow.hidden = NO;
+}
+
+- (void)tearDown {
+    [_liveView releaseEverything];
+    _overlayWindow.hidden = YES;
+    _overlayWindow = nil;
+    _liveView = nil;
+    _profile = nil;
+    _gameWindow = nil;
+}
+
+- (void)buildForGameWindow:(UIWindow *)gameWindow {
+    [self tearDown];
+    UIWindowScene *scene = gameWindow.windowScene;
+    UIView *gameView = gameWindow.rootViewController.view;
+    if (!scene || !gameView) return;
+    NSString *documents =
+        NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    if (!documents) return;
+    _profile = [[NCLRTouchpadProfile alloc] initWithDocumentsDirectory:documents];
+    NCLRTouchpadLiveView *live = [[NCLRTouchpadLiveView alloc] initWithProfile:_profile];
+    live.scene = NCLRTouchpadWorld;
+    live.gameView = gameView;
+    live.frame = gameWindow.bounds;
+    live.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    NCLRPlatformTouchWindow *window = [[NCLRPlatformTouchWindow alloc] initWithWindowScene:scene];
+    window.windowLevel = UIWindowLevelNormal + 2;
+    window.backgroundColor = UIColor.clearColor;
+    window.opaque = NO;
+    window.frame = [gameWindow convertRect:gameWindow.bounds toCoordinateSpace:scene.coordinateSpace];
+    UIViewController *controller = [[UIViewController alloc] init];
+    controller.view = live;
+    window.rootViewController = controller;
+    window.hidden = YES;
+    _overlayWindow = window;
+    _liveView = live;
+    _gameWindow = gameWindow;
+}
+
+- (void)refresh {
+    BOOL enabled = getenv("HORIZON_IOS_PLATFORM_TOUCH") != nil;
+    if (!enabled) {
+        [self stop];
+        return;
+    }
+    [self startLink];
+    UIWindow *gameWindow = NCLRPlatformGameWindow();
+    BOOL active = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    BOOL show = gameWindow != nil && active && !horizon_ios_menu_open();
+    if (!gameWindow) {
+        [self setShown:NO];
+        return;
+    }
+    if (_overlayWindow == nil || _gameWindow != gameWindow) {
+        [self buildForGameWindow:gameWindow];
+        if (!_overlayWindow) return;
+    }
+    UIView *gameView = gameWindow.rootViewController.view;
+    _liveView.gameView = gameView;
+    if (_overlayWindow.windowScene != gameWindow.windowScene) {
+        [self buildForGameWindow:gameWindow];
+    }
+    _overlayWindow.frame = [gameWindow convertRect:gameWindow.bounds
+                                  toCoordinateSpace:gameWindow.windowScene.coordinateSpace];
+    [self setShown:show];
+    if (show) [_liveView setNeedsDisplay];
+}
+
+- (void)stop {
+    [_link invalidate];
+    _link = nil;
+    [self tearDown];
 }
 
 @end
