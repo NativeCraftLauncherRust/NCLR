@@ -1,0 +1,919 @@
+diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+index 0f25a9fbe1ac70316b0ee8533e9bfc283b25edb5..d55946213165d6eb90934d0f24f0d403f67f16b0 100644
+--- a/abi/nclr-wire-contract.json
++++ b/abi/nclr-wire-contract.json
+@@ -58,7 +58,7 @@
+     "crates/horizon-mod-api-gen/src/surface/wire_forms.rs": "c657e56ec23889c4d1ecdcfd4aa2dbcf7a3319d140cca2b4482787056c062ae6",
+     "crates/horizon-mod-api-gen/src/wire/append.rs": "699b60fbf2231b7a182f0ee27b6a17ac7a1854d07403e321ef5aad1c0423d2d0",
+     "crates/horizon-mod-api-gen/src/wire/borrowed.rs": "886d570ad909aad2e890d4d52c82147e63919aeda2a0e142ac7b29bc0578fcca",
+-    "crates/horizon-mod-api-gen/src/wire/calls.rs": "cf87c4c27782d47a9f88013b6cc4d7e4dc58a7bba1bdfc0c12f35ab26352039f",
++    "crates/horizon-mod-api-gen/src/wire/calls.rs": "cf1abb099b456502a75d352a62d68d9367d44dbcccd6ee93216857c0a92df0a9",
+     "crates/horizon-mod-api-gen/src/wire/host.rs": "3e4777093219133acd6a09fc5bcc53e305d0f0e242849ae862296b1b8bdb1d08",
+     "abi/nclr-call-adapters.json": "30c293fb450132417cd35946ce98937b3b9ee9a18603da3611458741df71096e",
+     "crates/horizon-mod-wasm/src/calls.rs": "9cd315c892569e0cd09680169c0b218a558dd53ea77a7fa0795e4b3f641d090a",
+@@ -242,7 +242,7 @@
+     "crates/horizon-mod-vocab/src/entity/entity_type_key_tests.rs": "24166d9a5ec1c20e48ae35b759deb35b16fce2d9fc3df0bd1df2e8f69c513d7d",
+     "crates/horizon-mod-vocab/src/entity/entity_visibility.rs": "6550d5def6a5f8e6f545443a23512b82fefbd2ded273bdac76f83b58c70e6c5e",
+     "crates/horizon-mod-vocab/src/entity/equip_read.rs": "9769f06756c074f808e58f49ee87e49bc6e2d55478caee99881ef93e00acbff7",
+-    "crates/horizon-mod-vocab/src/entity/goals.rs": "726e81cc00f081136274908585a62e9cd114f935a64ca0fe9e6d1e62ab8db738",
++    "crates/horizon-mod-vocab/src/entity/goals.rs": "2b03b69aae5f17a6f7b7c30d49e5908a039f749ab47295d52852760ef0dc93d5",
+     "crates/horizon-mod-vocab/src/entity/health.rs": "6feca71adfd9cf0eb6301bb30cdaf900a8c06fdfc61112362d31d06cee00dce7",
+     "crates/horizon-mod-vocab/src/entity/mob_ai_pause.rs": "043f46b43c7460d29930afc122755c7a2a60322ea24dd6e8b9f8f0eafa14668b",
+     "crates/horizon-mod-vocab/src/entity/mobs.rs": "e3692fe4edcd8da00a508a43ee8524740f5087ab470103429419baa43141f92b",
+@@ -366,7 +366,7 @@
+     "crates/horizon-mod-vocab/src/exports/generate_refusal.rs": "3ebf69586a0362bf8db180ab49e4a77c51bfa0432aaa9c2c84f73fa7fcad8920",
+     "crates/horizon-mod-vocab/src/exports/generated.rs": "a9377efcbec30f2a854759bed1d22056b8e530200e227f5f922ef0450a850e04",
+     "crates/horizon-mod-vocab/src/exports/generated_host.rs": "a344d95cd21749def6189ea44e1ee905226a3219f7b602183ea0f5da7e1c1ed8",
+-    "crates/horizon-mod-vocab/src/exports/goals.rs": "95b659040dbdd452071f56fe0c8d68fbe9cf72edbfee25c2d5047e2e6e1f8b2b",
++    "crates/horizon-mod-vocab/src/exports/goals.rs": "6de15c3ae0a9b2718b5d6747510859423ff2f09e3ed3896950d8a40f2c67e7c5",
+     "crates/horizon-mod-vocab/src/exports/ground.rs": "407465266d12ad53ca010e194c246cc86d817825f409085c5b578feb7c996a91",
+     "crates/horizon-mod-vocab/src/exports/gui_clip.rs": "0a1c6f904000d9a631d512bb2ef541af4cad16a3027887c119d78fecbf13ace3",
+     "crates/horizon-mod-vocab/src/exports/gui_entity.rs": "3e6c7ef1ece10e9e6c7a8dfe7865100be21ef09b6f7fd39491f560715dfd9ae3",
+@@ -1568,7 +1568,7 @@
+     "crates/horizon-mod-vocab/src/parts/dimensions.rs": "4c41e6ea863a1a2c77c61a42d19b6abc33e82aa18075fea3a6ab5b279d833366",
+     "crates/horizon-mod-vocab/src/parts/effects.rs": "c917802dc706a526a839921b9d015724d7be9a42ad401d98787203f5f17c89d6",
+     "crates/horizon-mod-vocab/src/parts/energy.rs": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+-    "crates/horizon-mod-vocab/src/parts/entities.rs": "e124e0a26c3c6d9f2f2276d6a1f7f43a57318683197a96bcb006d7ca59e45151",
++    "crates/horizon-mod-vocab/src/parts/entities.rs": "eb9e79b4a4203e1e107e78b30a123eb8e61421f20a90bd9d2c299935bdfa7dc8",
+     "crates/horizon-mod-vocab/src/parts/entity_attributes.rs": "78a8219c1e426e8e9d1c2d534f80ea399c059c3aaf9a40d7c0ee0ed85555000d",
+     "crates/horizon-mod-vocab/src/parts/entity_selectors.rs": "b36c0d119367fd4e867d93c9c76c202aeef50ea07d4aac2aaa621efceb32c897",
+     "crates/horizon-mod-vocab/src/parts/entity_types.rs": "0e4f6d08b4caf33d42acec33c4505da662b34b241c7dd2196156737733daf945",
+@@ -1635,7 +1635,7 @@
+     "crates/horizon-mod-vocab/src/parts/registration_refusal.rs": "f3988fc100766005236569696c2249031045a477d270c40819cd6ab307fe0dc1",
+     "crates/horizon-mod-vocab/src/parts/settings.rs": "963852ede9295e31074bf4a785a838c14b43095894307ffe8652abfca272a249",
+     "crates/horizon-mod-vocab/src/parts/shared.rs": "ef2581f40909d0318a00431786797542e0a1f3e6dfb0a2c9ca6048d2d94de092",
+-    "crates/horizon-mod-vocab/src/parts/shared/registration_state.rs": "b0a4891d70e9fd570ec74d63fba24787d4a712aee3e5799bc83115453b60bda2",
++    "crates/horizon-mod-vocab/src/parts/shared/registration_state.rs": "0d84a47ef5b0b40a708360386e3ea500f05540718bceff10f25d522f004b458d",
+     "crates/horizon-mod-vocab/src/parts/shared/worldgen_tests.rs": "02b4b07edcdb9c7ae5c70da8cab41c186a25062529b8b402bcdd393d288e4f94",
+     "crates/horizon-mod-vocab/src/parts/spawn_placements.rs": "0973fe09d161146cb544140d35363bfb45fb24b506b620ea8c3422f74c9078c2",
+     "crates/horizon-mod-vocab/src/parts/structures.rs": "309e3b1c26d246c07c2d6e69d33722acddce6e174a9b4f7101b382eb9180f271",
+@@ -1747,9 +1747,11 @@
+     "crates/horizon-mod-vocab/src/world/types.rs": "62e19ddda223c35629f897babb3a5ae2d64e3b4c91e30a125bcf8a7891496538",
+     "crates/horizon-mod-vocab/src/world/world_fluid.rs": "45982d5584d0a35a5fe82b1be9efd3e41a107acd40a743d46f7a21e16c506e78",
+     "crates/horizon-mod-vocab/src/exports/trade_cycling.rs": "3eeead9a20c7753529c2e5d0b6d300537976ac912c9573568c6a951e780eb8f7",
+-    "crates/horizon-mod-vocab/src/trade_cycling.rs": "3a4ebabbe2b5abd79d2f920d86356f79cdafac5f11065a6bdbe289d842693657"
++    "crates/horizon-mod-vocab/src/trade_cycling.rs": "3a4ebabbe2b5abd79d2f920d86356f79cdafac5f11065a6bdbe289d842693657",
++    "crates/horizon-mod-vocab/src/hooks/wasm_mob_goal.rs": "6d688382f8aa7842851bbeb1d4f3a491e7942604ecaad8739801ee9cc7a9ebc5",
++    "crates/horizon-mod-vocab/src/parts/wasm_goals.rs": "bd017336fee82569efca45741efff5c4e6831b98a96d9d28efe0c9577a725a79"
+   },
+-  "generated_host_sha256": "71475dbe097b067dbcc3605d4b0e3b127e136a83b646c855b870e78868336d9f",
++  "generated_host_sha256": "b7120fdbdbff884f943245335bf8489f4a3c46b449e1ba9f0a7d3dac3d4cb027",
+   "imports": [
+     {
+       "id": 0,
+@@ -12135,6 +12137,11 @@
+       "id": 2076,
+       "owner": "BackendMut",
+       "method": "mob_set_bat_target"
++    },
++    {
++      "id": 2077,
++      "owner": "Registrar",
++      "method": "attach_wasm_goal"
+     }
+   ],
+   "exports": [
+@@ -17272,6 +17279,11 @@
+       "id": 1023,
+       "owner": "ResourceHandler<FluidResource>",
+       "method": "backing"
++    },
++    {
++      "id": 299241672,
++      "owner": "Hooks",
++      "method": "wasm_mob_goal"
+     }
+   ],
+   "legacy_payload_projection": {
+diff --git a/crates/horizon-client/src/game/native_hooks/wasm_mob_goal.rs b/crates/horizon-client/src/game/native_hooks/wasm_mob_goal.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..54c26e54c8c5d75edf1b27f984b2b92d8c364f76
+--- /dev/null
++++ b/crates/horizon-client/src/game/native_hooks/wasm_mob_goal.rs
+@@ -0,0 +1,13 @@
++use super::*;
++
++/// The hook point. Engine callers drive wasm goals through the goal adapter and
++/// the generated dispatcher directly; this wrapper keeps the hook catalog's
++/// native entry point in the usual place.
++impl Game<'_> {
++    pub(in crate::game) fn native_wasm_mob_goal(
++        &self,
++        call: mod_api::__private::WasmMobGoalCall<'_>,
++    ) {
++        self.fire_wasm_mob_goal(call);
++    }
++}
+diff --git a/crates/horizon-client/src/mobs/part_goals.rs b/crates/horizon-client/src/mobs/part_goals.rs
+index 98ae3c2f004591a0d8fa788df53937157c38446c..ece9daff95241ab381276224d4688f32051ccd5a 100644
+--- a/crates/horizon-client/src/mobs/part_goals.rs
++++ b/crates/horizon-client/src/mobs/part_goals.rs
+@@ -160,33 +160,163 @@ pub enum BehaviorOp {
+ /// the species' own `ai::register` — vanilla's `registerGoals` moment, which a
+ /// mob loaded from a chunk passes through as a spawned one does.
+ pub fn attach(m: &mut Mob) {
+-    if !mod_api::__private::has_entity_parts() {
+-        return;
+-    }
+-    let parts = mod_api::__private::entity_parts();
+-    let list = parts.entity_parts(&m.kind.id);
+-    if list.is_empty() {
+-        return;
++    if mod_api::__private::has_entity_parts() {
++        let parts = mod_api::__private::entity_parts();
++        let list = parts.entity_parts(&m.kind.id);
++        if !list.is_empty() {
++            let (id, mob_id) = (m.id, &m.kind.id);
++            for attached in list {
++                let _guard = enter_native_mod(ModCall {
++                    id: attached.mod_id(),
++                    hook: "register_goals",
++                    part: Some(attached.type_name()),
++                });
++                let ai = &mut m.ai;
++                let mut registrar = RegistrarFor {
++                    goals: &mut ai.goals,
++                    targets: &mut ai.targets,
++                    mob_id,
++                    mob_entity: id,
++                    mod_id: attached.mod_id(),
++                    part: attached.type_name(),
++                };
++                attached
++                    .part()
++                    .register_goals(&mut mod_api::GoalRegistrar::new(&mut registrar));
++            }
++        }
+     }
+-    let (id, mob_id) = (m.id, &m.kind.id);
+-    for attached in list {
+-        let _guard = enter_native_mod(ModCall {
+-            id: attached.mod_id(),
+-            hook: "register_goals",
+-            part: Some(attached.type_name()),
+-        });
+-        let ai = &mut m.ai;
+-        let mut registrar = RegistrarFor {
+-            goals: &mut ai.goals,
+-            targets: &mut ai.targets,
+-            mob_id,
+-            mob_entity: id,
+-            mod_id: attached.mod_id(),
+-            part: attached.type_name(),
++    attach_wasm_goals(m);
++}
++
++/// Give a mob one fresh `WasmMobGoal` per installed wasm goal declaration. The
++/// guest goal object itself is created lazily in the wasm module on its first
++/// callback, keyed by `(kind, instance)`.
++fn attach_wasm_goals(m: &mut Mob) {
++    use std::sync::atomic::{AtomicU32, Ordering};
++    static NEXT_INSTANCE: AtomicU32 = AtomicU32::new(1);
++    for decl in mod_api::wasm_goals_for(&m.kind.id) {
++        let instance = NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed);
++        let goal = WasmMobGoal {
++            mod_id: decl.mod_id,
++            kind: decl.kind,
++            instance,
++            name: decl.name,
++            flags: decl.flags,
++            every_tick: decl.every_tick,
++            interruptable: decl.interruptable,
+         };
+-        attached
+-            .part()
+-            .register_goals(&mut mod_api::GoalRegistrar::new(&mut registrar));
++        let wrapped = ModGoal::new(m.id, decl.mod_id, decl.name, Box::new(goal));
++        if decl.target {
++            m.ai.targets.add_boxed(decl.priority, Box::new(wrapped));
++        } else {
++            m.ai.goals.add_boxed(decl.priority, Box::new(wrapped));
++        }
++    }
++}
++
++/// The engine-side adapter for one wasm mod goal. It implements the same
++/// `mod_api::Goal` trait a native mod goal does, so `ModGoal`, the two
++/// `GoalSelector`s and `GoalHost::run_goal` apply their existing priority,
++/// flag, interruption and tick rules. Each lifecycle call is forwarded to the
++/// owning wasm module by the generated `wasm_mob_goal` dispatcher.
++struct WasmMobGoal {
++    mod_id: &'static str,
++    kind: u32,
++    instance: u32,
++    name: &'static str,
++    flags: mod_api::GoalFlags,
++    every_tick: bool,
++    interruptable: bool,
++}
++
++impl WasmMobGoal {
++    fn call(
++        &mut self,
++        op: mod_api::WasmGoalOp,
++        cx: &mut mod_api::GoalContext<'_>,
++    ) -> Option<bool> {
++        let mut answer = None;
++        {
++            let host = cx.host();
++            let mob = cx.mob();
++            mod_api::dispatch_wasm_mob_goal(
++                host,
++                mod_api::__private::WasmMobGoalCall {
++                    provider: self.mod_id,
++                    kind: self.kind,
++                    instance: self.instance,
++                    op,
++                    mob,
++                    answer: &mut answer,
++                },
++            );
++        }
++        let answered = answer?;
++        let answer = answered.answer;
++        for write in answer.writes {
++            match write {
++                mod_api::WasmGoalWrite::MoveTo(at, speed) => {
++                    let _ = cx.move_to(at, speed);
++                }
++                mod_api::WasmGoalWrite::MoveToPath(path, speed) => {
++                    let _ = cx.move_to_path(path, speed);
++                }
++                mod_api::WasmGoalWrite::StopNavigation => cx.stop_navigation(),
++                mod_api::WasmGoalWrite::LookAt(at) => cx.look_at(at),
++                mod_api::WasmGoalWrite::SetTarget(target) => {
++                    let _ = cx.set_target(target);
++                }
++                mod_api::WasmGoalWrite::Jump => cx.jump(),
++                mod_api::WasmGoalWrite::SetDeltaMovement(velocity) => {
++                    let _ = cx.set_delta_movement(velocity);
++                }
++                mod_api::WasmGoalWrite::AddDeltaMovement(delta) => {
++                    let _ = cx.add_delta_movement(delta);
++                }
++                _ => {}
++            }
++        }
++        Some(answer.value)
++    }
++}
++
++impl mod_api::Goal for WasmMobGoal {
++    fn flags(&self) -> mod_api::GoalFlags {
++        self.flags
++    }
++
++    fn can_use(&mut self, cx: &mut mod_api::GoalContext<'_>) -> bool {
++        self.call(mod_api::WasmGoalOp::CanUse, cx).unwrap_or(false)
++    }
++
++    fn can_continue(&mut self, cx: &mut mod_api::GoalContext<'_>) -> bool {
++        self.call(mod_api::WasmGoalOp::CanContinue, cx)
++            .unwrap_or(false)
++    }
++
++    fn start(&mut self, cx: &mut mod_api::GoalContext<'_>) {
++        let _ = self.call(mod_api::WasmGoalOp::Start, cx);
++    }
++
++    fn stop(&mut self, cx: &mut mod_api::GoalContext<'_>) {
++        let _ = self.call(mod_api::WasmGoalOp::Stop, cx);
++    }
++
++    fn tick(&mut self, cx: &mut mod_api::GoalContext<'_>) {
++        let _ = self.call(mod_api::WasmGoalOp::Tick, cx);
++    }
++
++    fn requires_update_every_tick(&self) -> bool {
++        self.every_tick
++    }
++
++    fn is_interruptable(&self) -> bool {
++        self.interruptable
++    }
++
++    fn name(&self) -> &'static str {
++        self.name
+     }
+ }
+ 
+diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
+index 7b045d8dfcca6469faff1a368b53b63644098d98..619649bd6391f3d6569d2ae18717fdc5d5680352 100644
+--- a/crates/horizon-mod-api-gen/src/wire/calls.rs
++++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
+@@ -1628,6 +1628,7 @@ pub(super) const APPENDED_IMPORTS: &[(&str, &str)] = &[
+     ("BackendMut", "level_set_infested"),
+     ("Backend", "mob_bat_target"),
+     ("BackendMut", "mob_set_bat_target"),
++    ("Registrar", "attach_wasm_goal"),
+ ];
+ 
+ // Upstream appends new host calls into the method list; NCLR's numeric wire contract
+diff --git a/crates/horizon-mod-api/src/parts/shared.rs b/crates/horizon-mod-api/src/parts/shared.rs
+index 938acf5b137815d5d7e192231f8b7cb793334a0f..4e6fecee7d7fbe6c8f879e9608e1219efbb4d25d 100644
+--- a/crates/horizon-mod-api/src/parts/shared.rs
++++ b/crates/horizon-mod-api/src/parts/shared.rs
+@@ -72,6 +72,8 @@ pub struct PartRegistrar {
+     /// The entity Part state declarations, for the game to check their entity types.
+     pub(crate) entity_part_states: Vec<mod_vocab::__private::EntityPartStateDeclaration>,
+     pub(crate) entity_tick_each: Vec<Option<Box<str>>>,
++    /// Wasm mod custom goals attached to entity types, in registration order.
++    pub(crate) wasm_goals: Vec<(Box<str>, crate::WasmGoalDecl)>,
+     pub(crate) registry_keys: Rc<RefCell<horizon_mod_runtime::registry_keys::Requests>>,
+     pub(crate) effects: OnceLock<horizon_mod_runtime::registry_keys::Effects>,
+     pub(crate) controllers: Vec<ControllerInfo>,
+@@ -127,6 +129,7 @@ impl PartRegistrar {
+             spawn_placements: Vec::new(),
+             entity_part_states: Vec::new(),
+             entity_tick_each: Vec::new(),
++            wasm_goals: Vec::new(),
+             registry_keys: Default::default(),
+             effects: OnceLock::new(),
+             controllers: Vec::new(),
+@@ -319,6 +322,7 @@ pub(crate) fn install_registrar(
+         spawn_placements: registrar.spawn_placements,
+         entity_part_states: registrar.entity_part_states,
+         entity_tick_each: registrar.entity_tick_each,
++        wasm_goals: registrar.wasm_goals,
+         resolved_block_entity_types: OnceLock::new(),
+         registry_keys: Rc::try_unwrap(registrar.registry_keys)
+             .unwrap_or_else(|_| unreachable!("registration scope has ended"))
+diff --git a/crates/horizon-mod-api/src/parts/wasm_goals.rs b/crates/horizon-mod-api/src/parts/wasm_goals.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d925dd2b202834fa30b2ea2aa1095d66d57ecdb5
+--- /dev/null
++++ b/crates/horizon-mod-api/src/parts/wasm_goals.rs
+@@ -0,0 +1,92 @@
++//! Host side of wasm custom mob goal registration.
++use super::*;
++
++impl crate::WasmGoalsRegistrar for PartRegistrar {
++    fn attach_wasm_goal(
++        &mut self,
++        entity: &str,
++        kind: u32,
++        priority: i32,
++        target: bool,
++        flags: crate::GoalFlags,
++        every_tick: bool,
++        interruptable: bool,
++        name: &str,
++    ) {
++        if !self.mod_wasm {
++            self.refused.push(format!(
++                "{} attached wasm goal {name:?} from a native mod; use EntityPart::register_goals",
++                self.mod_id
++            ));
++            return;
++        }
++        if !namespaced(entity) {
++            self.refused.push(format!(
++                "{} attached wasm goal {name:?} to {entity:?}, which is not a namespaced entity type id",
++                self.mod_id
++            ));
++            return;
++        }
++        if self.wasm_goals.iter().any(|(attached, other)| {
++            attached.as_ref() == entity && other.mod_id == self.mod_id && other.kind == kind
++        }) {
++            self.refused.push(format!(
++                "{} attached wasm goal kind {kind} twice to {entity}", self.mod_id
++            ));
++            return;
++        }
++        let name: &'static str = Box::leak(name.to_owned().into_boxed_str());
++        self.wasm_goals.push((
++            entity.into(),
++            crate::WasmGoalDecl {
++                kind,
++                priority,
++                target,
++                flags,
++                every_tick,
++                interruptable,
++                name,
++                mod_id: self.mod_id,
++                mod_index: self.mod_index,
++            },
++        ));
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn wasm_goal_registration_requires_wasm_and_namespaced_entity() {
++        let mut wasm = PartRegistrar::new("test");
++        wasm.mod_wasm = true;
++        wasm.mod_id = "test";
++        wasm.mod_index = 0;
++        wasm.attach_wasm_goal("minecraft:zombie", 7, 3, false, crate::GoalFlags::LOOK, true, false, "Probe");
++        assert_eq!(wasm.wasm_goals.len(), 1);
++        let (entity, decl) = &wasm.wasm_goals[0];
++        assert_eq!(entity.as_ref(), "minecraft:zombie");
++        assert_eq!((decl.kind, decl.priority, decl.target), (7, 3, false));
++        assert_eq!(decl.name, "Probe");
++        assert_eq!(decl.mod_id, "test");
++        assert!(decl.every_tick);
++        assert!(!decl.interruptable);
++        assert_eq!(decl.flags, crate::GoalFlags::LOOK);
++
++        wasm.attach_wasm_goal("not-namespaced", 8, 1, false, crate::GoalFlags::NONE, false, true, "Bad");
++        assert_eq!(wasm.wasm_goals.len(), 1);
++        assert!(wasm.refused.last().unwrap().contains("not a namespaced entity type id"));
++
++        // Duplicate kind for the same entity/mod is refused.
++        wasm.attach_wasm_goal("minecraft:zombie", 7, 4, true, crate::GoalFlags::NONE, false, true, "Probe");
++        assert_eq!(wasm.wasm_goals.len(), 1);
++        assert!(wasm.refused.last().unwrap().contains("twice"));
++
++        let mut native = PartRegistrar::new("native");
++        native.mod_id = "native";
++        native.attach_wasm_goal("minecraft:zombie", 0, 1, false, crate::GoalFlags::NONE, false, true, "Probe");
++        assert!(native.wasm_goals.is_empty());
++        assert!(native.refused.last().unwrap().contains("native mod"));
++    }
++}
+diff --git a/crates/horizon-mod-vocab/src/entity/goals.rs b/crates/horizon-mod-vocab/src/entity/goals.rs
+index 8ada70647617b3fdb63d8fcdada05eb01fbe1079..ac3edfd3768a7e4d0695b062224ecabaaa13b3be 100644
+--- a/crates/horizon-mod-vocab/src/entity/goals.rs
++++ b/crates/horizon-mod-vocab/src/entity/goals.rs
+@@ -323,6 +323,261 @@ pub trait GoalCxBackend {
+     fn add_delta_movement(&mut self, delta: [f64; 3]) -> bool;
+ }
+ 
++
++/// The lifecycle operation a wasm mob goal is being asked for.
++#[non_exhaustive]
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, horizon_mod_api_macros::Wire)]
++pub enum WasmGoalOp {
++    /// `Goal.canUse`: may the goal start now?
++    CanUse,
++    /// `Goal.canContinueToUse`: does a running goal keep running?
++    CanContinue,
++    /// `Goal.start`: the goal began running.
++    Start,
++    /// `Goal.stop`: the goal stopped, was replaced or finished.
++    Stop,
++    /// `Goal.tick`: the goal's running tick.
++    Tick,
++}
++
++/// One write a wasm goal asks the engine to apply after its callback returns,
++/// through the same [`GoalContext`] methods a native goal uses.
++#[non_exhaustive]
++#[derive(Clone, Debug, horizon_mod_api_macros::Wire)]
++pub enum WasmGoalWrite {
++    /// `getNavigation().moveTo(x, y, z, speed)`.
++    MoveTo([f64; 3], f64),
++    /// `getNavigation().moveTo(path, speed)`.
++    MoveToPath(Vec<PathNode>, f64),
++    /// `getNavigation().stop()`.
++    StopNavigation,
++    /// `getLookControl().setLookAt(x, y, z)`.
++    LookAt([f64; 3]),
++    /// `setTarget`; `None` clears it.
++    SetTarget(Option<LivingRef>),
++    /// `getJumpControl().jump()`.
++    Jump,
++    /// `Entity.setDeltaMovement`.
++    SetDeltaMovement([f64; 3]),
++    /// `Entity.addDeltaMovement`.
++    AddDeltaMovement([f64; 3]),
++}
++
++/// What a wasm mob goal answers for one lifecycle call. `value` is the
++/// `can_use`/`can_continue` answer (ignored for start/stop/tick); `writes`
++/// are applied in order through the tick's `GoalContext` after the callback.
++#[derive(Clone, Debug, Default, horizon_mod_api_macros::Wire)]
++pub struct WasmGoalAnswer {
++    /// The boolean answer of `can_use` / `can_continue`.
++    pub value: bool,
++    /// Writes for the engine's own goal context, in order.
++    pub writes: Vec<WasmGoalWrite>,
++}
++
++impl WasmGoalAnswer {
++    /// An answer with `value` and no writes.
++    pub fn new(value: bool) -> Self {
++        Self { value, writes: Vec::new() }
++    }
++    /// Add a write.
++    pub fn write(mut self, write: WasmGoalWrite) -> Self {
++        self.writes.push(write);
++        self
++    }
++}
++
++/// A wasm mod's own mob goal. It is created fresh for every mob construction
++/// (via `Default`), just as a native goal is built in `register_goals`; state
++/// lives in the guest and is never saved. Register it in `Hooks::register`
++/// with `r.wasm_goal::<MyGoal>("minecraft:zombie", priority, target)`, and
++/// forward `Hooks::wasm_mob_goal` to [`dispatch_registered_wasm_goal`].
++///
++/// This is the wasm subset: reads go through `cx.host()` and `cx.mob()`;
++/// writes are queued in `cx` and applied after the callback through the same
++/// `GoalContext` methods native goals use. `flags`, `requires_update_every_tick`,
++/// `is_interruptable` and `name` are read once from a `Default` instance at
++/// registration.
++pub trait WasmGoal: Send + Sync + 'static {
++    /// The flags the goal claims while it runs.
++    fn flags(&self) -> GoalFlags { GoalFlags::NONE }
++    /// The goal's name for debugging.
++    fn name(&self) -> &'static str {
++        std::any::type_name::<Self>().rsplit("::").next().unwrap_or("WasmGoal")
++    }
++    /// Tick every tick, rather than vanilla's reduced cadence.
++    fn requires_update_every_tick(&self) -> bool { false }
++    /// Whether a higher-priority goal may interrupt this one.
++    fn is_interruptable(&self) -> bool { true }
++    /// `Goal.canUse`.
++    fn can_use(&mut self, cx: &mut WasmGoalCx<'_>) -> bool;
++    /// `Goal.canContinueToUse`; defaults to `can_use`.
++    fn can_continue(&mut self, cx: &mut WasmGoalCx<'_>) -> bool { self.can_use(cx) }
++    /// `Goal.start`.
++    fn start(&mut self, _cx: &mut WasmGoalCx<'_>) {}
++    /// `Goal.stop`.
++    fn stop(&mut self, _cx: &mut WasmGoalCx<'_>) {}
++    /// `Goal.tick`.
++    fn tick(&mut self, _cx: &mut WasmGoalCx<'_>) {}
++}
++
++/// What a wasm goal callback runs with: the tick's read view, its own mob
++/// handle, and a queue of writes applied after the callback returns.
++pub struct WasmGoalCx<'a> {
++    host: &'a dyn Host,
++    mob: MobRef,
++    writes: &'a mut Vec<WasmGoalWrite>,
++    movement: Option<[f64; 3]>,
++}
++impl<'a> WasmGoalCx<'a> {
++    fn new(host: &'a dyn Host, mob: MobRef, writes: &'a mut Vec<WasmGoalWrite>) -> Self {
++        Self { host, mob, writes, movement: None }
++    }
++    /// The tick's read view (the ticking mob and the snapshot; see `GoalContext::host`).
++    pub fn host(&self) -> &dyn Host { self.host }
++    /// The mob this goal runs on.
++    pub fn mob(&self) -> MobRef { self.mob }
++    /// `getNavigation().moveTo(x, y, z, speed)`: queued for after the callback.
++    /// False only for non-finite coordinates/speed outside the navigation input boundary.
++    pub fn move_to(&mut self, at: [f64; 3], speed: f64) -> bool {
++        if !speed.is_finite() || at.iter().any(|v| !v.is_finite() || v.abs() > 2_000_000_000.0) {
++            return false;
++        }
++        self.writes.push(WasmGoalWrite::MoveTo(at, speed));
++        true
++    }
++    /// `getNavigation().moveTo(path, speed)`: queued for after the callback.
++    /// Non-finite nodes/speed or an empty path are refused before queueing.
++    pub fn move_to_path(&mut self, path: Vec<PathNode>, speed: f64) -> Result<(), MoveToPathError> {
++        if !speed.is_finite() || path.iter().any(|n| !n.x.is_finite() || !n.y.is_finite() || !n.z.is_finite()) {
++            return Err(MoveToPathError::NotFinite);
++        }
++        if path.is_empty() {
++            return Err(MoveToPathError::Empty);
++        }
++        self.writes.push(WasmGoalWrite::MoveToPath(path, speed));
++        Ok(())
++    }
++    /// `getNavigation().stop()`.
++    pub fn stop_navigation(&mut self) { self.writes.push(WasmGoalWrite::StopNavigation); }
++    /// `getLookControl().setLookAt(x, y, z)`; non-finite coordinates are ignored.
++    pub fn look_at(&mut self, at: [f64; 3]) {
++        if at.iter().all(|v| v.is_finite()) {
++            self.writes.push(WasmGoalWrite::LookAt(at));
++        }
++    }
++    /// `setTarget`; `None` clears it. Queued for the engine's validation/applying path.
++    pub fn set_target(&mut self, target: Option<LivingRef>) -> bool {
++        self.writes.push(WasmGoalWrite::SetTarget(target));
++        true
++    }
++    /// `getJumpControl().jump()`.
++    pub fn jump(&mut self) { self.writes.push(WasmGoalWrite::Jump); }
++    /// The mob's current velocity, reflecting writes queued earlier in this callback.
++    pub fn delta_movement(&self) -> [f64; 3] {
++        self.movement.unwrap_or([0.0; 3])
++    }
++    /// `Entity.setDeltaMovement`; non-finite velocities are refused.
++    pub fn set_delta_movement(&mut self, velocity: [f64; 3]) -> bool {
++        if velocity.iter().any(|v| !v.is_finite()) { return false; }
++        self.writes.push(WasmGoalWrite::SetDeltaMovement(velocity));
++        self.movement = Some(velocity);
++        true
++    }
++    /// `Entity.addDeltaMovement`; non-finite inputs/results are refused.
++    pub fn add_delta_movement(&mut self, delta: [f64; 3]) -> bool {
++        if delta.iter().any(|v| !v.is_finite()) { return false; }
++        let now = self.delta_movement();
++        let sum = [now[0] + delta[0], now[1] + delta[1], now[2] + delta[2]];
++        if sum.iter().any(|v| !v.is_finite()) { return false; }
++        self.writes.push(WasmGoalWrite::AddDeltaMovement(delta));
++        self.movement = Some(sum);
++        true
++    }
++}
++
++/// The host-side declaration of one wasm mob goal (saved in `Installed`).
++#[derive(Clone, Copy, Debug)]
++pub struct WasmGoalDecl {
++    /// Guest-local goal kind id.
++    pub kind: u32,
++    /// `GoalSelector.addGoal` priority.
++    pub priority: i32,
++    /// True for the target selector, false for the goal selector.
++    pub target: bool,
++    /// Claimed goal flags.
++    pub flags: GoalFlags,
++    /// Tick every tick.
++    pub every_tick: bool,
++    /// Whether higher-priority goals may interrupt it.
++    pub interruptable: bool,
++    /// Debug name.
++    pub name: &'static str,
++    /// Owning mod id (`[mod] id`).
++    pub mod_id: &'static str,
++    /// Owning mod dispatch index (for enabling/disabling).
++    pub mod_index: usize,
++}
++
++type WasmGoalFactory = Box<dyn Fn() -> Box<dyn WasmGoal>>;
++
++thread_local! {
++    static WASM_GOAL_FACTORIES: std::cell::RefCell<Vec<WasmGoalFactory>> = const { std::cell::RefCell::new(Vec::new()) };
++    static WASM_GOAL_STATES: std::cell::RefCell<std::collections::HashMap<(u32, u32), Box<dyn WasmGoal>>> = std::cell::RefCell::new(std::collections::HashMap::new());
++}
++
++/// Register a guest goal factory kind for `P` (wasm guest only).
++#[doc(hidden)]
++pub fn wasm_goal_register_factory<P: WasmGoal + Default>() -> u32 {
++    WASM_GOAL_FACTORIES.with(|factories| {
++        let mut factories = factories.borrow_mut();
++        let kind = u32::try_from(factories.len()).expect("more wasm goal kinds than u32");
++        factories.push(Box::new(|| Box::new(P::default()) as Box<dyn WasmGoal>));
++        kind
++    })
++}
++
++/// Forget every registered wasm goal factory/state (test helper).
++#[doc(hidden)]
++pub fn wasm_goal_clear_registry() {
++    WASM_GOAL_FACTORIES.with(|f| f.borrow_mut().clear());
++    WASM_GOAL_STATES.with(|s| s.borrow_mut().clear());
++}
++
++/// Route a `Hooks::wasm_mob_goal` event to the goal factory/state the mod
++/// registered with `Registrar::wasm_goal`. Call it from the mod's one forwarding
++/// `wasm_mob_goal` hook; `host`, `kind`, `instance`, `op` and `mob` are the
++/// event's fields. Unknown kinds/instances answer None.
++pub fn dispatch_registered_wasm_goal(
++    host: &dyn Host,
++    kind: u32,
++    instance: u32,
++    op: WasmGoalOp,
++    mob: MobRef,
++) -> Option<WasmGoalAnswer> {
++    let key = (kind, instance);
++    let mut state = WASM_GOAL_STATES.with(|states| states.borrow_mut().remove(&key));
++    if state.is_none() {
++        state = WASM_GOAL_FACTORIES.with(|factories| {
++            factories.borrow().get(kind as usize).map(|factory| factory())
++        });
++    }
++    let mut goal = state?;
++    let mut writes = Vec::new();
++    let value = {
++        let mut cx = WasmGoalCx::new(host, mob, &mut writes);
++        match op {
++            WasmGoalOp::CanUse => goal.can_use(&mut cx),
++            WasmGoalOp::CanContinue => goal.can_continue(&mut cx),
++            WasmGoalOp::Start => { goal.start(&mut cx); true }
++            WasmGoalOp::Stop => { goal.stop(&mut cx); true }
++            WasmGoalOp::Tick => { goal.tick(&mut cx); true }
++        }
++    };
++    WASM_GOAL_STATES.with(|states| { states.borrow_mut().insert(key, goal); });
++    Some(WasmGoalAnswer { value, writes })
++}
++
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -381,4 +636,76 @@ mod tests {
+         assert!(both.contains(GoalFlags::LOOK));
+         assert!(!both.contains(GoalFlags::JUMP));
+     }
++
++    struct EmptyHost;
++    impl Host for EmptyHost {}
++
++    #[derive(Default)]
++    struct CountGoal {
++        ticks: u32,
++    }
++    impl WasmGoal for CountGoal {
++        fn flags(&self) -> GoalFlags {
++            GoalFlags::LOOK
++        }
++        fn name(&self) -> &'static str {
++            "CountGoal"
++        }
++        fn can_use(&mut self, cx: &mut WasmGoalCx<'_>) -> bool {
++            let _ = cx.set_delta_movement([1.0, 0.0, 0.0]);
++            let _ = cx.add_delta_movement([0.0, 1.0, 0.0]);
++            assert_eq!(cx.delta_movement(), [1.0, 1.0, 0.0]);
++            let moved = cx.move_to([1.0, 64.0, 2.0], 0.5);
++            cx.look_at([1.0, 64.0, 2.0]);
++            moved
++        }
++        fn tick(&mut self, cx: &mut WasmGoalCx<'_>) {
++            self.ticks += 1;
++            let _ = cx.set_delta_movement([0.0, f64::from(self.ticks), 0.0]);
++        }
++    }
++
++    #[test]
++    fn wasm_goal_dispatch_keeps_state_per_instance_and_queues_writes() {
++        wasm_goal_clear_registry();
++        let kind = wasm_goal_register_factory::<CountGoal>();
++        assert_eq!(kind, 0);
++        let mob1 = MobRef::new(crate::EntityRef::new(crate::WorldEpoch::new(1), 1));
++        let mob2 = MobRef::new(crate::EntityRef::new(crate::WorldEpoch::new(1), 2));
++        let host = EmptyHost;
++
++        let can = dispatch_registered_wasm_goal(&host, kind, 1, WasmGoalOp::CanUse, mob1).unwrap();
++        assert!(can.value);
++        assert!(matches!(can.writes[0], WasmGoalWrite::SetDeltaMovement([1.0, 0.0, 0.0])));
++        assert!(matches!(can.writes[1], WasmGoalWrite::AddDeltaMovement([0.0, 1.0, 0.0])));
++        assert!(matches!(can.writes[2], WasmGoalWrite::MoveTo([1.0, 64.0, 2.0], 0.5)));
++        assert!(matches!(can.writes[3], WasmGoalWrite::LookAt([1.0, 64.0, 2.0])));
++
++        let tick1 = dispatch_registered_wasm_goal(&host, kind, 1, WasmGoalOp::Tick, mob1).unwrap();
++        assert!(tick1.value);
++        assert!(matches!(tick1.writes[0], WasmGoalWrite::SetDeltaMovement([0.0, 1.0, 0.0])));
++        let tick2 = dispatch_registered_wasm_goal(&host, kind, 1, WasmGoalOp::Tick, mob1).unwrap();
++        assert!(matches!(tick2.writes[0], WasmGoalWrite::SetDeltaMovement([0.0, 2.0, 0.0])));
++        // A second instance starts with its own fresh state.
++        let tick_other = dispatch_registered_wasm_goal(&host, kind, 2, WasmGoalOp::Tick, mob2).unwrap();
++        assert!(matches!(tick_other.writes[0], WasmGoalWrite::SetDeltaMovement([0.0, 1.0, 0.0])));
++        // Unknown kind/instance answers None.
++        assert!(dispatch_registered_wasm_goal(&host, 999, 1, WasmGoalOp::CanUse, mob1).is_none());
++        wasm_goal_clear_registry();
++    }
++
++    #[test]
++    fn wasm_goal_cx_refuses_invalid_write_inputs_before_queueing() {
++        let mut writes = Vec::new();
++        let mob = MobRef::new(crate::EntityRef::new(crate::WorldEpoch::new(1), 1));
++        let host = EmptyHost;
++        let mut cx = WasmGoalCx::new(&host, mob, &mut writes);
++        assert!(!cx.move_to([f64::NAN, 0.0, 0.0], 1.0));
++        assert!(!cx.move_to([0.0, 0.0, 0.0], f64::INFINITY));
++        assert!(cx.move_to_path(Vec::new(), 1.0).is_err());
++        assert!(!cx.set_delta_movement([f64::NAN, 0.0, 0.0]));
++        assert!(cx.add_delta_movement([f64::INFINITY, 0.0, 0.0]) == false);
++        cx.look_at([f64::NAN, 0.0, 0.0]);
++        assert!(writes.is_empty());
++    }
+ }
+diff --git a/crates/horizon-mod-vocab/src/exports/goals.rs b/crates/horizon-mod-vocab/src/exports/goals.rs
+index 6826138ea1a0064066bd57a4cfcdf4e1281bf496..6c1639f89e5cec2c3075098e0d4ce98e4b623eb0 100644
+--- a/crates/horizon-mod-vocab/src/exports/goals.rs
++++ b/crates/horizon-mod-vocab/src/exports/goals.rs
+@@ -1,4 +1,8 @@
+ pub use entity::goals::{Goal, GoalContext, GoalFlags, GoalRegistrar, RegistrarMob};
++/// Wasm mod custom mob goals and their guest registry.
++pub use entity::goals::{WasmGoal, WasmGoalAnswer, WasmGoalCx, WasmGoalDecl, WasmGoalOp, WasmGoalWrite, dispatch_registered_wasm_goal, wasm_goal_register_factory};
++#[doc(hidden)]
++pub use crate::parts::wasm_goals_for;
+ // hidden: the game's goal plumbing, not part of the mod surface
+ #[doc(hidden)]
+ pub use entity::goals::{GoalCxBackend, GoalRegistrarBackend};
+diff --git a/crates/horizon-mod-vocab/src/hooks/wasm_mob_goal.rs b/crates/horizon-mod-vocab/src/hooks/wasm_mob_goal.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..aec4bd513f6ccc4d9951335d77190681a10f7a85
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/wasm_mob_goal.rs
+@@ -0,0 +1,29 @@
++//! The `wasm_mob_goal` hook: declarations the mod API generator reads (see `hooks/mod.rs`).
++
++pub trait Hooks {
++    /// A wasm mod goal registered with `Registrar::wasm_goal` is asked one
++    /// lifecycle operation. Only the mod `provider` that registered the goal
++    /// is called. `kind` is the guest goal kind id, `instance` identifies one
++    /// goal object on one mob, and `mob` is the ticking mob in its goal view.
++    /// `op` is CanUse, CanContinue, Start, Stop or Tick. Answer with `Some`
++    /// containing `value` (the can-use/can-continue answer) and writes to apply
++    /// after the callback through the engine's goal context; `host` is the
++    /// read-only goal view. Wasm custom goals are server-side only.
++    #[hook(
++        side = "server",
++        contract = "replace",
++        out = "answer",
++        answered_by = "mod",
++        owner = "provider",
++        host = "read",
++        neoforge = "none (Horizon wasm custom mob goals)"
++    )]
++    fn wasm_mob_goal(
++        provider: &str,
++        kind: u32,
++        instance: u32,
++        op: mod_api::WasmGoalOp,
++        mob: mod_api::MobRef,
++        answer: &mut Option<mod_api::Answered<mod_api::WasmGoalAnswer>>,
++    );
++}
+diff --git a/crates/horizon-mod-vocab/src/parts/entities.rs b/crates/horizon-mod-vocab/src/parts/entities.rs
+index 31ba8fedb0af1a0a2cf46db8495faa1e9ff38632..c5c588a91dd4f6f8aedcd529824c05f781b1cd2d 100644
+--- a/crates/horizon-mod-vocab/src/parts/entities.rs
++++ b/crates/horizon-mod-vocab/src/parts/entities.rs
+@@ -359,6 +359,19 @@ pub fn entity_tick_each_for(kind: &str) -> bool {
+     })
+ }
+ 
++/// The wasm custom goals attached to entity type `kind` (host engine reads this).
++#[doc(hidden)]
++pub fn wasm_goals_for(kind: &str) -> Vec<crate::WasmGoalDecl> {
++    installed().map_or_else(Vec::new, |installed| {
++        installed
++            .wasm_goals
++            .iter()
++            .filter(|(entity, _)| entity.as_ref() == kind)
++            .map(|(_, decl)| *decl)
++            .collect()
++    })
++}
++
+ /// Registrar operations for entities.
+ pub trait EntitiesRegistrar {
+     /// Attach `part`, of kind `kind`, to the entity type `entity`
+diff --git a/crates/horizon-mod-vocab/src/parts/shared/registration_state.rs b/crates/horizon-mod-vocab/src/parts/shared/registration_state.rs
+index f4d09f25f7cdc46b7e343e2650635e5e92de50cb..1705544bd9862b2fead573bdb033b4a3ba416d96 100644
+--- a/crates/horizon-mod-vocab/src/parts/shared/registration_state.rs
++++ b/crates/horizon-mod-vocab/src/parts/shared/registration_state.rs
+@@ -26,6 +26,8 @@ pub(crate) struct Installed {
+     /// Entity types requesting per-entity `entity_tick_pre`/`entity_tick_post` delivery
+     /// (`Some(kind)` for one type, `None` for every entity).
+     pub(crate) entity_tick_each: Vec<Option<Box<str>>>,
++    /// Wasm mod custom goals, by entity type id (`(entity, declaration)`).
++    pub(crate) wasm_goals: Vec<(Box<str>, crate::WasmGoalDecl)>,
+     pub(crate) biome_modifiers: Vec<BiomeModifierDeclaration>,
+     pub(crate) biome_regions: Vec<BiomeRegionDeclaration>,
+     pub(crate) datapack_registries:
+diff --git a/crates/horizon-mod-vocab/src/parts/wasm_goals.rs b/crates/horizon-mod-vocab/src/parts/wasm_goals.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e9a9e189e2f2e2ffd6e516ae69de35abf2a09ed5
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/parts/wasm_goals.rs
+@@ -0,0 +1,47 @@
++//! Wasm custom mob goal registration: a guest names a goal kind and its
++//! metadata; the goal callbacks cross through `Hooks::wasm_mob_goal`.
++use super::*;
++
++/// Registrar operations for wasm mod custom mob goals.
++pub trait WasmGoalsRegistrar {
++    /// Attach a wasm goal kind to every mob of entity type `entity`; the guest
++    /// answers its lifecycle through `Hooks::wasm_mob_goal`. Only a wasm mod
++    /// may call this; native mods use `EntityPart::register_goals` instead.
++    fn attach_wasm_goal(
++        &mut self,
++        entity: &str,
++        kind: u32,
++        priority: i32,
++        target: bool,
++        flags: crate::GoalFlags,
++        every_tick: bool,
++        interruptable: bool,
++        name: &str,
++    );
++}
++
++impl dyn crate::Registrar + '_ {
++    /// Register wasm goal `P` for `entity` (e.g. `"minecraft:zombie"`) at
++    /// `priority`; `target` puts it on the target selector. The goal is built
++    /// with `Default` for each mob construction. Forward your `Hooks::wasm_mob_goal`
++    /// method to [`crate::dispatch_registered_wasm_goal`].
++    pub fn wasm_goal<P: crate::WasmGoal + Default>(
++        &mut self,
++        entity: &str,
++        priority: i32,
++        target: bool,
++    ) {
++        let goal = P::default();
++        let kind = crate::wasm_goal_register_factory::<P>();
++        self.attach_wasm_goal(
++            entity,
++            kind,
++            priority,
++            target,
++            goal.flags(),
++            goal.requires_update_every_tick(),
++            goal.is_interruptable(),
++            goal.name(),
++        );
++    }
++}
