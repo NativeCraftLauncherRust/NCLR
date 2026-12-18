@@ -92,3 +92,41 @@ cargo test -p horizon-client --lib wasm_goal -- --nocapture
 2. 每条执行的命令、退出码、测试 passed/failed 数、关键日志；
 3. 修了哪些 bug、改了哪些文件、剩余未验证项/外部阻塞；
 4. 不要报未实际跑过的步骤为通过。
+
+## 怎么把成果交接回来
+
+推荐在开始修改前，把应用完 WIP 补丁的引擎树做成自己的基线，这样最后一条命令即可导出修复补丁：
+
+```bash
+cd "$HORIZON_DIR"
+git init
+git add -A
+git commit -m "base: 1207671 + issue56 wasm-goals WIP fea0c64"
+# ... 编译、测试、修改 ...
+git diff --binary > issue56-wasm-goals-fix.patch
+```
+
+（如果引擎目录已经是 Git 仓库，先保留当前 WIP 状态为一个本地 commit，再提交你的修改，用 `git diff <wip-commit>..HEAD` 导出同样的补丁。）
+
+交回任选一种即可：
+
+- **GitHub fork（推荐，若你能 push）**：把 `issue56-wasm-goals-fix.patch`、`results.md`（命令/退出码/测试计数/日志摘要/剩余问题）放进仓库或直接发到你自己 fork 的新分支（不要 push 官方 main/upstream/handoff），把 **fork 仓库 URL + 分支名/commit SHA** 发回。例如：
+  ```bash
+  # 在你自己的 NCLR fork 里，从 handoff/issue56-wasm-goals 建分支
+  git checkout -b fix/issue56-wasm-goals
+  mkdir -p handoff/issue56-wasm-goals/result
+  cp "$HORIZON_DIR/issue56-wasm-goals-fix.patch" handoff/issue56-wasm-goals/result/
+  # 写入 results.md / 日志，然后：
+  git add handoff/issue56-wasm-goals/result
+  git commit -m "result: verified wasm custom Goal"
+  git push <你的fork> fix/issue56-wasm-goals
+  ```
+  把 fork 的 `fix/issue56-wasm-goals` 分支 URL 或 commit SHA 发回给用户即可，我们会 fetch。
+- **文件包（没有 GitHub 写权限时）**：把以下内容打成 zip 发给用户（用你惯用的聊天/网盘回传即可）：
+  - `issue56-wasm-goals-fix.patch`：相对于 WIP 基线的完整修复 diff，`git apply --binary` 可直接应用；
+  - `results.md`：每条命令、退出码、测试 passed/failed 数、环境/工具链版本、剩余未验证项；
+  - `logs/`：失败/通过的原始日志（可选但推荐）；
+  - 可选：你修改过的完整文件副本/你的本地分支 commit。
+  用户会把文件包放进原开发机目录，我们解包后 `git apply --binary issue56-wasm-goals-fix.patch` 到 `goals-2da` worktree 并继续集成验证。
+
+最差情况下，即使只交回「完整首个编译错误 + 日志 + 最小改动 diff」，也比只写结论有用。请确保补丁基于 WIP 基线 `fea0c64` 导出，避免把整个准备后的引擎树打进补丁。
