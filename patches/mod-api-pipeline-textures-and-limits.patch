@@ -1,0 +1,788 @@
+diff --git a/crates/horizon-client-render/src/gfx/mod_pipelines.rs b/crates/horizon-client-render/src/gfx/mod_pipelines.rs
+index 08eff07..4d40e94 100644
+--- a/crates/horizon-client-render/src/gfx/mod_pipelines.rs
++++ b/crates/horizon-client-render/src/gfx/mod_pipelines.rs
+@@ -65,6 +65,9 @@ pub struct Batch<'a> {
+     /// The frame's writes into the pipelines' buffers, in the order written.
+     pub writes: &'a [PipelineBufferWrite],
+     pub bytes: &'a [u8],
++    /// The live dynamic textures' `[u0, v0, u1, v1]` in the shared atlas, by their id, for
++    /// pipelines registered with [`mod_api::PipelineTexture::Dynamic`].
++    pub dynamic_textures: &'a [(String, [f32; 4])],
+ }
+ 
+ #[repr(C)]
+@@ -165,10 +168,20 @@ enum BindingKind {
+     Glsl(Option<wgpu::BindGroup>),
+ }
+ 
++/// A dynamic texture binding's rect uniform buffer, its id, and the last rect uploaded.
++struct DynamicTexture {
++    id: String,
++    rect: wgpu::Buffer,
++    last: Option<[f32; 4]>,
++    present: bool,
++}
++
+ /// A built pipeline together with its binding strategy.
+ struct Compiled {
+     pipeline: wgpu::RenderPipeline,
+     binding: BindingKind,
++    /// Present for a pipeline whose texture is a dynamic texture.
++    dynamic: Option<DynamicTexture>,
+ }
+ 
+ /// The opaque world's depth as this frame copied it, for the pipelines that read it.
+@@ -420,6 +433,21 @@ impl ModPipelines {
+         buffers: &[wgpu::Buffer],
+         textures: Option<TextureSources<'_>>,
+     ) -> Result<Compiled, String> {
++        let dynamic = match &built.texture {
++            Some(BuiltTexture::Dynamic(id)) => Some(DynamicTexture {
++                id: id.to_string(),
++                rect: device.create_buffer(&wgpu::BufferDescriptor {
++                    label: Some("Mod pipeline dynamic texture rect"),
++                    size: 16,
++                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
++                    mapped_at_creation: false,
++                }),
++                last: None,
++                present: false,
++            }),
++            _ => None,
++        };
++        let dynamic_rect = dynamic.as_ref().map(|texture| &texture.rect);
+         let (binding, wgsl_layout) = match &built.shader {
+             BuiltShader::Wgsl(_) => {
+                 if built.buffers.len() as u32 > device.limits().max_storage_buffers_per_shader_stage
+@@ -431,9 +459,14 @@ impl ModPipelines {
+                 let resources = resources_layout(device, built);
+                 let group = match &resources {
+                     None => None,
+-                    Some(layout) => {
+-                        Some(self.resources_group(device, layout, built, buffers, textures)?)
+-                    }
++                    Some(layout) => Some(self.resources_group(
++                        device,
++                        layout,
++                        built,
++                        buffers,
++                        textures,
++                        dynamic_rect,
++                    )?),
+                 };
+                 // What every depth reader shares comes before what differs between pipelines, so a
+                 // switch between two depth readers never disturbs the depth's binding.
+@@ -463,7 +496,12 @@ impl ModPipelines {
+                     None => BindingKind::Glsl(None),
+                     Some(texture) => {
+                         let textures = textures.ok_or("no texture can be bound here")?;
+-                        BindingKind::Glsl(Some(self.core_texture_group(device, texture, textures)?))
++                        BindingKind::Glsl(Some(self.core_texture_group(
++                            device,
++                            texture,
++                            textures,
++                            dynamic_rect,
++                        )?))
+                     }
+                 };
+                 (binding, None)
+@@ -575,7 +613,11 @@ impl ModPipelines {
+         let internal = pollster::block_on(internal.pop());
+         let validation = pollster::block_on(validation.pop());
+         match internal.or(validation) {
+-            None => Ok(Compiled { pipeline, binding }),
++            None => Ok(Compiled {
++                pipeline,
++                binding,
++                dynamic,
++            }),
+             Some(error) => Err(error.to_string()),
+         }
+     }
+@@ -587,23 +629,36 @@ impl ModPipelines {
+         device: &wgpu::Device,
+         texture: &BuiltTexture,
+         sources: TextureSources<'_>,
++        dynamic_rect: Option<&wgpu::Buffer>,
+     ) -> Result<wgpu::BindGroup, String> {
+         use wgpu::util::DeviceExt;
+         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+-        let BuiltTexture::Sprite(name) = texture;
+-        let Some(rect) = (sources.sprite)(name) else {
+-            drop(pollster::block_on(validation.pop()));
+-            return Err(format!(
+-                "its texture sprite {name}: {}",
+-                crate::mod_pipelines::texture_refusal(mod_api::PipelineTextureError::NoSuchSprite)
+-            ));
+-        };
+         let view = sources.atlas.clone();
+-        let rect = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+-            label: Some("Mod GLSL pipeline sprite rect"),
+-            contents: bytemuck::cast_slice(&rect),
+-            usage: wgpu::BufferUsages::UNIFORM,
+-        });
++        let rect = match texture {
++            BuiltTexture::Sprite(name) => {
++                let Some(rect) = (sources.sprite)(name) else {
++                    drop(pollster::block_on(validation.pop()));
++                    return Err(format!(
++                        "its texture sprite {name}: {}",
++                        crate::mod_pipelines::texture_refusal(
++                            mod_api::PipelineTextureError::NoSuchSprite
++                        )
++                    ));
++                };
++                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
++                    label: Some("Mod GLSL pipeline sprite rect"),
++                    contents: bytemuck::cast_slice(&rect),
++                    usage: wgpu::BufferUsages::UNIFORM,
++                })
++            }
++            BuiltTexture::Dynamic(_) => match dynamic_rect {
++                Some(rect) => rect.clone(),
++                None => {
++                    drop(pollster::block_on(validation.pop()));
++                    return Err("its dynamic texture rect is missing".into());
++                }
++            },
++        };
+         let mut entries: Vec<wgpu::BindGroupEntry<'_>> = (0..4)
+             .map(|i| wgpu::BindGroupEntry {
+                 binding: i as u32,
+@@ -649,6 +704,7 @@ impl ModPipelines {
+         built: &Built,
+         buffers: &[wgpu::Buffer],
+         sources: Option<TextureSources<'_>>,
++        dynamic_rect: Option<&wgpu::Buffer>,
+     ) -> Result<wgpu::BindGroup, String> {
+         use wgpu::util::DeviceExt;
+         let texture = match &built.texture {
+@@ -670,6 +726,13 @@ impl ModPipelines {
+                 });
+                 Some((sources.atlas.clone(), rect))
+             }
++            Some(BuiltTexture::Dynamic(_)) => {
++                let sources = sources.ok_or("no texture can be bound here")?;
++                let rect = dynamic_rect
++                    .ok_or("its dynamic texture rect is missing")?
++                    .clone();
++                Some((sources.atlas.clone(), rect))
++            }
+         };
+         if buffers.len() != built.buffers.len() {
+             return Err("its buffers are not made".into());
+@@ -844,6 +907,26 @@ impl ModPipelines {
+     ) -> u32 {
+         self.runs.clear();
+         self.copied = false;
++        for compiled in self.pipelines.iter_mut().flatten() {
++            let Some(dynamic) = compiled.dynamic.as_mut() else {
++                continue;
++            };
++            let rect = batch
++                .dynamic_textures
++                .iter()
++                .find(|(id, _)| *id == dynamic.id)
++                .map(|(_, rect)| *rect);
++            match rect {
++                Some(rect) => {
++                    dynamic.present = true;
++                    if dynamic.last != Some(rect) {
++                        upload(&dynamic.rect, 0, bytemuck::cast_slice::<f32, u8>(&rect));
++                        dynamic.last = Some(rect);
++                    }
++                }
++                None => dynamic.present = false,
++            }
++        }
+         // Before the frame's own checks: a buffer belongs to its slot, whatever load drew.
+         let kept = contents();
+         let caught_up = self
+@@ -1044,6 +1127,13 @@ impl ModPipelines {
+             let Some(Some(compiled)) = self.pipelines.get(run.slot) else {
+                 continue;
+             };
++            if compiled
++                .dynamic
++                .as_ref()
++                .is_some_and(|texture| !texture.present)
++            {
++                continue;
++            }
+             if !bound {
+                 bound = true;
+                 pass.set_vertex_buffer(0, self.vertices.slice(..));
+diff --git a/crates/horizon-client-render/src/hud/dynamic_textures.rs b/crates/horizon-client-render/src/hud/dynamic_textures.rs
+index 484dd79..d4c2825 100644
+--- a/crates/horizon-client-render/src/hud/dynamic_textures.rs
++++ b/crates/horizon-client-render/src/hud/dynamic_textures.rs
+@@ -334,6 +334,23 @@ impl DynamicTextures {
+         atlas.sprites.get(name).copied()
+     }
+ 
++    /// The GUI sprite rects of every named dynamic image in `atlas`, keyed by its id, for mod
++    /// render pipelines that sample one ([`mod_api::PipelineTexture::Dynamic`]). Empty when the
++    /// atlas has no page or the images are not bound to it.
++    pub fn pipeline_sprites(&self, atlas: &HudAtlas) -> Vec<(String, [f32; 4])> {
++        if atlas.dynamic_texture_page.is_none() || self.bound != atlas.revision {
++            return Vec::new();
++        }
++        self.images
++            .iter()
++            .filter(|(_, image)| image.named)
++            .filter_map(|(name, _)| {
++                let rect = atlas.sprites.get(name)?;
++                Some((name.clone(), [rect.u0, rect.v0, rect.u1, rect.v1]))
++            })
++            .collect()
++    }
++
+     /// Mod `owner` (none outside a mod's call) creates image `id` of `size` (width, height) from
+     /// `rgba`, `width * height` pixels of four bytes, in its half of `atlas`'s page, and names it
+     /// among the atlas's sprites. A mod's first image takes the half fewer mods hold images in
+diff --git a/crates/horizon-client-render/src/mesher/mod_geometry.rs b/crates/horizon-client-render/src/mesher/mod_geometry.rs
+index d68b5b4..15f39ed 100644
+--- a/crates/horizon-client-render/src/mesher/mod_geometry.rs
++++ b/crates/horizon-client-render/src/mesher/mod_geometry.rs
+@@ -46,12 +46,12 @@ pub(super) fn registered() -> Arc<[Renderer]> {
+ 
+ /// The most quads one section's mesh may hold, its own blocks' and every renderer's together
+ /// (the section-meshing design's per-section ceiling).
+-pub(super) const MAX_QUADS: usize = 262_144;
++pub(super) const MAX_QUADS: usize = 524_288;
+ /// The most mesh data one section may hold, in bytes (the design's encoded section data ceiling).
+-pub(super) const MAX_SECTION_BYTES: usize = 32 << 20;
++pub(super) const MAX_SECTION_BYTES: usize = 64 << 20;
+ /// The most added quads all meshing workers may hold at once before they are in their meshes, in
+ /// the mesh bytes they will take (the design's in-flight ceiling).
+-pub(super) const MAX_IN_FLIGHT_BYTES: usize = 128 << 20;
++pub(super) const MAX_IN_FLIGHT_BYTES: usize = 256 << 20;
+ /// The mesh bytes one added quad takes: its four vertices and its tint.
+ pub(super) const QUAD_BYTES: usize = 4 * size_of::<TerrainVertex>() + size_of::<u32>();
+ 
+diff --git a/crates/horizon-client-render/src/mod_model_loaders.rs b/crates/horizon-client-render/src/mod_model_loaders.rs
+index 35a4820..c04dc95 100644
+--- a/crates/horizon-client-render/src/mod_model_loaders.rs
++++ b/crates/horizon-client-render/src/mod_model_loaders.rs
+@@ -11,7 +11,7 @@ use serde_json::Value;
+ /// The most quads one model's loader may add. Vanilla's largest block models have 60 faces
+ /// (`mangrove_propagule_hanging_2` to `_4`), and an obj model has no limit of its own, so this
+ /// only stops a runaway answer: a model over it is refused whole, never cut.
+-pub const MAX_LOADER_QUADS: usize = 65_536;
++pub const MAX_LOADER_QUADS: usize = 131_072;
+ 
+ /// Keeps the model loaders native mods registered, before resources load. An id that is not
+ /// `<namespace>:<path>` in a namespace other than vanilla's, or one registered already, is logged
+@@ -138,8 +138,8 @@ mod tests {
+     #[test]
+     fn a_model_over_the_budget_is_refused_whole_and_one_at_it_is_kept() {
+         let at = vec![quad("side", 1.0); MAX_LOADER_QUADS];
+-        assert_eq!(checked("l", "m", at).len(), 65_536);
+-        let over = vec![quad("side", 1.0); 65_537];
++        assert_eq!(checked("l", "m", at).len(), MAX_LOADER_QUADS);
++        let over = vec![quad("side", 1.0); MAX_LOADER_QUADS + 1];
+         assert!(checked("l", "m", over).is_empty());
+     }
+ 
+diff --git a/crates/horizon-client-render/src/mod_pipelines.rs b/crates/horizon-client-render/src/mod_pipelines.rs
+index 51c2435..bafe1ea 100644
+--- a/crates/horizon-client-render/src/mod_pipelines.rs
++++ b/crates/horizon-client-render/src/mod_pipelines.rs
+@@ -375,6 +375,9 @@ pub enum BuiltTexture {
+     /// A sprite of the 2D atlas, by its name there (`block/stone`, `powah:block/energy_charge`),
+     /// looked up when the renderer builds the pipeline.
+     Sprite(String),
++    /// A client mod's dynamic texture, by its id; its atlas rect is looked up each frame so the
++    /// texture may be created, moved or freed after the pipeline is built.
++    Dynamic(Identifier),
+ }
+ 
+ /// The registered pipelines as one resource load built them, by slot. An optional pipeline the
+@@ -540,6 +543,14 @@ impl Pipelines {
+         ))
+     }
+ 
++    /// Whether any built pipeline samples a dynamic texture ([`PipelineTexture::Dynamic`]).
++    pub fn uses_dynamic_textures(&self) -> bool {
++        self.built
++            .iter()
++            .flatten()
++            .any(|built| matches!(built.texture, Some(BuiltTexture::Dynamic(_))))
++    }
++
+     /// The slot a handle draws with, checked once when a batch is submitted.
+     pub fn slot(&self, pipeline: RenderPipelineRef) -> Result<u32, RenderPipelineError> {
+         use mod_api::__private::game::Fields;
+@@ -707,6 +718,7 @@ fn load_texture(texture: &PipelineTexture) -> Result<BuiltTexture, PipelineTextu
+                 _ => id.to_string(),
+             }))
+         }
++        PipelineTexture::Dynamic(id) => Ok(BuiltTexture::Dynamic(id.clone())),
+         // A texture kind a later API adds is one this game has no route for yet.
+         _ => Err(PipelineTextureError::NoSuchTextureFile),
+     }
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index a78b111..adf83e7 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -9571,6 +9571,11 @@ impl Game<'_> {
+         // Client mods' dynamic textures created, updated or lost by a rebuilt atlas texture.
+         self.dynamic_textures
+             .patches(&mut self.gui.atlas, &mut hud.patches);
++        let dynamic_sprites = if self.pack.render.mod_pipelines.uses_dynamic_textures() {
++            self.dynamic_textures.pipeline_sprites(&self.gui.atlas)
++        } else {
++            Vec::new()
++        };
+         hud.patches.append(self.text_patches.get_mut());
+         let entity_spans = std::mem::take(self.entity_spans.get_mut());
+         let entity_motion = std::mem::take(self.entity_motion.get_mut());
+@@ -9682,7 +9687,8 @@ impl Game<'_> {
+             },
+             additive: &additive,
+             see_through: &see_through,
+-            world_primitives: world_geometry.batch_with(&self.pack.render.mod_pipelines),
++            world_primitives: world_geometry
++                .batch_with(&self.pack.render.mod_pipelines, &dynamic_sprites),
+             shadow_only: &shadow_only,
+             celestial: if self.settings.horizon.sky || title {
+                 &celestial
+diff --git a/crates/horizon-client/src/game/host/draw.rs b/crates/horizon-client/src/game/host/draw.rs
+index b62bc44..5ae7398 100644
+--- a/crates/horizon-client/src/game/host/draw.rs
++++ b/crates/horizon-client/src/game/host/draw.rs
+@@ -665,6 +665,19 @@ impl WorldDrawContext for GameWorldDrawContext<'_, '_> {
+         self.game
+             .native_world_draw_pipeline_quads(&mut *self.surface, pipeline, quads)
+     }
++    fn pipeline_quad_instances(
++        &mut self,
++        pipeline: RenderPipelineRef,
++        template: &PipelineQuad,
++        instances: &[PipelineInstance],
++    ) -> Result<(), PipelineDrawError> {
++        self.game.native_world_draw_pipeline_quad_instances(
++            &mut *self.surface,
++            pipeline,
++            template,
++            instances,
++        )
++    }
+     fn write_pipeline_buffer(
+         &mut self,
+         pipeline: RenderPipelineRef,
+diff --git a/crates/horizon-client/src/game/modding/native_custom_geometry.rs b/crates/horizon-client/src/game/modding/native_custom_geometry.rs
+index 1e04b29..583c32e 100644
+--- a/crates/horizon-client/src/game/modding/native_custom_geometry.rs
++++ b/crates/horizon-client/src/game/modding/native_custom_geometry.rs
+@@ -9,9 +9,9 @@ use horizon_client::text::Text;
+ use horizon_client::world_geometry::{self, ModelBatch, WorldGeometry};
+ use horizon_client::world_primitives::{MAX_BEAM_HEIGHT, text_unit};
+ use mod_api::{
+-    DrawError, InstanceError, ModelInstance, ModelRef, PipelineDrawError, PipelineQuad,
+-    RenderLevelStage, RenderPipelineRef, WorldBeam, WorldDrawUsage, WorldLine, WorldQuad,
+-    WorldText,
++    DrawError, InstanceError, ModelInstance, ModelRef, PipelineDrawError, PipelineInstance,
++    PipelineQuad, RenderLevelStage, RenderPipelineRef, WorldBeam, WorldDrawUsage, WorldLine,
++    WorldQuad, WorldText,
+ };
+ 
+ impl Game<'_> {
+@@ -206,6 +206,24 @@ impl Game<'_> {
+             .map_err(PipelineDrawError::Pipeline)?;
+         draw.pipeline_quads(slot, quads)
+     }
++    /// Queue transformed copies of a template quad drawn by a mod pipeline, or refuse the batch
++    /// whole: the handle is checked against the published pipelines, the transform and capacity
++    /// against the view.
++    pub(super) fn native_world_draw_pipeline_quad_instances(
++        &self,
++        draw: &mut WorldGeometry,
++        pipeline: RenderPipelineRef,
++        template: &PipelineQuad,
++        instances: &[PipelineInstance],
++    ) -> Result<(), PipelineDrawError> {
++        let slot = self
++            .pack
++            .render
++            .mod_pipelines
++            .slot(pipeline)
++            .map_err(PipelineDrawError::Pipeline)?;
++        draw.pipeline_quad_instances(slot, template, instances)
++    }
+     /// Queue a write into a mod pipeline's buffer, or refuse it whole: the handle is checked
+     /// against the published pipelines, the place and range against its buffers.
+     pub(super) fn native_world_draw_write_pipeline_buffer(
+diff --git a/crates/horizon-client/src/world_geometry.rs b/crates/horizon-client/src/world_geometry.rs
+index 7cb5d11..75223ab 100644
+--- a/crates/horizon-client/src/world_geometry.rs
++++ b/crates/horizon-client/src/world_geometry.rs
+@@ -4,8 +4,8 @@ use crate::gfx::world_primitives::{Batch, DEFAULT_CAPACITY as CAPACITY, STAGES};
+ use crate::{gizmos, mesher::Vertex};
+ use glam::{DVec3, Mat4, Vec3, Vec4};
+ use mod_api::{
+-    DrawError, InstanceError, ModelInstance, PipelineDrawError, PipelineQuad, RenderLevelStage,
+-    WorldDepth, WorldDrawUsage, WorldLine, WorldQuad,
++    DrawError, InstanceError, ModelInstance, PipelineDrawError, PipelineInstance, PipelineQuad,
++    RenderLevelStage, WorldDepth, WorldDrawUsage, WorldLine, WorldQuad,
+ };
+ 
+ /// Copies of resolved models accepted for one view. Reserved once, never grown in a frame.
+@@ -349,6 +349,78 @@ impl WorldGeometry {
+         }
+         Ok(())
+     }
++    /// Append transformed copies of `template` drawn by the mod pipeline in `slot`, or leave the
++    /// output unchanged. Each instance applies its row-major 3x4 affine transform to the
++    /// template's corners, then gives the transformed corners its own uv and colour; the
++    /// template's uv and colour are not used.
++    pub fn pipeline_quad_instances(
++        &mut self,
++        slot: u32,
++        template: &PipelineQuad,
++        instances: &[PipelineInstance],
++    ) -> Result<(), PipelineDrawError> {
++        if instances.len() > (CAPACITY - self.usage().quads) as usize {
++            return Err(PipelineDrawError::CapacityExceeded);
++        }
++        self.validate_positions(template.corners.into_iter())
++            .map_err(|_| PipelineDrawError::NonFinite)?;
++        let corners = |instance: &PipelineInstance| -> [[f64; 3]; 4] {
++            template.corners.map(|[x, y, z]| {
++                let m = instance.transform;
++                [
++                    f64::from(m[0][0]) * x
++                        + f64::from(m[0][1]) * y
++                        + f64::from(m[0][2]) * z
++                        + f64::from(m[0][3]),
++                    f64::from(m[1][0]) * x
++                        + f64::from(m[1][1]) * y
++                        + f64::from(m[1][2]) * z
++                        + f64::from(m[1][3]),
++                    f64::from(m[2][0]) * x
++                        + f64::from(m[2][1]) * y
++                        + f64::from(m[2][2]) * z
++                        + f64::from(m[2][3]),
++                ]
++            })
++        };
++        for instance in instances {
++            if instance
++                .transform
++                .iter()
++                .flatten()
++                .chain(instance.uv.iter().flatten())
++                .any(|c| !c.is_finite())
++            {
++                return Err(PipelineDrawError::NonFinite);
++            }
++            let transformed = corners(instance);
++            self.validate_positions(transformed.into_iter())
++                .map_err(|_| PipelineDrawError::NonFinite)?;
++        }
++        if instances.is_empty() {
++            return Ok(());
++        }
++        for instance in instances {
++            let transformed = corners(instance);
++            let color = crate::world_primitives::vertex_color(instance.color, 255);
++            self.pipeline_quads
++                .extend((0..4).map(|corner| PipelineVertex {
++                    pos: std::array::from_fn(|i| (transformed[corner][i] - self.camera[i]) as f32),
++                    uv: instance.uv[corner],
++                    color,
++                }));
++        }
++        let (stage, count) = (self.stage as u32, instances.len() as u32);
++        match self.pipeline_runs.last_mut() {
++            Some(run) if run.slot == slot && run.stage == stage => run.quads += count,
++            _ => self.pipeline_runs.push(PipelineRun {
++                slot,
++                stage,
++                quads: count,
++            }),
++        }
++        Ok(())
++    }
+     /// Queue a write of `bytes` from byte `offset` into buffer `buffer` of the mod pipeline in
+     /// `slot`, whose buffers have `sizes`, or refuse it whole: no such buffer, past its end, an
+     /// offset or length that isn't a multiple of 4, or more this view than the buffer holds.
+@@ -409,14 +481,21 @@ impl WorldGeometry {
+                 time: self.time,
+                 writes: &self.buffer_writes,
+                 bytes: &self.buffer_bytes,
++                dynamic_textures: &[],
+             },
+         }
+     }
+     /// [`Self::batch`] for a frame drawn with the resources that built `pipelines`, the set
+-    /// the queued pipeline quads' slots were resolved in.
+-    pub fn batch_with<'a>(&'a self, pipelines: &'a crate::mod_pipelines::Pipelines) -> Batch<'a> {
++    /// the queued pipeline quads' slots were resolved in, and the live dynamic textures'
++    /// `[u0, v0, u1, v1]` rects for pipelines that sample one.
++    pub fn batch_with<'a>(
++        &'a self,
++        pipelines: &'a crate::mod_pipelines::Pipelines,
++        dynamic_textures: &'a [(String, [f32; 4])],
++    ) -> Batch<'a> {
+         let mut batch = self.batch();
+         batch.pipelines.set = Some(pipelines);
++        batch.pipelines.dynamic_textures = dynamic_textures;
+         batch
+     }
+     /// Quads, quads through walls, lines and lines through walls queued so far.
+@@ -777,6 +856,103 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn pipeline_instances_transform_the_template_quad_and_share_the_quad_capacity() {
++        use RenderLevelStage::*;
++        let mut draw = WorldGeometry::default();
++        draw.reset([10.0, 0.0, 0.0], Mat4::IDENTITY, [0.5, 0.5]);
++        let template = PipelineQuad::new(
++            [
++                [10.0, 0.0, 0.0],
++                [10.0, 1.0, 0.0],
++                [11.0, 1.0, 0.0],
++                [11.0, 0.0, 0.0],
++            ],
++            [[0.0, 0.0]; 4],
++            0xFF00FF00,
++        );
++        // Identity transform: the corners keep their place, the instance gives the uv and colour.
++        let identity = [
++            [1.0, 0.0, 0.0, 0.0],
++            [0.0, 1.0, 0.0, 0.0],
++            [0.0, 0.0, 1.0, 0.0],
++        ];
++        let uv = [[0.25, 0.5], [0.25, 1.0], [0.5, 1.0], [0.5, 0.5]];
++        draw.begin_stage(AfterSky);
++        draw.pipeline_quad_instances(
++            2,
++            &template,
++            &[PipelineInstance::new(identity, uv, 0x80402010)],
++        )
++        .unwrap();
++        // Translation by (1, 2, 3).
++        let moved = [
++            [1.0, 0.0, 0.0, 1.0],
++            [0.0, 1.0, 0.0, 2.0],
++            [0.0, 0.0, 1.0, 3.0],
++        ];
++        draw.pipeline_quad_instances(
++            2,
++            &template,
++            &[PipelineInstance::new(moved, uv, 0x80402010)],
++        )
++        .unwrap();
++        draw.begin_stage(AfterWeather);
++        draw.pipeline_quads(2, &[template]).unwrap();
++
++        let batch = draw.batch();
++        assert_eq!(
++            batch.pipelines.runs,
++            [
++                PipelineRun {
++                    slot: 2,
++                    stage: 0,
++                    quads: 2,
++                },
++                PipelineRun {
++                    slot: 2,
++                    stage: 3,
++                    quads: 1,
++                },
++            ]
++        );
++        assert_eq!(batch.pipelines.vertices.len(), 12);
++        let first = batch.pipelines.vertices[0];
++        assert_eq!(first.pos, [0.0, 0.0, 0.0]);
++        assert_eq!(first.uv, [0.25, 0.5]);
++        assert_eq!(first.color.to_le_bytes(), [0x40, 0x20, 0x10, 0x80]);
++        let moved_corner = batch.pipelines.vertices[4];
++        assert_eq!(moved_corner.pos, [1.0, 2.0, 3.0]);
++        assert_eq!(moved_corner.uv, [0.25, 0.5]);
++
++        // A fault anywhere refuses the whole batch.
++        let mut bad = PipelineInstance::new(moved, uv, 0);
++        bad.transform[1][2] = f32::NAN;
++        assert_eq!(
++            draw.pipeline_quad_instances(
++                2,
++                &template,
++                &[PipelineInstance::new(identity, uv, 0), bad]
++            ),
++            Err(PipelineDrawError::NonFinite)
++        );
++        assert_eq!(draw.usage().quads, 3);
++        // Empty batches append nothing.
++        draw.pipeline_quad_instances(2, &template, &[]).unwrap();
++        assert_eq!(draw.usage().quads, 3);
++        // Instances share the view's quad capacity with plain quads.
++        let plain = WorldQuad::new(template.corners, !0, WorldDepth::Tested);
++        draw.quads(&vec![plain; CAPACITY as usize - 3]).unwrap();
++        assert_eq!(
++            draw.pipeline_quad_instances(
++                2,
++                &template,
++                &[PipelineInstance::new(identity, uv, 0)]
++            ),
++            Err(PipelineDrawError::CapacityExceeded)
++        );
++    }
++
+     struct NearX;
+     impl crate::gfx::Cull for NearX {
+         fn intersects(&self, min: glam::Vec3, max: glam::Vec3) -> bool {
+diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
+index 619649b..3abd0dc 100644
+--- a/crates/horizon-mod-api-gen/src/wire/calls.rs
++++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
+@@ -1629,6 +1629,7 @@ pub(super) const APPENDED_IMPORTS: &[(&str, &str)] = &[
+     ("Backend", "mob_bat_target"),
+     ("BackendMut", "mob_set_bat_target"),
+     ("Registrar", "attach_wasm_goal"),
++    ("WorldDrawContext", "pipeline_quad_instances"),
+ ];
+ 
+ // Upstream appends new host calls into the method list; NCLR's numeric wire contract
+diff --git a/crates/horizon-mod-vocab/src/client/render_pipeline.rs b/crates/horizon-mod-vocab/src/client/render_pipeline.rs
+index 3a810c2..9a14f6f 100644
+--- a/crates/horizon-mod-vocab/src/client/render_pipeline.rs
++++ b/crates/horizon-mod-vocab/src/client/render_pipeline.rs
+@@ -207,11 +207,11 @@ impl PipelineBuffer {
+     }
+ }
+ 
+-/// A texture a pipeline's shader samples ([`RenderPipeline::textured`]): always a rectangle of
+-/// the atlas the host binds, never a texture of its own. `pipeline_texture(uv)` maps `fract(uv)`
+-/// into that rectangle and loads one texel by integer coordinates at mip level 0 (nearest, no
+-/// filtering, so no neighbouring sprite's texel enters): `uv` 0 to 1 spans it once and beyond
+-/// that it repeats. It returns linear light (the mod render colour rule) with the texel's alpha.
++/// A texture a pipeline's shader samples ([`RenderPipeline::textured`]): a rectangle of an atlas
++/// the host binds, never a texture of its own. `pipeline_texture(uv)` maps `fract(uv)` into that
++/// rectangle and loads one texel by integer coordinates at mip level 0 (nearest, no filtering, so
++/// no neighbouring sprite's texel enters): `uv` 0 to 1 spans it once and beyond that it repeats.
++/// It returns linear light (the mod render colour rule) with the texel's alpha.
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ #[non_exhaustive]
+ #[derive(horizon_mod_api_macros::Wire)]
+@@ -223,6 +223,12 @@ pub enum PipelineTexture {
+     /// file of the mod's own, packed into the runtime atlas's slot pool (arismoko/horizon#4438) and drawn the
+     /// same way, follows once that pool exists.
+     Sprite(Identifier),
++    /// A client mod's dynamic texture ([`crate::ClientRenderClientHost::create_dynamic_texture`]),
++    /// by the id it was created under (`mymod:model/skin`). The shader samples the image's current
++    /// place in the shared atlas with `pipeline_texture(uv)`, so a dynamic texture may be created,
++    /// updated, moved or freed after the pipeline is registered. The pipeline draws nothing while
++    /// no live dynamic texture has that id.
++    Dynamic(Identifier),
+ }
+ 
+ /// Why a pipeline's texture was refused: the named cause its refusal is logged with.
+@@ -236,7 +242,7 @@ pub enum PipelineTextureError {
+     NoSuchTextureFile,
+     /// The id names a file (a `textures/` path or a `.png` name), not a sprite key.
+     NotASpriteKey,
+-    /// A texture file over the pool's cap of 1024 x 1024 pixels.
++    /// A texture file over the pool's cap of 2048 x 2048 pixels.
+     OverCap,
+     /// A texture file that isn't an image the game can decode.
+     Undecodable,
+@@ -250,7 +256,7 @@ impl std::fmt::Display for PipelineTextureError {
+             Self::NoSuchSprite => "no such sprite in the block or item atlas",
+             Self::NoSuchTextureFile => "no such texture file",
+             Self::NotASpriteKey => "the id names a file, not a sprite key",
+-            Self::OverCap => "the texture file is over 1024 x 1024 pixels",
++            Self::OverCap => "the texture file is over 2048 x 2048 pixels",
+             Self::Undecodable => "the texture file cannot be decoded",
+             Self::NoSlot => "no free atlas slot, or over the mod's image budget",
+         })
+@@ -339,6 +345,33 @@ impl PipelineQuad {
+     }
+ }
+ 
++/// One transformed copy of a template quad drawn by
++/// [`crate::WorldDrawContext::pipeline_quad_instances`]. A model made of many faces can send the
++/// faces once and one compact instance per placed copy or bone, rather than one transformed
++/// quad per face.
++#[derive(Clone, Copy, Debug, PartialEq)]
++#[non_exhaustive]
++#[derive(horizon_mod_api_macros::Wire)]
++pub struct PipelineInstance {
++    /// Row-major 3x4 affine transform applied to each corner of the template quad:
++    /// `out[0] = m[0][0]*x + m[0][1]*y + m[0][2]*z + m[0][3]`, and likewise for `out[1]`, `out[2]`.
++    pub transform: [[f32; 4]; 3],
++    /// Each transformed corner's texture coordinate, handed to the shader as given.
++    pub uv: [[f32; 2]; 4],
++    /// Packed 0xAARRGGBB colour in vanilla's space; the shader reads it as linear light.
++    pub color: u32,
++}
++impl PipelineInstance {
++    /// Describe an instance; the draw context validates it when submitting the batch.
++    pub fn new(transform: [[f32; 4]; 3], uv: [[f32; 2]; 4], color: u32) -> Self {
++        Self {
++            transform,
++            uv,
++            color,
++        }
++    }
++}
++
+ /// Why a whole pipeline batch was refused; nothing from that batch was appended.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ #[non_exhaustive]
+@@ -348,9 +381,9 @@ pub enum PipelineDrawError {
+     Pipeline(RenderPipelineError),
+     /// A coordinate is not finite, or a camera-relative coordinate overflows f32.
+     NonFinite,
+-    /// The batch would exceed this view's quad capacity, which pipeline quads share with
+-    /// [`crate::WorldDrawContext::quads`]; or a buffer write would bring what this view wrote
+-    /// into that buffer past its size.
++    /// The batch would exceed this view's quad capacity, which pipeline quads and instances
++    /// share with [`crate::WorldDrawContext::quads`]; or a buffer write would bring what this
++    /// view wrote into that buffer past its size.
+     CapacityExceeded,
+     /// The pipeline has no buffer at that place, or the write reaches past its end, or its
+     /// offset or length is not a multiple of 4.
+diff --git a/crates/horizon-mod-vocab/src/exports/render_pipeline.rs b/crates/horizon-mod-vocab/src/exports/render_pipeline.rs
+index 6d585e1..a0ffaf4 100644
+--- a/crates/horizon-mod-vocab/src/exports/render_pipeline.rs
++++ b/crates/horizon-mod-vocab/src/exports/render_pipeline.rs
+@@ -1,4 +1,5 @@
+ pub use client::render_pipeline::{
+-    PipelineBlend, PipelineBuffer, PipelineDrawError, PipelineQuad, PipelineTexture, PipelineTextureError,
+-    PipelineVertexFormat, RenderPipeline, RenderPipelineV1, RenderPipelineError, RenderPipelineRef,
++    PipelineBlend, PipelineBuffer, PipelineDrawError, PipelineInstance, PipelineQuad, PipelineTexture,
++    PipelineTextureError, PipelineVertexFormat, RenderPipeline, RenderPipelineV1, RenderPipelineError,
++    RenderPipelineRef,
+ };
+diff --git a/crates/horizon-mod-vocab/src/host/draw.rs b/crates/horizon-mod-vocab/src/host/draw.rs
+index 3bbd45d..1e75f42 100644
+--- a/crates/horizon-mod-vocab/src/host/draw.rs
++++ b/crates/horizon-mod-vocab/src/host/draw.rs
+@@ -881,6 +881,22 @@ pub trait WorldDrawContext {
+     ) -> Result<(), PipelineDrawError> {
+         unimplemented!("WorldDrawContext::pipeline_quads")
+     }
++    /// Submit `instances` transformed copies of `template` drawn by the mod pipeline `pipeline`,
++    /// atomically: each instance applies its row-major 3x4 affine `transform` to the template
++    /// quad's corners, then gives the transformed corners its `uv` and `color`; the template's own
++    /// uv and colour are not used. A model made of many faces can send the template faces once
++    /// and one instance per placed copy or bone, instead of a transformed quad per face. The
++    /// instances count against the same per-view capacity as [`quads`](Self::quads), and within a
++    /// stage they draw after its plain quads and lines, in the order submitted. On `Err`, nothing
++    /// from this call is drawn.
++    fn pipeline_quad_instances(
++        &mut self,
++        pipeline: RenderPipelineRef,
++        template: &PipelineQuad,
++        instances: &[PipelineInstance],
++    ) -> Result<(), PipelineDrawError> {
++        unimplemented!("WorldDrawContext::pipeline_quad_instances")
++    }
+     /// Write `bytes` into `pipeline`'s buffer at place `buffer` among those it registered with
+     /// [`RenderPipeline::reads_buffer`](crate::RenderPipeline::reads_buffer) (the first is 0),
+     /// from byte `offset`. The rest of the buffer keeps what it held, frame to frame, so write

@@ -1,0 +1,115 @@
+diff --git a/crates/horizon-mod-wasm/src/runtime.rs b/crates/horizon-mod-wasm/src/runtime.rs
+--- a/crates/horizon-mod-wasm/src/runtime.rs
++++ b/crates/horizon-mod-wasm/src/runtime.rs
+@@ -41,8 +41,8 @@
+     Callback,
+ }
+ 
+-/// A group's linear memory when none of its mods declares one (`wasm_memory_mib`): 1 GiB.
+-pub(crate) const DEFAULT_GROUP_MEMORY_MIB: u32 = 1024;
++/// A group's linear memory when none of its mods declares one (`wasm_memory_mib`): 2 GiB.
++pub(crate) const DEFAULT_GROUP_MEMORY_MIB: u32 = 2048;
+ /// What the host copies of a guest's log line, length prefix included: the rest is dropped, so a
+ /// guest cannot make the host copy and log its whole memory.
+ const MAX_LOG_INPUT: usize = 4 + 4096;
+@@ -1434,7 +1434,7 @@
+                     match store.data().call_budget_override.unwrap_or_else(|| {
+                         CALL_BUDGET.load(Ordering::Relaxed)
+                     }) {
+-                        0 => 100,
++                        0 => 500,
+                         budget => budget,
+                     }
+                 };
+@@ -1459,12 +1459,12 @@
+             BudgetClock
+         });
+         let depth = store.data().depth + 1;
+-        if depth > 64 {
+-            let path = format!("{:?} -> ({}, {id}), limit 64", store.data().path, self.id);
++        if depth > 128 {
++            let path = format!("{:?} -> ({}, {id}), limit 128", store.data().path, self.id);
+             if store.data_mut().refusals.insert(path.clone()) {
+                 log::warn!("wasm depth refusal: {path}");
+             }
+-            let why = format!("nested past depth 64: {path}");
++            let why = format!("nested past depth 128: {path}");
+             note(why.clone());
+             return Ok(CallOutcome::Failed(why));
+         }
+diff --git a/crates/horizon-mod-wasm/src/lib.rs b/crates/horizon-mod-wasm/src/lib.rs
+--- a/crates/horizon-mod-wasm/src/lib.rs
++++ b/crates/horizon-mod-wasm/src/lib.rs
+@@ -1264,7 +1264,7 @@
+             let manifests: Vec<_> = members.iter().map(|p| ("member", &p.manifest)).collect();
+             group_memory(&manifests, 4096)
+         };
+-        assert_eq!(group(&[&plain]), 1024);
++        assert_eq!(group(&[&plain]), 2048);
+         assert_eq!(group(&[&library, &addon, &plain]), 2048);
+         assert_eq!(group_memory(&[("member", &plain.manifest)], 512), 512);
+     }
+diff --git a/crates/horizon-mod-runtime/src/lib.rs b/crates/horizon-mod-runtime/src/lib.rs
+--- a/crates/horizon-mod-runtime/src/lib.rs
++++ b/crates/horizon-mod-runtime/src/lib.rs
+@@ -2,7 +2,7 @@
+ 
+ /// Longest production guest-call budget, in milliseconds (one epoch tick is about 1 ms).
+ /// Payload ingress deadlines must exceed this so a load call cannot exhaust a queued payload.
+-pub const MAX_GUEST_CALL_BUDGET_MILLIS: u64 = 30_000;
++pub const MAX_GUEST_CALL_BUDGET_MILLIS: u64 = 60_000;
+ 
+ pub mod attachments;
+ pub mod byte_channel;
+diff --git a/crates/horizon-mod-vocab/src/content/config_files.rs b/crates/horizon-mod-vocab/src/content/config_files.rs
+--- a/crates/horizon-mod-vocab/src/content/config_files.rs
++++ b/crates/horizon-mod-vocab/src/content/config_files.rs
+@@ -2,11 +2,11 @@
+ //! All three roots use the same paths, errors and paged file operations.
+ 
+ /// Bytes a config file may hold, read or written.
+-pub const CONFIG_FILE_MAX: u64 = 4 << 20;
+-
+-/// Horizon's bulk-data bound: 64 MiB per file, for tiles and exports.
++pub const CONFIG_FILE_MAX: u64 = 16 << 20;
++
++/// Horizon's bulk-data bound: 128 MiB per file, for tiles and exports.
+ /// Applies to both `Host::data_files` and `ServerHost::world_data_files`.
+-pub const DATA_FILE_MAX: u64 = 64 << 20;
++pub const DATA_FILE_MAX: u64 = 128 << 20;
+ 
+ /// Maximum entries in one page, for config and both bulk-data roots.
+ pub const CONFIG_LIST_MAX: usize = 1024;
+diff --git a/crates/horizon-mod-vocab/src/hooks/notes.rs b/crates/horizon-mod-vocab/src/hooks/notes.rs
+--- a/crates/horizon-mod-vocab/src/hooks/notes.rs
++++ b/crates/horizon-mod-vocab/src/hooks/notes.rs
+@@ -2944,10 +2944,10 @@
+   was queued, not whether a player heard it. The server discards unknown sound events when it dispatches
+   the queue.
+ 
+-- `Host::config_files()` retains the calling mod's `config/<mod id>/`, `<mod id>.<ext>` and `<mod id>-<rest>` ownership spelling and 4 MiB `CONFIG_FILE_MAX`; a world's `serverconfig/` copy is read through `config_loading`.
++- `Host::config_files()` retains the calling mod's `config/<mod id>/`, `<mod id>.<ext>` and `<mod id>-<rest>` ownership spelling and 16 MiB `CONFIG_FILE_MAX`; a world's `serverconfig/` copy is read through `config_loading`.
+   `Host::data_files()` on both sides instead owns `<game directory>/horizon-mod-data/<mod id>/`; server-only `ServerHost::world_data_files()` owns `<world>/horizon-mod-data/<mod id>/`, copied, deleted and backed up with the save (`NoWorld` without a world).
+   All three share `ConfigFiles`, `ConfigPath`, `ConfigEntry` and typed `ConfigFileError` on native and wasm; bulk paths omit the mod id, relative to the implicit mod root. Settings remain separate, one file per key, with unchanged scanning; bulk files are never scanned.
+-  Horizon's bulk cap is `DATA_FILE_MAX` (64 MiB), not the config cap. Reads, writes and stats enforce their root; writes replace bytes atomically, never leaving a partial file.
++  Horizon's bulk cap is `DATA_FILE_MAX` (128 MiB), not the config cap. Reads, writes and stats enforce their root; writes replace bytes atomically, never leaving a partial file.
+   Checked `/`-separated paths refuse traversal, backslashes and symbolic links; another mod's files, missing calling-mod context, oversize files and unavailable operations receive typed refusals.
+   `list(&folder, after, limit)` returns lexicographically ordered names strictly after the cursor, at most `limit` entries; start with `None`, continue with the last name, and stop on an empty page.
+   `ConfigPath::root()` lists the mod's own root; `limit` must be 1 through `CONFIG_LIST_MAX` (1024), otherwise `InvalidPage` ([config and bulk storage](../how-to/mod-settings.md)).
+diff --git a/crates/horizon-client/src/game/modding/native_config_files.rs b/crates/horizon-client/src/game/modding/native_config_files.rs
+--- a/crates/horizon-client/src/game/modding/native_config_files.rs
++++ b/crates/horizon-client/src/game/modding/native_config_files.rs
+@@ -29,11 +29,11 @@
+ }
+ 
+ const CONFIG_QUOTA: Quota = Quota {
+-    bytes: 32 << 20,
++    bytes: 64 << 20,
+     entries: 4096,
+ };
+ const BULK_QUOTA: Quota = Quota {
+-    bytes: 1 << 30,
++    bytes: 4 << 30,
+     entries: 4096,
+ };
+ // The shared config directory can also contain unowned entries. Bound the

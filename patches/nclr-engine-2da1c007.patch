@@ -2530,7 +2530,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..46b7be6fa41689bc53d13dd559da1151180d8989
 --- /dev/null
 +++ b/abi/nclr-wire-contract.json
-@@ -0,0 +1,17303 @@
+@@ -0,0 +1,17318 @@
 +{
 +  "schema": 1,
 +  "mod_abi": 1,
@@ -2591,7 +2591,7 @@ index 0000000000000000000000000000000000000000..46b7be6fa41689bc53d13dd559da1151
 +    "crates/horizon-mod-api-gen/src/surface/wire_forms.rs": "c657e56ec23889c4d1ecdcfd4aa2dbcf7a3319d140cca2b4482787056c062ae6",
 +    "crates/horizon-mod-api-gen/src/wire/append.rs": "699b60fbf2231b7a182f0ee27b6a17ac7a1854d07403e321ef5aad1c0423d2d0",
 +    "crates/horizon-mod-api-gen/src/wire/borrowed.rs": "886d570ad909aad2e890d4d52c82147e63919aeda2a0e142ac7b29bc0578fcca",
-+    "crates/horizon-mod-api-gen/src/wire/calls.rs": "cf1abb099b456502a75d352a62d68d9367d44dbcccd6ee93216857c0a92df0a9",
++    "crates/horizon-mod-api-gen/src/wire/calls.rs": "be425f87ac27482680173bb8920ca02a6c0ea4e4b7345526d90f7e1fe7c626d4",
 +    "crates/horizon-mod-api-gen/src/wire/host.rs": "ac7c43cd1d43218bf610396c069a7850c2833fca1cf230bb98991192356151fb",
 +    "abi/nclr-call-adapters.json": "30c293fb450132417cd35946ce98937b3b9ee9a18603da3611458741df71096e",
 +    "crates/horizon-mod-wasm/src/calls.rs": "9cd315c892569e0cd09680169c0b218a558dd53ea77a7fa0795e4b3f641d090a",
@@ -2662,7 +2662,7 @@ index 0000000000000000000000000000000000000000..46b7be6fa41689bc53d13dd559da1151
 +    "crates/horizon-mod-vocab/src/client/contextual_bar.rs": "27d655822223e7dafb76e1bbd45d86e80412b9b4c5173082f835d6b87522589f",
 +    "crates/horizon-mod-vocab/src/client/cursor_shape.rs": "24a91857c9c68ec10ad91dfac2eca30105cd488a60c27fd02fbe0eb8e6a7f190",
 +    "crates/horizon-mod-vocab/src/client/debug_entries.rs": "9449b66dfe8005f98378e433751b9500a9beef8f43af6694027b4f657612e25f",
-+    "crates/horizon-mod-vocab/src/client/dynamic_texture.rs": "46aae16c8dfd1d95860e9cefbcf0f94fcb180bd7ddfd30d95d593defa6f53f08",
++    "crates/horizon-mod-vocab/src/client/dynamic_texture.rs": "61085482f2a319a948c9c23b65c35c5efd5f75a0a8ec67bb94f591c63a5619ee",
 +    "crates/horizon-mod-vocab/src/client/entity_layers.rs": "467d631a85272381c458751c797913c081fdcbed1986d72fdc8f0c142608f10b",
 +    "crates/horizon-mod-vocab/src/client/entity_renderers.rs": "ac8343ec9091748832e60c5de027dccc899698db358d72d790c7e653d78c604a",
 +    "crates/horizon-mod-vocab/src/client/equipment_render.rs": "34304eff649df557b488e2168c337b6890bc4133c7859e01dbadd9e4008d3d0f",
@@ -2686,7 +2686,7 @@ index 0000000000000000000000000000000000000000..46b7be6fa41689bc53d13dd559da1151
 +    "crates/horizon-mod-vocab/src/client/loading_overlay.rs": "03ed0e5cf4d3a80c7ec4b9ae486299a79c9405f3cab799db2ad51e8ed8ee1dcc",
 +    "crates/horizon-mod-vocab/src/client/media.rs": "711a6a1b34cf2535dcd9c606dced624363186629487bee2f2c3b5fc421f01db2",
 +    "crates/horizon-mod-vocab/src/client/mesher.rs": "d51e3d3019636e96090434435d656476863f6eb01dd60536d0b174e26eaf60ed",
-+    "crates/horizon-mod-vocab/src/client/mod.rs": "1777cd56a0128b471a7246c125352434d8a347f9874fa7321f861e2023b041e0",
++    "crates/horizon-mod-vocab/src/client/mod.rs": "c68755bafed2330ecd385fd3f00c8a7d9eb9bc8d18f740fb2747aee81b0aaeef",
 +    "crates/horizon-mod-vocab/src/client/mod_post_effect.rs": "ebba47dc53b0d8e2864e426c600ba81198f3f09dd800c4b707b747f1e661d6c2",
 +    "crates/horizon-mod-vocab/src/client/model_instance.rs": "855d356e2011bc84969dc33dc39bdcb8ebf664755d6ed933b8bf9c18d3170a18",
 +    "crates/horizon-mod-vocab/src/client/model_layers.rs": "0212d6d8be2a5eaec932015abd752c5eb8eb7c67c0b5d52789fdad0993ac0e1b",
@@ -2704,7 +2704,7 @@ index 0000000000000000000000000000000000000000..46b7be6fa41689bc53d13dd559da1151
 +    "crates/horizon-mod-vocab/src/client/recipe_view.rs": "2bba29c0daf431654bea09bc43bf0858a114bcbce188fa9dc456e7249582565a",
 +    "crates/horizon-mod-vocab/src/client/recording.rs": "f723dbb8b5c59c950989e2b2aec2103e1abb8a25e67564a69b685c15d6565be1",
 +    "crates/horizon-mod-vocab/src/client/recordings.rs": "e04091c1ce9a4c81be2202d4737e1882bc45c9d3bef6121da1d595fa466155a7",
-+    "crates/horizon-mod-vocab/src/client/render_pipeline.rs": "022d36d5013510302f7ae674665a5b1c723282f486d63ed017737994286048c8",
++    "crates/horizon-mod-vocab/src/client/render_pipeline.rs": "16bb4a553cb3f3314ca51bff2bc6109d6946911b532a9e47a15e0ef75fe19433",
 +    "crates/horizon-mod-vocab/src/client/replay.rs": "89b480d28852c2fe0b7d03dbb85e41dc9045fea3e7c0adb08f2f48c509da2e39",
 +    "crates/horizon-mod-vocab/src/client/scene.rs": "6990c0241a8f1245d0827424e3b4b2fb1deb9334160ec874790aa45d04d3c87f",
 +    "crates/horizon-mod-vocab/src/client/screen.rs": "4548052d29f891971450432181a8f0a86eeb3ca5da272506f30a1a932edef0e1",
@@ -2734,7 +2734,7 @@ index 0000000000000000000000000000000000000000..46b7be6fa41689bc53d13dd559da1151
 +    "crates/horizon-mod-vocab/src/command/types.rs": "74d8900097105edbe67e25ed23ab1816d1060c4dff877f0ee7cedca58c98d183",
 +    "crates/horizon-mod-vocab/src/content/attached_storage.rs": "07e46702358591f595bfe1cdfa6d7b016ccc41684a8a5c1026adf6536a9117b4",
 +    "crates/horizon-mod-vocab/src/content/attached_storage_tests.rs": "63ceb0e606e9650d63803088ebe8cde29039716b3bd172956c302d3300b1794f",
-+    "crates/horizon-mod-vocab/src/content/config_files.rs": "327e85b34a3490e0c5eb525e6e8a6d42dfd7dc54159f430e6df3596e3cef2703",
++    "crates/horizon-mod-vocab/src/content/config_files.rs": "64627588b92152d2e8b4d9a7a17c316741cc79e4638c33909d99c42c7ab3144e",
 +    "crates/horizon-mod-vocab/src/content/content_declarations.rs": "1be4575a9c458bde80c20f77c06566ca53d06aa9ad5dd015db02d4a004f5b93f",
 +    "crates/horizon-mod-vocab/src/content/crash.rs": "e507a531310287a70c30d05c53dd2f2bfcf1c5de1f8c4eed036128d5d2c5938e",
 +    "crates/horizon-mod-vocab/src/content/declarations.rs": "27f5e4a5cc45dc3796e89993e1a0584cd685ac5f8bf98f5d115fe168e8edfde3",
@@ -3026,7 +3026,7 @@ index 0000000000000000000000000000000000000000..46b7be6fa41689bc53d13dd559da1151
 +    "crates/horizon-mod-vocab/src/exports/registry_keys.rs": "fcd6a1727817210048759c300131823beef396757a2da4b28aca258873dc95a8",
 +    "crates/horizon-mod-vocab/src/exports/reload.rs": "d2b6b0f4c8bbecbcf2ffe8e5976dbb5a7dc5f80cae1e1bc21d78949f58439d3c",
 +    "crates/horizon-mod-vocab/src/exports/reload_order.rs": "6b800d7cb9b7daceff26c6f5fc4f18ec91cbe395c459e6701a55a825d12c93a2",
-+    "crates/horizon-mod-vocab/src/exports/render_pipeline.rs": "60c5b8f98f6260ce1f9e94a56408729dd0ad62da036e2cfad85a7276285d0286",
++    "crates/horizon-mod-vocab/src/exports/render_pipeline.rs": "1f3c55d20b126356bc7cbf1ce4b2ffb1c2e2162899f83a97a246a5f8c5253456",
 +    "crates/horizon-mod-vocab/src/exports/replay.rs": "d9052c907a1df43071247d461d828e6a409072733ab0604be491e3f1802dde99",
 +    "crates/horizon-mod-vocab/src/exports/resource.rs": "13a02a75dedbe603bcbac1b853efec480b981f4bfb61167c4939dd64740d735d",
 +    "crates/horizon-mod-vocab/src/exports/runtime_environment.rs": "3a6ce59b67525a44f1b3f6bfe4895e54faf58608eda4312587b86153030f0e1d",
@@ -3587,7 +3587,7 @@ index 0000000000000000000000000000000000000000..46b7be6fa41689bc53d13dd559da1151
 +    "crates/horizon-mod-vocab/src/hooks/neighbor_changed.rs": "db76c1ab0d85b3bafdc410a144d931701555829f29119df8e812a7bf8276dbca",
 +    "crates/horizon-mod-vocab/src/hooks/neighbor_notify.rs": "c3423ab4847a760a4642a358dd461024184f07d0f6e33a45a68e565430f25804",
 +    "crates/horizon-mod-vocab/src/hooks/note_block_play.rs": "b619584edb23f64ab6989c8ef944f120c43033172d3266ed0956dae54c2e1816",
-+    "crates/horizon-mod-vocab/src/hooks/notes.rs": "9ef9f17e6ead7c8a8e0a7b89382b43207a1b332ed34fb04a05eb64cf921f6223",
++    "crates/horizon-mod-vocab/src/hooks/notes.rs": "07f911317897b41a667ace71f00715f3792670aec1f80057c4c21e2527bd9a50",
 +    "crates/horizon-mod-vocab/src/hooks/on_block_exploded.rs": "b3c88dd26dc2c264549aff2ae57fe38a55171dc488989db4d695f6a18e463687",
 +    "crates/horizon-mod-vocab/src/hooks/on_block_placed_by.rs": "4a6bdf5ce0ee1f3d4025d84ed04dbe5b9226210a14878b64c990f81148cb3c46",
 +    "crates/horizon-mod-vocab/src/hooks/on_block_state_change.rs": "31ef58ee527e4cbde1fe256de4a3d05e056c756bc6aab58d5cff95e40ac2deb9",
@@ -3989,11 +3989,11 @@ index 0000000000000000000000000000000000000000..46b7be6fa41689bc53d13dd559da1151
 +    "crates/horizon-mod-vocab/src/host/client_render.rs": "4e7a1f273394ef142589b3286ef94700095528c4d8c56e291d9088975da67c21",
 +    "crates/horizon-mod-vocab/src/host/client_text.rs": "aeca454244499160e58aa8ae02a2f23178ac490c71063b9446e36c2d94739ad2",
 +    "crates/horizon-mod-vocab/src/host/client_view.rs": "cc5e618eb66508be7b68f98dd0bc10ff3aa34e233fb5e83adecb55143034bee4",
-+    "crates/horizon-mod-vocab/src/host/config.rs": "9051205800cfbda1107abb04832627cc81a38aeaeaccca143b8f582848da5fc4",
++    "crates/horizon-mod-vocab/src/host/config.rs": "a403bb25bb2b2d58df0d963d71ec579d6921b0f8ffc23b7571509d25d3540c0e",
 +    "crates/horizon-mod-vocab/src/host/data_maps.rs": "c201c051b1e7fac305248a461b6600b0d061e24d9714fdf40aa7e9450e502afa",
 +    "crates/horizon-mod-vocab/src/host/diagnostics.rs": "87ffa5d9bc175e62bb9f7852c046f13e07342a62613ea8a8a5b228c15a28987f",
 +    "crates/horizon-mod-vocab/src/host/displays.rs": "bee84c3189a807ee5a630517d6a5254cd5d1b2a373640ad1a92bfd360c1f12c7",
-+    "crates/horizon-mod-vocab/src/host/draw.rs": "e21b128854f266dd9c7ef611f8538aa86a02852c356f8e9a6baa2437a681319e",
++    "crates/horizon-mod-vocab/src/host/draw.rs": "8b614a079db0d654a2caddb6a7ff4abb2931be5ddaced51b26fe4f2c0c98cb38",
 +    "crates/horizon-mod-vocab/src/host/effects.rs": "64cac756e98523744a943ee5e6230b3cd971aedc5fa2ff419533b5224412baf0",
 +    "crates/horizon-mod-vocab/src/host/entities.rs": "7c46ede4c7299f2490b0a5112b01f9e6f1124e99c681df052a08d7e814892fb5",
 +    "crates/horizon-mod-vocab/src/host/export.rs": "df03283f7507bdbf609f0d5e3f6cfa5c2e68e837a092761bdc9b8ffea68b355b",
@@ -4285,7 +4285,7 @@ index 0000000000000000000000000000000000000000..46b7be6fa41689bc53d13dd559da1151
 +    "crates/horizon-mod-vocab/src/exports/mob_projectile.rs": "9687dbe1880471ee09b0a6158893b7e4b0a22a46684b4f38009d74b3fe5d40cf",
 +    "crates/horizon-mod-vocab/src/hooks/mob_projectile_launch.rs": "db1c787cd36d8de52728c28e4b4f31cff5dc033e4aadcdfe4081fa0a9694ea15"
 +  },
-+  "generated_host_sha256": "bb00da7f878730f97782a507a77a68a81577b76c9e876623184f857e1c2fe815",
++  "generated_host_sha256": "9af5a3b64e804b3f6ce519cb0c0d1c6b2ca9a3e28e6b9eb17fbded0aff1f9a4c",
 +  "imports": [
 +    {
 +      "id": 0,
@@ -14676,6 +14676,21 @@ index 0000000000000000000000000000000000000000..46b7be6fa41689bc53d13dd559da1151
 +      "id": 2077,
 +      "owner": "Registrar",
 +      "method": "attach_wasm_goal"
++    },
++    {
++      "id": 2078,
++      "owner": "WorldDrawContext",
++      "method": "pipeline_quad_instances"
++    },
++    {
++      "id": 2079,
++      "owner": "ClientHost",
++      "method": "pick_data_files"
++    },
++    {
++      "id": 2080,
++      "owner": "ClientHost",
++      "method": "data_file_import"
 +    }
 +  ],
 +  "exports": [
@@ -88951,3 +88966,1346 @@ index 0000000000000000000000000000000000000000..e5e61a7e2ff60987e59827e39cf3e1dd
 +horizon-client game::potions::tests::saturation_effect_eats_up_to_the_players_max_level lib daily resources
 +horizon-client game::remote::tests::food_rules_follow_the_channel_and_survive_set_health lib daily resources
 +horizon-client-lib hunger::tests::peaceful_regeneration_follows_the_rules_cap_and_max_level lib daily resources
+diff --git a/crates/horizon-mod-vocab/src/client/dynamic_texture.rs b/crates/horizon-mod-vocab/src/client/dynamic_texture.rs
+--- a/crates/horizon-mod-vocab/src/client/dynamic_texture.rs
++++ b/crates/horizon-mod-vocab/src/client/dynamic_texture.rs
+@@ -5,15 +5,15 @@
+ //! has left of its budget, and why a call was refused.
+ 
+ /// The longest side of a dynamic texture: a longer one is [`DynamicTextureError::TooLarge`].
+-pub const DYNAMIC_TEXTURE_MAX_SIDE: u32 = 1024;
+-/// The most dynamic textures one mod holds at once ([`DynamicTextureError::OverBudget`]): an
+-/// emoji set of 32 x 32 images fills it with the byte budget below.
+-pub const DYNAMIC_TEXTURE_MOD_IMAGES: u32 = 1024;
++pub const DYNAMIC_TEXTURE_MAX_SIDE: u32 = 2048;
++/// The most dynamic textures one mod holds at once ([`DynamicTextureError::OverBudget`]): a set
++/// of 4096 32 x 32 images fills it with the byte budget below.
++pub const DYNAMIC_TEXTURE_MOD_IMAGES: u32 = 4096;
+ /// The most bytes of pixels (`width * height * 4` an image) one mod's dynamic textures hold
+-/// together, 4 MiB ([`DynamicTextureError::OverBudget`]): one 1024 x 1024 image, or 1024 images
+-/// of 32 x 32. The game keeps each image's last pixels in memory to upload them again after a
+-/// resource reload, and this is what they may take.
+-pub const DYNAMIC_TEXTURE_MOD_BYTES: u64 = 4 << 20;
++/// together, 16 MiB ([`DynamicTextureError::OverBudget`]): one 2048 x 2048 image, or 4096
++/// images of 32 x 32. The game keeps each image's last pixels in memory to upload them again
++/// after a resource reload, and this is what they may take.
++pub const DYNAMIC_TEXTURE_MOD_BYTES: u64 = 16 << 20;
+ 
+ /// What the calling mod may still create: images and bytes of pixels left of its budget
+ /// ([`DYNAMIC_TEXTURE_MOD_IMAGES`], [`DYNAMIC_TEXTURE_MOD_BYTES`]). It does not say whether the
+diff --git a/crates/horizon-client-render/src/hud/dynamic_textures.rs b/crates/horizon-client-render/src/hud/dynamic_textures.rs
+--- a/crates/horizon-client-render/src/hud/dynamic_textures.rs
++++ b/crates/horizon-client-render/src/hud/dynamic_textures.rs
+@@ -19,15 +19,16 @@
+ };
+ use std::collections::{BTreeMap, BTreeSet, HashMap};
+ 
+-/// A half of the page, in texels a side: 32 rows of 32 images of 32 x 32, each with the
+-/// transparent column and row it keeps ([`need`]). So a half holds 1024 images of one size up to
+-/// 32 x 32, or a whole byte budget (`DYNAMIC_TEXTURE_MOD_BYTES`) of images of one size whose sides
+-/// are powers of two from 32 to 1024 (`DYNAMIC_TEXTURE_MAX_SIDE`): 1024 of 32 x 32, 256 of
+-/// 64 x 64, ..., one of 1024 x 1024.
+-const HALF: u32 = 32 * 33;
+-
+-/// The page's size in texels: two halves side by side, 8.5 MiB of atlas, paid only by a game with
+-/// a client mod loaded. Its 1056 rows are 32 more than the atlas's 1024-row slots; the atlas
++/// A half of the page, in texels a side: 64 rows of 64 images of 32 x 32, each with the
++/// transparent column and row it keeps ([`need`]). So a half holds 4096 images of one size up to
++/// 32 x 32, or a whole byte budget (`DYNAMIC_TEXTURE_MOD_BYTES`) of images of one size whose
++/// sides are powers of two from 32 to 2048 (`DYNAMIC_TEXTURE_MAX_SIDE`): 4096 of 32 x 32, 1024
++/// of 64 x 64, 256 of 128 x 128, 64 of 256 x 256, 16 of 512 x 512, 4 of 1024 x 1024 and one of
++/// 2048 x 2048.
++const HALF: u32 = 64 * 33;
++
++/// The page's size in texels: two halves side by side, 34 MiB of atlas, paid only by a game with
++/// a client mod loaded. Its 2112 rows are 64 more than the atlas's 2048-row slots; the atlas
+ /// rounds its height up to whole 1024-row bands, so whether they cost a band depends on the packs.
+ pub const PAGE: [u32; 2] = [2 * HALF, HALF];
+ 
+@@ -707,7 +708,7 @@
+         let page = Some(Page {
+             origin: [0, 0],
+             size: PAGE,
+-            atlas: [4096, 4096],
++            atlas: [8192, 8192],
+         });
+         let (big, strip, emoji) = (
+             pixels([1024, 1024], [1; 4]),
+@@ -735,24 +736,28 @@
+         let one = fill(&mut textures, &mut atlas, "a", [1024, 1024], &big);
+         assert_eq!(
+             one,
+-            (1, OverBudget),
+-            "one 1024 x 1024 image is a whole budget"
++            (4, OverBudget),
++            "four 1024 x 1024 images are a whole budget"
+         );
+         let set = fill(&mut textures, &mut atlas, "b", [32, 32], &emoji);
+-        assert_eq!(set, (1024, OverBudget), "beside it, a whole emoji set");
++        assert_eq!(set, (4096, OverBudget), "beside it, a whole emoji set");
+         let mut atlas = HudAtlas::boot();
+         atlas.dynamic_texture_page = page;
+         let mut textures = DynamicTextures::default();
+         let strips = fill(&mut textures, &mut atlas, "a", [1, 1024], &strip);
+-        assert_eq!(strips, (528, NoSlot), "strips fill their own half first");
++        assert_eq!(strips, (2112, NoSlot), "strips fill their own half first");
+         let set = fill(&mut textures, &mut atlas, "b", [32, 32], &emoji);
+         assert_eq!(
+             set,
+-            (1024, OverBudget),
++            (4096, OverBudget),
+             "the other half still holds a whole set"
+         );
+         let third = fill(&mut textures, &mut atlas, "c", [32, 32], &emoji);
+-        assert_eq!(third, (0, NoSlot), "a third mod shares the left half");
++        assert_eq!(
++            third,
++            (64, NoSlot),
++            "a third mod shares the left half's leftover row below the strips"
++        );
+     }
+ 
+     #[test]
+diff --git a/crates/horizon-client-render/src/hud.rs b/crates/horizon-client-render/src/hud.rs
+--- a/crates/horizon-client-render/src/hud.rs
++++ b/crates/horizon-client-render/src/hud.rs
+@@ -1189,7 +1189,7 @@
+     /// The atlas above, with a slot for a client mod's own image
+     /// (`horizon/modimage`) and the page of client mods' dynamic textures
+     /// (`dynamic_texture_page`) only when `mod_image` says a client mod is
+-    /// loaded, native or wasm: the slot costs 4 MiB of pixels and the page 8.5,
++    /// loaded, native or wasm: the slot costs 4 MiB of pixels and the page 34,
+     /// so a game without mods holds none of them.
+     pub fn build_over_with_image(
+         root: &ResourceSource,
+diff --git a/crates/horizon-mod-wasm/src/runtime.rs b/crates/horizon-mod-wasm/src/runtime.rs
+--- a/crates/horizon-mod-wasm/src/runtime.rs
++++ b/crates/horizon-mod-wasm/src/runtime.rs
+@@ -41,8 +41,8 @@
+     Callback,
+ }
+ 
+-/// A group's linear memory when none of its mods declares one (`wasm_memory_mib`): 1 GiB.
+-pub(crate) const DEFAULT_GROUP_MEMORY_MIB: u32 = 1024;
++/// A group's linear memory when none of its mods declares one (`wasm_memory_mib`): 2 GiB.
++pub(crate) const DEFAULT_GROUP_MEMORY_MIB: u32 = 2048;
+ /// What the host copies of a guest's log line, length prefix included: the rest is dropped, so a
+ /// guest cannot make the host copy and log its whole memory.
+ const MAX_LOG_INPUT: usize = 4 + 4096;
+@@ -1434,7 +1434,7 @@
+                     match store.data().call_budget_override.unwrap_or_else(|| {
+                         CALL_BUDGET.load(Ordering::Relaxed)
+                     }) {
+-                        0 => 100,
++                        0 => 500,
+                         budget => budget,
+                     }
+                 };
+@@ -1459,12 +1459,12 @@
+             BudgetClock
+         });
+         let depth = store.data().depth + 1;
+-        if depth > 64 {
+-            let path = format!("{:?} -> ({}, {id}), limit 64", store.data().path, self.id);
++        if depth > 128 {
++            let path = format!("{:?} -> ({}, {id}), limit 128", store.data().path, self.id);
+             if store.data_mut().refusals.insert(path.clone()) {
+                 log::warn!("wasm depth refusal: {path}");
+             }
+-            let why = format!("nested past depth 64: {path}");
++            let why = format!("nested past depth 128: {path}");
+             note(why.clone());
+             return Ok(CallOutcome::Failed(why));
+         }
+diff --git a/crates/horizon-mod-wasm/src/lib.rs b/crates/horizon-mod-wasm/src/lib.rs
+--- a/crates/horizon-mod-wasm/src/lib.rs
++++ b/crates/horizon-mod-wasm/src/lib.rs
+@@ -1264,7 +1264,7 @@
+             let manifests: Vec<_> = members.iter().map(|p| ("member", &p.manifest)).collect();
+             group_memory(&manifests, 4096)
+         };
+-        assert_eq!(group(&[&plain]), 1024);
++        assert_eq!(group(&[&plain]), 2048);
+         assert_eq!(group(&[&library, &addon, &plain]), 2048);
+         assert_eq!(group_memory(&[("member", &plain.manifest)], 512), 512);
+     }
+diff --git a/crates/horizon-mod-runtime/src/lib.rs b/crates/horizon-mod-runtime/src/lib.rs
+--- a/crates/horizon-mod-runtime/src/lib.rs
++++ b/crates/horizon-mod-runtime/src/lib.rs
+@@ -2,7 +2,7 @@
+ 
+ /// Longest production guest-call budget, in milliseconds (one epoch tick is about 1 ms).
+ /// Payload ingress deadlines must exceed this so a load call cannot exhaust a queued payload.
+-pub const MAX_GUEST_CALL_BUDGET_MILLIS: u64 = 30_000;
++pub const MAX_GUEST_CALL_BUDGET_MILLIS: u64 = 60_000;
+ 
+ pub mod attachments;
+ pub mod byte_channel;
+diff --git a/crates/horizon-mod-vocab/src/content/config_files.rs b/crates/horizon-mod-vocab/src/content/config_files.rs
+--- a/crates/horizon-mod-vocab/src/content/config_files.rs
++++ b/crates/horizon-mod-vocab/src/content/config_files.rs
+@@ -2,11 +2,11 @@
+ //! All three roots use the same paths, errors and paged file operations.
+ 
+ /// Bytes a config file may hold, read or written.
+-pub const CONFIG_FILE_MAX: u64 = 4 << 20;
+-
+-/// Horizon's bulk-data bound: 64 MiB per file, for tiles and exports.
++pub const CONFIG_FILE_MAX: u64 = 16 << 20;
++
++/// Horizon's bulk-data bound: 128 MiB per file, for tiles and exports.
+ /// Applies to both `Host::data_files` and `ServerHost::world_data_files`.
+-pub const DATA_FILE_MAX: u64 = 64 << 20;
++pub const DATA_FILE_MAX: u64 = 128 << 20;
+ 
+ /// Maximum entries in one page, for config and both bulk-data roots.
+ pub const CONFIG_LIST_MAX: usize = 1024;
+diff --git a/crates/horizon-mod-vocab/src/hooks/notes.rs b/crates/horizon-mod-vocab/src/hooks/notes.rs
+--- a/crates/horizon-mod-vocab/src/hooks/notes.rs
++++ b/crates/horizon-mod-vocab/src/hooks/notes.rs
+@@ -2944,10 +2944,10 @@
+   was queued, not whether a player heard it. The server discards unknown sound events when it dispatches
+   the queue.
+ 
+-- `Host::config_files()` retains the calling mod's `config/<mod id>/`, `<mod id>.<ext>` and `<mod id>-<rest>` ownership spelling and 4 MiB `CONFIG_FILE_MAX`; a world's `serverconfig/` copy is read through `config_loading`.
++- `Host::config_files()` retains the calling mod's `config/<mod id>/`, `<mod id>.<ext>` and `<mod id>-<rest>` ownership spelling and 16 MiB `CONFIG_FILE_MAX`; a world's `serverconfig/` copy is read through `config_loading`.
+   `Host::data_files()` on both sides instead owns `<game directory>/horizon-mod-data/<mod id>/`; server-only `ServerHost::world_data_files()` owns `<world>/horizon-mod-data/<mod id>/`, copied, deleted and backed up with the save (`NoWorld` without a world).
+   All three share `ConfigFiles`, `ConfigPath`, `ConfigEntry` and typed `ConfigFileError` on native and wasm; bulk paths omit the mod id, relative to the implicit mod root. Settings remain separate, one file per key, with unchanged scanning; bulk files are never scanned.
+-  Horizon's bulk cap is `DATA_FILE_MAX` (64 MiB), not the config cap. Reads, writes and stats enforce their root; writes replace bytes atomically, never leaving a partial file.
++  Horizon's bulk cap is `DATA_FILE_MAX` (128 MiB), not the config cap. Reads, writes and stats enforce their root; writes replace bytes atomically, never leaving a partial file.
+   Checked `/`-separated paths refuse traversal, backslashes and symbolic links; another mod's files, missing calling-mod context, oversize files and unavailable operations receive typed refusals.
+   `list(&folder, after, limit)` returns lexicographically ordered names strictly after the cursor, at most `limit` entries; start with `None`, continue with the last name, and stop on an empty page.
+   `ConfigPath::root()` lists the mod's own root; `limit` must be 1 through `CONFIG_LIST_MAX` (1024), otherwise `InvalidPage` ([config and bulk storage](../how-to/mod-settings.md)).
+diff --git a/crates/horizon-client/src/game/modding/native_config_files.rs b/crates/horizon-client/src/game/modding/native_config_files.rs
+--- a/crates/horizon-client/src/game/modding/native_config_files.rs
++++ b/crates/horizon-client/src/game/modding/native_config_files.rs
+@@ -29,11 +29,11 @@
+ }
+ 
+ const CONFIG_QUOTA: Quota = Quota {
+-    bytes: 32 << 20,
++    bytes: 64 << 20,
+     entries: 4096,
+ };
+ const BULK_QUOTA: Quota = Quota {
+-    bytes: 1 << 30,
++    bytes: 4 << 30,
+     entries: 4096,
+ };
+ // The shared config directory can also contain unowned entries. Bound the
+diff --git a/crates/horizon-client-render/src/gfx/mod_pipelines.rs b/crates/horizon-client-render/src/gfx/mod_pipelines.rs
+index 08eff07..4d40e94 100644
+--- a/crates/horizon-client-render/src/gfx/mod_pipelines.rs
++++ b/crates/horizon-client-render/src/gfx/mod_pipelines.rs
+@@ -65,6 +65,9 @@ pub struct Batch<'a> {
+     /// The frame's writes into the pipelines' buffers, in the order written.
+     pub writes: &'a [PipelineBufferWrite],
+     pub bytes: &'a [u8],
++    /// The live dynamic textures' `[u0, v0, u1, v1]` in the shared atlas, by their id, for
++    /// pipelines registered with [`mod_api::PipelineTexture::Dynamic`].
++    pub dynamic_textures: &'a [(String, [f32; 4])],
+ }
+ 
+ #[repr(C)]
+@@ -165,10 +168,20 @@ enum BindingKind {
+     Glsl(Option<wgpu::BindGroup>),
+ }
+ 
++/// A dynamic texture binding's rect uniform buffer, its id, and the last rect uploaded.
++struct DynamicTexture {
++    id: String,
++    rect: wgpu::Buffer,
++    last: Option<[f32; 4]>,
++    present: bool,
++}
++
+ /// A built pipeline together with its binding strategy.
+ struct Compiled {
+     pipeline: wgpu::RenderPipeline,
+     binding: BindingKind,
++    /// Present for a pipeline whose texture is a dynamic texture.
++    dynamic: Option<DynamicTexture>,
+ }
+ 
+ /// The opaque world's depth as this frame copied it, for the pipelines that read it.
+@@ -420,6 +433,21 @@ impl ModPipelines {
+         buffers: &[wgpu::Buffer],
+         textures: Option<TextureSources<'_>>,
+     ) -> Result<Compiled, String> {
++        let dynamic = match &built.texture {
++            Some(BuiltTexture::Dynamic(id)) => Some(DynamicTexture {
++                id: id.to_string(),
++                rect: device.create_buffer(&wgpu::BufferDescriptor {
++                    label: Some("Mod pipeline dynamic texture rect"),
++                    size: 16,
++                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
++                    mapped_at_creation: false,
++                }),
++                last: None,
++                present: false,
++            }),
++            _ => None,
++        };
++        let dynamic_rect = dynamic.as_ref().map(|texture| &texture.rect);
+         let (binding, wgsl_layout) = match &built.shader {
+             BuiltShader::Wgsl(_) => {
+                 if built.buffers.len() as u32 > device.limits().max_storage_buffers_per_shader_stage
+@@ -431,9 +459,14 @@ impl ModPipelines {
+                 let resources = resources_layout(device, built);
+                 let group = match &resources {
+                     None => None,
+-                    Some(layout) => {
+-                        Some(self.resources_group(device, layout, built, buffers, textures)?)
+-                    }
++                    Some(layout) => Some(self.resources_group(
++                        device,
++                        layout,
++                        built,
++                        buffers,
++                        textures,
++                        dynamic_rect,
++                    )?),
+                 };
+                 // What every depth reader shares comes before what differs between pipelines, so a
+                 // switch between two depth readers never disturbs the depth's binding.
+@@ -463,7 +496,12 @@ impl ModPipelines {
+                     None => BindingKind::Glsl(None),
+                     Some(texture) => {
+                         let textures = textures.ok_or("no texture can be bound here")?;
+-                        BindingKind::Glsl(Some(self.core_texture_group(device, texture, textures)?))
++                        BindingKind::Glsl(Some(self.core_texture_group(
++                            device,
++                            texture,
++                            textures,
++                            dynamic_rect,
++                        )?))
+                     }
+                 };
+                 (binding, None)
+@@ -575,7 +613,11 @@ impl ModPipelines {
+         let internal = pollster::block_on(internal.pop());
+         let validation = pollster::block_on(validation.pop());
+         match internal.or(validation) {
+-            None => Ok(Compiled { pipeline, binding }),
++            None => Ok(Compiled {
++                pipeline,
++                binding,
++                dynamic,
++            }),
+             Some(error) => Err(error.to_string()),
+         }
+     }
+@@ -587,23 +629,36 @@ impl ModPipelines {
+         device: &wgpu::Device,
+         texture: &BuiltTexture,
+         sources: TextureSources<'_>,
++        dynamic_rect: Option<&wgpu::Buffer>,
+     ) -> Result<wgpu::BindGroup, String> {
+         use wgpu::util::DeviceExt;
+         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+-        let BuiltTexture::Sprite(name) = texture;
+-        let Some(rect) = (sources.sprite)(name) else {
+-            drop(pollster::block_on(validation.pop()));
+-            return Err(format!(
+-                "its texture sprite {name}: {}",
+-                crate::mod_pipelines::texture_refusal(mod_api::PipelineTextureError::NoSuchSprite)
+-            ));
+-        };
+         let view = sources.atlas.clone();
+-        let rect = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+-            label: Some("Mod GLSL pipeline sprite rect"),
+-            contents: bytemuck::cast_slice(&rect),
+-            usage: wgpu::BufferUsages::UNIFORM,
+-        });
++        let rect = match texture {
++            BuiltTexture::Sprite(name) => {
++                let Some(rect) = (sources.sprite)(name) else {
++                    drop(pollster::block_on(validation.pop()));
++                    return Err(format!(
++                        "its texture sprite {name}: {}",
++                        crate::mod_pipelines::texture_refusal(
++                            mod_api::PipelineTextureError::NoSuchSprite
++                        )
++                    ));
++                };
++                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
++                    label: Some("Mod GLSL pipeline sprite rect"),
++                    contents: bytemuck::cast_slice(&rect),
++                    usage: wgpu::BufferUsages::UNIFORM,
++                })
++            }
++            BuiltTexture::Dynamic(_) => match dynamic_rect {
++                Some(rect) => rect.clone(),
++                None => {
++                    drop(pollster::block_on(validation.pop()));
++                    return Err("its dynamic texture rect is missing".into());
++                }
++            },
++        };
+         let mut entries: Vec<wgpu::BindGroupEntry<'_>> = (0..4)
+             .map(|i| wgpu::BindGroupEntry {
+                 binding: i as u32,
+@@ -649,6 +704,7 @@ impl ModPipelines {
+         built: &Built,
+         buffers: &[wgpu::Buffer],
+         sources: Option<TextureSources<'_>>,
++        dynamic_rect: Option<&wgpu::Buffer>,
+     ) -> Result<wgpu::BindGroup, String> {
+         use wgpu::util::DeviceExt;
+         let texture = match &built.texture {
+@@ -670,6 +726,13 @@ impl ModPipelines {
+                 });
+                 Some((sources.atlas.clone(), rect))
+             }
++            Some(BuiltTexture::Dynamic(_)) => {
++                let sources = sources.ok_or("no texture can be bound here")?;
++                let rect = dynamic_rect
++                    .ok_or("its dynamic texture rect is missing")?
++                    .clone();
++                Some((sources.atlas.clone(), rect))
++            }
+         };
+         if buffers.len() != built.buffers.len() {
+             return Err("its buffers are not made".into());
+@@ -844,6 +907,26 @@ impl ModPipelines {
+     ) -> u32 {
+         self.runs.clear();
+         self.copied = false;
++        for compiled in self.pipelines.iter_mut().flatten() {
++            let Some(dynamic) = compiled.dynamic.as_mut() else {
++                continue;
++            };
++            let rect = batch
++                .dynamic_textures
++                .iter()
++                .find(|(id, _)| *id == dynamic.id)
++                .map(|(_, rect)| *rect);
++            match rect {
++                Some(rect) => {
++                    dynamic.present = true;
++                    if dynamic.last != Some(rect) {
++                        upload(&dynamic.rect, 0, bytemuck::cast_slice::<f32, u8>(&rect));
++                        dynamic.last = Some(rect);
++                    }
++                }
++                None => dynamic.present = false,
++            }
++        }
+         // Before the frame's own checks: a buffer belongs to its slot, whatever load drew.
+         let kept = contents();
+         let caught_up = self
+@@ -1044,6 +1127,13 @@ impl ModPipelines {
+             let Some(Some(compiled)) = self.pipelines.get(run.slot) else {
+                 continue;
+             };
++            if compiled
++                .dynamic
++                .as_ref()
++                .is_some_and(|texture| !texture.present)
++            {
++                continue;
++            }
+             if !bound {
+                 bound = true;
+                 pass.set_vertex_buffer(0, self.vertices.slice(..));
+diff --git a/crates/horizon-client-render/src/hud/dynamic_textures.rs b/crates/horizon-client-render/src/hud/dynamic_textures.rs
+index 484dd79..d4c2825 100644
+--- a/crates/horizon-client-render/src/hud/dynamic_textures.rs
++++ b/crates/horizon-client-render/src/hud/dynamic_textures.rs
+@@ -334,6 +334,23 @@ impl DynamicTextures {
+         atlas.sprites.get(name).copied()
+     }
+ 
++    /// The GUI sprite rects of every named dynamic image in `atlas`, keyed by its id, for mod
++    /// render pipelines that sample one ([`mod_api::PipelineTexture::Dynamic`]). Empty when the
++    /// atlas has no page or the images are not bound to it.
++    pub fn pipeline_sprites(&self, atlas: &HudAtlas) -> Vec<(String, [f32; 4])> {
++        if atlas.dynamic_texture_page.is_none() || self.bound != atlas.revision {
++            return Vec::new();
++        }
++        self.images
++            .iter()
++            .filter(|(_, image)| image.named)
++            .filter_map(|(name, _)| {
++                let rect = atlas.sprites.get(name)?;
++                Some((name.clone(), [rect.u0, rect.v0, rect.u1, rect.v1]))
++            })
++            .collect()
++    }
++
+     /// Mod `owner` (none outside a mod's call) creates image `id` of `size` (width, height) from
+     /// `rgba`, `width * height` pixels of four bytes, in its half of `atlas`'s page, and names it
+     /// among the atlas's sprites. A mod's first image takes the half fewer mods hold images in
+diff --git a/crates/horizon-client-render/src/mesher/mod_geometry.rs b/crates/horizon-client-render/src/mesher/mod_geometry.rs
+index d68b5b4..15f39ed 100644
+--- a/crates/horizon-client-render/src/mesher/mod_geometry.rs
++++ b/crates/horizon-client-render/src/mesher/mod_geometry.rs
+@@ -46,12 +46,12 @@ pub(super) fn registered() -> Arc<[Renderer]> {
+ 
+ /// The most quads one section's mesh may hold, its own blocks' and every renderer's together
+ /// (the section-meshing design's per-section ceiling).
+-pub(super) const MAX_QUADS: usize = 262_144;
++pub(super) const MAX_QUADS: usize = 524_288;
+ /// The most mesh data one section may hold, in bytes (the design's encoded section data ceiling).
+-pub(super) const MAX_SECTION_BYTES: usize = 32 << 20;
++pub(super) const MAX_SECTION_BYTES: usize = 64 << 20;
+ /// The most added quads all meshing workers may hold at once before they are in their meshes, in
+ /// the mesh bytes they will take (the design's in-flight ceiling).
+-pub(super) const MAX_IN_FLIGHT_BYTES: usize = 128 << 20;
++pub(super) const MAX_IN_FLIGHT_BYTES: usize = 256 << 20;
+ /// The mesh bytes one added quad takes: its four vertices and its tint.
+ pub(super) const QUAD_BYTES: usize = 4 * size_of::<TerrainVertex>() + size_of::<u32>();
+ 
+diff --git a/crates/horizon-client-render/src/mod_model_loaders.rs b/crates/horizon-client-render/src/mod_model_loaders.rs
+index 35a4820..c04dc95 100644
+--- a/crates/horizon-client-render/src/mod_model_loaders.rs
++++ b/crates/horizon-client-render/src/mod_model_loaders.rs
+@@ -11,7 +11,7 @@ use serde_json::Value;
+ /// The most quads one model's loader may add. Vanilla's largest block models have 60 faces
+ /// (`mangrove_propagule_hanging_2` to `_4`), and an obj model has no limit of its own, so this
+ /// only stops a runaway answer: a model over it is refused whole, never cut.
+-pub const MAX_LOADER_QUADS: usize = 65_536;
++pub const MAX_LOADER_QUADS: usize = 131_072;
+ 
+ /// Keeps the model loaders native mods registered, before resources load. An id that is not
+ /// `<namespace>:<path>` in a namespace other than vanilla's, or one registered already, is logged
+@@ -138,8 +138,8 @@ mod tests {
+     #[test]
+     fn a_model_over_the_budget_is_refused_whole_and_one_at_it_is_kept() {
+         let at = vec![quad("side", 1.0); MAX_LOADER_QUADS];
+-        assert_eq!(checked("l", "m", at).len(), 65_536);
+-        let over = vec![quad("side", 1.0); 65_537];
++        assert_eq!(checked("l", "m", at).len(), MAX_LOADER_QUADS);
++        let over = vec![quad("side", 1.0); MAX_LOADER_QUADS + 1];
+         assert!(checked("l", "m", over).is_empty());
+     }
+ 
+diff --git a/crates/horizon-client-render/src/mod_pipelines.rs b/crates/horizon-client-render/src/mod_pipelines.rs
+index 51c2435..bafe1ea 100644
+--- a/crates/horizon-client-render/src/mod_pipelines.rs
++++ b/crates/horizon-client-render/src/mod_pipelines.rs
+@@ -375,6 +375,9 @@ pub enum BuiltTexture {
+     /// A sprite of the 2D atlas, by its name there (`block/stone`, `powah:block/energy_charge`),
+     /// looked up when the renderer builds the pipeline.
+     Sprite(String),
++    /// A client mod's dynamic texture, by its id; its atlas rect is looked up each frame so the
++    /// texture may be created, moved or freed after the pipeline is built.
++    Dynamic(Identifier),
+ }
+ 
+ /// The registered pipelines as one resource load built them, by slot. An optional pipeline the
+@@ -540,6 +543,14 @@ impl Pipelines {
+         ))
+     }
+ 
++    /// Whether any built pipeline samples a dynamic texture ([`PipelineTexture::Dynamic`]).
++    pub fn uses_dynamic_textures(&self) -> bool {
++        self.built
++            .iter()
++            .flatten()
++            .any(|built| matches!(built.texture, Some(BuiltTexture::Dynamic(_))))
++    }
++
+     /// The slot a handle draws with, checked once when a batch is submitted.
+     pub fn slot(&self, pipeline: RenderPipelineRef) -> Result<u32, RenderPipelineError> {
+         use mod_api::__private::game::Fields;
+@@ -707,6 +718,7 @@ fn load_texture(texture: &PipelineTexture) -> Result<BuiltTexture, PipelineTextu
+                 _ => id.to_string(),
+             }))
+         }
++        PipelineTexture::Dynamic(id) => Ok(BuiltTexture::Dynamic(id.clone())),
+         // A texture kind a later API adds is one this game has no route for yet.
+         _ => Err(PipelineTextureError::NoSuchTextureFile),
+     }
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index a78b111..adf83e7 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -9571,6 +9571,11 @@ impl Game<'_> {
+         // Client mods' dynamic textures created, updated or lost by a rebuilt atlas texture.
+         self.dynamic_textures
+             .patches(&mut self.gui.atlas, &mut hud.patches);
++        let dynamic_sprites = if self.pack.render.mod_pipelines.uses_dynamic_textures() {
++            self.dynamic_textures.pipeline_sprites(&self.gui.atlas)
++        } else {
++            Vec::new()
++        };
+         hud.patches.append(self.text_patches.get_mut());
+         let entity_spans = std::mem::take(self.entity_spans.get_mut());
+         let entity_motion = std::mem::take(self.entity_motion.get_mut());
+@@ -9682,7 +9687,8 @@ impl Game<'_> {
+             },
+             additive: &additive,
+             see_through: &see_through,
+-            world_primitives: world_geometry.batch_with(&self.pack.render.mod_pipelines),
++            world_primitives: world_geometry
++                .batch_with(&self.pack.render.mod_pipelines, &dynamic_sprites),
+             shadow_only: &shadow_only,
+             celestial: if self.settings.horizon.sky || title {
+                 &celestial
+diff --git a/crates/horizon-client/src/game/host/draw.rs b/crates/horizon-client/src/game/host/draw.rs
+index b62bc44..5ae7398 100644
+--- a/crates/horizon-client/src/game/host/draw.rs
++++ b/crates/horizon-client/src/game/host/draw.rs
+@@ -665,6 +665,19 @@ impl WorldDrawContext for GameWorldDrawContext<'_, '_> {
+         self.game
+             .native_world_draw_pipeline_quads(&mut *self.surface, pipeline, quads)
+     }
++    fn pipeline_quad_instances(
++        &mut self,
++        pipeline: RenderPipelineRef,
++        template: &PipelineQuad,
++        instances: &[PipelineInstance],
++    ) -> Result<(), PipelineDrawError> {
++        self.game.native_world_draw_pipeline_quad_instances(
++            &mut *self.surface,
++            pipeline,
++            template,
++            instances,
++        )
++    }
+     fn write_pipeline_buffer(
+         &mut self,
+         pipeline: RenderPipelineRef,
+diff --git a/crates/horizon-client/src/game/modding/native_custom_geometry.rs b/crates/horizon-client/src/game/modding/native_custom_geometry.rs
+index 1e04b29..583c32e 100644
+--- a/crates/horizon-client/src/game/modding/native_custom_geometry.rs
++++ b/crates/horizon-client/src/game/modding/native_custom_geometry.rs
+@@ -9,9 +9,9 @@ use horizon_client::text::Text;
+ use horizon_client::world_geometry::{self, ModelBatch, WorldGeometry};
+ use horizon_client::world_primitives::{MAX_BEAM_HEIGHT, text_unit};
+ use mod_api::{
+-    DrawError, InstanceError, ModelInstance, ModelRef, PipelineDrawError, PipelineQuad,
+-    RenderLevelStage, RenderPipelineRef, WorldBeam, WorldDrawUsage, WorldLine, WorldQuad,
+-    WorldText,
++    DrawError, InstanceError, ModelInstance, ModelRef, PipelineDrawError, PipelineInstance,
++    PipelineQuad, RenderLevelStage, RenderPipelineRef, WorldBeam, WorldDrawUsage, WorldLine,
++    WorldQuad, WorldText,
+ };
+ 
+ impl Game<'_> {
+@@ -206,6 +206,24 @@ impl Game<'_> {
+             .map_err(PipelineDrawError::Pipeline)?;
+         draw.pipeline_quads(slot, quads)
+     }
++    /// Queue transformed copies of a template quad drawn by a mod pipeline, or refuse the batch
++    /// whole: the handle is checked against the published pipelines, the transform and capacity
++    /// against the view.
++    pub(super) fn native_world_draw_pipeline_quad_instances(
++        &self,
++        draw: &mut WorldGeometry,
++        pipeline: RenderPipelineRef,
++        template: &PipelineQuad,
++        instances: &[PipelineInstance],
++    ) -> Result<(), PipelineDrawError> {
++        let slot = self
++            .pack
++            .render
++            .mod_pipelines
++            .slot(pipeline)
++            .map_err(PipelineDrawError::Pipeline)?;
++        draw.pipeline_quad_instances(slot, template, instances)
++    }
+     /// Queue a write into a mod pipeline's buffer, or refuse it whole: the handle is checked
+     /// against the published pipelines, the place and range against its buffers.
+     pub(super) fn native_world_draw_write_pipeline_buffer(
+diff --git a/crates/horizon-client/src/world_geometry.rs b/crates/horizon-client/src/world_geometry.rs
+index 7cb5d11..75223ab 100644
+--- a/crates/horizon-client/src/world_geometry.rs
++++ b/crates/horizon-client/src/world_geometry.rs
+@@ -4,8 +4,8 @@ use crate::gfx::world_primitives::{Batch, DEFAULT_CAPACITY as CAPACITY, STAGES};
+ use crate::{gizmos, mesher::Vertex};
+ use glam::{DVec3, Mat4, Vec3, Vec4};
+ use mod_api::{
+-    DrawError, InstanceError, ModelInstance, PipelineDrawError, PipelineQuad, RenderLevelStage,
+-    WorldDepth, WorldDrawUsage, WorldLine, WorldQuad,
++    DrawError, InstanceError, ModelInstance, PipelineDrawError, PipelineInstance, PipelineQuad,
++    RenderLevelStage, WorldDepth, WorldDrawUsage, WorldLine, WorldQuad,
+ };
+ 
+ /// Copies of resolved models accepted for one view. Reserved once, never grown in a frame.
+@@ -349,6 +349,78 @@ impl WorldGeometry {
+         }
+         Ok(())
+     }
++    /// Append transformed copies of `template` drawn by the mod pipeline in `slot`, or leave the
++    /// output unchanged. Each instance applies its row-major 3x4 affine transform to the
++    /// template's corners, then gives the transformed corners its own uv and colour; the
++    /// template's uv and colour are not used.
++    pub fn pipeline_quad_instances(
++        &mut self,
++        slot: u32,
++        template: &PipelineQuad,
++        instances: &[PipelineInstance],
++    ) -> Result<(), PipelineDrawError> {
++        if instances.len() > (CAPACITY - self.usage().quads) as usize {
++            return Err(PipelineDrawError::CapacityExceeded);
++        }
++        self.validate_positions(template.corners.into_iter())
++            .map_err(|_| PipelineDrawError::NonFinite)?;
++        let corners = |instance: &PipelineInstance| -> [[f64; 3]; 4] {
++            template.corners.map(|[x, y, z]| {
++                let m = instance.transform;
++                [
++                    f64::from(m[0][0]) * x
++                        + f64::from(m[0][1]) * y
++                        + f64::from(m[0][2]) * z
++                        + f64::from(m[0][3]),
++                    f64::from(m[1][0]) * x
++                        + f64::from(m[1][1]) * y
++                        + f64::from(m[1][2]) * z
++                        + f64::from(m[1][3]),
++                    f64::from(m[2][0]) * x
++                        + f64::from(m[2][1]) * y
++                        + f64::from(m[2][2]) * z
++                        + f64::from(m[2][3]),
++                ]
++            })
++        };
++        for instance in instances {
++            if instance
++                .transform
++                .iter()
++                .flatten()
++                .chain(instance.uv.iter().flatten())
++                .any(|c| !c.is_finite())
++            {
++                return Err(PipelineDrawError::NonFinite);
++            }
++            let transformed = corners(instance);
++            self.validate_positions(transformed.into_iter())
++                .map_err(|_| PipelineDrawError::NonFinite)?;
++        }
++        if instances.is_empty() {
++            return Ok(());
++        }
++        for instance in instances {
++            let transformed = corners(instance);
++            let color = crate::world_primitives::vertex_color(instance.color, 255);
++            self.pipeline_quads
++                .extend((0..4).map(|corner| PipelineVertex {
++                    pos: std::array::from_fn(|i| (transformed[corner][i] - self.camera[i]) as f32),
++                    uv: instance.uv[corner],
++                    color,
++                }));
++        }
++        let (stage, count) = (self.stage as u32, instances.len() as u32);
++        match self.pipeline_runs.last_mut() {
++            Some(run) if run.slot == slot && run.stage == stage => run.quads += count,
++            _ => self.pipeline_runs.push(PipelineRun {
++                slot,
++                stage,
++                quads: count,
++            }),
++        }
++        Ok(())
++    }
+     /// Queue a write of `bytes` from byte `offset` into buffer `buffer` of the mod pipeline in
+     /// `slot`, whose buffers have `sizes`, or refuse it whole: no such buffer, past its end, an
+     /// offset or length that isn't a multiple of 4, or more this view than the buffer holds.
+@@ -409,14 +481,21 @@ impl WorldGeometry {
+                 time: self.time,
+                 writes: &self.buffer_writes,
+                 bytes: &self.buffer_bytes,
++                dynamic_textures: &[],
+             },
+         }
+     }
+     /// [`Self::batch`] for a frame drawn with the resources that built `pipelines`, the set
+-    /// the queued pipeline quads' slots were resolved in.
+-    pub fn batch_with<'a>(&'a self, pipelines: &'a crate::mod_pipelines::Pipelines) -> Batch<'a> {
++    /// the queued pipeline quads' slots were resolved in, and the live dynamic textures'
++    /// `[u0, v0, u1, v1]` rects for pipelines that sample one.
++    pub fn batch_with<'a>(
++        &'a self,
++        pipelines: &'a crate::mod_pipelines::Pipelines,
++        dynamic_textures: &'a [(String, [f32; 4])],
++    ) -> Batch<'a> {
+         let mut batch = self.batch();
+         batch.pipelines.set = Some(pipelines);
++        batch.pipelines.dynamic_textures = dynamic_textures;
+         batch
+     }
+     /// Quads, quads through walls, lines and lines through walls queued so far.
+@@ -777,6 +856,103 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn pipeline_instances_transform_the_template_quad_and_share_the_quad_capacity() {
++        use RenderLevelStage::*;
++        let mut draw = WorldGeometry::default();
++        draw.reset([10.0, 0.0, 0.0], Mat4::IDENTITY, [0.5, 0.5]);
++        let template = PipelineQuad::new(
++            [
++                [10.0, 0.0, 0.0],
++                [10.0, 1.0, 0.0],
++                [11.0, 1.0, 0.0],
++                [11.0, 0.0, 0.0],
++            ],
++            [[0.0, 0.0]; 4],
++            0xFF00FF00,
++        );
++        // Identity transform: the corners keep their place, the instance gives the uv and colour.
++        let identity = [
++            [1.0, 0.0, 0.0, 0.0],
++            [0.0, 1.0, 0.0, 0.0],
++            [0.0, 0.0, 1.0, 0.0],
++        ];
++        let uv = [[0.25, 0.5], [0.25, 1.0], [0.5, 1.0], [0.5, 0.5]];
++        draw.begin_stage(AfterSky);
++        draw.pipeline_quad_instances(
++            2,
++            &template,
++            &[PipelineInstance::new(identity, uv, 0x80402010)],
++        )
++        .unwrap();
++        // Translation by (1, 2, 3).
++        let moved = [
++            [1.0, 0.0, 0.0, 1.0],
++            [0.0, 1.0, 0.0, 2.0],
++            [0.0, 0.0, 1.0, 3.0],
++        ];
++        draw.pipeline_quad_instances(
++            2,
++            &template,
++            &[PipelineInstance::new(moved, uv, 0x80402010)],
++        )
++        .unwrap();
++        draw.begin_stage(AfterWeather);
++        draw.pipeline_quads(2, &[template]).unwrap();
++
++        let batch = draw.batch();
++        assert_eq!(
++            batch.pipelines.runs,
++            [
++                PipelineRun {
++                    slot: 2,
++                    stage: 0,
++                    quads: 2,
++                },
++                PipelineRun {
++                    slot: 2,
++                    stage: 3,
++                    quads: 1,
++                },
++            ]
++        );
++        assert_eq!(batch.pipelines.vertices.len(), 12);
++        let first = batch.pipelines.vertices[0];
++        assert_eq!(first.pos, [0.0, 0.0, 0.0]);
++        assert_eq!(first.uv, [0.25, 0.5]);
++        assert_eq!(first.color.to_le_bytes(), [0x40, 0x20, 0x10, 0x80]);
++        let moved_corner = batch.pipelines.vertices[4];
++        assert_eq!(moved_corner.pos, [1.0, 2.0, 3.0]);
++        assert_eq!(moved_corner.uv, [0.25, 0.5]);
++
++        // A fault anywhere refuses the whole batch.
++        let mut bad = PipelineInstance::new(moved, uv, 0);
++        bad.transform[1][2] = f32::NAN;
++        assert_eq!(
++            draw.pipeline_quad_instances(
++                2,
++                &template,
++                &[PipelineInstance::new(identity, uv, 0), bad]
++            ),
++            Err(PipelineDrawError::NonFinite)
++        );
++        assert_eq!(draw.usage().quads, 3);
++        // Empty batches append nothing.
++        draw.pipeline_quad_instances(2, &template, &[]).unwrap();
++        assert_eq!(draw.usage().quads, 3);
++        // Instances share the view's quad capacity with plain quads.
++        let plain = WorldQuad::new(template.corners, !0, WorldDepth::Tested);
++        draw.quads(&vec![plain; CAPACITY as usize - 3]).unwrap();
++        assert_eq!(
++            draw.pipeline_quad_instances(
++                2,
++                &template,
++                &[PipelineInstance::new(identity, uv, 0)]
++            ),
++            Err(PipelineDrawError::CapacityExceeded)
++        );
++    }
++
+     struct NearX;
+     impl crate::gfx::Cull for NearX {
+         fn intersects(&self, min: glam::Vec3, max: glam::Vec3) -> bool {
+diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
+index 619649b..3abd0dc 100644
+--- a/crates/horizon-mod-api-gen/src/wire/calls.rs
++++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
+@@ -1629,6 +1629,7 @@ pub(super) const APPENDED_IMPORTS: &[(&str, &str)] = &[
+     ("Backend", "mob_bat_target"),
+     ("BackendMut", "mob_set_bat_target"),
+     ("Registrar", "attach_wasm_goal"),
++    ("WorldDrawContext", "pipeline_quad_instances"),
+ ];
+ 
+ // Upstream appends new host calls into the method list; NCLR's numeric wire contract
+diff --git a/crates/horizon-mod-vocab/src/client/render_pipeline.rs b/crates/horizon-mod-vocab/src/client/render_pipeline.rs
+index 3a810c2..9a14f6f 100644
+--- a/crates/horizon-mod-vocab/src/client/render_pipeline.rs
++++ b/crates/horizon-mod-vocab/src/client/render_pipeline.rs
+@@ -207,11 +207,11 @@ impl PipelineBuffer {
+     }
+ }
+ 
+-/// A texture a pipeline's shader samples ([`RenderPipeline::textured`]): always a rectangle of
+-/// the atlas the host binds, never a texture of its own. `pipeline_texture(uv)` maps `fract(uv)`
+-/// into that rectangle and loads one texel by integer coordinates at mip level 0 (nearest, no
+-/// filtering, so no neighbouring sprite's texel enters): `uv` 0 to 1 spans it once and beyond
+-/// that it repeats. It returns linear light (the mod render colour rule) with the texel's alpha.
++/// A texture a pipeline's shader samples ([`RenderPipeline::textured`]): a rectangle of an atlas
++/// the host binds, never a texture of its own. `pipeline_texture(uv)` maps `fract(uv)` into that
++/// rectangle and loads one texel by integer coordinates at mip level 0 (nearest, no filtering, so
++/// no neighbouring sprite's texel enters): `uv` 0 to 1 spans it once and beyond that it repeats.
++/// It returns linear light (the mod render colour rule) with the texel's alpha.
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ #[non_exhaustive]
+ #[derive(horizon_mod_api_macros::Wire)]
+@@ -223,6 +223,12 @@ pub enum PipelineTexture {
+     /// file of the mod's own, packed into the runtime atlas's slot pool (arismoko/horizon#4438) and drawn the
+     /// same way, follows once that pool exists.
+     Sprite(Identifier),
++    /// A client mod's dynamic texture ([`crate::ClientRenderClientHost::create_dynamic_texture`]),
++    /// by the id it was created under (`mymod:model/skin`). The shader samples the image's current
++    /// place in the shared atlas with `pipeline_texture(uv)`, so a dynamic texture may be created,
++    /// updated, moved or freed after the pipeline is registered. The pipeline draws nothing while
++    /// no live dynamic texture has that id.
++    Dynamic(Identifier),
+ }
+ 
+ /// Why a pipeline's texture was refused: the named cause its refusal is logged with.
+@@ -236,7 +242,7 @@ pub enum PipelineTextureError {
+     NoSuchTextureFile,
+     /// The id names a file (a `textures/` path or a `.png` name), not a sprite key.
+     NotASpriteKey,
+-    /// A texture file over the pool's cap of 1024 x 1024 pixels.
++    /// A texture file over the pool's cap of 2048 x 2048 pixels.
+     OverCap,
+     /// A texture file that isn't an image the game can decode.
+     Undecodable,
+@@ -250,7 +256,7 @@ impl std::fmt::Display for PipelineTextureError {
+             Self::NoSuchSprite => "no such sprite in the block or item atlas",
+             Self::NoSuchTextureFile => "no such texture file",
+             Self::NotASpriteKey => "the id names a file, not a sprite key",
+-            Self::OverCap => "the texture file is over 1024 x 1024 pixels",
++            Self::OverCap => "the texture file is over 2048 x 2048 pixels",
+             Self::Undecodable => "the texture file cannot be decoded",
+             Self::NoSlot => "no free atlas slot, or over the mod's image budget",
+         })
+@@ -339,6 +345,33 @@ impl PipelineQuad {
+     }
+ }
+ 
++/// One transformed copy of a template quad drawn by
++/// [`crate::WorldDrawContext::pipeline_quad_instances`]. A model made of many faces can send the
++/// faces once and one compact instance per placed copy or bone, rather than one transformed
++/// quad per face.
++#[derive(Clone, Copy, Debug, PartialEq)]
++#[non_exhaustive]
++#[derive(horizon_mod_api_macros::Wire)]
++pub struct PipelineInstance {
++    /// Row-major 3x4 affine transform applied to each corner of the template quad:
++    /// `out[0] = m[0][0]*x + m[0][1]*y + m[0][2]*z + m[0][3]`, and likewise for `out[1]`, `out[2]`.
++    pub transform: [[f32; 4]; 3],
++    /// Each transformed corner's texture coordinate, handed to the shader as given.
++    pub uv: [[f32; 2]; 4],
++    /// Packed 0xAARRGGBB colour in vanilla's space; the shader reads it as linear light.
++    pub color: u32,
++}
++impl PipelineInstance {
++    /// Describe an instance; the draw context validates it when submitting the batch.
++    pub fn new(transform: [[f32; 4]; 3], uv: [[f32; 2]; 4], color: u32) -> Self {
++        Self {
++            transform,
++            uv,
++            color,
++        }
++    }
++}
++
+ /// Why a whole pipeline batch was refused; nothing from that batch was appended.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ #[non_exhaustive]
+@@ -348,9 +381,9 @@ pub enum PipelineDrawError {
+     Pipeline(RenderPipelineError),
+     /// A coordinate is not finite, or a camera-relative coordinate overflows f32.
+     NonFinite,
+-    /// The batch would exceed this view's quad capacity, which pipeline quads share with
+-    /// [`crate::WorldDrawContext::quads`]; or a buffer write would bring what this view wrote
+-    /// into that buffer past its size.
++    /// The batch would exceed this view's quad capacity, which pipeline quads and instances
++    /// share with [`crate::WorldDrawContext::quads`]; or a buffer write would bring what this
++    /// view wrote into that buffer past its size.
+     CapacityExceeded,
+     /// The pipeline has no buffer at that place, or the write reaches past its end, or its
+     /// offset or length is not a multiple of 4.
+diff --git a/crates/horizon-mod-vocab/src/exports/render_pipeline.rs b/crates/horizon-mod-vocab/src/exports/render_pipeline.rs
+index 6d585e1..a0ffaf4 100644
+--- a/crates/horizon-mod-vocab/src/exports/render_pipeline.rs
++++ b/crates/horizon-mod-vocab/src/exports/render_pipeline.rs
+@@ -1,4 +1,5 @@
+ pub use client::render_pipeline::{
+-    PipelineBlend, PipelineBuffer, PipelineDrawError, PipelineQuad, PipelineTexture, PipelineTextureError,
+-    PipelineVertexFormat, RenderPipeline, RenderPipelineV1, RenderPipelineError, RenderPipelineRef,
++    PipelineBlend, PipelineBuffer, PipelineDrawError, PipelineInstance, PipelineQuad, PipelineTexture,
++    PipelineTextureError, PipelineVertexFormat, RenderPipeline, RenderPipelineV1, RenderPipelineError,
++    RenderPipelineRef,
+ };
+diff --git a/crates/horizon-mod-vocab/src/host/draw.rs b/crates/horizon-mod-vocab/src/host/draw.rs
+index 3bbd45d..1e75f42 100644
+--- a/crates/horizon-mod-vocab/src/host/draw.rs
++++ b/crates/horizon-mod-vocab/src/host/draw.rs
+@@ -881,6 +881,22 @@ pub trait WorldDrawContext {
+     ) -> Result<(), PipelineDrawError> {
+         unimplemented!("WorldDrawContext::pipeline_quads")
+     }
++    /// Submit `instances` transformed copies of `template` drawn by the mod pipeline `pipeline`,
++    /// atomically: each instance applies its row-major 3x4 affine `transform` to the template
++    /// quad's corners, then gives the transformed corners its `uv` and `color`; the template's own
++    /// uv and colour are not used. A model made of many faces can send the template faces once
++    /// and one instance per placed copy or bone, instead of a transformed quad per face. The
++    /// instances count against the same per-view capacity as [`quads`](Self::quads), and within a
++    /// stage they draw after its plain quads and lines, in the order submitted. On `Err`, nothing
++    /// from this call is drawn.
++    fn pipeline_quad_instances(
++        &mut self,
++        pipeline: RenderPipelineRef,
++        template: &PipelineQuad,
++        instances: &[PipelineInstance],
++    ) -> Result<(), PipelineDrawError> {
++        unimplemented!("WorldDrawContext::pipeline_quad_instances")
++    }
+     /// Write `bytes` into `pipeline`'s buffer at place `buffer` among those it registered with
+     /// [`RenderPipeline::reads_buffer`](crate::RenderPipeline::reads_buffer) (the first is 0),
+     /// from byte `offset`. The rest of the buffer keeps what it held, frame to frame, so write
+diff --git a/crates/horizon-client/src/data_import.rs b/crates/horizon-client/src/data_import.rs
+new file mode 100644
+index 0000000..da95ac2
+--- /dev/null
++++ b/crates/horizon-client/src/data_import.rs
+@@ -0,0 +1,200 @@
++//! Native file picker bridge for client mods (`ClientHost::pick_data_files`).
++//!
++//! A platform installs its picker with [`set_picker`]. The game's host call
++//! [`Game::pick_data_files`](crate::game::Game::pick_data_files) forwards to it, and the
++//! platform copies the chosen files into the mod's `data_files()` root, then reports the
++//! result with [`complete`]. The game keeps one request per mod and answers
++//! [`take`] with its state.
++use mod_api::DataFileImport;
++use std::collections::HashMap;
++use std::sync::{LazyLock, Mutex};
++
++/// Shows the platform's native file picker for files whose names end in one of `extensions`
++/// (lowercase ASCII letters and digits, without the dot) and copies the chosen files into
++/// `destination`, an existing absolute directory, replacing files of the same name. `request`
++/// identifies the import; call [`complete`] with how many files were copied (`0` when the
++/// player cancelled, a negative number when the picker could not be shown).
++pub type Picker = fn(request: u64, destination: &str, extensions: &[String]);
++
++struct Imports {
++    picker: Option<Picker>,
++    next_request: u64,
++    /// The mod id each open request belongs to.
++    requests: HashMap<u64, String>,
++    /// Each mod's latest request and its state.
++    mods: HashMap<String, (u64, DataFileImport)>,
++}
++
++static IMPORTS: LazyLock<Mutex<Imports>> = LazyLock::new(|| {
++    Mutex::new(Imports {
++        picker: None,
++        next_request: 1,
++        requests: HashMap::new(),
++        mods: HashMap::new(),
++    })
++});
++
++/// Installs the platform's file picker, replacing any earlier one. `None` removes it, so
++/// [`pick`] answers false again.
++pub fn set_picker(picker: Option<Picker>) {
++    IMPORTS
++        .lock()
++        .unwrap_or_else(|error| error.into_inner())
++        .picker = picker;
++}
++
++/// Whether `mod_id` names a mod this game loaded and has no path separators.
++fn valid_mod_id(mod_id: &str) -> bool {
++    !mod_id.is_empty()
++        && mod_id.len() <= 64
++        && !mod_id.contains(['/', '\\'])
++        && mod_id != "."
++        && mod_id != ".."
++}
++
++/// Whether `extensions` is a non-empty list of at most 8 alphanumeric extensions of 1 to 16
++/// bytes.
++fn valid_extensions(extensions: &[String]) -> bool {
++    !extensions.is_empty()
++        && extensions.len() <= 8
++        && extensions.iter().all(|extension| {
++            (1..=16).contains(&extension.len())
++                && extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
++        })
++}
++
++/// Starts a picker request for mod `mod_id`. The destination is the mod's `data_files()` root,
++/// `<game folder>/horizon-mod-data/<mod_id>`, created when missing. Returns false, with
++/// nothing shown, for an invalid id or extension list, when no picker is installed, when a
++/// picker is already open for this mod, or when the destination cannot be made.
++pub fn pick(mod_id: &str, extensions: &[String]) -> bool {
++    if !valid_mod_id(mod_id) || !valid_extensions(extensions) {
++        return false;
++    }
++    let (request, picker, destination) = {
++        let mut imports = IMPORTS.lock().unwrap_or_else(|error| error.into_inner());
++        let Some(picker) = imports.picker else {
++            return false;
++        };
++        if imports
++            .mods
++            .get(mod_id)
++            .is_some_and(|(_, state)| *state == DataFileImport::Picking)
++        {
++            return false;
++        }
++        let destination = std::env::current_dir()
++            .unwrap_or_default()
++            .join("horizon-mod-data")
++            .join(mod_id);
++        if let Err(error) = std::fs::create_dir_all(&destination) {
++            log::warn!("horizon: cannot make data folder for {mod_id}: {error}");
++            return false;
++        }
++        let request = imports.next_request;
++        imports.next_request += 1;
++        // A mod has one request at a time: drop its earlier one.
++        if let Some((old, _)) = imports.mods.insert(
++            mod_id.to_owned(),
++            (request, DataFileImport::Picking),
++        ) {
++            imports.requests.remove(&old);
++        }
++        imports.requests.insert(request, mod_id.to_owned());
++        (request, picker, destination.to_string_lossy().into_owned())
++    };
++    // The picker may report a failure through `complete` before returning, so call it
++    // without the lock held.
++    picker(request, &destination, extensions);
++    true
++}
++
++/// Records the outcome of request `request`: `copied` files were copied, `0` when the player
++/// cancelled, or a negative number when the picker could not be shown. Unknown requests are
++/// ignored.
++pub fn complete(request: u64, copied: i32) {
++    let mut imports = IMPORTS.lock().unwrap_or_else(|error| error.into_inner());
++    let Some(mod_id) = imports.requests.remove(&request) else {
++        return;
++    };
++    let outcome = if copied < 0 {
++        DataFileImport::Unavailable
++    } else {
++        DataFileImport::Done {
++            copied: copied as u32,
++        }
++    };
++    if let Some((current, state)) = imports.mods.get_mut(&mod_id) {
++        if *current == request {
++            *state = outcome;
++        }
++    }
++}
++
++/// Mod `mod_id`'s latest request state. Reading `Done` or `Unavailable` clears it back to
++/// `Idle`; `Picking` stays until the platform reports the outcome.
++pub fn take(mod_id: &str) -> DataFileImport {
++    let mut imports = IMPORTS.lock().unwrap_or_else(|error| error.into_inner());
++    let Some((_, state)) = imports.mods.get_mut(mod_id) else {
++        return DataFileImport::Idle;
++    };
++    let outcome = *state;
++    if outcome != DataFileImport::Picking {
++        *state = DataFileImport::Idle;
++    }
++    outcome
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::sync::Mutex as StdMutex;
++
++    static SEEN: StdMutex<Vec<(u64, String, Vec<String>)>> = StdMutex::new(Vec::new());
++
++    fn record(request: u64, destination: &str, extensions: &[String]) {
++        SEEN.lock()
++            .unwrap()
++            .push((request, destination.to_owned(), extensions.to_vec()));
++    }
++
++    #[test]
++    fn a_request_runs_through_picking_to_done_and_clears_on_read() {
++        set_picker(None);
++        assert!(!pick("ysm", &["ysm".into()]), "no picker, nothing shown");
++        assert_eq!(take("ysm"), DataFileImport::Idle);
++
++        set_picker(Some(record));
++        assert!(!pick("ysm", &[]), "no extension");
++        assert!(!pick("ysm", &[".".into()]), "a dot is not an extension");
++        assert!(!pick("ysm", &["y/sm".into()]), "a separator is refused");
++        assert!(!pick("../other", &["ysm".into()]), "an id with a path is refused");
++
++        assert!(pick("ysm", &["ysm".into(), "zip".into()]));
++        let seen = SEEN.lock().unwrap().clone();
++        assert_eq!(seen.len(), 1);
++        assert_eq!(seen[0].2, ["ysm", "zip"]);
++        assert!(
++            seen[0].1.ends_with("horizon-mod-data/ysm"),
++            "destination is the mod's data root: {}",
++            seen[0].1
++        );
++        assert!(std::path::Path::new(&seen[0].1).is_dir());
++        assert_eq!(take("ysm"), DataFileImport::Picking);
++        assert_eq!(take("ysm"), DataFileImport::Picking, "picking is not consumed");
++        assert!(!pick("ysm", &["ysm".into()]), "a second picker while one is open");
++
++        complete(seen[0].0, 2);
++        assert_eq!(take("ysm"), DataFileImport::Done { copied: 2 });
++        assert_eq!(take("ysm"), DataFileImport::Idle, "done is read once");
++
++        assert!(pick("ysm", &["ysm".into()]));
++        let second = SEEN.lock().unwrap()[1].0;
++        complete(second, -1);
++        assert_eq!(take("ysm"), DataFileImport::Unavailable);
++        assert_eq!(take("ysm"), DataFileImport::Idle);
++        complete(9999, 1);
++        set_picker(None);
++        let _ = std::fs::remove_dir_all("horizon-mod-data");
++    }
++}
+diff --git a/crates/horizon-client/src/game/modding/native_data_import.rs b/crates/horizon-client/src/game/modding/native_data_import.rs
+new file mode 100644
+index 0000000..1ce861b
+--- /dev/null
++++ b/crates/horizon-client/src/game/modding/native_data_import.rs
+@@ -0,0 +1,17 @@
++//! Native file picker requests from client mods (`ClientHost::pick_data_files`).
++use crate::game::Game;
++use mod_api::DataFileImport;
++
++impl Game<'_> {
++    /// Asks the platform's file picker for files ending in `extensions` and copies the chosen
++    /// ones into mod `mod_id`'s `data_files()` root. See
++    /// [`mod_api::ClientHost::pick_data_files`].
++    pub(super) fn pick_data_files(&self, mod_id: &str, extensions: &[String]) -> bool {
++        Game::is_loaded(mod_id) && crate::data_import::pick(mod_id, extensions)
++    }
++    /// Mod `mod_id`'s latest [`Self::pick_data_files`] outcome. See
++    /// [`mod_api::ClientHost::data_file_import`].
++    pub(super) fn data_file_import(&self, mod_id: &str) -> DataFileImport {
++        crate::data_import::take(mod_id)
++    }
++}
+diff --git a/crates/horizon-client/src/lib.rs b/crates/horizon-client/src/lib.rs
+index ca60e5b..a4d6610 100644
+--- a/crates/horizon-client/src/lib.rs
++++ b/crates/horizon-client/src/lib.rs
+@@ -31,6 +31,7 @@ pub use game::mob_tick_bench;
+ #[cfg(feature = "structures-reach-bench")]
+ #[doc(hidden)]
+ pub use game::structures_bench;
++pub mod data_import;
+ pub mod orb_limits;
+ pub mod server_impulse;
+ 
+diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
+index 3abd0dc..b0b4be8 100644
+--- a/crates/horizon-mod-api-gen/src/wire/calls.rs
++++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
+@@ -1630,6 +1630,8 @@ pub(super) const APPENDED_IMPORTS: &[(&str, &str)] = &[
+     ("BackendMut", "mob_set_bat_target"),
+     ("Registrar", "attach_wasm_goal"),
+     ("WorldDrawContext", "pipeline_quad_instances"),
++    ("ClientHost", "pick_data_files"),
++    ("ClientHost", "data_file_import"),
+ ];
+ 
+ // Upstream appends new host calls into the method list; NCLR's numeric wire contract
+diff --git a/crates/horizon-mod-vocab/src/client/data_import.rs b/crates/horizon-mod-vocab/src/client/data_import.rs
+new file mode 100644
+index 0000000..360cec8
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/client/data_import.rs
+@@ -0,0 +1,22 @@
++//! Native file picker requests from client mods.
++
++/// What a mod's latest [`ClientHost::pick_data_files`](crate::ClientHost::pick_data_files)
++/// request is doing, as
++/// [`ClientHost::data_file_import`](crate::ClientHost::data_file_import) reports it.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, horizon_mod_api_macros::Wire)]
++#[non_exhaustive]
++pub enum DataFileImport {
++    /// No request is open, and none finished since the last read.
++    #[default]
++    Idle,
++    /// The platform's file picker is open; the player has not finished choosing.
++    Picking,
++    /// The picker closed and `copied` files were copied into the mod's `data_files()` root
++    /// (`0` when the player cancelled).
++    Done {
++        /// How many files were copied.
++        copied: u32,
++    },
++    /// The platform could not show a picker.
++    Unavailable,
++}
+diff --git a/crates/horizon-mod-vocab/src/client/mod.rs b/crates/horizon-mod-vocab/src/client/mod.rs
+index 8ec5779..ee889f6 100644
+--- a/crates/horizon-mod-vocab/src/client/mod.rs
++++ b/crates/horizon-mod-vocab/src/client/mod.rs
+@@ -12,6 +12,7 @@ pub(crate) mod closing_save;
+ #[doc(hidden)]
+ pub mod contextual_bar;
+ pub(crate) mod cursor_shape;
++pub(crate) mod data_import;
+ pub(crate) mod debug_entries;
+ pub(crate) mod dynamic_texture;
+ pub(crate) mod entity_layers;
+diff --git a/crates/horizon-mod-vocab/src/exports/data_import.rs b/crates/horizon-mod-vocab/src/exports/data_import.rs
+new file mode 100644
+index 0000000..8518e23
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/exports/data_import.rs
+@@ -0,0 +1 @@
++pub use client::data_import::DataFileImport;
+diff --git a/crates/horizon-mod-vocab/src/host/config.rs b/crates/horizon-mod-vocab/src/host/config.rs
+index 27f4dc6..0c4f1d5 100644
+--- a/crates/horizon-mod-vocab/src/host/config.rs
++++ b/crates/horizon-mod-vocab/src/host/config.rs
+@@ -325,4 +325,22 @@ pub trait ConfigClientHost {
+     /// keeps what it takes in its own settings, and remembers that it did.
+     #[access(ClientSetup)]
+     fn official_extra_settings(&self) -> Vec<(String, String)>;
++    /// Side: client.
++    /// Asks the platform to show its native file picker for files whose names end in one of
++    /// `extensions` (lowercase ASCII letters and digits without the dot, such as `"ysm"`; at
++    /// most 8, each 1 to 16 long) and copy the chosen files into mod `mod_id`'s
++    /// `data_files()` root, replacing files of the same name. The picker opens
++    /// asynchronously; poll [`Self::data_file_import`] for the outcome. Returns false, showing
++    /// nothing, for an unknown mod id or an invalid extension list, when a picker is already
++    /// open for this mod, when the platform has no picker (a dedicated server, a headless
++    /// client, or a launcher that installs none), or when the destination folder cannot be
++    /// made.
++    #[access(ClientSetup)]
++    fn pick_data_files(&self, mod_id: &str, extensions: &[String]) -> bool;
++    /// Side: client.
++    /// Mod `mod_id`'s latest [`Self::pick_data_files`] request: `Picking` while its picker is
++    /// open, `Done { copied }` or `Unavailable` once it finished. Reading `Done` or
++    /// `Unavailable` clears it back to `Idle`.
++    #[access(ClientSetup)]
++    fn data_file_import(&self, mod_id: &str) -> DataFileImport;
+ }

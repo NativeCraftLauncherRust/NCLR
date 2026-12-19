@@ -1,0 +1,112 @@
+diff --git a/crates/horizon-mod-vocab/src/client/dynamic_texture.rs b/crates/horizon-mod-vocab/src/client/dynamic_texture.rs
+--- a/crates/horizon-mod-vocab/src/client/dynamic_texture.rs
++++ b/crates/horizon-mod-vocab/src/client/dynamic_texture.rs
+@@ -5,15 +5,15 @@
+ //! has left of its budget, and why a call was refused.
+ 
+ /// The longest side of a dynamic texture: a longer one is [`DynamicTextureError::TooLarge`].
+-pub const DYNAMIC_TEXTURE_MAX_SIDE: u32 = 1024;
+-/// The most dynamic textures one mod holds at once ([`DynamicTextureError::OverBudget`]): an
+-/// emoji set of 32 x 32 images fills it with the byte budget below.
+-pub const DYNAMIC_TEXTURE_MOD_IMAGES: u32 = 1024;
++pub const DYNAMIC_TEXTURE_MAX_SIDE: u32 = 2048;
++/// The most dynamic textures one mod holds at once ([`DynamicTextureError::OverBudget`]): a set
++/// of 4096 32 x 32 images fills it with the byte budget below.
++pub const DYNAMIC_TEXTURE_MOD_IMAGES: u32 = 4096;
+ /// The most bytes of pixels (`width * height * 4` an image) one mod's dynamic textures hold
+-/// together, 4 MiB ([`DynamicTextureError::OverBudget`]): one 1024 x 1024 image, or 1024 images
+-/// of 32 x 32. The game keeps each image's last pixels in memory to upload them again after a
+-/// resource reload, and this is what they may take.
+-pub const DYNAMIC_TEXTURE_MOD_BYTES: u64 = 4 << 20;
++/// together, 16 MiB ([`DynamicTextureError::OverBudget`]): one 2048 x 2048 image, or 4096
++/// images of 32 x 32. The game keeps each image's last pixels in memory to upload them again
++/// after a resource reload, and this is what they may take.
++pub const DYNAMIC_TEXTURE_MOD_BYTES: u64 = 16 << 20;
+ 
+ /// What the calling mod may still create: images and bytes of pixels left of its budget
+ /// ([`DYNAMIC_TEXTURE_MOD_IMAGES`], [`DYNAMIC_TEXTURE_MOD_BYTES`]). It does not say whether the
+diff --git a/crates/horizon-client-render/src/hud/dynamic_textures.rs b/crates/horizon-client-render/src/hud/dynamic_textures.rs
+--- a/crates/horizon-client-render/src/hud/dynamic_textures.rs
++++ b/crates/horizon-client-render/src/hud/dynamic_textures.rs
+@@ -19,15 +19,16 @@
+ };
+ use std::collections::{BTreeMap, BTreeSet, HashMap};
+ 
+-/// A half of the page, in texels a side: 32 rows of 32 images of 32 x 32, each with the
+-/// transparent column and row it keeps ([`need`]). So a half holds 1024 images of one size up to
+-/// 32 x 32, or a whole byte budget (`DYNAMIC_TEXTURE_MOD_BYTES`) of images of one size whose sides
+-/// are powers of two from 32 to 1024 (`DYNAMIC_TEXTURE_MAX_SIDE`): 1024 of 32 x 32, 256 of
+-/// 64 x 64, ..., one of 1024 x 1024.
+-const HALF: u32 = 32 * 33;
+-
+-/// The page's size in texels: two halves side by side, 8.5 MiB of atlas, paid only by a game with
+-/// a client mod loaded. Its 1056 rows are 32 more than the atlas's 1024-row slots; the atlas
++/// A half of the page, in texels a side: 64 rows of 64 images of 32 x 32, each with the
++/// transparent column and row it keeps ([`need`]). So a half holds 4096 images of one size up to
++/// 32 x 32, or a whole byte budget (`DYNAMIC_TEXTURE_MOD_BYTES`) of images of one size whose
++/// sides are powers of two from 32 to 2048 (`DYNAMIC_TEXTURE_MAX_SIDE`): 4096 of 32 x 32, 1024
++/// of 64 x 64, 256 of 128 x 128, 64 of 256 x 256, 16 of 512 x 512, 4 of 1024 x 1024 and one of
++/// 2048 x 2048.
++const HALF: u32 = 64 * 33;
++
++/// The page's size in texels: two halves side by side, 34 MiB of atlas, paid only by a game with
++/// a client mod loaded. Its 2112 rows are 64 more than the atlas's 2048-row slots; the atlas
+ /// rounds its height up to whole 1024-row bands, so whether they cost a band depends on the packs.
+ pub const PAGE: [u32; 2] = [2 * HALF, HALF];
+ 
+@@ -707,7 +708,7 @@
+         let page = Some(Page {
+             origin: [0, 0],
+             size: PAGE,
+-            atlas: [4096, 4096],
++            atlas: [8192, 8192],
+         });
+         let (big, strip, emoji) = (
+             pixels([1024, 1024], [1; 4]),
+@@ -735,24 +736,28 @@
+         let one = fill(&mut textures, &mut atlas, "a", [1024, 1024], &big);
+         assert_eq!(
+             one,
+-            (1, OverBudget),
+-            "one 1024 x 1024 image is a whole budget"
++            (4, OverBudget),
++            "four 1024 x 1024 images are a whole budget"
+         );
+         let set = fill(&mut textures, &mut atlas, "b", [32, 32], &emoji);
+-        assert_eq!(set, (1024, OverBudget), "beside it, a whole emoji set");
++        assert_eq!(set, (4096, OverBudget), "beside it, a whole emoji set");
+         let mut atlas = HudAtlas::boot();
+         atlas.dynamic_texture_page = page;
+         let mut textures = DynamicTextures::default();
+         let strips = fill(&mut textures, &mut atlas, "a", [1, 1024], &strip);
+-        assert_eq!(strips, (528, NoSlot), "strips fill their own half first");
++        assert_eq!(strips, (2112, NoSlot), "strips fill their own half first");
+         let set = fill(&mut textures, &mut atlas, "b", [32, 32], &emoji);
+         assert_eq!(
+             set,
+-            (1024, OverBudget),
++            (4096, OverBudget),
+             "the other half still holds a whole set"
+         );
+         let third = fill(&mut textures, &mut atlas, "c", [32, 32], &emoji);
+-        assert_eq!(third, (0, NoSlot), "a third mod shares the left half");
++        assert_eq!(
++            third,
++            (64, NoSlot),
++            "a third mod shares the left half's leftover row below the strips"
++        );
+     }
+ 
+     #[test]
+diff --git a/crates/horizon-client-render/src/hud.rs b/crates/horizon-client-render/src/hud.rs
+--- a/crates/horizon-client-render/src/hud.rs
++++ b/crates/horizon-client-render/src/hud.rs
+@@ -1189,7 +1189,7 @@
+     /// The atlas above, with a slot for a client mod's own image
+     /// (`horizon/modimage`) and the page of client mods' dynamic textures
+     /// (`dynamic_texture_page`) only when `mod_image` says a client mod is
+-    /// loaded, native or wasm: the slot costs 4 MiB of pixels and the page 8.5,
++    /// loaded, native or wasm: the slot costs 4 MiB of pixels and the page 34,
+     /// so a game without mods holds none of them.
+     pub fn build_over_with_image(
+         root: &ResourceSource,

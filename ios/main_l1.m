@@ -91,6 +91,8 @@ extern uint32_t horizon_ios_take_touch_haptic(void);
 extern void horizon_ios_audio_output_changed(void);
 extern void horizon_ios_text_commit(const char *text);
 extern void horizon_ios_set_text_input_hooks(void (*begin)(void), void (*end)(void));
+extern void horizon_ios_set_file_picker_hook(void (*hook)(uint64_t request, const char *destination, const char *extensions));
+extern void horizon_ios_file_picker_done(uint64_t request, int32_t copied);
 extern void horizon_ios_touch(uint64_t touch_id, int phase, double x, double y);
 extern void horizon_ios_set_virtual_mouse(int active);
 extern void horizon_ios_set_virtual_mouse_mode(int enabled);
@@ -11548,6 +11550,139 @@ static void NCLRTextInputEndHook(void) {
     });
 }
 
+// One file may hold the mod's whole bulk-data allowance (128 MiB).
+static const unsigned long long NCLRDataFileMaxBytes = 128ULL << 20;
+
+/// Presents the system file picker for a client mod's `ClientHost::pick_data_files` request
+/// and copies the chosen files into the mod's `data_files()` directory.
+@interface NCLRDataFilePicker : NSObject <UIDocumentPickerDelegate>
+@property (nonatomic, assign) uint64_t request;
+@property (nonatomic, copy) NSString *destination;
+@property (nonatomic, copy) NSArray<NSString *> *extensions;
++ (instancetype)shared;
+- (void)presentForRequest:(uint64_t)request
+              destination:(NSString *)destination
+               extensions:(NSArray<NSString *> *)extensions;
+@end
+
+@implementation NCLRDataFilePicker
+
++ (instancetype)shared {
+    static NCLRDataFilePicker *picker;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ picker = [[NCLRDataFilePicker alloc] init]; });
+    return picker;
+}
+
+- (void)presentForRequest:(uint64_t)request
+              destination:(NSString *)destination
+               extensions:(NSArray<NSString *> *)extensions {
+    // The game runs in winit's own window; the launcher window may be hidden.
+    UIViewController *presenter = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if (window.hidden || window.alpha < 0.01 || !window.rootViewController) continue;
+            if (window.isKeyWindow) {
+                presenter = window.rootViewController;
+                break;
+            }
+            if (!presenter) presenter = window.rootViewController;
+        }
+        if (presenter) break;
+    }
+    while (presenter.presentedViewController) presenter = presenter.presentedViewController;
+    if (!presenter) {
+        NCLRLog(@"file picker: no window to present from");
+        horizon_ios_file_picker_done(request, -1);
+        return;
+    }
+    NSMutableArray<UTType *> *types = [NSMutableArray array];
+    for (NSString *extension in extensions) {
+        UTType *type = [UTType typeWithFilenameExtension:extension];
+        if (type) [types addObject:type];
+    }
+    if (types.count == 0) [types addObject:UTTypeData];
+    self.request = request;
+    self.destination = destination;
+    self.extensions = extensions;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:types asCopy:YES];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = YES;
+    // The touch overlay sits above the game window and would take the picker's taps.
+    [NCLRHardwareInput.shared setTouchOverlayEnabled:NO];
+    NCLRLog(@"file picker: request %llu types=%lu destination=%@",
+            (unsigned long long)request, (unsigned long)types.count, destination);
+    [presenter presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)finishWithURLs:(NSArray<NSURL *> *)urls {
+    uint64_t request = self.request;
+    NSString *destination = self.destination;
+    NSArray<NSString *> *extensions = self.extensions ?: @[];
+    int32_t copied = 0;
+    if (urls.count > 0 && destination.length > 0) {
+        NSFileManager *files = NSFileManager.defaultManager;
+        [files createDirectoryAtPath:destination withIntermediateDirectories:YES attributes:nil error:nil];
+        for (NSURL *url in urls) {
+            BOOL scoped = [url startAccessingSecurityScopedResource];
+            NSString *name = url.lastPathComponent;
+            NSString *extension = name.pathExtension.lowercaseString;
+            BOOL allowed = name.length > 0 && ![name containsString:@"/"] &&
+                (extensions.count == 0 || [extensions containsObject:extension]);
+            if (allowed) {
+                NSNumber *size = nil;
+                [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+                if (size && size.unsignedLongLongValue > NCLRDataFileMaxBytes) {
+                    NCLRLog(@"file picker: skipping %@, over %llu bytes", name, NCLRDataFileMaxBytes);
+                } else {
+                    NSString *target = [destination stringByAppendingPathComponent:name];
+                    [files removeItemAtPath:target error:nil];
+                    NSError *error = nil;
+                    if ([files copyItemAtPath:url.path toPath:target error:&error]) {
+                        copied += 1;
+                    } else {
+                        NCLRLog(@"file picker: copying %@ failed: %@", name, error.localizedDescription);
+                    }
+                }
+            }
+            if (scoped) [url stopAccessingSecurityScopedResource];
+        }
+    }
+    [NCLRHardwareInput.shared setTouchOverlayEnabled:YES];
+    NCLRLog(@"file picker: request %llu copied=%d of %lu", (unsigned long long)request, copied,
+            (unsigned long)urls.count);
+    horizon_ios_file_picker_done(request, copied);
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    [self finishWithURLs:urls];
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    [self finishWithURLs:@[]];
+}
+@end
+
+static void NCLRFilePickerHook(uint64_t request, const char *destination, const char *extensions) {
+    NSString *dest = destination ? [NSString stringWithUTF8String:destination] : nil;
+    NSString *list = extensions ? [NSString stringWithUTF8String:extensions] : nil;
+    if (!dest || !list) {
+        horizon_ios_file_picker_done(request, -1);
+        return;
+    }
+    NSArray<NSString *> *parts = [list componentsSeparatedByString:@","];
+    NSMutableArray<NSString *> *wanted = [NSMutableArray array];
+    for (NSString *part in parts) {
+        if (part.length > 0) [wanted addObject:part.lowercaseString];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NCLRDataFilePicker shared] presentForRequest:request destination:dest extensions:wanted];
+    });
+}
+
 @implementation NCLRAppDelegate
 - (UIInterfaceOrientationMask)application:(UIApplication *)application supportedInterfaceOrientationsForWindow:(UIWindow *)window {
     UIViewController *root = window.rootViewController;
@@ -11568,6 +11703,7 @@ static void NCLRTextInputEndHook(void) {
             UIDevice.currentDevice.model);
     [NCLRHardwareInput.shared startMouseObservation];
     horizon_ios_set_text_input_hooks(NCLRTextInputBeginHook, NCLRTextInputEndHook);
+    horizon_ios_set_file_picker_hook(NCLRFilePickerHook);
     // A call, Siri or keyboard dictation interrupts the mixable session and stops the
     // engine's output; a route change or a media-services reset does the same. Each
     // recovery re-arms the category and asks the engine to open its stream again,

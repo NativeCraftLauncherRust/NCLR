@@ -377,6 +377,49 @@ pub extern "C" fn horizon_ios_set_text_input_hooks(
     let _ = (begin, end);
 }
 
+/// The shell's native file picker hook for a client mod's `ClientHost::pick_data_files`:
+/// `request` names the import, `destination` is the absolute directory the chosen files are
+/// copied into (the mod's `data_files()` root), and `extensions` is a comma-separated list of
+/// lowercase extensions without dots. Called on the game thread.
+type FilePickerHook = extern "C" fn(request: u64, destination: *const c_char, extensions: *const c_char);
+
+static FILE_PICKER_HOOK: OnceLock<FilePickerHook> = OnceLock::new();
+
+/// Hands the shell's native file picker to the engine. While installed, a client mod's
+/// `ClientHost::pick_data_files` call reaches `hook`; the shell reports the outcome back
+/// with [`horizon_ios_file_picker_done`].
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_set_file_picker_hook(hook: Option<FilePickerHook>) {
+    let Some(hook) = hook else {
+        horizon_client::data_import::set_picker(None);
+        return;
+    };
+    let _ = FILE_PICKER_HOOK.set(hook);
+    horizon_client::data_import::set_picker(Some(|request, destination, extensions| {
+        let Some(hook) = FILE_PICKER_HOOK.get() else {
+            horizon_client::data_import::complete(request, -1);
+            return;
+        };
+        let Ok(destination) = CString::new(destination) else {
+            horizon_client::data_import::complete(request, -1);
+            return;
+        };
+        let Ok(extensions) = CString::new(extensions.join(",")) else {
+            horizon_client::data_import::complete(request, -1);
+            return;
+        };
+        hook(request, destination.as_ptr(), extensions.as_ptr());
+    }));
+}
+
+/// Reports the shell's file picker outcome for request `request`: how many files it copied
+/// into the destination directory, `0` when the player cancelled, or a negative number when
+/// the picker could not be shown.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_file_picker_done(request: u64, copied: i32) {
+    horizon_client::data_import::complete(request, copied);
+}
+
 /// A touch from the shell's window-level forwarder: id, phase (0 started,
 /// 1 moved, 2 ended, 3 cancelled) and physical pixels. Used when iOS 17/18
 /// does not deliver touches to winit's view itself.
