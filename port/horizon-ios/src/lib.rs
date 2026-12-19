@@ -11,8 +11,15 @@ pub use hzr_community::{
 use std::ffi::{CStr, CString, c_char};
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 static DIAGNOSTICS: OnceLock<CString> = OnceLock::new();
+
+/// The engine's process-wide installs happen once. Quit Game ends a run, not
+/// the app, so a second launch must not redo them: they would fail with
+/// "already installed" and the shell would report that the engine refused to
+/// start.
+static ENGINE_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn horizon_ios_mod_target_versions() -> *mut c_char {
@@ -480,28 +487,31 @@ pub extern "C" fn horizon_ios_run(resources: *const c_char, game_dir: *const c_c
             return 2;
         }
     };
-    if let Err(error) = mod_api::__private::initialize() {
-        eprintln!("Horizon: mod instrumentation unavailable: {error}");
-        return 3;
+    if !ENGINE_INSTALLED.load(Ordering::SeqCst) {
+        if let Err(error) = mod_api::__private::initialize() {
+            eprintln!("Horizon: mod instrumentation unavailable: {error}");
+            return 3;
+        }
+        if let Err(error) = horizon_engine_slots::install_platform(horizon_engine_slots::Platform {
+            install_packages: mod_api::__private::install_packages,
+            install_registration_data: mod_api::__private::install_registration_data,
+            install_parts: mod_api::__private::install_parts,
+            profiler_is_enabled: mod_api::__private::profiler::is_enabled,
+            profiler_start: mod_api::__private::profiler::start,
+            profiler_stop: mod_api::__private::profiler::stop,
+            profiler_summary: mod_api::__private::profiler::summary,
+            profiler_firefox_profile: mod_api::__private::profiler::firefox_profile,
+            profiler_rotate: mod_api::__private::profiler::rotate,
+            profiler_trace_set: mod_api::__private::profiler::trace_set,
+            profiler_trace_take: mod_api::__private::profiler::trace_take,
+            profiler_set_turn: mod_api::__private::profiler::set_turn,
+        }) {
+            eprintln!("Horizon: engine platform unavailable: {error}");
+            return 3;
+        }
+        mod_render::render::install();
+        ENGINE_INSTALLED.store(true, Ordering::SeqCst);
     }
-    if let Err(error) = horizon_engine_slots::install_platform(horizon_engine_slots::Platform {
-        install_packages: mod_api::__private::install_packages,
-        install_registration_data: mod_api::__private::install_registration_data,
-        install_parts: mod_api::__private::install_parts,
-        profiler_is_enabled: mod_api::__private::profiler::is_enabled,
-        profiler_start: mod_api::__private::profiler::start,
-        profiler_stop: mod_api::__private::profiler::stop,
-        profiler_summary: mod_api::__private::profiler::summary,
-        profiler_firefox_profile: mod_api::__private::profiler::firefox_profile,
-        profiler_rotate: mod_api::__private::profiler::rotate,
-        profiler_trace_set: mod_api::__private::profiler::trace_set,
-        profiler_trace_take: mod_api::__private::profiler::trace_take,
-        profiler_set_turn: mod_api::__private::profiler::set_turn,
-    }) {
-        eprintln!("Horizon: engine platform unavailable: {error}");
-        return 3;
-    }
-    mod_render::render::install();
     horizon_client::entry::start(
         horizon_mod_package::runtime::Runtime::default(),
         |_, launch| {

@@ -1270,6 +1270,12 @@ static uint64_t NCLRGamepadGeneration;
 /// GameController for a moment while it rekeys; keeping the last pad for a few
 /// ticks is better than flapping the touch controls and the pad UI for it.
 static NSInteger NCLRGamepadMissTicks;
+/// When wireless discovery was last asked with no controller listed, and how
+/// many controllers the system reported last. GameController can miss a pad
+/// that connects while the list is empty, so discovery is retried every few
+/// seconds until one appears, and the count is logged when it changes.
+static NSTimeInterval NCLRGamepadLastDiscovery;
+static NSInteger NCLRGamepadListedCount = -1;
 
 /// iOS gives a game pad no motor call: a DualSense/DualShock plays haptics
 /// through Core Haptics, one engine per controller. The engine queues a pulse
@@ -1616,6 +1622,21 @@ static void NCLRRefreshGamepad(void) {
         UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
 
     GCController *controller = NCLRPreferredGamepad();
+    NSInteger listed = (NSInteger)GCController.controllers.count;
+    if (listed != NCLRGamepadListedCount) {
+        NCLRGamepadListedCount = listed;
+        GCController *current = nil;
+        if (@available(iOS 14.0, *)) current = GCController.current;
+        NCLRLog(@"gamepad: controllers=%ld current=%@ chosen=%@", (long)listed,
+                current.vendorName ?: @"nil", controller.vendorName ?: @"nil");
+    }
+    if (listed == 0) {
+        NSTimeInterval now = CFAbsoluteTimeGetCurrent();
+        if (now - NCLRGamepadLastDiscovery >= 3.0) {
+            NCLRGamepadLastDiscovery = now;
+            [GCController startWirelessControllerDiscoveryWithCompletionHandler:nil];
+        }
+    }
     if (!controller) {
         // GameController can lose a Bluetooth pad for a moment while it rekeys.
         // Keep the last pad through that, but never keep one that has actually
@@ -11460,8 +11481,10 @@ static void NCLRTextInputBackspace(void) {
         view.delegate = self;
         self.textView = view;
     }
-    self.textView.text = @"";
-    self.lastText = @"";
+    // Keep whatever was typed before the keyboard was collapsed: the game's
+    // chat field still holds it, and clearing here made the text view start
+    // from an empty line, so editing (backspace, selection) no longer matched
+    // the text the player saw.
     [window addSubview:self.textView];
     [self.textView becomeFirstResponder];
 }
@@ -11469,8 +11492,6 @@ static void NCLRTextInputBackspace(void) {
 - (void)end {
     [self.textView resignFirstResponder];
     [self.textView removeFromSuperview];
-    self.textView.text = @"";
-    self.lastText = @"";
 }
 
 - (void)textViewDidChange:(UITextView *)textView {
@@ -11513,6 +11534,10 @@ static void NCLRTextInputBackspace(void) {
     if ([text isEqualToString:@"\n"]) {
         horizon_ios_hardware_key(0x28, 1, 0, 0);
         horizon_ios_hardware_key(0x28, 0, 0, 0);
+        // Enter submits the message and closes the chat: the next open starts
+        // a new line. A collapsed keyboard keeps its draft.
+        self.textView.text = @"";
+        self.lastText = @"";
         return NO;
     }
     return YES;

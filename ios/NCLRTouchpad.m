@@ -239,6 +239,11 @@ static NCLRTouchpadRecord *NCLRTouchpadNormalizeRecord(NSString *scene, id value
     id hardwareVisibility = input[NCLRShowInKeyboardMouseMode];
     if (hardwareVisibility && CFGetTypeID((__bridge CFTypeRef)hardwareVisibility) == CFBooleanGetTypeID()) {
         record[NCLRShowInKeyboardMouseMode] = hardwareVisibility;
+    } else if (!factory || NCLRTouchpadMenuEscape(identifier)) {
+        // Placed keys (and the stock menu Esc) show in keyboard/mouse mode
+        // unless the player turns that off; profiles saved before the switch
+        // existed must not hide them.
+        record[NCLRShowInKeyboardMouseMode] = @YES;
     }
     NSString *trigger = NCLRTouchpadString(input[@"trigger"]);
     if ([NCLRTouchpadTriggers() containsObject:trigger ?: @""]) record[@"trigger"] = trigger;
@@ -457,6 +462,15 @@ static NSData *NCLRTouchpadReadImage(NSURL *url, NSError **error) {
             }
             NCLRTouchpadRecord *record = NCLRTouchpadNormalizeRecord(scene, value);
             if (!record || [identifiers containsObject:record[@"id"]]) continue;
+            // A placed key (or the stock menu Esc) whose profile predates the
+            // keyboard/mouse visibility switch now defaults to visible; write
+            // that default back so the engine reads the same value.
+            if ([value isKindOfClass:NSDictionary.class] &&
+                ((NSDictionary *)value)[NCLRShowInKeyboardMouseMode] == nil &&
+                (!NCLRTouchpadFindControl(scene, record[@"id"]) ||
+                 NCLRTouchpadMenuEscape(record[@"id"]))) {
+                migrated = YES;
+            }
             NSString *trigger = record[@"trigger"];
             if (legacyModes && ([trigger isEqualToString:@"tap"] || [trigger isEqualToString:@"hold"] ||
                                 (!trigger && record[@"key"]))) {
