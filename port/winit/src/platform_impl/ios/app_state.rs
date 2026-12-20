@@ -507,10 +507,15 @@ pub(crate) fn will_launch(mtm: MainThreadMarker, queued_handler: EventLoopHandle
 
 pub fn did_finish_launching(mtm: MainThreadMarker) {
     let mut this = AppState::get_mut(mtm);
+    eprintln!("winit: iOS did_finish_launching: enter");
     let windows = match this.state_mut() {
         AppStateImpl::Launching { queued_windows, .. } => mem::take(queued_windows),
         s => bug!("unexpected state {:?}", s),
     };
+    eprintln!(
+        "winit: iOS did_finish_launching: {} queued window(s)",
+        windows.len()
+    );
 
     this.waker.start();
 
@@ -540,16 +545,19 @@ pub fn did_finish_launching(mtm: MainThreadMarker) {
     }
 
     let (windows, events) = AppState::get_mut(mtm).did_finish_launching_transition();
+    eprintln!("winit: iOS did_finish_launching: delivering Init event");
 
     let events = std::iter::once(EventWrapper::StaticEvent(Event::NewEvents(StartCause::Init)))
         .chain(events);
     handle_nonuser_events(mtm, events);
+    eprintln!("winit: iOS did_finish_launching: Init handled");
 
     // the above window dance hack, could possibly trigger new windows to be created.
     // we can just set those windows up normally, as they were created after didFinishLaunching
     for window in windows {
         window.makeKeyAndVisible();
     }
+    eprintln!("winit: iOS did_finish_launching: done");
 }
 
 // AppState::did_finish_launching handles the special transition `Init`

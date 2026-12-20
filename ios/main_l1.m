@@ -31,6 +31,9 @@
 #include <limits.h>
 #include <execinfo.h>
 #include <signal.h>
+#include <stdatomic.h>
+#import <mach/mach.h>
+#include <os/proc.h>
 
 // Older cached engines can still launch without the Direct Multiplayer UI.
 extern void nclr_direct_install(void (*callback)(uint32_t, bool)) __attribute__((weak_import));
@@ -579,6 +582,171 @@ static void NCLRInstallCrashHandlers(void) {
     for (size_t index = 0; index < sizeof(signals) / sizeof(signals[0]); index++) {
         signal(signals[index], NCLRWriteCrashAndReraise);
     }
+}
+
+#pragma mark - Launch memory probe
+
+// A jetsam kill or a watchdog hang leaves no FATAL in nclr-startup.log: the
+// process simply disappears and engine.log stops at its last line. While the
+// engine runs, a timer on a background queue records the process footprint and
+// the memory the system still allows, and a timer on the main queue proves the
+// main thread is still turning. The last sample before the process disappears
+// then says which it was: footprint next to the limit, or a growing main_stall.
+//
+// Every sample is one short O_APPEND write made without Objective-C objects,
+// so it reaches the file before a SIGKILL that gives no chance to flush.
+
+static char NCLRLaunchProbePath[PATH_MAX];
+static atomic_bool NCLRLaunchProbeRunning;
+static atomic_uint_fast64_t NCLRLaunchProbeStartedMs;
+static atomic_uint_fast64_t NCLRMainThreadBeatMs;
+static atomic_uint NCLRLaunchProbeWarnings;
+static atomic_bool NCLRLaunchProbeWindowClosed;
+static uint32_t NCLRLaunchProbeTick;
+static dispatch_source_t NCLRLaunchProbeTimer;
+static dispatch_source_t NCLRMainThreadBeatTimer;
+static double NCLRLaunchProbePhysicalMB;
+static double NCLRLaunchProbePeakFootprintMB;
+static double NCLRLaunchProbeLimitMB;
+
+static uint64_t NCLRMonotonicMs(void) {
+    return (uint64_t)(CACurrentMediaTime() * 1000.0);
+}
+
+static void NCLRLaunchProbeWrite(const char *line) {
+    int descriptor = open(NCLRLaunchProbePath, O_WRONLY | O_APPEND | O_CREAT, 0644);
+    if (descriptor < 0) return;
+    size_t length = strlen(line);
+    while (length > 0) {
+        ssize_t written = write(descriptor, line, length);
+        if (written <= 0) break;
+        line += written;
+        length -= (size_t)written;
+    }
+    close(descriptor);
+}
+
+typedef struct {
+    double footprint_mb;
+    double resident_mb;
+    double available_mb;
+} NCLRLaunchMemory;
+
+/// The process's physical footprint, resident bytes and the headroom the
+/// system still allows (`phys_footprint + available` is the jetsam limit).
+static NCLRLaunchMemory NCLRLaunchMemoryNow(void) {
+    NCLRLaunchMemory memory = {0.0, 0.0, 0.0};
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS) {
+        memory.footprint_mb = (double)info.phys_footprint / (1024.0 * 1024.0);
+        memory.resident_mb = (double)info.resident_size / (1024.0 * 1024.0);
+    }
+    memory.available_mb = (double)os_proc_available_memory() / (1024.0 * 1024.0);
+    return memory;
+}
+
+static void NCLRLaunchProbeSample(void) {
+    if (!atomic_load_explicit(&NCLRLaunchProbeRunning, memory_order_relaxed)) return;
+    uint64_t now = NCLRMonotonicMs();
+    uint64_t started = atomic_load_explicit(&NCLRLaunchProbeStartedMs, memory_order_relaxed);
+    uint64_t beat = atomic_load_explicit(&NCLRMainThreadBeatMs, memory_order_relaxed);
+    double elapsed = (double)(now - started) / 1000.0;
+    double stall = (double)(now > beat ? now - beat : 0) / 1000.0;
+    NCLRLaunchProbeTick++;
+    // Sample densely through the first seconds, then once a second, and stop
+    // before an ordinary play session fills the launcher's log.
+    if (elapsed >= 60.0) {
+        if (!atomic_exchange_explicit(&NCLRLaunchProbeWindowClosed, true, memory_order_relaxed)) {
+            char done[256];
+            int done_length = snprintf(done, sizeof(done),
+                                       "%.3f launch probe: startup window closed at 60s "
+                                       "peak_footprint=%.1fMB limit=%.1fMB\n",
+                                       CFAbsoluteTimeGetCurrent() +
+                                           kCFAbsoluteTimeIntervalSince1970,
+                                       NCLRLaunchProbePeakFootprintMB, NCLRLaunchProbeLimitMB);
+            if (done_length > 0) NCLRLaunchProbeWrite(done);
+        }
+        atomic_store_explicit(&NCLRLaunchProbeRunning, false, memory_order_relaxed);
+        return;
+    }
+    if (elapsed >= 15.0 && (NCLRLaunchProbeTick % 4u) != 0u) return;
+    NCLRLaunchMemory memory = NCLRLaunchMemoryNow();
+    if (memory.footprint_mb > NCLRLaunchProbePeakFootprintMB) {
+        NCLRLaunchProbePeakFootprintMB = memory.footprint_mb;
+    }
+    double limit = memory.available_mb > 0.0 ? memory.footprint_mb + memory.available_mb : 0.0;
+    if (limit > NCLRLaunchProbeLimitMB) NCLRLaunchProbeLimitMB = limit;
+    char line[512];
+    int length = snprintf(
+        line, sizeof(line),
+        "%.3f launch probe: t=%.2fs main_stall=%.2fs footprint=%.1fMB resident=%.1fMB "
+        "available=%.1fMB limit=%.1fMB physical=%.0fMB warnings=%u\n",
+        CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970,
+        elapsed, stall, memory.footprint_mb, memory.resident_mb, memory.available_mb,
+        limit, NCLRLaunchProbePhysicalMB,
+        (unsigned)atomic_load_explicit(&NCLRLaunchProbeWarnings, memory_order_relaxed));
+    if (length > 0) NCLRLaunchProbeWrite(line);
+}
+
+static void NCLRLaunchProbeStart(void) {
+    strlcpy(NCLRLaunchProbePath,
+            NCLRStartupLogPath().fileSystemRepresentation,
+            sizeof(NCLRLaunchProbePath));
+    NCLRLaunchProbePhysicalMB = (double)NSProcessInfo.processInfo.physicalMemory / (1024.0 * 1024.0);
+    NCLRLaunchProbePeakFootprintMB = 0.0;
+    NCLRLaunchProbeLimitMB = 0.0;
+    NCLRLaunchProbeTick = 0;
+    atomic_store_explicit(&NCLRLaunchProbeWindowClosed, false, memory_order_relaxed);
+    atomic_store_explicit(&NCLRLaunchProbeWarnings, 0u, memory_order_relaxed);
+    uint64_t now = NCLRMonotonicMs();
+    atomic_store_explicit(&NCLRLaunchProbeStartedMs, now, memory_order_relaxed);
+    atomic_store_explicit(&NCLRMainThreadBeatMs, now, memory_order_relaxed);
+    atomic_store_explicit(&NCLRLaunchProbeRunning, true, memory_order_relaxed);
+
+    // A first sample at t=0, before the engine allocates anything: even a
+    // process killed before the first timer fires leaves a baseline behind.
+    NCLRLaunchProbeSample();
+
+    dispatch_queue_t probe = dispatch_queue_create("dev.zrxmaxlnx.nclr.launch-probe",
+                                                   DISPATCH_QUEUE_SERIAL);
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, probe);
+    dispatch_source_set_timer(timer,
+                              dispatch_time(DISPATCH_TIME_NOW, 250ull * NSEC_PER_MSEC),
+                              250ull * NSEC_PER_MSEC, 50ull * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(timer, ^{ NCLRLaunchProbeSample(); });
+    NCLRLaunchProbeTimer = timer;
+    dispatch_resume(timer);
+
+    // The engine drives the main run loop once winit attaches to the app;
+    // this timer keeps firing inside that loop and stops when the thread blocks.
+    dispatch_source_t beat = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                                    dispatch_get_main_queue());
+    dispatch_source_set_timer(beat,
+                              dispatch_time(DISPATCH_TIME_NOW, 100ull * NSEC_PER_MSEC),
+                              100ull * NSEC_PER_MSEC, 50ull * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(beat, ^{
+        atomic_store_explicit(&NCLRMainThreadBeatMs, NCLRMonotonicMs(), memory_order_relaxed);
+    });
+    NCLRMainThreadBeatTimer = beat;
+    dispatch_resume(beat);
+}
+
+static void NCLRLaunchProbeStop(void) {
+    atomic_store_explicit(&NCLRLaunchProbeRunning, false, memory_order_relaxed);
+    if (NCLRLaunchProbeTimer) {
+        dispatch_source_cancel(NCLRLaunchProbeTimer);
+        NCLRLaunchProbeTimer = nil;
+    }
+    if (NCLRMainThreadBeatTimer) {
+        dispatch_source_cancel(NCLRMainThreadBeatTimer);
+        NCLRMainThreadBeatTimer = nil;
+    }
+    NCLRLog(@"launch probe: stopped after %.2fs peak_footprint=%.1fMB limit=%.1fMB warnings=%u",
+            (double)(NCLRMonotonicMs() -
+                     atomic_load_explicit(&NCLRLaunchProbeStartedMs, memory_order_relaxed)) / 1000.0,
+            NCLRLaunchProbePeakFootprintMB, NCLRLaunchProbeLimitMB,
+            (unsigned)atomic_load_explicit(&NCLRLaunchProbeWarnings, memory_order_relaxed));
 }
 
 /// Whether this display really shows extended range. The engine asks Metal for an
@@ -6115,7 +6283,9 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             if (nclr_direct_background) nclr_direct_background();
         }];
+    NCLRLaunchProbeStart();
     int result = horizon_ios_run(resources.UTF8String, game.UTF8String);
+    NCLRLaunchProbeStop();
     [NSNotificationCenter.defaultCenter removeObserver:background];
     unsetenv("NCLR_MENU_CURSOR_PNG");
     unsetenv("NCLR_MENU_CURSOR_SIZE_POINTS");
@@ -11573,6 +11743,10 @@ static void NCLRTextInputEndHook(void) {
             (long)NCLRCurrentInputRoute());
     NCLRLog(@"launch iOS %@ model %@", UIDevice.currentDevice.systemVersion,
             UIDevice.currentDevice.model);
+    NCLRLaunchMemory baseline = NCLRLaunchMemoryNow();
+    NCLRLog(@"memory baseline: footprint=%.1fMB resident=%.1fMB available=%.1fMB physical=%.0fMB",
+            baseline.footprint_mb, baseline.resident_mb, baseline.available_mb,
+            (double)NSProcessInfo.processInfo.physicalMemory / (1024.0 * 1024.0));
     [NCLRHardwareInput.shared startMouseObservation];
     horizon_ios_set_text_input_hooks(NCLRTextInputBeginHook, NCLRTextInputEndHook);
     // A call, Siri or keyboard dictation interrupts the mixable session and stops the
@@ -11604,6 +11778,14 @@ static void NCLRTextInputEndHook(void) {
 
 - (void)applicationDidEnterBackground:(UIApplication *)application {
     [[NCLRTextInput shared] end];
+}
+
+- (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
+    (void)application;
+    atomic_fetch_add_explicit(&NCLRLaunchProbeWarnings, 1u, memory_order_relaxed);
+    NCLRLaunchMemory memory = NCLRLaunchMemoryNow();
+    NCLRLog(@"memory warning: footprint=%.1fMB resident=%.1fMB available=%.1fMB",
+            memory.footprint_mb, memory.resident_mb, memory.available_mb);
 }
 
 - (void)application:(UIApplication *)application

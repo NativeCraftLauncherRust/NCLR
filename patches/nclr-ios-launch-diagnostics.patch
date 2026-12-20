@@ -1,0 +1,202 @@
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -506,6 +506,7 @@
+     }
+     // The log's first line names the build, so a bug report that carries the log says which one it was.
+     log::info!("Horizon {}", crash::version());
++    log::info!("Horizon: startup: entry::start; mods load next");
+     // The machine's power state, on its own thread at 1 Hz and never in the frame loop: the
+     // window's tick says in the log what changed, and the graphics page says what the OS is
+     // reporting about the machine (its energy saver, or a CPU held below full speed;
+@@ -518,6 +519,7 @@
+     game::startup_progress::install(side == "server");
+     // Mod loading emits refusals; both client and dedicated logs must exist first.
+     let (packages, _loaded_code) = load(&native, &launch);
++    log::info!("Horizon: startup: mods and wasm inventory loaded");
+     if !is_convert {
+         crash::install(home.clone(), side);
+     }
+@@ -584,6 +586,7 @@
+     horizon_items::items::install_declared_fluids(mod_api::__private::declared_fluid_ids);
+     install_client_hooks();
+     raise_open_file_limit();
++    log::info!("Horizon: startup: hooks installed; entering game::run_with");
+     if let Err(error) = game::run_with(options, native, packages) {
+         // A bad command line is the caller's mistake, not a crash: no report.
+         let missing_mods = game::dedicated::is_missing_mods_refusal(error.as_ref());
+@@ -611,6 +614,7 @@
+             game::exit_code::ERROR
+         });
+     }
++    log::info!("Horizon: startup: game loop returned cleanly");
+     horizon_hooks::engine::shutdown();
+     logging::flush();
+     // `/restart`: the world is saved; the supervisor reads this code as "start the game again".
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -12597,7 +12597,9 @@
+     native: horizon_mod_package::runtime::Runtime,
+     packages: horizon_mod_package::selection::StartupPackages,
+ ) -> Result<()> {
++    log::info!("Horizon: startup: game::run_with entered");
+     let mut options = Options::read(options)?;
++    log::info!("Horizon: startup: options read");
+     options.mods.native = Arc::new(native);
+     options.mods.startup_packages = Some(Arc::new(packages));
+     // `convert --server` takes the dedicated server's mod side but runs no server: no EULA or
+@@ -12750,6 +12752,7 @@
+     mods::register_meshing(options.execution_role);
+     mods::register_particles(options.execution_role);
+     mods::freeze_declarations()?;
++    log::info!("Horizon: startup: mod registrations frozen");
+     mod_phase.advance(mod_api::__private::ModPhase::Setup)?;
+     if let Some(convert) = options.convert.as_ref() {
+         return world_convert::run(&vanilla_root, &options, convert);
+@@ -12782,7 +12785,9 @@
+     }
+     // Minecraft's constructor opens the narrator; a server has none.
+     if options.execution_role.is_client() {
++        log::info!("Horizon: startup: starting narrator and client setup");
+         narrator::start(&early_settings);
++        log::info!("Horizon: startup: narrator and client setup done");
+     }
+     // Someone is playing: the anonymous ping behind the launcher's "N playing now", and the
+     // official server in their list (servers.dat in the game folder, the working directory). Not
+@@ -12802,6 +12807,7 @@
+     horizon_client::hud::decode_cache::set_cache_dir(&cache_dir);
+     Behaviours::set_cache_dir(cache_dir);
+     if !synchronous_startup(&options) {
++        log::info!("Horizon: startup: entering the loading screen");
+         return run_loading(options, early_settings, vanilla_root, None, started);
+     }
+     let mut pack_error = None;
+diff --git a/crates/horizon-client/src/game/runtime/resource_loader.rs b/crates/horizon-client/src/game/runtime/resource_loader.rs
+--- a/crates/horizon-client/src/game/runtime/resource_loader.rs
++++ b/crates/horizon-client/src/game/runtime/resource_loader.rs
+@@ -274,9 +274,11 @@
+     started: Instant,
+ ) -> Result<()> {
+     let progress = Progress::new();
++    log::info!("Horizon: startup: run_loading entered");
+     // The loading screen's renderer opens beside the loader: its block textures are planned
+     // for that GPU's sprite arrays.
+     horizon_client::gfx::expect_adapter();
++    log::info!("Horizon: startup: spawning the resource loader");
+     let (receiver, loader) = startup_menu::spawn_loader(
+         &options,
+         &settings,
+@@ -285,6 +287,7 @@
+         started,
+         &progress,
+     )?;
++    log::info!("Horizon: startup: resource loader spawned; creating the startup menu");
+     let menu = startup_menu::StartupMenu::new(&options, pack_error.as_deref())?;
+     let loading = Loading {
+         window: None,
+@@ -311,7 +314,10 @@
+         error: None,
+     };
+     let mut app = App::Loading(Box::new(loading));
+-    let result = EventLoop::new()?.run_app(&mut app);
++    let event_loop = EventLoop::new()?;
++    log::info!("Horizon: startup: event loop created; running the app");
++    let result = event_loop.run_app(&mut app);
++    log::info!("Horizon: startup: event loop returned");
+     narrator::stop();
+     match &mut app {
+         // Ready: splitscreen around P1's game.
+diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -128,6 +128,7 @@
+         if self.window.is_some() {
+             return;
+         }
++        log::info!("Horizon: startup: resumed; creating the window");
+         // The Window constructor: created fullscreen when options.txt or --fullscreen says so.
+         let fullscreen =
+             self.settings.fullscreen || self.options.as_ref().is_some_and(|o| o.fullscreen);
+@@ -164,7 +165,10 @@
+                 .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
+                 .with_visible(!self.options.as_ref().is_some_and(|o| o.offscreen)),
+         ) {
+-            Ok(w) => Arc::new(w),
++            Ok(w) => {
++                log::info!("Horizon: startup: window created");
++                Arc::new(w)
++            },
+             Err(e) => {
+                 self.error = Some(e.into());
+                 event_loop.exit();
+@@ -204,6 +208,7 @@
+             });
+         let offscreen = self.options.as_ref().is_some_and(|o| o.offscreen);
+         let boot_step = startup::step("renderer.boot");
++        log::info!("Horizon: startup: building the boot renderer");
+         match loading_renderer(
+             window.clone(),
+             offscreen,
+@@ -214,7 +219,10 @@
+             shader_packs::picked_pack_shape(&self.settings).ray_tracing,
+             self.settings.horizon.ray_tracing,
+         ) {
+-            Ok(r) => self.renderer = Some(r),
++            Ok(r) => {
++                log::info!("Horizon: startup: boot renderer ready");
++                self.renderer = Some(r)
++            },
+             Err(e) => {
+                 #[cfg(target_os = "windows")]
+                 if let Some(stop) = &boot_paint_stop {
+@@ -319,6 +327,12 @@
+         }
+         let beat = LOADING_HEARTBEAT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+         if beat % 120 == 0 {
++            // The loading screen allocates heavily on its worker; hand the
++            // pages it has already freed back to the system every second of
++            // iOS loading instead of waiting for a memory warning that may
++            // only arrive once the process is already at its limit.
++            #[cfg(target_os = "ios")]
++            horizon_threads::release_everywhere();
+             let rest_ready = self.rest_ready();
+             log::info!(
+                 "Horizon: iOS loading {beat} title_drawn={} loaded={} rest_ready={rest_ready}",
+@@ -1010,6 +1024,14 @@
+             game.exiting(event_loop);
+         }
+     }
++    fn memory_warning(&mut self, _event_loop: &ActiveEventLoop) {
++        // iOS sends this before it kills a process for memory pressure. On
++        // iOS the system heap's `release` empties its free pages, which can
++        // bring the footprint back below the limit without touching live
++        // data; log it so a report that ends here says a warning arrived.
++        log::warn!("Horizon: memory warning; releasing free heap pages");
++        horizon_threads::release_everywhere();
++    }
+ }
+ 
+ /// Every launch reads the prepared game files (`horizon-prepare`'s output, whose
+diff --git a/crates/horizon-client/src/game/interface/startup_menu.rs b/crates/horizon-client/src/game/interface/startup_menu.rs
+--- a/crates/horizon-client/src/game/interface/startup_menu.rs
++++ b/crates/horizon-client/src/game/interface/startup_menu.rs
+@@ -484,6 +484,7 @@
+     let handle = horizon_guest_stack::builder()
+         .name("resource-loader".into())
+         .spawn(move || {
++            log::info!("Horizon: startup: resource loader thread started");
+             let mut pack_error = None;
+             let root =
+                 packs::startup_root(&vanilla_root, &settings.resource_packs, &[], &mod_sources)
+@@ -517,6 +518,10 @@
+                     loaded
+                 })
+                 .map_err(|error| error.to_string());
++            log::info!(
++                "Horizon: startup: resource loader thread done (ok={})",
++                result.is_ok()
++            );
+             let _ = sender.send(LoaderMsg::Done(result));
+         })?;
+     Ok((receiver, handle))

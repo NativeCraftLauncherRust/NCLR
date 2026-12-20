@@ -93,13 +93,20 @@ PY
 # paths and the generated workspace manifest.
 ENGINE_PATCH="$ROOT/patches/nclr-engine-2da1c007.patch"
 PROTOCOL_PATCH="$ROOT/patches/java-multiversion.patch"
+LAUNCH_PATCH="$ROOT/patches/nclr-ios-launch-diagnostics.patch"
 if [ "$fresh" = true ] || apply_horizon_patch --check "$ENGINE_PATCH" 2>/dev/null; then
     apply_horizon_patch "$ENGINE_PATCH"
     apply_horizon_patch "$PROTOCOL_PATCH"
-elif python3 "$ROOT/scripts/check-applied-overlays.py" "$HORIZON_DIR" "$ENGINE_PATCH" "$PROTOCOL_PATCH"; then
-    echo "NCLR engine and multiplayer patches already applied"
+    apply_horizon_patch "$LAUNCH_PATCH"
+elif python3 "$ROOT/scripts/check-applied-overlays.py" "$HORIZON_DIR" "$ENGINE_PATCH" "$PROTOCOL_PATCH" "$LAUNCH_PATCH"; then
+    echo "NCLR engine, multiplayer and launch-diagnostics patches already applied"
+elif python3 "$ROOT/scripts/check-applied-overlays.py" "$HORIZON_DIR" "$ENGINE_PATCH" "$PROTOCOL_PATCH" &&
+    apply_horizon_patch --check "$LAUNCH_PATCH" 2>/dev/null; then
+    apply_horizon_patch "$LAUNCH_PATCH"
+    echo "NCLR engine and multiplayer patches already applied; added launch diagnostics"
 elif python3 "$ROOT/scripts/check-applied-overlays.py" "$HORIZON_DIR" "$ENGINE_PATCH"; then
     apply_horizon_patch "$PROTOCOL_PATCH"
+    apply_horizon_patch "$LAUNCH_PATCH"
 else
     echo "Engine patch set differs from $PIN. Prepare in a new HORIZON_DIR." >&2
     exit 1

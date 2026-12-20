@@ -86,6 +86,7 @@ sources = [
     root / "scripts/ios-swift-support.sh", root / "ios/build.sh",
     root / "ios/NCLRTouchpad.m", root / "ios/NCLRTouchpad.h",
     root / "scripts/prepare-horizon.sh", root / "patches/nclr-engine-2da1c007.patch",
+    root / "patches/nclr-ios-launch-diagnostics.patch",
     root / "scripts/check-applied-overlays.py", root / "patches/java-multiversion.patch",
     root / "scripts/check-multiversion-engine.py",
     root / "tools/multiversion/MIT-minecraft-data.txt",

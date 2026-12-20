@@ -127,6 +127,13 @@ HORIZON_DIR="$PWD/.local/horizon" PROFILE=release bash scripts/build-launcher.sh
 
 涉及第三方模组、光影、资源包或库时，请同时遵守对应项目的许可证。
 
+## iOS 启动诊断
+
+`Documents/nclr-startup.log` 的 `launch probe:` 行记录引擎启动期间的内存、可用余量和
+主线程心跳，`Documents/engine.log` 的 `Horizon: startup:` / `winit: iOS` 行记录启动
+阶段；如何读这些日志、遇到静默退出还需要哪份 `.ips`，见
+[iOS 启动诊断](ios-launch-diagnostics.md)。
+
 ## 许可证
 
 NCLR 使用 GNU Lesser General Public License v3.0。仓库中的第三方组件继续适用各自的许可证与版权声明。

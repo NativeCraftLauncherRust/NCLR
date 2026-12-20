@@ -153,6 +153,7 @@ extern "C" fn resume_after_launch(
     }
     unsafe { CFRunLoopObserverInvalidate(observer) };
     app_state::set_late_start(false);
+    eprintln!("winit: iOS late-start: delivering Resumed");
     app_state::handle_nonuser_event(mtm, EventWrapper::StaticEvent(Event::Resumed));
 }
 
@@ -185,6 +186,7 @@ impl<T: 'static> EventLoop<T> {
     ) -> Result<EventLoop<T>, EventLoopError> {
         let mtm = MainThreadMarker::new()
             .expect("On iOS, `EventLoop` must be created on the main thread");
+        eprintln!("winit: iOS EventLoop::new");
 
         static mut SINGLETON_INIT: bool = false;
         unsafe {
@@ -297,6 +299,7 @@ impl<T: 'static> EventLoop<T> {
             }
         });
 
+        eprintln!("winit: iOS EventLoop::new ready");
         Ok(EventLoop {
             mtm,
             sender,
@@ -344,6 +347,10 @@ impl<T: 'static> EventLoop<T> {
         };
 
         app_state::will_launch(self.mtm, handler);
+        eprintln!(
+            "winit: iOS run: will_launch done (launcher already owns UIApplication: {})",
+            application.is_some()
+        );
 
         if application.is_some() {
             // The launcher already called UIApplicationMain. Start the event
@@ -352,7 +359,9 @@ impl<T: 'static> EventLoop<T> {
             // queue a redraw while `did_finish_launching` is still processing
             // redraws, which trips winit's state assertion.
             app_state::set_late_start(true);
+            eprintln!("winit: iOS late-start: replaying did_finish_launching");
             app_state::did_finish_launching(self.mtm);
+            eprintln!("winit: iOS late-start: waiting for the run-loop resume observer");
             let observer = unsafe {
                 CFRunLoopObserverCreate(
                     ptr::null_mut(),

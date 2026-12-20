@@ -491,6 +491,8 @@ pub extern "C" fn horizon_ios_run(resources: *const c_char, game_dir: *const c_c
         Ok(path) => PathBuf::from(path),
         Err(_) => return 2,
     };
+    let entry_started = std::time::Instant::now();
+    eprintln!("Horizon: iOS run: entering game directory");
     // Game::game_dir() is the process working directory. The iOS shell keeps
     // resources in the bundle but all writable packs/mods live in game_dir;
     // without this the game looks in the app bundle for shaderpacks/ and
@@ -506,6 +508,10 @@ pub extern "C" fn horizon_ios_run(resources: *const c_char, game_dir: *const c_c
             return 2;
         }
     };
+    eprintln!(
+        "Horizon: iOS run: startup options ready after {} ms",
+        entry_started.elapsed().as_millis()
+    );
     if !ENGINE_INSTALLED.load(Ordering::SeqCst) {
         if let Err(error) = mod_api::__private::initialize() {
             eprintln!("Horizon: mod instrumentation unavailable: {error}");
@@ -531,6 +537,10 @@ pub extern "C" fn horizon_ios_run(resources: *const c_char, game_dir: *const c_c
         mod_render::render::install();
         ENGINE_INSTALLED.store(true, Ordering::SeqCst);
     }
+    eprintln!(
+        "Horizon: iOS run: platform installed; entering entry::start after {} ms",
+        entry_started.elapsed().as_millis()
+    );
     horizon_client::entry::start(
         horizon_mod_package::runtime::Runtime::default(),
         |_, launch| {
@@ -577,6 +587,10 @@ pub extern "C" fn horizon_ios_run(resources: *const c_char, game_dir: *const c_c
             },
         },
         startup,
+    );
+    eprintln!(
+        "Horizon: iOS run: entry::start returned after {} ms",
+        entry_started.elapsed().as_millis()
     );
     0
 }

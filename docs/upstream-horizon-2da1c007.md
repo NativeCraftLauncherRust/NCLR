@@ -396,3 +396,27 @@ E 节把 `legacy_nclr.json`（来自 `nclrf-ref-0021`）当成所有旧 NCLR 模
   （Twilight horizon.1/2、Netease 0.1.8、AppleSkin 0.3.1、Keystrokes 3.0.1，
   共 8 个全部要求 registration pass）。此前只测 load/init，正是漏掉注册 panic 的
   原因。详见 `docs/nclr-runtime-regression-plan.md` F 节。
+
+## Issue #64：iOS 启动静默退出的诊断（2026-12-20）
+
+V2.0.1 的 `engine.log` 停在 `Error while loading narrator: Unsupported platform ios`
+之后，`nclr-startup.log` 没有 `FATAL signal`。没有崩溃处理器记录通常意味着进程被系统
+以 SIGKILL 结束：Jetsam（内存）或主线程 watchdog；两者要靠 `.ips` 区分。在此之前
+两个日志都看不到 narrator 之后发生了什么，也看不到内存和主线程状态。
+
+现在：
+
+- 启动器（`ios/main_l1.m`）在调用引擎期间每 250 ms（15 秒后每秒，60 秒结束）向
+  `nclr-startup.log` 写 `launch probe:`：`phys_footprint`、`resident`、
+  `os_proc_available_memory()`、`footprint + available` 的 `limit`，以及主线程心跳
+  的 `main_stall`；并记录 UIKit 的 `memory warning` 和启动基线。
+- 引擎启动路径在 `entry.rs`、`game.rs`、`resource_loader.rs`、`loading_screen.rs`、
+  `startup_menu.rs`、`port/horizon-ios`、`port/winit` 写入 `Horizon: startup:` /
+  `winit: iOS` 阶段行；winit 的 `MemoryWarning` 会写日志并调用
+  `horizon_threads::release_everywhere()`（iOS 上是 `malloc_zone_pressure_relief`）。
+- 这些引擎改动在单独的 `patches/nclr-ios-launch-diagnostics.patch` 中，
+  `scripts/prepare-horizon.sh` 在引擎与协议补丁之后应用它；`build-launcher.sh` 的
+  清单也记录该补丁的哈希。
+
+读法与仍需用户提供的 `.ips` 见 `docs/ios-launch-diagnostics.md`。在没有新日志和
+`.ips` 之前，不能把这次退出断定为 Jetsam 或 watchdog。
