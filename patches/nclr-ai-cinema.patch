@@ -1,0 +1,479 @@
+diff --git a/crates/horizon-client/src/game/runtime/ai/ui.rs b/crates/horizon-client/src/game/runtime/ai/ui.rs
+--- a/crates/horizon-client/src/game/runtime/ai/ui.rs
++++ b/crates/horizon-client/src/game/runtime/ai/ui.rs
+@@ -28,6 +28,10 @@
+     pub(in crate::game) fn story_use(&mut self) -> bool {
+         if self.ai.story.is_none() || self.screen != Screen::Playing || !self.ai_allowed() {
+             return false;
++        }
++        if self.ai.story.as_ref().is_some_and(|s| s.playing()) {
++            self.ai.story.as_mut().unwrap().skip();
++            return true;
+         }
+         if self.ai.open {
+             return true;
+@@ -84,7 +88,61 @@
+             |t| self.gui.atlas.font.width(t),
+         )
+     }
++    pub(in crate::game) fn story_shot(&self) -> Option<([f64; 3], f32, f32)> {
++        if self.screen != Screen::Playing || self.pause || !self.focused {
++            return None;
++        }
++        self.ai.story.as_ref()?.shot()
++    }
+     pub(in crate::game) fn draw_quest(&self, batch: &mut HudBatch) {
++        if let Some((fade, caption)) = self.ai.story.as_ref().and_then(|s| s.caption()) {
++            let a = &self.gui.atlas;
++            let w = batch.width;
++            let h = batch.height;
++            let bar = (h * 0.075).min(24.);
++            batch.fill(a, 0., 0., w, bar, 0xff000000);
++            batch.fill(a, 0., h - bar, w, bar, 0xff000000);
++            if let Some((line, speaker)) = caption {
++                let mut rows = Vec::new();
++                let mut row = String::new();
++                for c in line.chars() {
++                    row.push(c);
++                    if a.font.width(&row) > w * 0.78 && row.len() > c.len_utf8() {
++                        row.pop();
++                        rows.push(row);
++                        row = c.to_string()
++                    }
++                }
++                rows.push(row);
++                let height = 11. * (rows.len() + usize::from(speaker.is_some())) as f32 + 10.;
++                let mut y = (h - bar - 42. - height).max(bar);
++                batch.fill(a, w * 0.09, y, w * 0.82, height, 0xb5080d16);
++                y += 5.;
++                if let Some(name) = speaker {
++                    batch.text(a, name, (w - a.font.width(name)) * 0.5, y, 0xffffd28d, true);
++                    y += 11.;
++                }
++                for row in rows {
++                    batch.text(a, &row, (w - a.font.width(&row)) * 0.5, y, 0xffffffff, true);
++                    y += 11.;
++                }
++            }
++            if fade > 0 {
++                batch.fill(a, 0., 0., w, h, (fade as u32) << 24)
++            }
++            if bar >= 11. {
++                batch.text(
++                    a,
++                    "使用键跳过",
++                    w * 0.90 - a.font.width("使用键跳过"),
++                    (bar - 9.) * 0.5,
++                    0xffeeeeee,
++                    false,
++                );
++            }
++            return;
++        }
++
+         let Some((title, step, at)) = self.ai.story.as_ref().and_then(|s| s.tracked()) else {
+             return;
+         };
+@@ -227,7 +285,13 @@
+             Button::Back => self.ai.page = self.ai.page.saturating_sub(1),
+             Button::Choose(n) => {
+                 self.ai_input(&format!("/ai choose {n}"));
+-                self.ai.open = false;
++                if self.ai.story.as_ref().is_some_and(|s| s.playing()) {
++                    self.ai.panel = false;
++                    self.close_chat(ChatExit::Done);
++                    self.ai.open = true;
++                } else {
++                    self.ai.open = false
++                }
+             }
+         }
+     }
+diff --git a/crates/horizon-client/src/game/interface/perspective.rs b/crates/horizon-client/src/game/interface/perspective.rs
+--- a/crates/horizon-client/src/game/interface/perspective.rs
++++ b/crates/horizon-client/src/game/interface/perspective.rs
+@@ -423,6 +423,11 @@
+         self.native_camera_detached(&mut detached);
+         if let Some(detached) = detached {
+             view.detached = detached;
++        }
++        if let Some((position, yaw, pitch)) = self.story_shot() {
++            view.position = position;
++            view.set_rotation(yaw, pitch);
++            view.detached = true;
+         }
+         self.view = view;
+         Some((
+diff --git a/crates/horizon-client/src/game/runtime/ai/story.rs b/crates/horizon-client/src/game/runtime/ai/story.rs
+--- a/crates/horizon-client/src/game/runtime/ai/story.rs
++++ b/crates/horizon-client/src/game/runtime/ai/story.rs
+@@ -34,6 +34,8 @@
+ #[derive(Deserialize)]
+ #[serde(deny_unknown_fields)]
+ struct Book {
++    #[serde(default)]
++    films: BTreeMap<String, Film>,
+     #[serde(default)]
+     relationships: BTreeMap<String, BTreeMap<String, i16>>,
+     #[serde(default)]
+@@ -776,6 +778,48 @@
+         s.forget().unwrap();
+         assert!(s.progress.social.notes.is_empty());
+         assert_eq!(s.progress.social.edge("a", "b"), 65);
++        fs::remove_dir_all(root).unwrap();
++    }
++    #[test]
++    fn film_clock() {
++        use std::time::{Duration, Instant};
++        let (root, mut s) = mission("film");
++        s.book.films=serde_json::from_value(json!({"demo":{"duration_ms":2000,"fade_ms":200,"camera":[{"at":0,"offset":[0,1,0],"yaw":170,"pitch":0},{"at":1000,"offset":[2,3,4],"yaw":-170,"pitch":10}],"subtitles":[{"at":500,"end":1200,"speaker":"a","line":"你好"}],"sounds":[{"at":0,"sound":"minecraft:bell","volume":1,"pitch":1},{"at":500,"offset":[0,2,0],"sound":"minecraft:bell","volume":1,"pitch":1}]}})).unwrap();
++        assert!(s.book.validate_quests(&mut s.progress).is_ok());
++        let a: Vec<Effect> = serde_json::from_value(json!([{"film":"demo"}])).unwrap();
++        assert!(s.book.check_effects(&a));
++        let mut out = Output::default();
++        let mut p = s.progress.clone();
++        s.apply(&mut p, &a, &mut out).unwrap();
++        assert!(!s.playing());
++        s.finish(p, out).unwrap();
++        let t = Instant::now();
++        let ms = |n| t + Duration::from_millis(n);
++        let pos = Some([10., 10., 10.]);
++        assert_eq!(s.film_tick(t, pos).len(), 1);
++        assert_eq!(s.caption().unwrap().0, 255);
++        assert!(s.film_tick(t, pos).is_empty());
++        assert_eq!(
++            s.film_tick(ms(500), Some([0.; 3]))[0].1,
++            Some([10., 12., 10.])
++        );
++        assert_eq!(s.shot(), Some(([11., 12., 12.], 180., 5.)));
++        assert_eq!(s.caption().unwrap().1.unwrap().0, "你好");
++        s.film_tick(ms(600), None);
++        assert!(s.shot().is_none());
++        s.film_tick(ms(5000), pos);
++        assert_eq!(s.shot().unwrap().1, 180.);
++        s.film_tick(ms(6500), pos);
++        assert!(!s.playing() && s.shot().is_none());
++        assert!(s.preview_film("demo"));
++        assert_eq!(s.film_tick(t, pos).len(), 1);
++        assert_eq!(s.film_tick(ms(1100), pos).len(), 1);
++        assert_eq!(s.shot().unwrap().0, [12., 13., 14.]);
++        s.skip();
++        assert!(!s.playing());
++        assert!(!Story::load(&root, "demo".into()).unwrap().playing());
++        s.book.films.get_mut("demo").unwrap().sounds[0].volume = 2.;
++        assert!(s.book.validate_quests(&mut s.progress).is_err());
+         fs::remove_dir_all(root).unwrap();
+     }
+     fn mission(tag: &str) -> (PathBuf, Story) {
+@@ -1276,6 +1320,7 @@
+     Message(String),
+     Reward(Grant),
+     Sound(String),
++    Film(String),
+     Order(String, super::behavior::Order),
+ }
+ #[derive(Deserialize)]
+@@ -1329,6 +1374,7 @@
+ }
+ #[derive(Default)]
+ struct Runtime {
++    play: Playback,
+     blocked: std::collections::BTreeSet<String>,
+     facts: Facts,
+     stats: std::collections::BTreeSet<(String, String)>,
+@@ -1339,6 +1385,7 @@
+ }
+ #[derive(Default)]
+ struct Output {
++    films: Vec<String>,
+     messages: Vec<String>,
+     sounds: Vec<String>,
+     orders: Vec<(String, super::behavior::Order)>,
+@@ -1560,6 +1607,7 @@
+                 Effect::Mood(k, _) => self.characters.contains_key(k),
+                 Effect::Message(s) => text(s, 160),
+                 Effect::Reward(g) => g.valid(),
++                Effect::Film(k) => self.films.contains_key(k),
+                 Effect::Sound(k) => resource(k),
+                 Effect::Order(k, o) => self.bindings.get(k).is_some_and(|a| {
+                     a.behavior.decisions
+@@ -1577,6 +1625,9 @@
+             })
+     }
+     fn validate_quests(&self, p: &mut Progress) -> Checked<Runtime> {
++        if self.films.len() > 64 || self.films.iter().any(|(k, f)| !id(k) || !f.valid(self)) {
++            return Err("演出时间、角色或资源配置无效".into());
++        }
+         if self
+             .sensitivity
+             .iter()
+@@ -1800,6 +1851,7 @@
+                     ));
+                 }
+                 Effect::Message(s) => out.messages.push(s.clone()),
++                Effect::Film(k) => out.films.push(k.clone()),
+                 Effect::Sound(k) => out.sounds.push(k.clone()),
+                 Effect::Order(k, o) => out.orders.push((k.clone(), o.clone())),
+             }
+@@ -1808,6 +1860,14 @@
+     }
+     fn finish(&mut self, p: Progress, out: Output) -> Checked<()> {
+         self.commit(p)?;
++        for k in out.films {
++            if self.runtime.play.queue.len() < 16 {
++                self.runtime.play.queue.push_back(k)
++            } else {
++                self.runtime.notices.push("演出队列已满".into());
++                break;
++            }
++        }
+         self.runtime.notices.extend(out.messages);
+         self.runtime.sounds.extend(out.sounds);
+         self.runtime.orders.extend(out.orders);
+@@ -2496,3 +2556,186 @@
+         Ok(())
+     }
+ }
++
++// Story cinematics are local presentation only. No gameplay effects in the clock.
++#[derive(Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Film {
++    duration_ms: u32,
++    #[serde(default)]
++    camera: Vec<Keyframe>,
++    #[serde(default)]
++    subtitles: Vec<Caption>,
++    #[serde(default)]
++    sounds: Vec<Cue>,
++    #[serde(default)]
++    fade_ms: u32,
++}
++#[derive(Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Keyframe {
++    at: u32,
++    offset: [f64; 3],
++    yaw: f32,
++    pitch: f32,
++    #[serde(default)]
++    cut: bool,
++}
++#[derive(Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Caption {
++    at: u32,
++    end: u32,
++    line: String,
++    speaker: Option<String>,
++}
++#[derive(Deserialize, Clone)]
++#[serde(deny_unknown_fields)]
++pub(super) struct Cue {
++    at: u32,
++    pub sound: String,
++    pub volume: f32,
++    pub pitch: f32,
++    offset: Option<[f64; 3]>,
++}
++impl Film {
++    fn valid(&self, b: &Book) -> bool {
++        let d = self.duration_ms;
++        let bounded = |v: [f64; 3]| v.iter().all(|n| n.is_finite() && n.abs() <= 32.);
++        (100..=120000).contains(&d)
++            && self.fade_ms <= d / 2
++            && self.camera.len() <= 128
++            && self.subtitles.len() <= 128
++            && self.sounds.len() <= 64
++            && self.camera.first().is_none_or(|k| k.at == 0)
++            && self.camera.windows(2).all(|w| w[0].at < w[1].at)
++            && self.camera.iter().all(|k| {
++                k.at <= d && bounded(k.offset) && k.pitch.abs() <= 90. && k.yaw.abs() <= 360.
++            })
++            && self.subtitles.windows(2).all(|w| w[0].end <= w[1].at)
++            && self.subtitles.iter().all(|c| {
++                c.at < c.end
++                    && c.end <= d
++                    && text(&c.line, 96)
++                    && c.speaker
++                        .as_ref()
++                        .is_none_or(|s| b.characters.contains_key(s))
++            })
++            && self.sounds.windows(2).all(|w| w[0].at <= w[1].at)
++            && self.sounds.iter().all(|s| {
++                s.at < d
++                    && resource(&s.sound)
++                    && (0.0..=1.).contains(&s.volume)
++                    && (0.5..=2.).contains(&s.pitch)
++                    && s.offset.is_none_or(bounded)
++            })
++    }
++    fn pose(&self, ms: u32, origin: [f64; 3]) -> Option<([f64; 3], f32, f32)> {
++        let i = self.camera.partition_point(|k| k.at <= ms);
++        let a = self.camera.get(i.checked_sub(1)?)?;
++        let b = self.camera.get(i).filter(|k| !k.cut).unwrap_or(a);
++        let t = f64::from(ms - a.at) / f64::from((b.at - a.at).max(1));
++        let t = t.min(1.);
++        let t = t * t * (3. - 2. * t);
++        let pos =
++            std::array::from_fn(|j| origin[j] + a.offset[j] + t * (b.offset[j] - a.offset[j]));
++        let yaw = (b.yaw - a.yaw + 180.).rem_euclid(360.) - 180.;
++        Some((
++            pos,
++            a.yaw + yaw * t as f32,
++            a.pitch + (b.pitch - a.pitch) * t as f32,
++        ))
++    }
++}
++#[derive(Default)]
++struct Playback {
++    queue: std::collections::VecDeque<String>,
++    last: Option<std::time::Instant>,
++    elapsed: std::time::Duration,
++    origin: Option<[f64; 3]>,
++    next: usize,
++}
++impl Story {
++    pub(super) fn skip(&mut self) {
++        self.runtime.play = Playback::default()
++    }
++    pub(super) fn playing(&self) -> bool {
++        !self.runtime.play.queue.is_empty()
++    }
++    pub(super) fn preview_film(&mut self, key: &str) -> bool {
++        if !self.book.films.contains_key(key) || self.playing() {
++            return false;
++        }
++        self.runtime.play.queue.push_back(key.into());
++        true
++    }
++    pub(super) fn film_tick(
++        &mut self,
++        now: std::time::Instant,
++        pos: Option<[f64; 3]>,
++    ) -> Vec<(Cue, Option<[f64; 3]>)> {
++        let p = &mut self.runtime.play;
++        let Some(key) = p.queue.front() else {
++            return vec![];
++        };
++        let Some(pos) = pos else {
++            p.last = None;
++            return vec![];
++        };
++        let origin = *p.origin.get_or_insert(pos);
++        let f = &self.book.films[key];
++        if let Some(last) = p.last.replace(now) {
++            p.elapsed += now.saturating_duration_since(last)
++        }
++        let ms = p.elapsed.as_millis();
++        if ms >= u128::from(f.duration_ms) {
++            p.queue.pop_front();
++            *p = Playback {
++                queue: std::mem::take(&mut p.queue),
++                ..Default::default()
++            };
++            return vec![];
++        }
++        let mut sounds = vec![];
++        while let Some(s) = f.sounds.get(p.next).filter(|s| u128::from(s.at) <= ms) {
++            p.next += 1;
++            sounds.push((
++                s.clone(),
++                s.offset.map(|v| std::array::from_fn(|i| origin[i] + v[i])),
++            ))
++        }
++        sounds
++    }
++    fn current_film(&self) -> Option<(&Film, u32)> {
++        let p = &self.runtime.play;
++        p.last?;
++        Some((
++            &self.book.films[p.queue.front()?],
++            p.elapsed.as_millis() as u32,
++        ))
++    }
++    pub(super) fn shot(&self) -> Option<([f64; 3], f32, f32)> {
++        let (f, t) = self.current_film()?;
++        f.pose(t, self.runtime.play.origin?)
++    }
++    pub(super) fn caption(&self) -> Option<(u8, Option<(&str, Option<&str>)>)> {
++        let (f, t) = self.current_film()?;
++        let fade = f.fade_ms;
++        let alpha = if fade == 0 {
++            0
++        } else {
++            255 * fade.saturating_sub(t.min(f.duration_ms - t)) / fade
++        };
++        let c = f
++            .subtitles
++            .iter()
++            .find(|c| c.at <= t && t < c.end)
++            .map(|c| {
++                (
++                    c.line.as_str(),
++                    c.speaker.as_ref().map(|s| self.book.characters[s].as_str()),
++                )
++            });
++        Some((alpha as u8, c))
++    }
++}
+diff --git a/crates/horizon-client/src/game/runtime/ai.rs b/crates/horizon-client/src/game/runtime/ai.rs
+--- a/crates/horizon-client/src/game/runtime/ai.rs
++++ b/crates/horizon-client/src/game/runtime/ai.rs
+@@ -377,6 +377,18 @@
+             || task.starts_with("claim ")
+         {
+             self.quest_input(task);
++            return true;
++        }
++        if task == "skip" || task.starts_with("film ") {
++            if let Some(s) = &mut self.ai.story {
++                if task == "skip" {
++                    s.skip()
++                } else if !s.preview_film(task[5..].trim()) {
++                    self.ai_notice("演出不存在或正在播放")
++                }
++            } else {
++                self.ai_notice("请先加载剧情")
++            }
+             return true;
+         }
+         if task == "relations" {
+@@ -977,6 +989,7 @@
+         self.poll_creation();
+         if self.ai.story.is_some() && self.ai.dimension != self.dim.id() {
+             self.ai.chatter = None;
++            self.ai.story.as_mut().unwrap().skip();
+             self.ai.story.as_ref().unwrap().cancel_orders();
+             if self.ai.composing {
+                 self.close_chat(super::chat::ChatExit::Done);
+@@ -1021,6 +1034,29 @@
+                 Err(e) => self.ai_notice(&e),
+             }
+             return;
++        }
++        if self.ai.story.as_ref().is_some_and(|s| s.playing()) {
++            self.ai.chatter = None;
++            let live = self.screen == Screen::Playing
++                && self.focused
++                && !self.pause
++                && !self.dialog_open()
++                && !self.remote_loading()
++                && self.sleeping.is_none();
++            let pos = self
++                .player
++                .as_ref()
++                .filter(|_| live)
++                .map(|p| [p.position.x, p.position.y, p.position.z]);
++            let s = self.ai.story.as_mut().unwrap();
++            let cues = s.film_tick(Instant::now(), pos);
++            let playing = s.playing();
++            for (c, at) in cues {
++                self.audio.play(&c.sound, at, c.volume, c.pitch);
++            }
++            if playing {
++                return;
++            }
+         }
+         if self.ai.chatter.is_some()
+             && (self.ai.open

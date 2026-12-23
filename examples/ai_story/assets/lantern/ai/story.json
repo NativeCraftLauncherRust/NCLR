@@ -34,6 +34,9 @@
             },
             {
               "message": "带一支火把前往旧码头。"
+            },
+            {
+              "film": "lantern"
             }
           ]
         },
@@ -461,5 +464,76 @@
   "sensitivity": {
     "lin": 80,
     "keeper": 130
+  },
+  "films": {
+    "lantern": {
+      "duration_ms": 6400,
+      "fade_ms": 450,
+      "camera": [
+        {
+          "at": 0,
+          "offset": [
+            0,
+            1.65,
+            0
+          ],
+          "yaw": -30,
+          "pitch": 8
+        },
+        {
+          "at": 3200,
+          "offset": [
+            0,
+            2.6,
+            -1
+          ],
+          "yaw": 0,
+          "pitch": -6
+        },
+        {
+          "at": 6400,
+          "offset": [
+            0,
+            1.7,
+            0
+          ],
+          "yaw": 30,
+          "pitch": 3
+        }
+      ],
+      "subtitles": [
+        {
+          "at": 450,
+          "end": 2900,
+          "speaker": "lin",
+          "line": "你听，雾里的汽笛又响了。"
+        },
+        {
+          "at": 3100,
+          "end": 5950,
+          "speaker": "lin",
+          "line": "把火把带去旧码头，我在这里等你。"
+        }
+      ],
+      "sounds": [
+        {
+          "at": 480,
+          "sound": "minecraft:block.bell.use",
+          "volume": 0.65,
+          "pitch": 0.7,
+          "offset": [
+            0,
+            1,
+            4
+          ]
+        },
+        {
+          "at": 3100,
+          "sound": "minecraft:item.flintandsteel.use",
+          "volume": 0.8,
+          "pitch": 1.0
+        }
+      ]
+    }
   }
 }
