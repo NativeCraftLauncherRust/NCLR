@@ -3,7 +3,8 @@
   "start": "pier",
   "characters": {
     "lin": "林舟",
-    "ferry": "阿渡"
+    "ferry": "阿渡",
+    "keeper": "苏遥"
   },
   "scenes": {
     "pier": {
@@ -104,6 +105,16 @@
       "speaker": "ferry",
       "line": "你在旧码头捡到了那盏灯。灯罩内侧刻着你的名字。",
       "choices": []
+    },
+    "keeper_intro": {
+      "speaker": "keeper",
+      "line": "见到林舟的话，替我问问他，灯油为什么一天都没少。",
+      "choices": [
+        {
+          "label": "回去找林舟",
+          "next": "pier"
+        }
+      ]
     }
   },
   "auto_start": true,
@@ -164,6 +175,105 @@
             6
           ]
         ]
+      }
+    },
+    "keeper": {
+      "uuid": "f49593ee-97bf-4dc2-8a73-bd6f7c131b92",
+      "spawn": {
+        "dimension": "minecraft:overworld",
+        "kind": "minecraft:villager",
+        "at": [
+          4,
+          64,
+          2
+        ]
+      },
+      "behavior": {
+        "dimension": "minecraft:overworld",
+        "decisions": true,
+        "bread": true,
+        "places": {
+          "灯塔": [
+            4,
+            64,
+            2
+          ],
+          "餐桌": [
+            4,
+            64,
+            5
+          ],
+          "码头": [
+            1,
+            64,
+            1
+          ],
+          "住所": [
+            7,
+            64,
+            4
+          ]
+        },
+        "schedule": [
+          {
+            "at": 0,
+            "place": "灯塔",
+            "activity": "点检灯油"
+          },
+          {
+            "at": 6000,
+            "place": "餐桌",
+            "activity": "午餐",
+            "meal": true
+          },
+          {
+            "at": 7000,
+            "place": "码头",
+            "activity": "核对船票"
+          },
+          {
+            "at": 12000,
+            "place": "灯塔",
+            "activity": "点灯"
+          },
+          {
+            "at": 13500,
+            "place": "住所",
+            "activity": "休息",
+            "sleep": true
+          }
+        ]
+      },
+      "greetings": [
+        {
+          "id": "welcome",
+          "radius": 8,
+          "cooldown": 1200,
+          "once": true,
+          "approach": true,
+          "model": true,
+          "line": "我是守灯人苏遥。今晚若看见两盏灯，别急着上船。"
+        },
+        {
+          "id": "rain",
+          "radius": 8,
+          "cooldown": 3600,
+          "when": {
+            "rain": true
+          },
+          "line": "把船票收好，雨会洗掉上面的日期。"
+        },
+        {
+          "id": "tickets",
+          "radius": 6,
+          "cooldown": 6000,
+          "activity": "核对船票",
+          "line": "怎么多出了一张明天的票？",
+          "model": true
+        }
+      ],
+      "routes": {
+        "pier": "keeper_intro"
       }
     }
   },

@@ -1,0 +1,1229 @@
+diff --git a/crates/horizon-client/src/game/runtime/ai/ui.rs b/crates/horizon-client/src/game/runtime/ai/ui.rs
+--- a/crates/horizon-client/src/game/runtime/ai/ui.rs
++++ b/crates/horizon-client/src/game/runtime/ai/ui.rs
+@@ -58,6 +58,7 @@
+         };
+         match self.ai.story.as_mut().unwrap().interact(&actor) {
+             Ok(true) => {
++                self.ai.chatter = None;
+                 self.ai.pending = None;
+                 self.ai.question = None;
+                 self.ai.message = None;
+diff --git a/crates/horizon-client/src/game/world/integrated.rs b/crates/horizon-client/src/game/world/integrated.rs
+--- a/crates/horizon-client/src/game/world/integrated.rs
++++ b/crates/horizon-client/src/game/world/integrated.rs
+@@ -346,6 +346,66 @@
+             let _ = tx.send(result.is_some());
+         })
+     }
++    pub(super) fn create_actor(
++        &self,
++        c: super::ai::story::Creation,
++        tx: std::sync::mpsc::Sender<bool>,
++    ) -> bool {
++        self.post(move |g| {
++            let ready = g.in_owner_level(|g| {
++                let Some(owner) = g.serving.as_ref().and_then(|s| s.quest_owner()) else {
++                    return false;
++                };
++                let [x, y, z] = c.spec.at;
++                let present = g.lan.as_ref().is_some_and(|h| {
++                    h.hub.guests.iter().any(|v| {
++                        v.uuid == owner && v.placed && !v.released && v.dimension == g.dim.id()
++                    })
++                });
++                if !present
++                    || g.dim.id() != c.spec.dimension
++                    || !g.world.chunks.contains_key(&(x >> 4, z >> 4))
++                {
++                    return false;
++                }
++                if let Some(target) = g.target_with_uuid(c.words()) {
++                    let crate::game::commands::Target::Mob(id) = target else {
++                        return false;
++                    };
++                    return g.mobs.iter().any(|m| {
++                        m.id == id
++                            && m.kind.id == c.spec.kind
++                            && m.custom_name.as_deref() == Some(c.name.as_str())
++                    });
++                }
++                let reg = &g.pack.assets.registry;
++                let floors = [
++                    "stone",
++                    "grass_block",
++                    "dirt",
++                    "cobblestone",
++                    "oak_planks",
++                    "stone_bricks",
++                    "gold_block",
++                    "sand",
++                    "spruce_planks",
++                    "gravel",
++                ];
++                let air = (0..3)
++                    .all(|dy| reg.default_state("minecraft:air") == Some(g.world.block(x, y + dy, z)));
++                let floor = floors.iter().any(|k| {
++                    reg.default_state(&format!("minecraft:{k}")) == Some(g.world.block(x, y - 1, z))
++                });
++                if !air || !floor {
++                    return false;
++                }
++                let at = [x as f64 + 0.5, y as f64, z as f64 + 0.5];
++                let result = g.summon_with_nbt(&c.spec.kind, at, &c.tag());
++                matches!(result, Ok(Some(crate::game::commands::Target::Mob(_))))
++            });
++            let _ = tx.send(ready);
++        })
++    }
+     pub(super) fn set_story_rules(&self, rules: Option<Arc<Vec<super::ai::behavior::Rule>>>) {
+         *self.flags.story.lock().unwrap_or_else(|e| e.into_inner()) = rules;
+     }
+diff --git a/crates/horizon-client/src/game/runtime/ai/behavior.rs b/crates/horizon-client/src/game/runtime/ai/behavior.rs
+--- a/crates/horizon-client/src/game/runtime/ai/behavior.rs
++++ b/crates/horizon-client/src/game/runtime/ai/behavior.rs
+@@ -3,6 +3,9 @@
+ #[derive(Clone, Default, Deserialize)]
+ #[serde(default, deny_unknown_fields)]
+ pub(in crate::game) struct Behavior {
++    pub schedule: Vec<Slot>,
++    #[serde(skip)]
++    pub speaking: bool,
+     pub decisions: bool,
+     pub bread: bool,
+     pub auto_aid: bool,
+@@ -17,7 +20,17 @@
+ }
+ impl Behavior {
+     pub fn valid(&self) -> bool {
+-        (!self.auto_aid || (self.decisions && self.bread))
++        self.schedule.len() <= 24
++            && self.schedule.windows(2).all(|v| v[0].at < v[1].at)
++            && self.schedule.iter().all(|s| {
++                s.at < 24000
++                    && (!s.meal || (self.bread && !s.sleep))
++                    && self.places.contains_key(&s.place)
++                    && !s.activity.trim().is_empty()
++                    && s.activity.len() <= 64
++                    && !s.activity.chars().any(char::is_control)
++            })
++            && (!self.auto_aid || (self.decisions && self.bread))
+             && self.places.len() <= 32
+             && (self.places.is_empty()
+                 || (!self.dimension.is_empty() && self.dimension.len() <= 96))
+@@ -35,7 +48,13 @@
+             })
+     }
+     pub fn active(&self) -> bool {
+-        self.decisions || self.follow || self.ranged || self.defend || !self.patrol.is_empty()
++        self.speaking
++            || !self.schedule.is_empty()
++            || self.decisions
++            || self.follow
++            || self.ranged
++            || self.defend
++            || !self.patrol.is_empty()
+     }
+ }
+ #[derive(Clone)]
+@@ -47,6 +66,7 @@
+ }
+ #[derive(Default, Debug)]
+ pub(in crate::game) struct Motion {
++    pub slot: Option<u16>,
+     pub cursor: usize,
+     pub following: bool,
+     pub route: Option<[f64; 3]>,
+@@ -196,6 +216,8 @@
+     pub notice: Option<&'static str>,
+     pub pickup: bool,
+     pub next_aid: i64,
++    pub meal: Option<(i64, u16)>,
++    pub approach: u16,
+     pub previous_health: Option<f32>,
+ }
+ impl Link {
+@@ -243,3 +265,27 @@
+         true
+     }
+ }
++
++#[derive(Clone, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub(in crate::game) struct Slot {
++    pub at: u16,
++    pub place: String,
++    pub activity: String,
++    #[serde(default)]
++    pub sleep: bool,
++    #[serde(default)]
++    pub meal: bool,
++}
++impl Behavior {
++    pub fn slot(&self, dim: &str, time: i64) -> Option<&Slot> {
++        if self.dimension != dim {
++            return None;
++        }
++        self.schedule
++            .iter()
++            .rev()
++            .find(|s| s.at <= time.rem_euclid(24000) as u16)
++            .or_else(|| self.schedule.last())
++    }
++}
+diff --git a/crates/horizon-client/src/game/runtime/ai/driver.rs b/crates/horizon-client/src/game/runtime/ai/driver.rs
+--- a/crates/horizon-client/src/game/runtime/ai/driver.rs
++++ b/crates/horizon-client/src/game/runtime/ai/driver.rs
+@@ -206,7 +206,15 @@
+         if now.saturating_add(40) < state.next_hit || now.saturating_add(40) < state.next_path {
+             *state = Motion::default()
+         }
+-        let mut link = if b.decisions {
++        let slot = b.slot(p.dim, w.day_time);
++        if state.slot != slot.map(|s| s.at) {
++            state.slot = slot.map(|s| s.at);
++            state.next_path = now;
++            state.route = None;
++            m.nav_stop();
++        }
++        let mut approach = false;
++        let mut link = if b.decisions || b.speaking || slot.is_some() {
+             b.link.lock().ok()
+         } else {
+             None
+@@ -218,7 +226,9 @@
+                 .as_ref()
+                 .is_some_and(|(_, d, id, _)| *d != p.dim || *id != m.id)
+             {
++                let meal = l.meal;
+                 **l = Default::default();
++                l.meal = meal;
+                 state.route = None;
+                 m.nav_stop();
+             }
+@@ -248,7 +258,7 @@
+                 let nearby=w.others.iter().filter(visible).take(12).map(|o|serde_json::json!({"kind":o.kind.id,"hostile":o.hostile,"health":o.health,"distance":dist(pos,xyz(o.position)).sqrt().round()})).collect::<Vec<_>>();
+                 let hurt = l.previous_health.is_some_and(|h| player.health < h);
+                 l.previous_health = Some(player.health);
+-                let view = serde_json::json!({"sprinting":player.sprinting,"sneaking":player.sneaking,"player_hurt":hurt,"time":w.day_time.rem_euclid(24000),"rain":w.raining,"thunder":w.thundering,"health":m.health,"holding":m.extra.main_hand_id(),"player_health":player.health,"player_hand":player.main_hand.as_deref(),"player_distance":dist(pos,owner).sqrt().round(),"nearby":nearby});
++                let view = serde_json::json!({"combat":state.target.is_some(),"activity":slot.map(|s|&s.activity),"asleep":horizon_client::mobs::villager::sleeping(m),"visible":dist(pos,owner)<=256.&&w.line_of_sight(Vec3::new(pos[0],eye,pos[2]),Vec3::new(owner[0],owner[1]+1.5,owner[2])),"sprinting":player.sprinting,"sneaking":player.sneaking,"player_hurt":hurt,"time":w.day_time.rem_euclid(24000),"rain":w.raining,"thunder":w.thundering,"health":m.health,"holding":m.extra.main_hand_id(),"player_health":player.health,"player_hand":player.main_hand.as_deref(),"player_distance":dist(pos,owner).sqrt().round(),"nearby":nearby});
+                 l.seen = Some((std::time::Instant::now(), p.dim, m.id, view));
+             }
+             if b.auto_aid
+@@ -368,6 +378,14 @@
+                 v["health"] = serde_json::json!(m.health);
+             }
+             order = l.order.clone();
++            if l.approach > 0 {
++                if order == Order::Resume && (6.25..=256.).contains(&dist(pos, owner)) {
++                    approach = true;
++                    l.approach -= 1;
++                } else {
++                    l.approach = 0
++                }
++            }
+             if l.result == "已接收" {
+                 let result = match order {
+                     Order::Wait => "已停止并等待",
+@@ -381,6 +399,21 @@
+             }
+         }
+         drop(link);
++        if b.speaking
++            && !b.decisions
++            && b.schedule.is_empty()
++            && !b.defend
++            && !b.follow
++            && !b.ranged
++            && b.patrol.is_empty()
++            && !approach
++        {
++            if state.route.take().is_some() {
++                m.nav_stop()
++            }
++            return false;
++        }
++
+         let mut goal = None;
+         let mut engaging = false;
+         if matches!(order, Order::Resume | Order::Guard)
+@@ -493,6 +526,12 @@
+                 state.next_path = now;
+             }
+             goal = match order {
++                Order::Resume if approach => Some(owner),
++                Order::Resume if slot.is_some() => {
++                    let at = b.places[&slot.unwrap().place];
++                    let t = [at[0] as f64 + 0.5, at[1] as f64, at[2] as f64 + 0.5];
++                    (dist(pos, t) > 2.25).then_some(t)
++                }
+                 Order::Resume => state.destination(b, p.dim, pos, owner),
+                 Order::Follow | Order::Guard => {
+                     state.following = dist(owner, pos) > if state.following { 6.25 } else { 16. };
+@@ -500,6 +539,65 @@
+                 }
+                 _ => directed,
+             };
++        }
++        if !engaging
++            && !approach
++            && goal.is_none()
++            && order == Order::Resume
++            && let Some(s) = slot.filter(|s| s.meal)
++        {
++            let key = (
++                w.day_time.div_euclid(24000)
++                    - i64::from(w.day_time.rem_euclid(24000) < i64::from(s.at)),
++                s.at,
++            );
++            if b.link.lock().is_ok_and(|l| l.meal != Some(key))
++                && m.health < m.attrs.max_health
++                && let Some(mut stack) = m
++                    .extra
++                    .main_hand_stack()
++                    .filter(|s| &*s.item == "minecraft:bread" && s.count > 0 && s.extra.is_none())
++                    .cloned()
++            {
++                let old = m.health;
++                m.heal(w.loop_context, 4.);
++                if m.health > old {
++                    if let Ok(mut l) = b.link.lock() {
++                        l.meal = Some(key)
++                    }
++                    stack.count -= 1;
++                    m.extra
++                        .set_main_hand_stack((stack.count > 0).then_some(stack));
++                }
++            }
++        }
++        if !b.schedule.is_empty()
++            && matches!(
++                m.kind.id.as_str(),
++                "minecraft:villager" | "minecraft:wandering_trader"
++            )
++        {
++            use horizon_client::mobs::villager;
++            let bed = slot
++                .filter(|s| s.sleep && !engaging && !approach && order == Order::Resume)
++                .map(|s| b.places[&s.place])
++                .filter(|&[x, y, z]| {
++                    w.block_name(x, y, z).ends_with("_bed")
++                        && w.prop(x, y, z, "part") == Some("head")
++                });
++            if villager::sleeping(m) {
++                if bed.is_some() && villager::sleeping_pos(m) == bed {
++                    return true;
++                }
++                villager::stop_sleeping(m, w, events);
++            }
++            if let Some(at) = bed
++                && goal.is_none()
++                && now.rem_euclid(20) == 0
++                && villager::start_sleeping(m, at, w, events)
++            {
++                return true;
++            }
+         }
+         if let Some(at) = goal {
+             if state.path_due(now, at, m.ai.nav.is_done()) {
+diff --git a/crates/horizon-client/src/game/runtime/ai/story.rs b/crates/horizon-client/src/game/runtime/ai/story.rs
+--- a/crates/horizon-client/src/game/runtime/ai/story.rs
++++ b/crates/horizon-client/src/game/runtime/ai/story.rs
+@@ -99,6 +99,9 @@
+ #[derive(Deserialize)]
+ #[serde(deny_unknown_fields)]
+ struct Binding {
++    spawn: Option<Spawn>,
++    #[serde(default)]
++    greetings: Vec<Greeting>,
+     #[serde(default)]
+     behavior: super::behavior::Behavior,
+     name: Option<String>,
+@@ -116,6 +119,15 @@
+ #[derive(Clone, Default, serde::Serialize, Deserialize)]
+ #[serde(deny_unknown_fields)]
+ struct Progress {
++    #[serde(default)]
++    created: BTreeMap<String, bool>,
++    #[serde(default)]
++    meals: BTreeMap<String, (i64, u16)>,
++    #[serde(default)]
++    spoken: BTreeMap<String, i64>,
++    last_line: Option<i64>,
++    #[serde(default)]
++    orders: BTreeMap<String, super::behavior::Order>,
+     #[serde(default)]
+     journal: Journal,
+     #[serde(default)]
+@@ -189,7 +201,7 @@
+         drop(ids);
+         let base = format!("assets/{namespace}/ai");
+         let source = entry(&mut zip, &format!("{base}/story.json"), 262144)?;
+-        let book: Book = serde_json::from_str(&source).map_err(|e| {
++        let mut book: Book = serde_json::from_str(&source).map_err(|e| {
+             format!(
+                 "story.json 格式错误，第 {} 行第 {} 列",
+                 e.line(),
+@@ -242,13 +254,27 @@
+         }
+         let mut names = std::collections::BTreeSet::new();
+         let mut uuids = std::collections::BTreeSet::new();
+-        for (actor, b) in &book.bindings {
++        for (actor, b) in &mut book.bindings {
++            b.behavior.speaking = !b.greetings.is_empty();
+             let unique = match (&b.name, &b.uuid) {
+                 (Some(n), None) => text(n, 64) && names.insert(n),
+                 (None, Some(u)) => uuid(u).is_some_and(|v| uuids.insert(v)),
+                 _ => false,
+             };
+-            if !b.behavior.valid()
++            if b.spawn.as_ref().is_some_and(|s| {
++                b.uuid.as_deref().and_then(uuid).is_none_or(|v| v == 0)
++                    || !resource(&s.dimension)
++                    || !matches!(
++                        s.kind.as_str(),
++                        "minecraft:villager"
++                            | "minecraft:wandering_trader"
++                            | "minecraft:iron_golem"
++                    )
++                    || s.at[0].unsigned_abs() >= 30000000
++                    || s.at[2].unsigned_abs() >= 30000000
++                    || !(-2048..=2048).contains(&s.at[1])
++                    || (!b.behavior.dimension.is_empty() && s.dimension != b.behavior.dimension)
++            }) || !b.behavior.valid()
+                 || !unique
+                 || !book.characters.contains_key(actor)
+                 || b.routes.iter().any(|(from, to)| {
+@@ -312,6 +338,25 @@
+             return Err("剧情进度不兼容，已保留原文件".into());
+         }
+         let runtime = book.validate_quests(&mut progress)?;
++        for (k, b) in &book.bindings {
++            if let Ok(mut l) = b.behavior.link.lock() {
++                l.meal = progress.meals.get(k).copied();
++            }
++            if let Some(o) = progress.orders.get(k)
++                && matches!(
++                    o,
++                    super::behavior::Order::Follow
++                        | super::behavior::Order::Wait
++                        | super::behavior::Order::Go(_)
++                        | super::behavior::Order::Guard
++                )
++                && b.behavior.allow(&b.behavior.dimension, o, &Value::Null)
++                && let Ok(mut l) = b.behavior.link.lock()
++            {
++                l.order = o.clone();
++                l.changed = true;
++            }
++        }
+         Ok(Self {
+             runtime,
+             progress,
+@@ -353,7 +398,9 @@
+     pub(super) fn cancel_orders(&self) {
+         for b in self.book.bindings.values() {
+             if let Ok(mut l) = b.behavior.link.lock() {
++                let meal = l.meal;
+                 *l = Default::default();
++                l.meal = meal;
+             }
+         }
+     }
+@@ -460,7 +507,9 @@
+         );
+     }
+     pub(super) fn recall(&self) -> super::archive::Recall {
+-        let k = &self.scene().speaker;
++        self.recall_actor(&self.scene().speaker)
++    }
++    fn recall_actor(&self, k: &String) -> super::archive::Recall {
+         super::archive::Recall {
+             save: self.save.clone(),
+             actor: k.clone(),
+@@ -605,8 +654,10 @@
+         }
+         self.finish(p, out)
+     }
+-    fn commit(&mut self, mut p: Progress) -> Checked<()> {
+-        let actor = &self.scene().speaker;
++    fn commit(&mut self, p: Progress) -> Checked<()> {
++        self.commit_actor(p, &self.scene().speaker.clone())
++    }
++    fn commit_actor(&mut self, mut p: Progress, actor: &String) -> Checked<()> {
+         let mut page = None;
+         if let Some(lines) = p.memory.get_mut(actor)
+             && lines.len() >= super::archive::PAGE + 12
+@@ -619,13 +670,13 @@
+             page = Some((*n, archive));
+             *n += 1;
+         }
+-        let result = self.persist(&p, page.as_ref());
++        let result = self.persist(&p, page.as_ref(), actor);
+         if result.is_ok() {
+             self.progress = p;
+         }
+         result
+     }
+-    fn persist(&self, p: &Progress, page: Option<&(u32, Vec<String>)>) -> Checked<()> {
++    fn persist(&self, p: &Progress, page: Option<&(u32, Vec<String>)>, actor: &str) -> Checked<()> {
+         let next = serde_json::to_vec(&p).map_err(|_| "进度序列化失败")?;
+         if next.len() > 1048576 || p.memory.len() > 32 || p.fired.len() > 1024 {
+             return Err("进度已达到上限".into());
+@@ -640,7 +691,6 @@
+         let mut f = File::create_new(&tmp).map_err(|_| "无法创建进度临时文件，未推进剧情")?;
+         let result = f.write_all(&next).and_then(|_| f.sync_all());
+         drop(f);
+-        let actor = &self.scene().speaker;
+         if let Some((n, lines)) = page
+             && let Err(e) = super::archive::store(&self.save, actor, *n, lines)
+         {
+@@ -821,6 +871,114 @@
+         fs::remove_dir_all(root).unwrap();
+     }
+
++    #[test]
++    fn fixed_resident_reloads_without_duplication() {
++        let (root, _) = mission("residents");
++        let load = || Story::load(&root, "demo".into()).unwrap();
++        let mut s = load();
++        assert!(s.reserve_spawn("other", [0.; 3]).unwrap().is_none());
++        assert!(s.reserve_spawn("demo:world", [99.; 3]).unwrap().is_none());
++        let c = s.reserve_spawn("demo:world", [0.; 3]).unwrap().unwrap();
++        assert_eq!(c.words(), [0, 0, 0, 66]);
++        assert!(c.tag().contains("PersistenceRequired:1b"));
++        assert!(
++            load()
++                .reserve_spawn("demo:world", [0.; 3])
++                .unwrap()
++                .is_none()
++        );
++        s.spawned(c.key, false).unwrap();
++        assert!(s.reserve_spawn("demo:world", [0.; 3]).unwrap().is_none());
++        s.residents();
++        let c = s.reserve_spawn("demo:world", [0.; 3]).unwrap().unwrap();
++        s.spawned(c.key, true).unwrap();
++        let mut s = load();
++        assert!(s.reserve_spawn("demo:world", [0.; 3]).unwrap().is_none());
++        assert!(s.residents()[0].contains("已登记"));
++        let b = &s.book.bindings["b"].behavior;
++        b.link.lock().unwrap().meal = Some((7, 6000));
++        b.link.lock().unwrap().order = super::super::behavior::Order::Follow;
++        s.save_orders().unwrap();
++        let mut s = load();
++        assert_eq!(
++            s.book.bindings["b"].behavior.link.lock().unwrap().meal,
++            Some((7, 6000))
++        );
++        assert_eq!(
++            s.book.bindings["b"].behavior.link.lock().unwrap().order,
++            super::super::behavior::Order::Follow
++        );
++        s.book.bindings["b"].behavior.link.lock().unwrap().order =
++            super::super::behavior::Order::Give;
++        s.save_orders().unwrap();
++        assert_eq!(
++            load().book.bindings["b"]
++                .behavior
++                .link
++                .lock()
++                .unwrap()
++                .order,
++            super::super::behavior::Order::Resume
++        );
++        fs::remove_dir_all(root).unwrap()
++    }
++    #[test]
++    fn speech_is_local_to_visible_actor() {
++        let (root, _) = mission("speech");
++        let load = || Story::load(&root, "demo".into()).unwrap();
++        let mut s = load();
++        let see = |s: &Story, visible: bool, asleep: bool, distance: i32| {
++            s.book.bindings["b"].behavior.link.lock().unwrap().seen = Some((
++                std::time::Instant::now(),
++                "demo:world",
++                2,
++                json!({"visible":visible,"asleep":asleep,"player_distance":distance,"activity":"值班"}),
++            ));
++        };
++        for (v, a, d) in [(false, false, 1), (true, true, 1), (true, false, 15)] {
++            see(&s, v, a, d);
++            assert!(s.initiate("demo:world", [0.; 3]).unwrap().is_none());
++        }
++        see(&s, true, false, 3);
++        let line = s.initiate("demo:world", [0.; 3]).unwrap().unwrap();
++        assert_eq!(line.actor, "b");
++        assert!(s.say(&line, "other", "错位").unwrap().is_none());
++        assert_eq!(
++            s.say(&line, "demo:world", "早上好").unwrap().unwrap(),
++            "乙：早上好"
++        );
++        assert_eq!(
++            s.book.bindings["b"].behavior.link.lock().unwrap().approach,
++            100
++        );
++        assert_eq!(s.memory_count(), 0);
++        assert_eq!(s.progress.node, "start");
++        let mut s = load();
++        see(&s, true, false, 3);
++        assert_eq!(s.progress.memory["b"][0], "角色：早上好");
++        s.runtime.facts.tick = 599;
++        assert!(s.initiate("demo:world", [0.; 3]).unwrap().is_none());
++        s.runtime.facts.tick = 600;
++        assert!(s.initiate("demo:world", [0.; 3]).unwrap().is_some());
++        fs::remove_dir_all(root).unwrap()
++    }
++    #[test]
++    fn schedule_rollover_and_validation() {
++        let (root, s) = mission("schedule");
++        let b = &s.book.bindings["b"].behavior;
++        assert_eq!(b.slot("demo:world", 999).unwrap().activity, "休息");
++        assert_eq!(b.slot("demo:world", 1000).unwrap().activity, "值班");
++        assert_eq!(b.slot("demo:world", 37000).unwrap().activity, "休息");
++        assert!(b.slot("nether", 0).is_none());
++        let mut invalid = b.clone();
++        invalid.schedule[1].at = 999;
++        assert!(!invalid.valid());
++        invalid.schedule[1].at = 13000;
++        invalid.schedule[1].place = "no".into();
++        assert!(!invalid.valid());
++        fs::remove_dir_all(root).unwrap()
++    }
++
+     fn pack(root: &Path, next: &str) {
+         fs::create_dir_all(root.join("resourcepacks")).unwrap();
+         let mut z =
+@@ -829,7 +987,7 @@
+             .compression_method(zip::CompressionMethod::Stored);
+         z.start_file("assets/demo/ai/story.json", opts).unwrap();
+         let data = json!({"version":1,"start":"start","auto_start":true,
+-        "bindings":{"a":{"name":"甲","routes":{"end":"start"}},"b":{"uuid":"00000000-0000-0000-0000-000000000042","routes":{"start":"end"}}},
++        "bindings":{"a":{"name":"甲","routes":{"end":"start"}},"b":{"uuid":"00000000-0000-0000-0000-000000000042","spawn":{"at":[0,1,0],"dimension":"demo:world","kind":"minecraft:villager"},"behavior":{"decisions":true,"dimension":"demo:world","places":{"pier":[3,1,0],"home":[8,1,0]},"schedule":[{"at":1000,"place":"pier","activity":"值班"},{"at":13000,"place":"home","activity":"休息","sleep":true}]},"greetings":[{"id":"hello","line":"你好","radius":6,"cooldown":600,"activity":"值班","approach":true}],"routes":{"start":"end"}}},
+         "events":{"pier":{"from":"start","next":"end","enter":{"dimension":"d","center":[4,5,6],"radius":2}}},"characters":{"a":"甲","b":"乙"},"scenes":{
+             "start":{"speaker":"a","line":"开场","choices":[{"label":"离开","next":next,"near":{"dimension":"d","center":[0,1,2],"radius":3}}]},
+             "end":{"speaker":"b","line":"秘密"}
+@@ -1115,6 +1273,7 @@
+ }
+ #[derive(Default)]
+ struct Runtime {
++    blocked: std::collections::BTreeSet<String>,
+     facts: Facts,
+     stats: std::collections::BTreeSet<(String, String)>,
+     blocks: std::collections::BTreeSet<[i32; 3]>,
+@@ -1325,6 +1484,26 @@
+     }
+     fn validate_quests(&self, p: &mut Progress) -> Checked<Runtime> {
+         let mut r = Runtime::default();
++        for (k, b) in &self.bindings {
++            let mut ids = std::collections::BTreeSet::new();
++            if b.greetings.len() > 16
++                || b.greetings.iter().any(|g| {
++                    !id(&g.id)
++                        || !ids.insert(&g.id)
++                        || !text(&g.line, 160)
++                        || !(1..=16).contains(&g.radius)
++                        || !(200..=1728000).contains(&g.cooldown)
++                        || g.when
++                            .as_ref()
++                            .is_some_and(|w| !w.validate(self, &mut r, 0))
++                        || g.activity
++                            .as_ref()
++                            .is_some_and(|a| !b.behavior.schedule.iter().any(|s| s.activity == *a))
++                })
++            {
++                return Err(format!("角色 {k} 的主动对话配置无效"));
++            }
++        }
+         if self.quests.len() > 128 || self.variables.len() > 256 {
+             return Err("任务或变量过多".into());
+         }
+@@ -1648,3 +1827,263 @@
+         Ok(changed)
+     }
+ }
++#[derive(Clone, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub(in crate::game) struct Spawn {
++    pub dimension: String,
++    pub at: [i32; 3],
++    pub kind: String,
++}
++#[derive(Clone)]
++pub(in crate::game) struct Creation {
++    pub spec: Spawn,
++    pub key: String,
++    pub uuid: u128,
++    pub name: String,
++}
++impl Creation {
++    pub(in crate::game) fn tag(&self) -> String {
++        let [a, b, c, d] = self.words();
++        let mut name = self.name.replace('\\', "\\\\").replace('"', "\\\"");
++        name.retain(|c| !c.is_control());
++        format!(
++            r#"{{UUID:[I;{a},{b},{c},{d}],CustomName:"{name}",CustomNameVisible:1b,PersistenceRequired:1b}}"#
++        )
++    }
++    pub(in crate::game) fn words(&self) -> [i32; 4] {
++        std::array::from_fn(|i| (self.uuid >> (96 - i * 32)) as i32)
++    }
++}
++#[derive(Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Greeting {
++    id: String,
++    line: String,
++    when: Option<When>,
++    activity: Option<String>,
++    radius: u8,
++    cooldown: u32,
++    #[serde(default)]
++    once: bool,
++    #[serde(default)]
++    model: bool,
++    #[serde(default)]
++    approach: bool,
++}
++pub(super) struct Speech {
++    key: String,
++    approach: bool,
++    pub actor: String,
++    pub line: String,
++    pub model: bool,
++    pub entity: u32,
++    pub radius: u8,
++}
++impl Story {
++    pub(super) fn reserve_spawn(&mut self, dim: &str, pos: [f64; 3]) -> Checked<Option<Creation>> {
++        for (k, b) in &self.book.bindings {
++            let Some(spec) = &b.spawn else { continue };
++            let uid = b
++                .uuid
++                .as_deref()
++                .and_then(uuid)
++                .ok_or("生成角色缺少 UUID")?;
++            let key = format!("{uid:032x}");
++            if self.progress.created.contains_key(&key)
++                || spec.dimension != dim
++                || super::behavior::dist(pos, spec.at.map(f64::from)) > 32. * 32.
++                || self.runtime.blocked.contains(&key)
++            {
++                continue;
++            }
++            let c = Creation {
++                spec: spec.clone(),
++                key: key.clone(),
++                uuid: uid,
++                name: self.book.characters[k].clone(),
++            };
++            let mut p = self.progress.clone();
++            p.created.insert(key, false);
++            self.commit(p)?;
++            return Ok(Some(c));
++        }
++        Ok(None)
++    }
++    pub(super) fn spawned(&mut self, key: String, result: bool) -> Checked<()> {
++        let mut p = self.progress.clone();
++        if result {
++            p.created.insert(key, true);
++        } else {
++            p.created.remove(&key);
++            self.runtime.blocked.insert(key);
++        }
++        self.commit(p)
++    }
++    pub(super) fn residents(&mut self) -> Vec<String> {
++        self.runtime.blocked.clear();
++        let mut lines = Vec::new();
++        for (k, b) in &self.book.bindings {
++            let Some(spec) = &b.spawn else { continue };
++            let key = format!("{:032x}", b.uuid.as_deref().and_then(uuid).unwrap());
++            let status = match self.progress.created.get(&key) {
++                Some(true) => "已登记",
++                Some(false) => "生成未确认，请检查存档",
++                None => "待生成，靠近后重试",
++            };
++            let activity = b
++                .behavior
++                .link
++                .lock()
++                .ok()
++                .and_then(|l| {
++                    l.seen
++                        .as_ref()
++                        .filter(|v| v.0.elapsed().as_secs() < 3)
++                        .and_then(|v| v.3["activity"].as_str().map(String::from))
++                })
++                .unwrap_or_default();
++            lines.push(format!(
++                "{} · {status} · {} {:?} {activity}",
++                self.book.characters[k], spec.dimension, spec.at
++            ))
++        }
++        if lines.is_empty() {
++            lines.push("此地图没有自动生成角色".into())
++        }
++        lines
++    }
++    fn present(&self, k: &str, dim: &str) -> Option<(u32, Value)> {
++        let l = self.book.bindings.get(k)?.behavior.link.lock().ok()?;
++        let (t, d, id, v) = l.seen.as_ref()?;
++        if t.elapsed().as_secs() >= 2
++            || *d != dim
++            || v["visible"] != true
++            || v["asleep"] == true
++            || v["combat"] == true
++        {
++            return None;
++        }
++        Some((*id, v.clone()))
++    }
++    pub(super) fn initiate(&mut self, dim: &str, pos: [f64; 3]) -> Checked<Option<Speech>> {
++        let tick = self.runtime.facts.tick;
++        if self
++            .progress
++            .last_line
++            .is_some_and(|t| tick >= t && tick.saturating_sub(t) < 200)
++        {
++            return Ok(None);
++        }
++        let mut candidates = vec![];
++        for (k, b) in &self.book.bindings {
++            if b.greetings.is_empty() {
++                continue;
++            }
++            let Some((id, v)) = self.present(k, dim) else {
++                continue;
++            };
++            for g in &b.greetings {
++                let key = format!("{k}/{}", g.id);
++                let last = self.progress.spoken.get(&key).copied();
++                if last.is_some_and(|t| {
++                    g.once || (tick >= t && tick.saturating_sub(t) < i64::from(g.cooldown))
++                }) || v["player_distance"].as_f64().unwrap_or(100.) > f64::from(g.radius)
++                    || g.activity.as_ref().is_some_and(|a| v["activity"] != *a)
++                    || g.when.as_ref().is_some_and(|w| {
++                        !w.met(&self.progress, &self.runtime.facts, dim, pos, None)
++                    })
++                {
++                    continue;
++                }
++                candidates.push((last, key, k, g, id))
++            }
++        }
++        let Some((_, key, k, g, entity)) = candidates.into_iter().min_by_key(|v| v.0) else {
++            return Ok(None);
++        };
++        let speech = Speech {
++            key,
++            approach: g.approach,
++            actor: k.clone(),
++            line: g.line.clone(),
++            model: g.model,
++            entity,
++            radius: g.radius,
++        };
++        Ok(Some(speech))
++    }
++    pub(super) fn speech_context(
++        &self,
++        s: &Speech,
++        dim: &str,
++    ) -> Option<(Value, super::archive::Recall)> {
++        let (id, v) = self.present(&s.actor, dim)?;
++        if id != s.entity {
++            return None;
++        }
++        let k = &s.actor;
++        Some((
++            json!({"story":{"character":self.book.characters[k],"personality":self.personalities[k],"relationship":self.progress.bonds.get(k).copied().unwrap_or_default(),"observation":v,"scene":s.line}}),
++            self.recall_actor(k),
++        ))
++    }
++    pub(super) fn say(&mut self, s: &Speech, dim: &str, line: &str) -> Checked<Option<String>> {
++        let Some((id, v)) = self.present(&s.actor, dim) else {
++            return Ok(None);
++        };
++        if id != s.entity || v["player_distance"].as_f64().unwrap_or(100.) > f64::from(s.radius) {
++            return Ok(None);
++        }
++        let mut p = self.progress.clone();
++        p.last_line = Some(self.runtime.facts.tick);
++        p.spoken.insert(s.key.clone(), self.runtime.facts.tick);
++        p.memory
++            .entry(s.actor.clone())
++            .or_default()
++            .push(format!("角色：{line}").chars().take(400).collect());
++        self.commit_actor(p, &s.actor)?;
++        if s.approach
++            && let Ok(mut l) = self.book.bindings[&s.actor].behavior.link.lock()
++            && l.order == super::behavior::Order::Resume
++        {
++            l.approach = 100
++        }
++
++        Ok(Some(format!("{}：{line}", self.book.characters[&s.actor])))
++    }
++    pub(super) fn save_orders(&mut self) -> Checked<()> {
++        let mut p = None;
++        for (k, b) in &self.book.bindings {
++            if !b.behavior.decisions && b.behavior.schedule.is_empty() {
++                continue;
++            }
++            let Ok(l) = b.behavior.link.lock() else {
++                continue;
++            };
++            if let Some(meal) = l.meal
++                && self.progress.meals.get(k) != Some(&meal)
++            {
++                p.get_or_insert_with(|| self.progress.clone())
++                    .meals
++                    .insert(k.clone(), meal);
++            }
++            if !b.behavior.decisions {
++                continue;
++            }
++            use super::behavior::Order;
++            let o = match &l.order {
++                Order::Wait | Order::Follow | Order::Guard | Order::Go(_) => l.order.clone(),
++                _ => Order::Resume,
++            };
++            if self.progress.orders.get(k).cloned().unwrap_or_default() != o {
++                p.get_or_insert_with(|| self.progress.clone())
++                    .orders
++                    .insert(k.clone(), o);
++            }
++        }
++        if let Some(p) = p {
++            self.commit(p)?
++        }
++        Ok(())
++    }
++}
+diff --git a/crates/horizon-client/src/game/runtime/ai.rs b/crates/horizon-client/src/game/runtime/ai.rs
+--- a/crates/horizon-client/src/game/runtime/ai.rs
++++ b/crates/horizon-client/src/game/runtime/ai.rs
+@@ -238,6 +238,11 @@
+     pub(super) auto_folder: Option<String>,
+     automatic: bool,
+     next_check: Option<Instant>,
++    creation: Option<(String, Receiver<bool>)>,
++    chatter: Option<(story::Speech, Receiver<Response>, Instant)>,
++    proactive: bool,
++    quiet: bool,
++    next_chatter: Option<Instant>,
+     stats_rx: Option<Receiver<Option<std::collections::BTreeMap<String, i32>>>>,
+     stats_cache: std::collections::BTreeMap<String, i32>,
+     claim_rx: Option<(u64, story::Grant, Receiver<bool>)>,
+@@ -277,6 +282,12 @@
+             && self.death_time().is_none()
+     }
+     pub(super) fn ai_reset(&mut self) {
++        if let Some(s) = &mut self.ai.story
++            && let Err(e) = s.save_orders()
++        {
++            self.ai_notice(&e)
++        }
++
+         if let Some(server) = &self.integrated {
+             server.set_story_rules(None);
+         }
+@@ -322,6 +333,42 @@
+         }
+         if !self.ai_allowed() {
+             self.ai_notice("仅限未开放联机的单人世界，请检查禁用 AI 设置");
++            return true;
++        }
++        if task == "npcs" {
++            if let Some(s) = self.ai.story.as_mut() {
++                for line in s.residents() {
++                    self.ai_notice(&line)
++                }
++            } else {
++                self.ai_notice("请先加载剧情")
++            }
++            return true;
++        }
++        if let Some(mode) = task.strip_prefix("chatter ") {
++            self.ai.chatter = None;
++            match mode {
++                "off" => {
++                    self.ai.quiet = true;
++                    self.ai.proactive = false;
++                    self.ai_notice("已关闭主动对话")
++                }
++                "local" => {
++                    self.ai.quiet = false;
++                    self.ai.proactive = false;
++                    self.ai_notice("仅使用地图台词")
++                }
++                "ai" if self.ai.enabled && self.ai.story.is_some() => {
++                    self.ai.quiet = false;
++                    self.ai.proactive = true;
++                    self.ai_notice(
++                        "本次剧情允许主动对话发送人格、观察、台词与历史记忆，可能产生 API 费用",
++                    )
++                }
++                _ => {
++                    self.ai_notice("用法 /ai chatter off 或 local。先启用 AI 才能用 /ai chatter ai")
++                }
++            }
+             return true;
+         }
+         if task == "quests"
+@@ -345,6 +392,7 @@
+             return true;
+         }
+         if task == "forget" {
++            self.ai.chatter = None;
+             self.ai.pending = None;
+             self.ai.question = None;
+             self.ai.message = None;
+@@ -372,7 +420,7 @@
+             return true;
+         }
+         if task == "story" || task == "reload" {
+-            if self.ai.claim_rx.is_some() {
++            if self.ai.claim_rx.is_some() || self.ai.creation.is_some() {
+                 self.ai_notice("请等待动作处理完毕");
+                 return true;
+             }
+@@ -490,6 +538,7 @@
+     }
+
+     fn ai_request(&mut self, task: &str) {
++        self.ai.chatter = None;
+         self.ai.suggestion = None;
+         let test = task == "test";
+         self.ai.stamp = None;
+@@ -549,27 +598,43 @@
+                 }),
+             )
+         };
++        let question = (self.ai.story.is_some() && !test).then(|| prompt.clone());
++        let recall = self.ai.story.as_ref().filter(|_| !test).map(|s| s.recall());
++        if let Some(rx) = Self::worker(prompt, context, recall, test, false) {
++            self.ai.question = question;
++            self.ai.pending = Some(rx);
++            self.ai_notice("正在请求…");
++        } else {
++            self.ai_notice("上一次请求仍在结束或无法启动请求")
++        }
++    }
++    fn worker(
++        prompt: String,
++        context: Value,
++        recall: Option<archive::Recall>,
++        test: bool,
++        ambient: bool,
++    ) -> Option<Receiver<Response>> {
+         let path = Self::game_dir().join("nclr-ai.json");
+         let (tx, rx) = mpsc::channel();
+         // Keep one worker across stop/start cycles, even while a cancelled HTTP call drains.
+         use std::sync::atomic::{AtomicBool, Ordering};
+-        static BUSY: AtomicBool = AtomicBool::new(false);
+-        if BUSY.swap(true, Ordering::AcqRel) {
+-            self.ai_notice("上一次请求仍在结束，请稍后重试");
+-            return;
+-        }
+-        self.ai.question = (self.ai.story.is_some() && !test).then(|| prompt.clone());
+-        let recall = self.ai.story.as_ref().filter(|_| !test).map(|s| s.recall());
++        static PLAYER: AtomicBool = AtomicBool::new(false);
++        static SPEECH: AtomicBool = AtomicBool::new(false);
++        let busy = if ambient { &SPEECH } else { &PLAYER };
++        if busy.swap(true, Ordering::AcqRel) {
++            return None;
++        }
+         let worker = std::thread::Builder::new()
+             .name("AI".into())
+             .spawn(move || {
+-                struct Release;
++                struct Release(&'static AtomicBool);
+                 impl Drop for Release {
+                     fn drop(&mut self) {
+-                        BUSY.store(false, Ordering::Release);
++                        self.0.store(false, Ordering::Release);
+                     }
+                 }
+-                let _guard = Release;
++                let _guard = Release(busy);
+                 let mut result = request_with_memory(path, prompt, context, recall);
+                 if test && let Ok(a) = &mut result {
+                     a.action = None;
+@@ -577,11 +642,118 @@
+                 let _ = tx.send(result);
+             });
+         if worker.is_ok() {
+-            self.ai.pending = Some(rx);
+-            self.ai_notice("正在请求…");
++            Some(rx)
+         } else {
+-            BUSY.store(false, Ordering::Release);
+-            self.ai_notice("无法启动请求");
++            busy.store(false, Ordering::Release);
++            None
++        }
++    }
++    fn display_line(&mut self, s: story::Speech, line: Option<String>) {
++        if let Some(story) = &mut self.ai.story {
++            match story.say(&s, self.dim.id(), line.as_deref().unwrap_or(&s.line)) {
++                Ok(Some(line)) => self.ai_notice(&line),
++                Err(e) => self.ai_notice(&e),
++                _ => {}
++            }
++        }
++    }
++    fn poll_creation(&mut self) {
++        if let Some((_, rx)) = &self.ai.creation {
++            let result = match rx.try_recv() {
++                Ok(v) => Some(v),
++                Err(TryRecvError::Empty) => return,
++                Err(_) => None,
++            };
++            let (k, _) = self.ai.creation.take().unwrap();
++            if let Some(ok) = result
++                && let Some(s) = &mut self.ai.story
++            {
++                if let Err(e) = s.spawned(k, ok) {
++                    self.ai_notice(&e)
++                } else if !ok {
++                    self.ai_notice("角色生成点不可用，请检查地面和空间，用 /ai npcs 重试")
++                }
++            }
++        }
++    }
++    fn life_tick(&mut self) {
++        let dim = self.dim.id();
++        let Some(story) = self.ai.story.as_mut() else {
++            return;
++        };
++        if let Err(e) = story.save_orders() {
++            self.ai_notice(&e);
++            self.ai.next_check = Some(Instant::now() + Duration::from_secs(30));
++            return;
++        }
++        let Some(p) = &self.player else { return };
++        let pos = [p.position.x, p.position.y, p.position.z];
++        if self.ai.creation.is_none() {
++            match story.reserve_spawn(dim, pos) {
++                Ok(Some(c)) => {
++                    let (tx, rx) = mpsc::channel();
++                    let k = c.key.clone();
++                    if self
++                        .integrated
++                        .as_ref()
++                        .is_some_and(|server| server.create_actor(c, tx))
++                    {
++                        self.ai.creation = Some((k, rx))
++                    } else if let Err(e) = story.spawned(k, false) {
++                        self.ai_notice(&e)
++                    }
++                    return;
++                }
++                Err(e) => {
++                    self.ai_notice(&e);
++                    self.ai.next_check = Some(Instant::now() + Duration::from_secs(30));
++                    return;
++                }
++                _ => {}
++            }
++        }
++        if self.ai.quiet || self.ai.claim_rx.is_some() {
++            return;
++        }
++        if let Some((_, rx, t)) = &self.ai.chatter {
++            let line = match rx.try_recv() {
++                Ok(Ok(a)) => Some(a.reply),
++                Err(TryRecvError::Empty) if t.elapsed() < Duration::from_secs(25) => return,
++                _ => None,
++            };
++            let (s, _, _) = self.ai.chatter.take().unwrap();
++            self.display_line(s, line);
++            return;
++        }
++        let speech = match story.initiate(dim, pos) {
++            Ok(Some(s)) => s,
++            Ok(None) => return,
++            Err(e) => {
++                self.ai_notice(&e);
++                self.ai.next_check = Some(Instant::now() + Duration::from_secs(30));
++                return;
++            }
++        };
++        if speech.model
++            && self.ai.enabled
++            && self.ai.proactive
++            && self.ai.next_chatter.is_none_or(|t| Instant::now() >= t)
++            && let Some((context, recall)) = story.speech_context(&speech, dim)
++            && let Some(rx) = Self::worker(
++                format!(
++                    "根据观察和记忆主动对玩家说一句简短的话，主题为{}。只说台词，不执行动作。",
++                    speech.line
++                ),
++                context,
++                Some(recall),
++                false,
++                true,
++            )
++        {
++            self.ai.next_chatter = Some(Instant::now() + Duration::from_secs(60));
++            self.ai.chatter = Some((speech, rx, Instant::now()));
++        } else {
++            self.display_line(speech, None)
+         }
+     }
+     fn quest_feedback(&mut self) {
+@@ -797,7 +969,9 @@
+             self.ai_reset();
+             return;
+         }
++        self.poll_creation();
+         if self.ai.story.is_some() && self.ai.dimension != self.dim.id() {
++            self.ai.chatter = None;
+             self.ai.story.as_ref().unwrap().cancel_orders();
+             if self.ai.composing {
+                 self.close_chat(super::chat::ChatExit::Done);
+@@ -843,6 +1017,16 @@
+             }
+             return;
+         }
++        if self.ai.chatter.is_some()
++            && (self.ai.open
++                || self.pause
++                || !self.focused
++                || self.screen != Screen::Playing
++                || self.dialog_open()
++                || self.remote_loading())
++        {
++            self.ai.chatter = None;
++        }
+         if self.ai.story.is_some() && self.screen == Screen::Playing && self.focused && !self.pause
+         {
+             self.quest_feedback();
+@@ -863,12 +1047,14 @@
+                 && self.ai.next_check.is_none_or(|t| now >= t)
+             {
+                 self.ai.next_check = Some(now + Duration::from_millis(250));
+-                if !self.quest_snapshot() {
++                if self.dialog_open() || self.remote_loading() || !self.quest_snapshot() {
+                     return;
+                 }
++                self.life_tick();
+                 if let (Some(p), Some(story)) = (&self.player, self.ai.story.as_mut()) {
+                     match story.trigger(self.dim.id(), [p.position.x, p.position.y, p.position.z]) {
+                         Ok(true) => {
++                            self.ai.chatter = None;
+                             self.ai.message = None;
+                             self.ai.consent = false;
+                             self.ai.open = true;
+@@ -919,6 +1105,9 @@
+                                     && story.behavior().zip(self.ai.stamp.take()).is_some_and(
+                                         |(b, stamp)| b.submit(self.dim.id(), stamp, o),
+                                     );
++                                if accepted && story.save_orders().is_err() {
++                                    reply.push_str(" [指令未能存档]")
++                                }
+                                 reply.push_str(if accepted {
+                                     " [动作已提交]"
+                                 } else {

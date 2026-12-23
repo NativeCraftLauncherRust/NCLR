@@ -107,6 +107,7 @@ COMPAT_PATCH="$ROOT/patches/nclr-legacy-waterlogging.patch"
 compat_applied=false
 POINTER_PATCH="$ROOT/patches/nclr-menu-pointer.patch"
 CHAT_PATCH="$ROOT/patches/nclr-chat-keyboard.patch"
+RESIDENTS_PATCH="$ROOT/patches/nclr-ai-residents.patch"
 QUESTS_PATCH="$ROOT/patches/nclr-ai-quests.patch"
 DECISIONS_PATCH="$ROOT/patches/nclr-ai-decisions.patch"
 BONDS_PATCH="$ROOT/patches/nclr-ai-bonds.patch"
@@ -278,7 +279,9 @@ check_current_overlays() {
     if [ "$delivery_applied" = true ]; then
         set -- "$@" "$DELIVERY_PATCH"
     fi
-    if apply_horizon_patch --reverse --check "$QUESTS_PATCH" 2>/dev/null; then
+    if apply_horizon_patch --reverse --check "$RESIDENTS_PATCH" 2>/dev/null; then
+        set -- "$@" "$AI_PATCH" "$COMPANIONS_PATCH" "$BONDS_PATCH" "$DECISIONS_PATCH" "$QUESTS_PATCH" "$RESIDENTS_PATCH"
+    elif apply_horizon_patch --reverse --check "$QUESTS_PATCH" 2>/dev/null; then
         set -- "$@" "$AI_PATCH" "$COMPANIONS_PATCH" "$BONDS_PATCH" "$DECISIONS_PATCH" "$QUESTS_PATCH"
     elif apply_horizon_patch --reverse --check "$DECISIONS_PATCH" 2>/dev/null; then
         set -- "$@" "$AI_PATCH" "$COMPANIONS_PATCH" "$BONDS_PATCH" "$DECISIONS_PATCH"
@@ -621,20 +624,23 @@ fi
 if [ "$delivery_applied" = false ]; then
     apply_horizon_patch "$DELIVERY_PATCH"
 fi
-if ! apply_horizon_patch --reverse --check "$QUESTS_PATCH" 2>/dev/null; then
-    if ! apply_horizon_patch --reverse --check "$DECISIONS_PATCH" 2>/dev/null; then
-        if ! apply_horizon_patch --reverse --check "$BONDS_PATCH" 2>/dev/null; then
-            if ! apply_horizon_patch --reverse --check "$COMPANIONS_PATCH" 2>/dev/null; then
-                if ! apply_horizon_patch --reverse --check "$AI_PATCH" 2>/dev/null; then
-                    apply_horizon_patch "$AI_PATCH"
+if ! apply_horizon_patch --reverse --check "$RESIDENTS_PATCH" 2>/dev/null; then
+    if ! apply_horizon_patch --reverse --check "$QUESTS_PATCH" 2>/dev/null; then
+        if ! apply_horizon_patch --reverse --check "$DECISIONS_PATCH" 2>/dev/null; then
+            if ! apply_horizon_patch --reverse --check "$BONDS_PATCH" 2>/dev/null; then
+                if ! apply_horizon_patch --reverse --check "$COMPANIONS_PATCH" 2>/dev/null; then
+                    if ! apply_horizon_patch --reverse --check "$AI_PATCH" 2>/dev/null; then
+                        apply_horizon_patch "$AI_PATCH"
+                    fi
+                    apply_horizon_patch "$COMPANIONS_PATCH"
                 fi
-                apply_horizon_patch "$COMPANIONS_PATCH"
+                apply_horizon_patch "$BONDS_PATCH"
             fi
-            apply_horizon_patch "$BONDS_PATCH"
+            apply_horizon_patch "$DECISIONS_PATCH"
         fi
-        apply_horizon_patch "$DECISIONS_PATCH"
+        apply_horizon_patch "$QUESTS_PATCH"
     fi
-    apply_horizon_patch "$QUESTS_PATCH"
+    apply_horizon_patch "$RESIDENTS_PATCH"
 fi
 python3 "$ROOT/scripts/brand-client.py" "$HORIZON_DIR"
 
