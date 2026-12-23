@@ -79,3 +79,68 @@
 - bread 开启面包操作。让空手的林舟等待，把面包丢在他脚边一格内，再请他拾取。只接收由世界主人丢出、拾取延迟结束且没有指定接收者的面包。give 将主手整叠面包朝玩家抛出，仍需玩家捡起。eat 消耗一个普通面包，最多恢复 4 点生命。
 - auto_aid 需同时开启 decisions 和 bread。日常模式下 NPC 手持面包时，生命不超过上限 35% 优先自救，否则会向 12 格内生命不超过 6 点的玩家送面包。该判断在本地执行，无需网络。拾取后进入等待，需要恢复日常才能触发。援助后也会等待。
 - 临时指令在重载、退出剧情或切换维度时重置。绑定角色需要活着、已加载且可被控制。多人模式不接管。真实物品会发生转移，先用备份地图测试。
+
+## 试玩任务链
+
+在新进度中选择「借火点灯」接取主线「灯塔来信」。关掉剧情面板，把一支火把放入背包并前往主世界 (0, 64, 0) 附近。根据地图地面高度同步修改区域和地标。任务完成后可以领取两颗绿宝石，并解锁限时隐藏任务「写给明天」。找到一张纸即可触发信件结尾并获得一个经验等级。背包检查不消耗火把或纸。已走过该选项的旧进度不会自动补发任务。
+
+- `/ai quests` 查看任务、剩余时间、领取编号和未确认记录。
+- `/ai track lantern` 切换右上角追踪目标。直接使用 in 的目标显示中心坐标。
+- `/ai retry paper` 重试失败任务。重新计时，重新计算统计起点。
+- `/ai claim 1` 预览编号 1 的具体动作。在 15 秒内再次输入确认。单人服务器拒绝时恢复待确认项。若没有收到回执，先核对存档，不自动重发。
+
+## 编写任务与条件
+
+在 story.json 顶层增加 variables 和 quests。以下为独立片段，合并进已有文件并保留原有角色与场景。
+
+```json
+{
+  "variables": {"chapter": 1, "rescued": false, "route": "pier"},
+  "quests": {
+    "guard": {
+      "title": "守住码头",
+      "kind": "支线",
+      "offer": {"eq": ["chapter", 1]},
+      "limit_ticks": 6000,
+      "steps": [
+        {"label": "击败两只僵尸", "when": {"stat": ["killed", "minecraft:zombie", 2]}},
+        {"label": "带着纸回到码头", "when": {"all": [
+          {"item": ["minecraft:paper", 1]},
+          {"in": {"dimension": "minecraft:overworld", "center": [0,64,0], "radius": 8}}
+        ]}}
+      ],
+      "rewards": [{"set": ["rescued", true]}, {"add": ["chapter", 1]}, {"reward": {"levels": 1}}],
+      "on_fail": [{"message": "防线失守。可输入 /ai retry guard 重试。"}]
+    }
+  }
+}
+```
+
+任务最多 128 个，每个 1 至 32 个顺序目标。kind 为显示标签。offer 满足后自动接取，也可以在选项或事件的 actions 中用 start 指定任务。没有 offer 的任务默认隐藏。limit_ticks 按世界游戏刻计算。fail_if 和超时优先于目标完成。on_fail 在首次条件失败或超时时结算一次。显式 fail 直接标记失败。完成后不会再次接取。保持任务 ID、变量类型、目标和选项顺序稳定。
+
+events 仍支持 from、enter、next，现在还可以用 when 和 actions。enter 和 when 至少有一个，next 和非空 actions 至少有一个。事件按 ID 顺序检查，每轮最多触发一个，每个 ID 只触发一次。选项也可加 when 和 actions，选项动作按场景和序号只结算一次。任务和事件约每 250 毫秒检查一次，暂停、对话界面或等待模型时延后。短暂状态可能漏检。
+
+| 条件示例 | 含义 |
+|---|---|
+| `{"all":[...]} `、`{"any":[...]}`、`{"not":{...}}` | 同时满足、任一满足、取反，嵌套最多 10 层 |
+| `{"eq":["route","light"]}`、`{"at_least":["chapter",2]}` | 布尔、整数或字符串相等，整数下限 |
+| `{"stage":"light"}`、`{"quest":["guard","done"]}` | 当前场景、任务状态 locked / active / done / failed |
+| `{"affection":["lin",10]}`、`{"talk":"lin"}` | 最低好感、成功与绑定实体交互 |
+| `{"phrase":"船票"}` | 成功保存的玩家提问包含指定文字，区分大小写 |
+| `{"time":[18000,1000]}`、`{"rain":true}`、`{"health_below":6}` | 可跨午夜，天气和生命值 |
+| `{"block":{"dimension":"minecraft:overworld","at":[0,63,0],"name":"minecraft:gold_block"}}` | 已加载位置的当前方块 |
+| `{"stat":["custom","minecraft:open_chest",1]}` | 统计项，任务按当前步骤开始时的增量，事件和选项按累计值 |
+
+统计支持 killed、mined、custom、used、crafted、picked_up、killed_by、dropped。最多监听 64 项和 32 个方块位置。死亡可使用 custom 的 minecraft:deaths。used 不保证成功放置，检查指定位置请使用 block。
+
+## 动作参考
+
+动作列表最多 32 项。set 修改已声明的同类型变量，add 累加整数。其余示例为 `{"start":"guard"}`、`{"fail":"guard"}`、`{"jump":"home"}`、`{"bond":["lin",5]}`、`{"mood":["lin","happy"]}`、`{"message":"天亮了"}`、`{"sound":"minecraft:entity.player.levelup"}` 和 `{"order":["lin",{"go":"旧码头"}]}`。NPC 需要在场且已开启 decisions，允许 go、wait、follow、resume 和已授权的 guard。
+
+以下动作放入 reward，例 `{"reward":{"give":["minecraft:bread",3]}}`。任务完成后独立确认，不会因玩家未领取或拒绝而撤销剧情进度。
+
+- give 和 take 使用物品 ID 与数量 1 至 64。支持 minecraft 命名空间的 bread、emerald、diamond、torch、gold_ingot、iron_ingot、apple、arrow、book、paper。take 按 ID 匹配，包括自定义物品，数量不足不扣除。
+- levels 为 1 至 30 级，time 为 0 至 23999，weather 可用 clear、rain、thunder。
+- `{"teleport":["minecraft:overworld",[0,64,0]]}` 传送玩家。spawn 在坐标后再加一个生物 ID，可用原版 villager、cow、zombie、skeleton、spider、iron_golem。
+- `{"switch":["minecraft:overworld",[0,63,0],true]}` 将金块切换成红石块驱动机关，false 反向切换。不会替换其他方块。
+- 位置动作限制在当前维度已加载区块，各轴相距不超过 64 格。传送和生成要求三格空气，脚下为石头、草方块、泥土、圆石、橡木木板、石砖或金块。提前检查周围环境。

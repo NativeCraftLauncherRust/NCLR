@@ -14,13 +14,41 @@
           "label": "借火点灯",
           "affection": 15,
           "mood": "happy",
-          "next": "light"
+          "next": "light",
+          "actions": [
+            {
+              "set": [
+                "lantern_lit",
+                true
+              ]
+            },
+            {
+              "set": [
+                "route",
+                "light"
+              ]
+            },
+            {
+              "start": "lantern"
+            },
+            {
+              "message": "带一支火把前往旧码头。"
+            }
+          ]
         },
         {
           "label": "先去听听船上的声音",
           "affection": -5,
           "mood": "wary",
-          "next": "listen"
+          "next": "listen",
+          "actions": [
+            {
+              "set": [
+                "route",
+                "listen"
+              ]
+            }
+          ]
         }
       ]
     },
@@ -94,8 +122,16 @@
         "auto_aid": true,
         "dimension": "minecraft:overworld",
         "places": {
-          "旧码头": [0, 64, 0],
-          "渡口": [6, 64, 6]
+          "旧码头": [
+            0,
+            64,
+            0
+          ],
+          "渡口": [
+            6,
+            64,
+            6
+          ]
         }
       }
     },
@@ -144,6 +180,140 @@
         ],
         "radius": 8
       }
+    },
+    "letter": {
+      "when": {
+        "all": [
+          {
+            "at_least": [
+              "chapter",
+              2
+            ]
+          },
+          {
+            "quest": [
+              "paper",
+              "done"
+            ]
+          }
+        ]
+      },
+      "actions": [
+        {
+          "message": "纸上的字慢慢浮现。明天的船票，今天已经有人签收。"
+        },
+        {
+          "mood": [
+            "lin",
+            "happy"
+          ]
+        }
+      ]
+    }
+  },
+  "variables": {
+    "chapter": 1,
+    "lantern_lit": false,
+    "route": "undecided"
+  },
+  "quests": {
+    "lantern": {
+      "title": "灯塔来信",
+      "kind": "主线",
+      "steps": [
+        {
+          "label": "带上一支火把",
+          "when": {
+            "item": [
+              "minecraft:torch",
+              1
+            ]
+          }
+        },
+        {
+          "label": "前往旧码头",
+          "when": {
+            "in": {
+              "dimension": "minecraft:overworld",
+              "center": [
+                0,
+                64,
+                0
+              ],
+              "radius": 8
+            }
+          }
+        }
+      ],
+      "rewards": [
+        {
+          "add": [
+            "chapter",
+            1
+          ]
+        },
+        {
+          "reward": {
+            "give": [
+              "minecraft:emerald",
+              2
+            ]
+          }
+        },
+        {
+          "sound": "minecraft:entity.player.levelup"
+        }
+      ]
+    },
+    "paper": {
+      "kind": "隐藏",
+      "title": "写给明天",
+      "offer": {
+        "all": [
+          {
+            "quest": [
+              "lantern",
+              "done"
+            ]
+          },
+          {
+            "eq": [
+              "lantern_lit",
+              true
+            ]
+          }
+        ]
+      },
+      "limit_ticks": 6000,
+      "steps": [
+        {
+          "label": "寻找一张纸",
+          "when": {
+            "item": [
+              "minecraft:paper",
+              1
+            ]
+          }
+        }
+      ],
+      "rewards": [
+        {
+          "bond": [
+            "lin",
+            5
+          ]
+        },
+        {
+          "reward": {
+            "levels": 1
+          }
+        }
+      ],
+      "on_fail": [
+        {
+          "message": "潮水退了。可以输入 /ai retry paper 重试。"
+        }
+      ]
     }
   }
 }
