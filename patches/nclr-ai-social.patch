@@ -1,0 +1,815 @@
+diff --git a/crates/horizon-client/src/game/runtime/ai/behavior.rs b/crates/horizon-client/src/game/runtime/ai/behavior.rs
+--- a/crates/horizon-client/src/game/runtime/ai/behavior.rs
++++ b/crates/horizon-client/src/game/runtime/ai/behavior.rs
+@@ -206,6 +206,8 @@
+ }
+ #[derive(Default)]
+ pub(in crate::game) struct Link {
++    pub events: std::collections::VecDeque<(String, &'static str, [i32; 3])>,
++    pub damage: Option<(u32, i64)>,
+     pub seen: Option<(std::time::Instant, &'static str, u32, serde_json::Value)>,
+     pub order: Order,
+     pub result: &'static str,
+diff --git a/crates/horizon-client/src/game/runtime/ai/driver.rs b/crates/horizon-client/src/game/runtime/ai/driver.rs
+--- a/crates/horizon-client/src/game/runtime/ai/driver.rs
++++ b/crates/horizon-client/src/game/runtime/ai/driver.rs
+@@ -77,9 +77,7 @@
+                 if let Some(i) = binding {
+                     p.protected.insert(m.id);
+                     let r = &p.rules[i];
+-                    if r.behavior.active()
+-                        && (r.uuid.is_some() || name.is_some_and(|n| counts[n] == 1))
+-                    {
++                    if r.uuid.is_some() || name.is_some_and(|n| counts[n] == 1) {
+                         p.matched.insert(m.id, i);
+                     }
+                 }
+@@ -152,6 +150,13 @@
+                 if let Ok(mut l) = b.link.lock()
+                     && l.order == Order::Pickup
+                 {
++                    if l.events.len() < 32 {
++                        l.events.push_back((
++                            "#gift".into(),
++                            p.dim,
++                            xyz(m.position).map(|v| v.floor() as i32),
++                        ))
++                    }
+                     l.complete("已拾取面包", Order::Wait);
+                     if let Some((_, _, _, v)) = l.seen.as_mut() {
+                         v["holding"] = serde_json::json!("minecraft:bread");
+@@ -186,6 +191,9 @@
+         }
+         let rule = &p.rules[index];
+         let b = &rule.behavior;
++        if !b.active() && m.last_damage.is_none() {
++            return false;
++        }
+         let Some(player) = w
+             .selected_player()
+             .filter(|a| words(a.uuid) == p.owner && a.alive && !a.spectator)
+@@ -214,7 +222,7 @@
+             m.nav_stop();
+         }
+         let mut approach = false;
+-        let mut link = if b.decisions || b.speaking || slot.is_some() {
++        let mut link = if b.decisions || b.speaking || slot.is_some() || m.last_damage.is_some() {
+             b.link.lock().ok()
+         } else {
+             None
+@@ -231,6 +239,27 @@
+                 l.meal = meal;
+                 state.route = None;
+                 m.nav_stop();
++            }
++            if let Some((hit, t)) = &m.last_damage
++                && (0..=10).contains(&i64::from(m.age).saturating_sub(*t))
++                && l.damage != Some((m.id, *t))
++                && l.events.len() < 32
++            {
++                let source = match &hit.attacker {
++                    Some(Who::Player) => "#player".into(),
++                    Some(Who::Mob(id)) => p
++                        .matched
++                        .get(id)
++                        .map(|i| p.rules[*i].actor.clone())
++                        .unwrap_or_default(),
++                    _ => String::new(),
++                };
++                l.events
++                    .push_back((source, p.dim, pos.map(|v| v.floor() as i32)));
++                l.damage = Some((m.id, *t));
++            }
++            if !b.active() {
++                return false;
+             }
+             let eye = m.eye_y();
+             let actor_id = m.id;
+diff --git a/crates/horizon-client/src/game/runtime/ai/archive.rs b/crates/horizon-client/src/game/runtime/ai/archive.rs
+--- a/crates/horizon-client/src/game/runtime/ai/archive.rs
++++ b/crates/horizon-client/src/game/runtime/ai/archive.rs
+@@ -52,7 +52,7 @@
+         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+     }
+ }
+-fn tokens(s: &str) -> BTreeSet<String> {
++pub(super) fn tokens(s: &str) -> BTreeSet<String> {
+     let s = s.to_lowercase();
+     let mut terms = BTreeSet::new();
+     for word in s.split(|c: char| !c.is_alphanumeric()) {
+@@ -73,6 +73,9 @@
+         "敌人 怪物 敌军 enemy monster",
+         "回家 住所 家园 home house",
+         "死亡 牺牲 阵亡 death died",
++        "礼物 送给 赠送 面包 gift bread",
++        "伤害 攻击 殴打 袭击 attack hurt",
++        "营救 保护 救援 守护 rescue protect",
+         "钥匙 开锁 解锁 key unlock",
+         "饥饿 食物 吃饭 hungry food",
+     ] {
+@@ -88,7 +91,57 @@
+     }
+     terms
+ }
++// Sparse binary term vectors. Never reuse a page when its contents differ.
++type Row = Vec<u64>;
++fn vector(line: &str) -> Row {
++    use std::hash::{Hash, Hasher};
++    tokens(line)
++        .into_iter()
++        .map(|word| {
++            let mut h = std::collections::hash_map::DefaultHasher::new();
++            word.hash(&mut h);
++            h.finish()
++        })
++        .collect()
++}
++#[derive(Default)]
++pub(super) struct Index(
++    std::sync::Mutex<
++        std::collections::VecDeque<(String, u32, Vec<String>, std::sync::Arc<Vec<Row>>)>,
++    >,
++);
++impl Index {
++    fn page(&self, k: &str, n: u32, lines: &[String]) -> std::sync::Arc<Vec<Row>> {
++        let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
++        if let Some(i) = cache.iter().position(|x| x.0 == k && x.1 == n) {
++            let x = cache.remove(i).unwrap();
++            if x.2 == lines {
++                let result = x.3.clone();
++                cache.push_back(x);
++                return result;
++            }
++        }
++        let rows = std::sync::Arc::new(lines.iter().map(|l| vector(l)).collect());
++        if cache.len() >= 32 {
++            cache.pop_front();
++        }
++        cache.push_back((k.into(), n, lines.to_vec(), std::sync::Arc::clone(&rows)));
++        rows
++    }
++}
++#[test]
++fn page_isolation() {
++    let index = Index::default();
++    let a = index.page("a", 0, &["营救".into()]);
++    assert!(std::sync::Arc::ptr_eq(
++        &a,
++        &index.page("a", 0, &["营救".into()])
++    ));
++    assert_ne!(a, index.page("b", 0, &["面包".into()]));
++    assert_ne!(a, index.page("a", 0, &["码头".into()]));
++}
+ pub(super) struct Recall {
++    pub index: std::sync::Arc<Index>,
+     pub save: PathBuf,
+     pub actor: String,
+     pub pages: u32,
+@@ -105,21 +158,24 @@
+         embed: impl FnOnce(&[String]) -> Option<Vec<f64>>,
+     ) -> Result<Value, String> {
+         let mut pool = std::collections::VecDeque::new();
+-        let terms = tokens(question);
++        let terms: BTreeSet<_> = vector(question).into_iter().collect();
++        let mut vectors = std::collections::VecDeque::new();
+         let mut recent = std::collections::VecDeque::new();
+         let mut best = Vec::new();
+         let mut index = 0usize;
+-        let mut accept = |line: String| {
++        let mut accept = |line: String, row: Row| {
++            vectors.push_back(row);
+             recent.push_back(line);
+             if recent.len() <= 12 {
+                 return;
+             }
+             let old = recent.pop_front().unwrap();
+             index += 1;
++            let row = vectors.pop_front().unwrap();
+             let score = if terms.is_empty() {
+                 0
+             } else {
+-                tokens(&old).intersection(&terms).count()
++                row.iter().filter(|v| terms.contains(*v)).count()
+             };
+             {
+                 let mut group = vec![old];
+@@ -143,12 +199,15 @@
+             }
+         };
+         for n in 0..self.pages {
+-            for line in read(&self.save, &self.actor, n)? {
+-                accept(line)
++            let lines = read(&self.save, &self.actor, n)?;
++            let rows = self.index.page(&self.actor, n, &lines);
++            for (line, row) in lines.into_iter().zip(rows.iter()) {
++                accept(line, row.clone())
+             }
+         }
+         for line in self.current {
+-            accept(line)
++            let row = vector(&line);
++            accept(line, row)
+         }
+
+         if !pool.is_empty() {
+@@ -198,6 +257,7 @@
+ #[test]
+ fn semantic_recall() {
+     let recall = || Recall {
++        index: Default::default(),
+         save: PathBuf::new(),
+         actor: "a".into(),
+         pages: 0,
+diff --git a/crates/horizon-client/src/game/runtime/ai/story.rs b/crates/horizon-client/src/game/runtime/ai/story.rs
+--- a/crates/horizon-client/src/game/runtime/ai/story.rs
++++ b/crates/horizon-client/src/game/runtime/ai/story.rs
+@@ -22,6 +22,11 @@
+ #[derive(Clone, Copy, Default, Deserialize, serde::Serialize)]
+ #[serde(default, deny_unknown_fields)]
+ struct Bond {
++    trust: i16,
++    intimacy: i16,
++    anger: i16,
++    fear: i16,
++    stress: i16,
+     mood: Mood,
+     affection: i16,
+ }
+@@ -29,6 +34,10 @@
+ #[derive(Deserialize)]
+ #[serde(deny_unknown_fields)]
+ struct Book {
++    #[serde(default)]
++    relationships: BTreeMap<String, BTreeMap<String, i16>>,
++    #[serde(default)]
++    sensitivity: BTreeMap<String, i16>,
+     #[serde(default)]
+     variables: BTreeMap<String, Scalar>,
+     #[serde(default)]
+@@ -120,6 +129,8 @@
+ #[serde(deny_unknown_fields)]
+ struct Progress {
+     #[serde(default)]
++    social: Social,
++    #[serde(default)]
+     created: BTreeMap<String, bool>,
+     #[serde(default)]
+     meals: BTreeMap<String, (i64, u16)>,
+@@ -143,6 +154,7 @@
+     memory: BTreeMap<String, Vec<String>>,
+ }
+ pub(super) struct Story {
++    index: std::sync::Arc<super::archive::Index>,
+     runtime: Runtime,
+     progress: Progress,
+     book: Book,
+@@ -358,6 +370,7 @@
+             }
+         }
+         Ok(Self {
++            index: Default::default(),
+             runtime,
+             progress,
+             book,
+@@ -405,7 +418,7 @@
+         }
+     }
+     pub(super) fn rules(&self) -> Option<std::sync::Arc<Vec<super::behavior::Rule>>> {
+-        if !self.book.bindings.values().any(|b| b.behavior.active()) {
++        if self.book.bindings.is_empty() {
+             return None;
+         }
+         Some(std::sync::Arc::new(
+@@ -511,6 +524,7 @@
+     }
+     fn recall_actor(&self, k: &String) -> super::archive::Recall {
+         super::archive::Recall {
++            index: self.index.clone(),
+             save: self.save.clone(),
+             actor: k.clone(),
+             pages: self.progress.pages.get(k).copied().unwrap_or(0),
+@@ -533,8 +547,10 @@
+     pub(super) fn forget(&mut self) -> Checked<()> {
+         let mut p = self.progress.clone();
+         p.memory.clear();
++        p.social.notes.clear();
+         let pages = std::mem::take(&mut p.pages);
+         self.commit(p)?;
++        self.index = Default::default();
+         let mut ok = true;
+         for (k, count) in pages {
+             for n in 0..count {
+@@ -591,8 +607,11 @@
+         v
+     }
+     pub(super) fn context(&self) -> Value {
++        self.context_query("")
++    }
++    pub(super) fn context_query(&self, q: &str) -> Value {
+         let s = self.scene();
+-        json!({"tracked_quest":self.tracked().map(|(_,s,_)|s),"relationship":self.bond(),"character":self.name(),"personality":self.personalities[&s.speaker],"scene":s.line})
++        json!({"social":self.social_view(&s.speaker,q),"tracked_quest":self.tracked().map(|(_,s,_)|s),"relationship":self.bond(),"character":self.name(),"personality":self.personalities[&s.speaker],"scene":s.line})
+     }
+     pub(super) fn lines(&self) -> Vec<String> {
+         let s = self.scene();
+@@ -727,6 +746,37 @@
+             assert_eq!(inventory, after);
+             assert_eq!(result.is_some(), before != after);
+         }
++    }
++    #[test]
++    fn social_graph() {
++        let (root, mut s) = mission("social");
++        let list:Vec<Effect>=serde_json::from_value(json!([{"relation":["a","b",65]},{"remember":["a","secret","私信",8]},{"share":["a","report","旧消息",5]},{"share":["a","report","新消息",7]},{"react":["b","protect"]}])).unwrap();
++        assert!(s.book.check_effects(&list));
++        let mut p = s.progress.clone();
++        s.apply(&mut p, &list, &mut Output::default()).unwrap();
++        s.commit(p).unwrap();
++        let mut s = Story::load(&root, "demo".into()).unwrap();
++        assert_eq!(s.progress.social.edge("b", "a"), 0);
++        assert_eq!(s.progress.social.notes["b"].len(), 1);
++        assert_eq!(s.progress.social.notes["b"][0].line, "新消息");
++        assert_eq!(s.progress.bonds["b"].trust, 12);
++        s.book.bindings["b"]
++            .behavior
++            .link
++            .lock()
++            .unwrap()
++            .events
++            .push_back(("#player".into(), "d", [1, 2, 3]));
++        s.emotions().unwrap();
++        s.emotions().unwrap();
++        assert_eq!(s.progress.bonds["b"].trust, -8);
++        s.runtime.facts.tick = 2000;
++        s.emotions().unwrap();
++        assert_eq!(s.progress.bonds["b"].anger, 0);
++        s.forget().unwrap();
++        assert!(s.progress.social.notes.is_empty());
++        assert_eq!(s.progress.social.edge("a", "b"), 65);
++        fs::remove_dir_all(root).unwrap();
+     }
+     fn mission(tag: &str) -> (PathBuf, Story) {
+         let root = std::env::temp_dir().join(format!(
+@@ -1173,6 +1223,8 @@
+     Stage(String),
+     Quest(String, Phase),
+     Affection(String, i16),
++    Feeling(String, String, i16),
++    Relation(String, String, i16),
+     In(Area),
+     Item(String, u32),
+     Time(u16, u16),
+@@ -1216,6 +1268,10 @@
+     Fail(String),
+     Jump(String),
+     Bond(String, i16),
++    Relation(String, String, i16),
++    React(String, String),
++    Remember(String, String, String, u8),
++    Share(String, String, String, u8),
+     Mood(String, Mood),
+     Message(String),
+     Reward(Grant),
+@@ -1377,6 +1433,20 @@
+             Self::AtLeast(k, _) => matches!(b.variables.get(k), Some(Scalar::Number(_))),
+             Self::Stage(k) => b.scenes.contains_key(k),
+             Self::Quest(k, _) => b.quests.contains_key(k),
++            Self::Relation(a, c, n) => {
++                a != c
++                    && b.characters.contains_key(a)
++                    && b.characters.contains_key(c)
++                    && n.unsigned_abs() <= 100
++            }
++            Self::Feeling(a, k, n) => {
++                b.characters.contains_key(a)
++                    && matches!(
++                        k.as_str(),
++                        "trust" | "fear" | "anger" | "intimacy" | "stress"
++                    )
++                    && n.unsigned_abs() <= 100
++            }
+             Self::Affection(k, n) => b.characters.contains_key(k) && n.unsigned_abs() <= 100,
+             Self::Talk(k) => b.bindings.contains_key(k),
+             Self::Phrase(s) => text(s, 96),
+@@ -1421,6 +1491,17 @@
+             Self::AtLeast(k, n) => matches!(p.journal.vars.get(k),Some(Scalar::Number(x)) if x>=n),
+             Self::Stage(k) => *k == p.node,
+             Self::Quest(k, s) => p.journal.phase(k) == *s,
++            Self::Relation(a, c, n) => p.social.edge(a, c) >= *n,
++            Self::Feeling(a, k, n) => {
++                let b = p.bonds.get(a).copied().unwrap_or_default();
++                (match k.as_str() {
++                    "trust" => b.trust,
++                    "fear" => b.fear,
++                    "anger" => b.anger,
++                    "intimacy" => b.intimacy,
++                    _ => b.stress,
++                }) >= *n
++            }
+             Self::Affection(k, n) => p.bonds.get(k).map_or(0, |b| b.affection) >= *n,
+             Self::In(a) => a.includes(d, pos),
+             Self::Item(k, n) => f.items.get(k).is_some_and(|x| x >= n),
+@@ -1462,6 +1543,19 @@
+                 Effect::Add(k, _) => matches!(self.variables.get(k), Some(Scalar::Number(_))),
+                 Effect::Start(k) | Effect::Fail(k) => self.quests.contains_key(k),
+                 Effect::Jump(k) => self.scenes.contains_key(k),
++                Effect::Relation(a, b, n) => {
++                    a != b
++                        && self.characters.contains_key(a)
++                        && self.characters.contains_key(b)
++                        && n.unsigned_abs() <= 200
++                }
++                Effect::React(a, k) => {
++                    self.characters.contains_key(a)
++                        && matches!(k.as_str(), "gift" | "protect" | "attack" | "danger")
++                }
++                Effect::Remember(a, k, l, n) | Effect::Share(a, k, l, n) => {
++                    self.characters.contains_key(a) && id(k) && text(l, 120) && (1..=10).contains(n)
++                }
+                 Effect::Bond(k, n) => self.characters.contains_key(k) && n.unsigned_abs() <= 200,
+                 Effect::Mood(k, _) => self.characters.contains_key(k),
+                 Effect::Message(s) => text(s, 160),
+@@ -1483,6 +1577,38 @@
+             })
+     }
+     fn validate_quests(&self, p: &mut Progress) -> Checked<Runtime> {
++        if self
++            .sensitivity
++            .iter()
++            .any(|(a, n)| !self.characters.contains_key(a) || !(50..=200).contains(n))
++        {
++            return Err("角色敏感度无效".into());
++        }
++        for (a, links) in &self.relationships {
++            for (b, n) in links {
++                if a == b
++                    || !self.characters.contains_key(a)
++                    || !self.characters.contains_key(b)
++                    || n.unsigned_abs() > 100
++                {
++                    return Err("人物关系无效".into());
++                }
++                p.social
++                    .edges
++                    .entry(a.clone())
++                    .or_default()
++                    .entry(b.clone())
++                    .or_insert(*n);
++            }
++        }
++        if p.social
++            .notes
++            .values()
++            .any(|v| v.len() > 32 || v.iter().any(|x| !text(&x.line, 120) || x.weight > 10))
++        {
++            return Err("事件记忆无效".into());
++        }
++
+         let mut r = Runtime::default();
+         for (k, b) in &self.bindings {
+             let mut ids = std::collections::BTreeSet::new();
+@@ -1626,6 +1752,35 @@
+                     }
+                 }
+                 Effect::Jump(k) => p.node = k.clone(),
++                Effect::Relation(a, b, n) => {
++                    let v = p
++                        .social
++                        .edges
++                        .entry(a.clone())
++                        .or_default()
++                        .entry(b.clone())
++                        .or_default();
++                    *v = v.saturating_add(*n).clamp(-100, 100)
++                }
++                Effect::React(a, k) => {
++                    p.bonds
++                        .entry(a.clone())
++                        .or_default()
++                        .react(k, *self.book.sensitivity.get(a).unwrap_or(&100));
++                    p.social
++                        .recovered
++                        .insert(a.clone(), self.runtime.facts.tick);
++                }
++                Effect::Remember(a, k, l, n) | Effect::Share(a, k, l, n) => {
++                    for target in self.book.characters.keys() {
++                        if target == a
++                            || matches!(e, Effect::Share(..)) && p.social.edge(a, target) >= 50
++                        {
++                            p.social
++                                .remember(target, k, l, a, self.runtime.facts.tick, *n, None);
++                        }
++                    }
++                }
+                 Effect::Bond(k, n) => {
+                     let b = p.bonds.entry(k.clone()).or_default();
+                     b.affection = b.affection.saturating_add(*n).clamp(-100, 100);
+@@ -2023,7 +2178,7 @@
+         }
+         let k = &s.actor;
+         Some((
+-            json!({"story":{"character":self.book.characters[k],"personality":self.personalities[k],"relationship":self.progress.bonds.get(k).copied().unwrap_or_default(),"observation":v,"scene":s.line}}),
++            json!({"story":{"character":self.book.characters[k],"personality":self.personalities[k],"social":self.social_view(k,&s.line),"relationship":self.progress.bonds.get(k).copied().unwrap_or_default(),"observation":v,"scene":s.line}}),
+             self.recall_actor(k),
+         ))
+     }
+@@ -2087,3 +2242,257 @@
+         Ok(())
+     }
+ }
++#[derive(Clone, Default, serde::Serialize, Deserialize)]
++#[serde(default, deny_unknown_fields)]
++struct Social {
++    edges: BTreeMap<String, BTreeMap<String, i16>>,
++    notes: BTreeMap<String, Vec<Fact>>,
++    recovered: BTreeMap<String, i64>,
++    gifts: BTreeMap<String, i64>,
++}
++#[derive(Clone, serde::Serialize, Deserialize)]
++struct Fact {
++    key: String,
++    line: String,
++    source: String,
++    tick: i64,
++    weight: u8,
++    count: u32,
++    place: Option<(String, [i32; 3])>,
++}
++impl Social {
++    fn edge(&self, a: &str, b: &str) -> i16 {
++        self.edges
++            .get(a)
++            .and_then(|v| v.get(b))
++            .copied()
++            .unwrap_or(0)
++    }
++    fn remember(
++        &mut self,
++        k: &str,
++        key: &str,
++        line: &str,
++        source: &str,
++        tick: i64,
++        weight: u8,
++        place: Option<(String, [i32; 3])>,
++    ) {
++        let v = self.notes.entry(k.into()).or_default();
++        let count = v
++            .iter()
++            .position(|x| x.key == key && x.source == source)
++            .map(|i| v.remove(i).count.saturating_add(1))
++            .unwrap_or(1);
++        v.push(Fact {
++            key: key.into(),
++            line: line.into(),
++            source: source.into(),
++            tick,
++            weight,
++            count,
++            place,
++        });
++        if v.len() > 32 {
++            let i = v
++                .iter()
++                .enumerate()
++                .min_by_key(|(_, x)| (x.weight, x.tick))
++                .unwrap()
++                .0;
++            v.remove(i);
++        }
++    }
++}
++impl Bond {
++    fn react(&mut self, kind: &str, s: i16) {
++        let (aff, trust, close, fear, anger, stress) = match kind {
++            "gift" => (4, 5, 3, -5, -6, -8),
++            "protect" => (8, 12, 6, -15, -10, -20),
++            "attack" => (-12, -20, -8, 20, 35, 25),
++            _ => (0, 0, 0, 22, 0, 18),
++        };
++        self.affection = self.affection.saturating_add(aff).clamp(-100, 100);
++        self.trust = self.trust.saturating_add(trust).clamp(-100, 100);
++        self.intimacy = self.intimacy.saturating_add(close).clamp(0, 100);
++        for (v, n) in [
++            (&mut self.fear, fear),
++            (&mut self.anger, anger),
++            (&mut self.stress, stress),
++        ] {
++            *v = v.saturating_add(n * s / 100).clamp(0, 100)
++        }
++        self.settle(aff > 0)
++    }
++    fn settle(&mut self, happy: bool) {
++        self.mood = if self.anger >= 30 {
++            Mood::Angry
++        } else if self.fear >= 20 {
++            Mood::Afraid
++        } else if self.stress >= 10 || self.trust < -30 {
++            Mood::Wary
++        } else if happy {
++            Mood::Happy
++        } else {
++            Mood::Neutral
++        };
++    }
++}
++impl Story {
++    pub(super) fn social_report(&self) -> String {
++        let k = &self.scene().speaker;
++        let b = self.bond();
++        let edges = self
++            .progress
++            .social
++            .edges
++            .get(k)
++            .into_iter()
++            .flatten()
++            .filter_map(|(a, v)| Some(format!("{} {:+}", self.book.characters.get(a)?, v)))
++            .collect::<Vec<_>>()
++            .join(" · ");
++        format!(
++            "{} 信任 {} 亲密 {} 恐惧 {} 愤怒 {} 压力 {}  {}",
++            self.name(),
++            b.trust,
++            b.intimacy,
++            b.fear,
++            b.anger,
++            b.stress,
++            edges
++        )
++    }
++    fn social_view(&self, k: &str, q: &str) -> Value {
++        let s = &self.progress.social;
++        let mut v: Vec<_> = s.notes.get(k).into_iter().flatten().collect();
++        let terms = super::archive::tokens(q);
++        v.sort_by_cached_key(|x| {
++            (
++                super::archive::tokens(&x.line).intersection(&terms).count(),
++                x.weight,
++                x.tick,
++            )
++        });
++        let links: Vec<_> = s
++            .edges
++            .get(k)
++            .into_iter()
++            .flatten()
++            .filter_map(|(id, n)| Some(json!([id, self.book.characters.get(id)?, n])))
++            .collect();
++        json!({"relations":links,"memories":v.into_iter().rev().take(6).collect::<Vec<_>>()})
++    }
++    pub(super) fn emotions(&mut self) -> Checked<()> {
++        let now = self.runtime.facts.tick;
++        if !self
++            .book
++            .bindings
++            .values()
++            .any(|b| b.behavior.link.lock().is_ok_and(|l| !l.events.is_empty()))
++            && !self.progress.social.recovered.iter().any(|(k, t)| {
++                now < *t
++                    || now.saturating_sub(*t) >= 200
++                        && self.progress.bonds.get(k).is_some_and(|b| {
++                            b.fear > 0
++                                || b.anger > 0
++                                || b.stress > 0
++                                || matches!(b.mood, Mood::Happy)
++                        })
++            })
++        {
++            return Ok(());
++        }
++        let mut p = self.progress.clone();
++        let mut changed = false;
++        let mut drained = vec![];
++        for (k, last) in &mut p.social.recovered {
++            let steps = now.saturating_sub(*last) / 200;
++            if now < *last {
++                *last = now;
++                changed = true;
++            }
++            if steps <= 0 {
++                continue;
++            }
++            let Some(b) = p.bonds.get_mut(k) else {
++                continue;
++            };
++            if b.fear == 0 && b.stress == 0 && b.anger == 0 && !matches!(b.mood, Mood::Happy) {
++                continue;
++            }
++            for v in [&mut b.fear, &mut b.stress, &mut b.anger] {
++                *v = v.saturating_sub(5 * steps.min(20) as i16).max(0)
++            }
++            b.settle(false);
++            *last = now;
++            changed = true;
++        }
++        for (k, binding) in &self.book.bindings {
++            let Ok(l) = binding.behavior.link.lock() else {
++                continue;
++            };
++            if l.events.is_empty() {
++                continue;
++            }
++            drained.push((k.clone(), l.events.len()));
++            for (who, d, pos) in &l.events {
++                let (kind, line) = match who.as_str() {
++                    "#gift" => {
++                        if p.social
++                            .gifts
++                            .get(k)
++                            .is_some_and(|t| (0..1200).contains(&now.saturating_sub(*t)))
++                        {
++                            continue;
++                        }
++                        p.social.gifts.insert(k.clone(), now);
++                        ("gift", "玩家送给我面包".to_owned())
++                    }
++                    "#player" => ("attack", "玩家攻击了我".into()),
++                    _ => {
++                        if self.book.characters.contains_key(who) && who != k {
++                            let n = p
++                                .social
++                                .edges
++                                .entry(k.clone())
++                                .or_default()
++                                .entry(who.clone())
++                                .or_default();
++                            *n = n.saturating_sub(15).max(-100);
++                            ("danger", format!("{}攻击了我", self.book.characters[who]))
++                        } else {
++                            ("danger", "我受到了伤害".into())
++                        }
++                    }
++                };
++                p.bonds
++                    .entry(k.clone())
++                    .or_default()
++                    .react(kind, *self.book.sensitivity.get(k).unwrap_or(&100));
++                p.social.recovered.insert(k.clone(), now);
++                p.social.remember(
++                    k,
++                    kind,
++                    &line,
++                    who,
++                    now,
++                    if kind == "attack" { 9 } else { 5 },
++                    Some((d.to_string(), *pos)),
++                );
++                changed = true;
++            }
++        }
++        if changed {
++            self.commit(p)?
++        }
++        for (k, n) in drained {
++            if let Ok(mut l) = self.book.bindings[&k].behavior.link.lock() {
++                for _ in 0..n {
++                    l.events.pop_front();
++                }
++            }
++        }
++        Ok(())
++    }
++}
+diff --git a/crates/horizon-client/src/game/runtime/ai.rs b/crates/horizon-client/src/game/runtime/ai.rs
+--- a/crates/horizon-client/src/game/runtime/ai.rs
++++ b/crates/horizon-client/src/game/runtime/ai.rs
+@@ -379,6 +379,11 @@
+             self.quest_input(task);
+             return true;
+         }
++        if task == "relations" {
++            let report = self.ai.story.as_ref().map(|s| s.social_report());
++            self.ai_notice(report.as_deref().unwrap_or("请先加载剧情"));
++            return true;
++        }
+         if task == "memory" {
+             if let Some(story) = &self.ai.story {
+                 self.ai_notice(&format!(
+@@ -514,7 +519,7 @@
+                 self.ai.enabled = true;
+                 self.ai.dimension = self.dim.id();
+                 if self.ai.story.is_some(){
+-                    self.ai_notice("已开启。提问会发送问题、角色设定、记忆，决策角色还会发送环境、周围实体、血量、装备和手持物，并可行动。对话保存在世界内，可用 /ai forget 清除。");
++                    self.ai_notice("已开启。提问会发送问题、角色设定、情绪、人际关系、事件地点和记忆，决策角色还会发送环境、周围实体、血量、装备和手持物，并可行动。对话保存在世界内，可用 /ai forget 清除。");
+                     return true;
+                 }
+                 self.ai_notice("已开启。提问时将发送问题、生命值、天气、维度、准星目标和背包物品。/ai test 仅测试连接。");
+@@ -545,7 +550,7 @@
+         let (prompt, context) = if test {
+             ("请回答连接成功".to_owned(), Value::Null)
+         } else if let Some(story) = &self.ai.story {
+-            let mut context = story.context();
++            let mut context = story.context_query(task);
+             if let Some((stamp, view)) = story.perception(self.dim.id()) {
+                 self.ai.stamp = Some(stamp);
+                 context["npc"] = view;
+@@ -681,7 +686,7 @@
+         let Some(story) = self.ai.story.as_mut() else {
+             return;
+         };
+-        if let Err(e) = story.save_orders() {
++        if let Err(e) = story.emotions().and_then(|_| story.save_orders()) {
+             self.ai_notice(&e);
+             self.ai.next_check = Some(Instant::now() + Duration::from_secs(30));
+             return;

@@ -372,6 +372,14 @@
         },
         {
           "sound": "minecraft:entity.player.levelup"
+        },
+        {
+          "share": [
+            "lin",
+            "pier",
+            "玩家带着火把到了旧码头。",
+            8
+          ]
         }
       ]
     },
@@ -417,6 +425,21 @@
           "reward": {
             "levels": 1
           }
+        },
+        {
+          "relation": [
+            "keeper",
+            "lin",
+            15
+          ]
+        },
+        {
+          "remember": [
+            "lin",
+            "paper",
+            "玩家找到了写信用的纸。",
+            6
+          ]
         }
       ],
       "on_fail": [
@@ -425,5 +448,18 @@
         }
       ]
     }
+  },
+  "relationships": {
+    "lin": {
+      "keeper": 60,
+      "ferry": 15
+    },
+    "keeper": {
+      "lin": 40
+    }
+  },
+  "sensitivity": {
+    "lin": 80,
+    "keeper": 130
   }
 }
