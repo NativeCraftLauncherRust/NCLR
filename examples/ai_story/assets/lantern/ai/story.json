@@ -88,7 +88,15 @@
       "behavior": {
         "follow": true,
         "defend": true,
-        "ranged": true
+        "ranged": true,
+        "decisions": true,
+        "bread": true,
+        "auto_aid": true,
+        "dimension": "minecraft:overworld",
+        "places": {
+          "旧码头": [0, 64, 0],
+          "渡口": [6, 64, 6]
+        }
       }
     },
     "ferry": {
