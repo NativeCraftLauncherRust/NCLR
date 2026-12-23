@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "start": "pier",
+  "characters": {
+    "lin": "林舟",
+    "ferry": "阿渡"
+  },
+  "scenes": {
+    "pier": {
+      "speaker": "lin",
+      "line": "雾里响了两声汽笛。可今晚的船，半小时前就走了。你说，我该点灯吗？",
+      "choices": [
+        {
+          "label": "借火点灯",
+          "next": "light"
+        },
+        {
+          "label": "先去听听船上的声音",
+          "next": "listen"
+        }
+      ]
+    },
+    "light": {
+      "speaker": "lin",
+      "line": "我把灯举过头顶。雾里那个人，也举起了一盏。",
+      "choices": [
+        {
+          "label": "等他靠岸",
+          "next": "home"
+        },
+        {
+          "label": "去旧码头查看第二盏灯",
+          "next": "secret",
+          "near": {
+            "dimension": "minecraft:overworld",
+            "center": [
+              0,
+              64,
+              0
+            ],
+            "radius": 8
+          }
+        }
+      ]
+    },
+    "listen": {
+      "speaker": "ferry",
+      "line": "别喊，声音会把雾引来。你听，那是有人在敲船底。",
+      "choices": [
+        {
+          "label": "敲两下回应",
+          "next": "echo"
+        },
+        {
+          "label": "回岸上借火",
+          "next": "light"
+        }
+      ]
+    },
+    "home": {
+      "speaker": "lin",
+      "line": "是母亲。她把湿透的船票放在我手里，票上印的是明天的日期。",
+      "choices": []
+    },
+    "echo": {
+      "speaker": "ferry",
+      "line": "船底也响了两声。天亮时，岸上多了一座通往昨天的桥。",
+      "choices": []
+    },
+    "secret": {
+      "speaker": "ferry",
+      "line": "你在旧码头捡到了那盏灯。灯罩内侧刻着你的名字。",
+      "choices": []
+    }
+  },
+  "auto_start": true,
+  "bindings": {
+    "lin": {
+      "name": "林舟",
+      "routes": {
+        "listen": "light"
+      }
+    },
+    "ferry": {
+      "name": "阿渡",
+      "routes": {
+        "pier": "listen"
+      }
+    }
+  },
+  "events": {
+    "old_pier": {
+      "from": "light",
+      "next": "secret",
+      "enter": {
+        "dimension": "minecraft:overworld",
+        "center": [
+          0,
+          64,
+          0
+        ],
+        "radius": 8
+      }
+    }
+  }
+}
