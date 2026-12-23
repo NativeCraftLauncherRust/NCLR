@@ -107,6 +107,7 @@ COMPAT_PATCH="$ROOT/patches/nclr-legacy-waterlogging.patch"
 compat_applied=false
 POINTER_PATCH="$ROOT/patches/nclr-menu-pointer.patch"
 CHAT_PATCH="$ROOT/patches/nclr-chat-keyboard.patch"
+BONDS_PATCH="$ROOT/patches/nclr-ai-bonds.patch"
 COMPANIONS_PATCH="$ROOT/patches/nclr-ai-companions.patch"
 AI_PATCH="$ROOT/patches/nclr-ai.patch"
 DELIVERY_PATCH="$ROOT/patches/nclr-frame-delivery.patch"
@@ -275,7 +276,9 @@ check_current_overlays() {
     if [ "$delivery_applied" = true ]; then
         set -- "$@" "$DELIVERY_PATCH"
     fi
-    if apply_horizon_patch --reverse --check "$COMPANIONS_PATCH" 2>/dev/null; then
+    if apply_horizon_patch --reverse --check "$BONDS_PATCH" 2>/dev/null; then
+        set -- "$@" "$AI_PATCH" "$COMPANIONS_PATCH" "$BONDS_PATCH"
+    elif apply_horizon_patch --reverse --check "$COMPANIONS_PATCH" 2>/dev/null; then
         set -- "$@" "$AI_PATCH" "$COMPANIONS_PATCH"
     elif apply_horizon_patch --reverse --check "$AI_PATCH" 2>/dev/null; then
         set -- "$@" "$AI_PATCH"
@@ -612,11 +615,14 @@ fi
 if [ "$delivery_applied" = false ]; then
     apply_horizon_patch "$DELIVERY_PATCH"
 fi
-if ! apply_horizon_patch --reverse --check "$COMPANIONS_PATCH" 2>/dev/null; then
-    if ! apply_horizon_patch --reverse --check "$AI_PATCH" 2>/dev/null; then
-        apply_horizon_patch "$AI_PATCH"
+if ! apply_horizon_patch --reverse --check "$BONDS_PATCH" 2>/dev/null; then
+    if ! apply_horizon_patch --reverse --check "$COMPANIONS_PATCH" 2>/dev/null; then
+        if ! apply_horizon_patch --reverse --check "$AI_PATCH" 2>/dev/null; then
+            apply_horizon_patch "$AI_PATCH"
+        fi
+        apply_horizon_patch "$COMPANIONS_PATCH"
     fi
-    apply_horizon_patch "$COMPANIONS_PATCH"
+    apply_horizon_patch "$BONDS_PATCH"
 fi
 python3 "$ROOT/scripts/brand-client.py" "$HORIZON_DIR"
 

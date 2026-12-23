@@ -12,10 +12,14 @@
       "choices": [
         {
           "label": "借火点灯",
+          "affection": 15,
+          "mood": "happy",
           "next": "light"
         },
         {
           "label": "先去听听船上的声音",
+          "affection": -5,
+          "mood": "wary",
           "next": "listen"
         }
       ]
@@ -30,6 +34,7 @@
         },
         {
           "label": "去旧码头查看第二盏灯",
+          "min_affection": 10,
           "next": "secret",
           "near": {
             "dimension": "minecraft:overworld",
@@ -82,7 +87,8 @@
       },
       "behavior": {
         "follow": true,
-        "defend": true
+        "defend": true,
+        "ranged": true
       }
     },
     "ferry": {
