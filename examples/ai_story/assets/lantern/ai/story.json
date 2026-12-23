@@ -79,12 +79,41 @@
       "name": "林舟",
       "routes": {
         "listen": "light"
+      },
+      "behavior": {
+        "follow": true,
+        "defend": true
       }
     },
     "ferry": {
       "name": "阿渡",
       "routes": {
         "pier": "listen"
+      },
+      "behavior": {
+        "dimension": "minecraft:overworld",
+        "patrol": [
+          [
+            0,
+            64,
+            0
+          ],
+          [
+            6,
+            64,
+            0
+          ],
+          [
+            6,
+            64,
+            6
+          ],
+          [
+            0,
+            64,
+            6
+          ]
+        ]
       }
     }
   },

@@ -111,6 +111,7 @@ sources = [
     root / "patches/nclr-ios-active-pacing.patch",
     root / "patches/nclr-frame-delivery.patch",
     root / "patches/nclr-ai.patch",
+    root / "patches/nclr-ai-companions.patch",
     root / "patches/nclr-mobile-guest-stack.patch",
     root / "patches/nclr-switcher-cycle.patch",
     root / "patches/nclr-wasm-call-budget.patch",
