@@ -28564,7 +28564,7 @@ index d7b28e5..c64b41e 100644
  #[derive(Default, Debug)]
  pub struct MemoryClipboard(pub String);
 diff --git a/crates/horizon-client-input/src/gamepad.rs b/crates/horizon-client-input/src/gamepad.rs
-index 9e55884..9802379 100644
+index 9e558840..650f1942 100644
 --- a/crates/horizon-client-input/src/gamepad.rs
 +++ b/crates/horizon-client-input/src/gamepad.rs
 @@ -377,6 +377,7 @@ pub const HOTBAR_NEXT: &str = "pad.hotbarNext";
@@ -28591,51 +28591,48 @@ index 9e55884..9802379 100644
      /// The job a part does in menus.
      pub fn of(button: Button) -> Option<MenuJob> {
          Self::ALL.into_iter().find(|job| job.button() == button)
-@@ -632,6 +642,12 @@ pub enum GlyphStyle {
+@@ -632,6 +642,11 @@ pub enum GlyphStyle {
      PlayStation,
      Nintendo,
      Steam,
 +    Generic,
 +    DualShock3,
 +    DualShock4,
-+    Steam,
 +    LegacyXbox,
 +    LegacyPlayStation,
  }
  impl GlyphStyle {
      pub fn name(self) -> &'static str {
-@@ -641,6 +657,12 @@ impl GlyphStyle {
+@@ -641,6 +656,11 @@ impl GlyphStyle {
              GlyphStyle::PlayStation => "playstation",
              GlyphStyle::Nintendo => "nintendo",
              GlyphStyle::Steam => "steam",
 +            GlyphStyle::Generic => "generic",
 +            GlyphStyle::DualShock3 => "dualshock3",
 +            GlyphStyle::DualShock4 => "dualshock4",
-+            GlyphStyle::Steam => "steam",
 +            GlyphStyle::LegacyXbox => "legacy_xbox",
 +            GlyphStyle::LegacyPlayStation => "legacy_playstation",
          }
      }
      pub fn parse(name: &str) -> Self {
-@@ -649,6 +671,12 @@ impl GlyphStyle {
+@@ -649,6 +669,11 @@ impl GlyphStyle {
              "playstation" => GlyphStyle::PlayStation,
              "nintendo" => GlyphStyle::Nintendo,
              "steam" => GlyphStyle::Steam,
 +            "generic" => GlyphStyle::Generic,
 +            "dualshock3" => GlyphStyle::DualShock3,
 +            "dualshock4" => GlyphStyle::DualShock4,
-+            "steam" => GlyphStyle::Steam,
 +            "legacy_xbox" => GlyphStyle::LegacyXbox,
 +            "legacy_playstation" => GlyphStyle::LegacyPlayStation,
              _ => GlyphStyle::Auto,
          }
      }
-@@ -662,13 +690,31 @@ impl GlyphStyle {
+@@ -662,13 +687,30 @@ impl GlyphStyle {
              chosen => chosen,
          }
      }
 -    pub const ALL: [GlyphStyle; 5] = [
-+    pub const ALL: [GlyphStyle; 11] = [
++    pub const ALL: [GlyphStyle; 10] = [
          GlyphStyle::Auto,
          GlyphStyle::Xbox,
          GlyphStyle::PlayStation,
@@ -28644,7 +28641,6 @@ index 9e55884..9802379 100644
 +        GlyphStyle::Generic,
 +        GlyphStyle::DualShock3,
 +        GlyphStyle::DualShock4,
-+        GlyphStyle::Steam,
 +        GlyphStyle::LegacyXbox,
 +        GlyphStyle::LegacyPlayStation,
      ];
@@ -28663,18 +28659,16 @@ index 9e55884..9802379 100644
      /// The style for a pad by its USB ids: Sony's and Nintendo's own, and a few officially licensed
      /// third-party pads made for their consoles, and Valve's own hardware. Microsoft, Steam Input's
      /// virtual pad (which stands in for any controller), and everything else look like Xbox.
-@@ -676,7 +722,10 @@ impl GlyphStyle {
+@@ -676,6 +718,8 @@ impl GlyphStyle {
          match (vendor, product) {
              // 0x11ff is Steam Input's virtual pad.
              (Some(0x28de), product) if product != Some(0x11ff) => GlyphStyle::Steam,
 +            (Some(0x054c), Some(0x0268)) => GlyphStyle::DualShock3,
 +            (Some(0x054c), Some(0x05c4 | 0x09cc)) => GlyphStyle::DualShock4,
              (Some(0x054c), _) => GlyphStyle::PlayStation,
-+            (Some(0x28de), Some(0x1205 | 0x1142)) => GlyphStyle::Steam,
              (Some(0x057e), _) => GlyphStyle::Nintendo,
              // HORIPAD 4 FPS and FPS Plus; Razer Raiju; Nacon Revolution Pro.
-             (Some(0x0f0d), Some(0x0055 | 0x0066))
-@@ -800,6 +849,8 @@ pub struct PadSettings {
+@@ -800,6 +844,8 @@ pub struct PadSettings {
      pub lightbar: Lightbar,
      /// 0..1; 0.5 is the default speed, 1 twice that.
      pub look_sensitivity: f32,
@@ -28683,7 +28677,7 @@ index 9e55884..9802379 100644
      pub invert_x: bool,
      pub invert_y: bool,
      pub move_deadzone: f32,
-@@ -813,6 +864,8 @@ pub struct PadSettings {
+@@ -813,6 +859,8 @@ pub struct PadSettings {
      /// The sneak button flips sneaking (Bedrock's default) instead of
      /// holding it, unless vanilla's toggle crouch is on already.
      pub toggle_sneak: bool,
@@ -28692,7 +28686,7 @@ index 9e55884..9802379 100644
      /// LT + A on a recipe crafts on every server, not only in single player and on LAN worlds
      /// found in the server list. Off by default: a server's rules may count a repeated craft as a
      /// macro.
-@@ -861,6 +914,7 @@ impl Default for PadSettings {
+@@ -861,6 +909,7 @@ impl Default for PadSettings {
              impulse_strength: 1.0,
              lightbar: Lightbar::Health,
              look_sensitivity: 0.5,
@@ -28700,7 +28694,7 @@ index 9e55884..9802379 100644
              invert_x: false,
              invert_y: false,
              move_deadzone: 0.15,
-@@ -869,9 +923,11 @@ impl Default for PadSettings {
+@@ -869,9 +918,11 @@ impl Default for PadSettings {
              flick_stick_sensitivity: 0.5,
              trigger_threshold: 0.4,
              toggle_sneak: true,
@@ -28713,7 +28707,7 @@ index 9e55884..9802379 100644
              keyboard: TextKeyboard::Auto,
              guide_detail: GuideDetail::Full,
              pointer_speed: 1.0,
-@@ -938,6 +994,9 @@ impl PadSettings {
+@@ -938,6 +989,9 @@ impl PadSettings {
                  "impulseStrength" => s.impulse_strength = unit(s.impulse_strength),
                  "lightbar" => s.lightbar = Lightbar::parse(value),
                  "lookSensitivity" => s.look_sensitivity = unit(s.look_sensitivity),
@@ -28723,7 +28717,7 @@ index 9e55884..9802379 100644
                  "invertX" => s.invert_x = flag(s.invert_x),
                  "invertY" => s.invert_y = flag(s.invert_y),
                  "moveDeadzone" => s.move_deadzone = unit(s.move_deadzone).min(DEADZONE_MAX),
-@@ -950,6 +1009,8 @@ impl PadSettings {
+@@ -950,6 +1004,8 @@ impl PadSettings {
                      s.trigger_threshold = unit(s.trigger_threshold).clamp(0.1, 0.9)
                  }
                  "toggleSneak" => s.toggle_sneak = flag(s.toggle_sneak),
@@ -28732,7 +28726,7 @@ index 9e55884..9802379 100644
                  "craftOnServers" => s.craft_on_servers = flag(s.craft_on_servers),
                  "glyphs" => s.glyphs = GlyphStyle::parse(value),
                  "nintendoLetters" => s.nintendo_letters = flag(s.nintendo_letters),
-@@ -1018,10 +1079,7 @@ impl PadSettings {
+@@ -1018,10 +1074,7 @@ impl PadSettings {
          // a conflict made since stays shown in the binds list.
          let before_opener = layout.is_none_or(|layout| layout < OPENER_LAYOUT);
          if !text.is_empty() && (refused_opener || (before_opener && !saved(RADIAL))) {
@@ -28744,7 +28738,7 @@ index 9e55884..9802379 100644
              let taken = s.bindings.iter().any(|(action, button)| {
                  *action != RADIAL && button.is_some() && *button == default_opener
              });
-@@ -1039,7 +1097,7 @@ impl PadSettings {
+@@ -1039,7 +1092,7 @@ impl PadSettings {
          // A file from before these defaults: its player's buttons stay where they were, and
          // nothing they saved shares a button with the radial menu's opener. They can bind one
          // in the binds list.
@@ -28753,7 +28747,7 @@ index 9e55884..9802379 100644
              s.bindings.entry(RADIAL).or_insert(None);
              for (action, button) in [
                  ("key.drop", Button::East),
-@@ -1078,6 +1136,14 @@ impl PadSettings {
+@@ -1078,6 +1131,14 @@ impl PadSettings {
              bool_text(self.nintendo_letters),
              self.keyboard.name(),
          );
@@ -28768,7 +28762,7 @@ index 9e55884..9802379 100644
          text.push_str(&format!(
              "flickStick:{}\nflickStickSensitivity:{}\n",
              bool_text(self.flick_stick),
-@@ -1121,8 +1187,24 @@ impl PadSettings {
+@@ -1121,8 +1182,24 @@ impl PadSettings {
          text
      }
      pub fn default_of(action: &str) -> Option<Button> {
@@ -28793,7 +28787,7 @@ index 9e55884..9802379 100644
      /// The button an action is bound to.
      pub fn binding(&self, action: &str) -> Option<Button> {
          match self.bindings.get(action) {
-@@ -1133,13 +1215,13 @@ impl PadSettings {
+@@ -1133,13 +1210,13 @@ impl PadSettings {
      /// Put `action` on `button`, or unbind it. An unknown action, or a button it can't take
      /// (`can_bind`), changes nothing.
      pub fn bind(&mut self, action: &str, button: Option<Button>) {
@@ -28809,7 +28803,7 @@ index 9e55884..9802379 100644
              self.bindings.remove(name);
          } else {
              self.bindings.insert(name, button);
-@@ -1315,12 +1397,13 @@ pub fn look_delta(
+@@ -1315,12 +1392,13 @@ pub fn look_delta(
      }
      // The vector already has length `len`: scaling by it squares the tilt.
      let curve = len;
@@ -30806,7 +30800,7 @@ index 49f6032..95e33a7 100644
      fn a_stalled_partial_gpu_buffer_does_not_block_the_frame_fallback() {
          let mut d = DynamicResolution::new();
 diff --git a/crates/horizon-client-render/src/gfx.rs b/crates/horizon-client-render/src/gfx.rs
-index 7cf8d8f..05c8076 100644
+index 7cf8d8f9..1dd19376 100644
 --- a/crates/horizon-client-render/src/gfx.rs
 +++ b/crates/horizon-client-render/src/gfx.rs
 @@ -906,6 +906,191 @@ mod water_mirror;
@@ -31009,7 +31003,15 @@ index 7cf8d8f..05c8076 100644
      world_post: world_post::Post,
      /// Frame generation (Horizon setting).
      frame_gen: frame_gen::FrameGen,
-@@ -6780,6 +6966,44 @@ impl Renderer {
+@@ -5897,6 +6083,7 @@ impl Renderer {
+         let submit_thread = submit::wanted_for(adapter.get_info().backend);
+         on_error.0 = None;
+         Ok(Self {
++            recovery: Default::default(),
+             world_warp: None,
+             msaa,
+             display: None,
+@@ -6780,6 +6967,44 @@ impl Renderer {
              }
          }
      }
@@ -31054,7 +31056,7 @@ index 7cf8d8f..05c8076 100644
      /// Follows the window to `width` x `height`. A size the swapchain can't take
      /// ([`drawable_size`]) keeps the last one and draws nothing until the next.
      pub fn resize(&mut self, width: u32, height: u32) {
-@@ -7347,9 +7571,38 @@ impl Renderer {
+@@ -7347,9 +7572,38 @@ impl Renderer {
          self.skins_entities() && !self.improved_transparency && self.pack_post.is_none()
      }
  
@@ -31094,7 +31096,7 @@ index 7cf8d8f..05c8076 100644
      /// Frame generation on or off (FSR 3.1's frame interpolation).
      pub fn set_frame_generation(&mut self, on: bool) {
          if !on {
-@@ -7369,7 +7622,7 @@ impl Renderer {
+@@ -7369,7 +7623,7 @@ impl Renderer {
      ) {
          self.world_post.set_sharpness(&self.device, sharpness);
          let taa = taa && self.world_post.supports_taa();
@@ -31103,7 +31105,7 @@ index 7cf8d8f..05c8076 100644
          self.world_post.antialias = antialias && !taa;
          self.world_post.taa = taa;
          self.world_post.upscale = if taa { upscale.clamp(1.0, 4.0) } else { 1.0 };
-@@ -8135,9 +8388,21 @@ impl Renderer {
+@@ -8135,9 +8389,21 @@ impl Renderer {
          // Its steps as spans (HORIZON_SPIKES): each lap names the step that just ended.
          let mut laps = crate::spans::laps();
          let landing = Instant::now();
@@ -31125,7 +31127,7 @@ index 7cf8d8f..05c8076 100644
          self.queue.take_waited();
          // The last frame, landed now, given up on the submit thread or not (#13624).
          if self.queue.copies_lost() {
-@@ -9107,8 +9372,12 @@ impl Renderer {
+@@ -9107,8 +9373,12 @@ impl Renderer {
                      &mut boxed,
                  );
                  seen.clear();
@@ -31140,7 +31142,16 @@ index 7cf8d8f..05c8076 100644
              });
              self.shadow_boxed_scratch = boxed;
              self.shadow_seen_scratch = seen;
-@@ -11390,7 +11659,7 @@ impl Renderer {
+@@ -10223,7 +10493,7 @@ impl Renderer {
+         }
+         let scaled = self
+             .world_post
+-            .prepare(&self.device, world_window, world_always, pack_post);
++            .prepare_reclaim(&self.device, world_window, world_always, pack_post, None, || {});
+         // A Java shader pack rebuilds the picture from its own buffers, over whatever the world
+         // pass drew: see-through text and mods' primitives (every stage in order) draw over its
+         // output instead. A pack that draws no geometry and reads no depth keeps the world pass's
+@@ -11390,7 +11660,7 @@ impl Renderer {
                      group: &self.static_entity_group,
                      indices: &self.static_entity_indices,
                      sections: (self.static_entity_sections.values())
@@ -31149,7 +31160,7 @@ index 7cf8d8f..05c8076 100644
                          .map(|gpu| external::StaticEntitySection {
                              vertices: &gpu.buffer,
                              origin: &gpu.origin_buffer,
-@@ -13518,21 +13787,6 @@ impl Renderer {
+@@ -13518,21 +13788,6 @@ impl Renderer {
              && pack_post
              && let Some((dimension, Some(mut post))) = self.pack_post.take()
          {
@@ -31171,7 +31182,7 @@ index 7cf8d8f..05c8076 100644
              let size = self.world_post.size().unwrap_or([1, 1]);
              let weather = match &self.hud.atlas_texture {
                  Some(atlas) if pack_draws_weather => self
-@@ -13739,6 +13993,7 @@ impl Renderer {
+@@ -13739,6 +13994,7 @@ impl Renderer {
                  (frame, &frame.pack),
                  (size, [self.config.width, self.config.height]),
                  (pages, &mut terrain),
@@ -31179,7 +31190,7 @@ index 7cf8d8f..05c8076 100644
                  pack_post::ModFrame {
                      primitives: routed_in_pack.then_some(&self.world_primitives),
                      uniforms: frame.world_primitives.pack_uniforms,
-@@ -14759,6 +15014,7 @@ impl Renderer {
+@@ -14759,6 +15015,7 @@ impl Renderer {
              let first = overlay.first_crosshair;
              pass.draw(0..4, first..first + overlay.crosshair);
          }
@@ -31438,7 +31449,7 @@ index d722d7b..6669c0b 100644
          out[d.dst + k] = d.base + i;
      }
 diff --git a/crates/horizon-client-render/src/gfx/frame_gen.rs b/crates/horizon-client-render/src/gfx/frame_gen.rs
-index 22912f0..7f12703 100644
+index 22912f03..a25fbe74 100644
 --- a/crates/horizon-client-render/src/gfx/frame_gen.rs
 +++ b/crates/horizon-client-render/src/gfx/frame_gen.rs
 @@ -14,9 +14,11 @@
@@ -31509,8 +31520,8 @@ index 22912f0..7f12703 100644
          }
 -        self.gpu.as_ref().expect("made above").world.clone()
 +        let gpu = self.gpu.as_mut().expect("made above");
-+        if gpu.flow.display != extent {
-+            gpu.flow = optical_flow::OpticalFlow::new(device, extent);
++        if gpu.flow.display != size {
++            gpu.flow = optical_flow::OpticalFlow::new(device, size);
 +            gpu.reset = true;
 +        }
 +        gpu.world.clone()
@@ -33079,7 +33090,7 @@ index 90d7561..8f37086 100644
 +    check_delayed_search(8.0, 8.0, 8, 14, (9, 5, 0));
 +}
 diff --git a/crates/horizon-client-render/src/gfx/pack_post.rs b/crates/horizon-client-render/src/gfx/pack_post.rs
-index c993281..60a87c4 100644
+index c993281d..3200502f 100644
 --- a/crates/horizon-client-render/src/gfx/pack_post.rs
 +++ b/crates/horizon-client-render/src/gfx/pack_post.rs
 @@ -551,6 +551,7 @@ struct Pass {
@@ -33100,7 +33111,15 @@ index c993281..60a87c4 100644
      /// What draws terrain (`gbuffers_terrain` or its fallback), between `prepare` and `deferred`;
      /// when the pack draws terrain in two parts, solid terrain only (`gbuffers_terrain_solid` or
      /// its fallback).
-@@ -942,6 +940,8 @@ pub struct PackPost {
+@@ -931,6 +929,7 @@ pub struct PackPost {
+     nearest: wgpu::Sampler,
+     repeat: wgpu::Sampler,
+     nearest_repeat: wgpu::Sampler,
++    terrain_sampler: wgpu::Sampler,
+     atlas_sampler: wgpu::Sampler,
+     /// colortex buffers' (`SamplerKind::Buffer`).
+     buffer_sampler: wgpu::Sampler,
+@@ -942,6 +941,8 @@ pub struct PackPost {
      blit_clears: Vec<usize>,
      /// Buffers cleared in passes of their own (more than the blit's eight attachments).
      other_clears: Vec<usize>,
@@ -33109,7 +33128,7 @@ index c993281..60a87c4 100644
      /// Source views identify the world target, including replacements at the same size.
      blit_group: Option<([wgpu::TextureView; 2], wgpu::BindGroup)>,
      /// Shows colortex0 when the pack has no `final` (OQ-5).
-@@ -2474,6 +2474,7 @@ fn build_pass(
+@@ -2474,6 +2475,7 @@ fn build_pass(
      let mask = |flips: &[(u32, bool)]| flips.iter().filter(|f| f.1).fold(0u16, |m, f| m | 1 << f.0);
      let mut p = p;
      let program = p.program.take()?;
@@ -33117,7 +33136,23 @@ index c993281..60a87c4 100644
      let interface = &program.interface;
      let draw = interface.draw;
      let storage = !interface.images.is_empty() || !interface.buffers.is_empty();
-@@ -4612,6 +4613,7 @@ impl PackPost {
+@@ -2909,6 +2911,7 @@ fn build_pass(
+     let image_copies = image_copies(&samplers, &images);
+     let atlas_maps = samplers.iter().any(|s| s.atlas_map);
+     Some(Pass {
++        terrain_edges,
+         ubo: device.create_buffer(&wgpu::BufferDescriptor {
+             label: Some(&p.name),
+             size: u64::from(interface.uniform_size.max(16)),
+@@ -3068,6 +3071,7 @@ fn build_compute(
+     let atlas_maps = samplers.iter().any(|s| s.atlas_map);
+     let (before_colors, snapshots) = befores(&images);
+     Some(Pass {
++        terrain_edges: false,
+         ubo: device.create_buffer(&wgpu::BufferDescriptor {
+             label: Some(&name),
+             size: u64::from(interface.uniform_size.max(16)),
+@@ -4612,6 +4616,7 @@ impl PackPost {
              blit_depth,
              blit_clears: cleared,
              other_clears,
@@ -33125,7 +33160,19 @@ index c993281..60a87c4 100644
              blit_group: None,
              main: 0,
              targets: None,
-@@ -4723,7 +4725,6 @@ impl PackPost {
+@@ -4699,6 +4704,11 @@ impl PackPost {
+             ),
+             repeat: sampler(device, wgpu::FilterMode::Linear, wgpu::AddressMode::Repeat),
+             nearest_repeat: sampler(device, wgpu::FilterMode::Nearest, wgpu::AddressMode::Repeat),
++            terrain_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
++                mag_filter: wgpu::FilterMode::Linear,
++                min_filter: wgpu::FilterMode::Linear,
++                ..atlas_sampler_descriptor()
++            }),
+             atlas_sampler: device.create_sampler(&atlas_sampler_descriptor()),
+             buffer_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                 label: Some("Shader pack buffers"),
+@@ -4723,7 +4733,6 @@ impl PackPost {
              },
              shadow_cache: Default::default(),
              shadow_cache_eligible,
@@ -33133,17 +33180,17 @@ index c993281..60a87c4 100644
          };
          Ok((built, jobs))
      }
-@@ -5044,6 +5045,9 @@ impl PackPost {
+@@ -5044,6 +5053,9 @@ impl PackPost {
                      SamplerKind::Nearest => &self.nearest,
                      SamplerKind::Repeat => &self.repeat,
                      SamplerKind::NearestRepeat => &self.nearest_repeat,
-+                    SamplerKind::Atlas if pass.terrain_edges && self.atlas_anisotropy == 1 => {
++                    SamplerKind::Atlas if pass.terrain_edges => {
 +                        &self.terrain_sampler
 +                    }
                      SamplerKind::Atlas => &self.atlas_sampler,
                      SamplerKind::Buffer => &self.buffer_sampler,
                      SamplerKind::Comparison => shadow.map_or(&self.shadow.1, |t| &t.comparison),
-@@ -6265,11 +6269,6 @@ impl PackPost {
+@@ -6265,11 +6277,6 @@ impl PackPost {
          self.weather_draw = weather;
      }
  
@@ -33155,7 +33202,7 @@ index c993281..60a87c4 100644
      /// Regenerates the mip chain of buffer `b`'s side that programs read.
      fn mipmap(&mut self, encoder: &mut wgpu::CommandEncoder, b: usize, _pass_name: &str) {
          let (Some(targets), Some(down)) = (&self.targets, self.down.get(&self.formats[b])) else {
-@@ -6431,6 +6430,7 @@ impl PackPost {
+@@ -6431,6 +6438,7 @@ impl PackPost {
      /// Drops every pass's cached bind groups, compute stages included: they name views that
      /// were made again.
      fn forget_groups(&mut self) {
@@ -33163,7 +33210,7 @@ index c993281..60a87c4 100644
          let sky = self
              .sky
              .iter_mut()
-@@ -6467,23 +6467,37 @@ impl PackPost {
+@@ -6467,53 +6475,51 @@ impl PackPost {
          }
      }
  
@@ -33212,11 +33259,43 @@ index c993281..60a87c4 100644
  
 -    /// The shadow pass (2.1, passes 2 and 3): the shadow buffers cleared, then the `shadowcomp`
 -    /// programs, each drawing into the "alt" side of what it writes and flipping it after.
-+    #[cfg(test)]
      fn run_shadow(
          &mut self,
          device: &wgpu::Device,
-@@ -6625,7 +6639,7 @@ impl PackPost {
+         queue: &wgpu::Queue,
+         encoder: &mut wgpu::CommandEncoder,
+         terrain: &mut TerrainDraw<'_>,
+-        frame: &super::Frame,
++        plan: &(Option<ShadowCacheKey>, bool),
+         mods: Option<&super::world_primitives::WorldPrimitives>,
+     ) {
+-        // Opt-in only (`horizon-graphics.txt` shadowCache). Off: always redraw, drop any cache.
+-        if !frame.shadow_cache {
+-            self.shadow_cache = ShadowCache::default();
++        if !plan.1 {
+             self.draw_shadow_pass(device, queue, encoder, terrain, mods);
+-            return;
++            self.shadow_cache.key = plan.0.clone();
+         }
+-
+-        // Compute the current frame's cache key before borrowing shadow_targets mutably.
+-        let cache_key = self.compute_shadow_cache_key(frame);
+-
+-        let cache_hit = self.shadow_cache_hit(&cache_key);
+-        if cache_hit {
+-            // The targets still hold this map (and `main`, the A/B side
+-            // `shadowcomp` left current).
+-            return;
+-        }
+-        self.draw_shadow_pass(device, queue, encoder, terrain, mods);
+-        self.shadow_cache.key = self.shadow_targets.is_some().then_some(cache_key);
+     }
+ 
+-    /// The shadow pass body: terrain, entities, clears, and `shadowcomp`.
+     fn draw_shadow_pass(
+         &mut self,
+         device: &wgpu::Device,
+@@ -6625,7 +6631,7 @@ impl PackPost {
      }
  
      /// Computes the cache key for the current frame.
@@ -33225,7 +33304,7 @@ index c993281..60a87c4 100644
          let shadow = &self.uniforms.shadow;
          // Use the same logic as shadow_camera to compute the light direction and snapped camera.
          // Use the public shadow_light function which returns the normalized light direction.
-@@ -6681,7 +6695,7 @@ impl PackPost {
+@@ -6681,7 +6687,7 @@ impl PackPost {
              ticks: frame.ticks,
              day_time: frame.pack.day_time,
              shadow_uniforms_hash,
@@ -33234,7 +33313,7 @@ index c993281..60a87c4 100644
          }
      }
  
-@@ -6726,6 +6740,7 @@ impl PackPost {
+@@ -6726,6 +6732,7 @@ impl PackPost {
          hasher.finish()
      }
  
@@ -33242,7 +33321,7 @@ index c993281..60a87c4 100644
      /// Runs the pack over the world drawn into `world` (colour) and `world_depth`, then draws
      /// the result onto `screen`. `false` where video memory had no room for what the frame
      /// draws into (`targets.rs`): nothing reached `screen`, and the frame is given up.
-@@ -6752,6 +6767,7 @@ impl PackPost {
+@@ -6752,6 +6759,7 @@ impl PackPost {
              (frame, inputs),
              (size, window),
              (pages, terrain),
@@ -33250,7 +33329,7 @@ index c993281..60a87c4 100644
              ModFrame::default(),
          )
      }
-@@ -6766,6 +6782,7 @@ impl PackPost {
+@@ -6766,6 +6774,7 @@ impl PackPost {
          scene: (&super::Frame, &PackInputs),
          extents: ([u32; 2], [u32; 2]),
          geometry: (&[TerrainPage], &mut TerrainDraw<'_>),
@@ -33258,7 +33337,7 @@ index c993281..60a87c4 100644
          mods: ModFrame<'_>,
      ) -> bool {
          let (device, queue, encoder) = gpu;
-@@ -6798,6 +6815,9 @@ impl PackPost {
+@@ -6798,6 +6807,9 @@ impl PackPost {
              self.water_mask_dirty = false;
          }
          let final_view = self.final_target.as_ref().map(|t| t.view.clone());
@@ -33268,7 +33347,7 @@ index c993281..60a87c4 100644
          if let Some((layout, ids, rects)) = &self.block_ids {
              // A page that grew has a new buffer.
              self.page_groups
-@@ -7046,9 +7066,8 @@ impl PackPost {
+@@ -7046,9 +7058,8 @@ impl PackPost {
          self.mips_valid = 0;
          // Initialize storage-backed shadow buffers before setup/begin can access them.
          // A cache hit keeps both the contents and the main/alt mapping from the last draw.
@@ -33280,7 +33359,25 @@ index c993281..60a87c4 100644
              shadow.begin_frame(encoder);
          }
          let mut passes = std::mem::take(&mut self.passes);
-@@ -7260,46 +7279,24 @@ impl PackPost {
+@@ -7098,7 +7109,7 @@ impl PackPost {
+             }
+             let early = matches!(pass.group, Group::Setup | Group::Begin);
+             if !early && !shadow_drawn {
+-                self.run_shadow(device, queue, encoder, terrain, frame, mod_primitives);
++                self.run_shadow(device, queue, encoder, terrain, &shadow_plan, mod_primitives);
+                 shadow_drawn = true;
+             }
+             if !terrain_drawn && !early && pass.group != Group::Prepare {
+@@ -7230,7 +7241,7 @@ impl PackPost {
+         self.passes = passes;
+         self.setup_pending = false;
+         if !shadow_drawn {
+-            self.run_shadow(device, queue, encoder, terrain, frame, mod_primitives);
++            self.run_shadow(device, queue, encoder, terrain, &shadow_plan, mod_primitives);
+         }
+         if !terrain_drawn {
+             self.draw_opaque(
+@@ -7260,46 +7271,24 @@ impl PackPost {
          };
          // Without `final`, colortex0 holds floats (`new` refuses an integer one).
          if !shown {
@@ -33336,7 +33433,7 @@ index c993281..60a87c4 100644
              let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                  label: Some("Shader pack final"),
                  color_attachments: &[attach(screen, overwrite)],
-@@ -7307,13 +7304,42 @@ impl PackPost {
+@@ -7307,13 +7296,42 @@ impl PackPost {
                  ..Default::default()
              });
              rp.set_pipeline(&self.upscale.0);
@@ -33809,7 +33906,7 @@ index 0e24bee..15d2ddc 100644
              // while the saved mode waits for a device that can.
              H::Hdr if !out.hdr_frame_supported => labelled("HDR", HdrMode::Off.label()),
 diff --git a/crates/horizon-client-render/src/hud.rs b/crates/horizon-client-render/src/hud.rs
-index 6096f08..d8744e9 100644
+index 6096f08a..4f0c455f 100644
 --- a/crates/horizon-client-render/src/hud.rs
 +++ b/crates/horizon-client-render/src/hud.rs
 @@ -113,7 +113,79 @@ pub(crate) fn missing_image() -> Vec<u8> {
@@ -34077,7 +34174,7 @@ index 6096f08..d8744e9 100644
      group: wgpu::BindGroup,
      /// The pack's CIT enchantment glints, when it has any.
      cit_glint: Option<cit_glint::CitGlintPass>,
-@@ -4397,6 +4607,73 @@ pub struct HudRenderer {
+@@ -4397,6 +4607,74 @@ pub struct HudRenderer {
      pub zoom: f32,
  }
  impl HudRenderer {
@@ -34093,6 +34190,7 @@ index 6096f08..d8744e9 100644
 +        let format = frame.format().remove_srgb_suffix();
 +        if self.glass.as_ref().is_none_or(|(t, _)| t.size() != size || t.format() != format) {
 +            let copy = device.create_texture(&wgpu::TextureDescriptor {
++                texture_binding_view_dimension: None,
 +                label: Some("GUI backdrop"), size, mip_level_count: 1, sample_count: 1,
 +                dimension: wgpu::TextureDimension::D2, format,
 +                usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
@@ -34151,7 +34249,7 @@ index 6096f08..d8744e9 100644
      pub fn new(
          device: &wgpu::Device,
          format: wgpu::TextureFormat,
-@@ -4487,6 +4764,16 @@ impl HudRenderer {
+@@ -4487,6 +4765,16 @@ impl HudRenderer {
                      },
                      count: None,
                  },
@@ -34168,7 +34266,7 @@ index 6096f08..d8744e9 100644
              ],
          });
          let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-@@ -4521,6 +4808,10 @@ impl HudRenderer {
+@@ -4521,6 +4809,10 @@ impl HudRenderer {
                      binding: 6,
                      resource: wgpu::BindingResource::TextureView(glint_armor_view),
                  },
@@ -34179,7 +34277,7 @@ index 6096f08..d8744e9 100644
              ],
          });
          let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-@@ -4694,6 +4985,9 @@ impl HudRenderer {
+@@ -4694,6 +4986,9 @@ impl HudRenderer {
              vignette_pipeline,
              end_portal_pipeline,
              layout,
@@ -34189,7 +34287,7 @@ index 6096f08..d8744e9 100644
              group,
              cit_glint: None,
              uniform,
-@@ -4999,7 +5293,7 @@ impl HudRenderer {
+@@ -4999,7 +5294,7 @@ impl HudRenderer {
                  }),
                  ..Default::default()
              });
@@ -34198,7 +34296,7 @@ index 6096f08..d8744e9 100644
              pass.set_vertex_buffer(0, self.buffer.slice(..));
              let mut scissor = None;
              if let Some(clip) = clip {
-@@ -5075,7 +5369,7 @@ impl HudRenderer {
+@@ -5075,7 +5370,7 @@ impl HudRenderer {
                      Blend::ItemModel(block_light) => {
                          if let Some(item) = &self.pack_item {
                              item.draw(&mut pass, range.clone(), *block_light, coverage.is_some());
@@ -34207,7 +34305,7 @@ index 6096f08..d8744e9 100644
                              continue;
                          }
                          &self.pipeline
-@@ -5089,7 +5383,7 @@ impl HudRenderer {
+@@ -5089,7 +5384,7 @@ impl HudRenderer {
                      Blend::GuiFill(mode, _) => {
                          if let Some(pack) = &self.pack_gui {
                              pack.draw_fill(&mut pass, *mode, range.clone(), coverage.is_some());
@@ -34216,7 +34314,7 @@ index 6096f08..d8744e9 100644
                              continue;
                          }
                          match mode {
-@@ -5103,7 +5397,7 @@ impl HudRenderer {
+@@ -5103,7 +5398,7 @@ impl HudRenderer {
                              (&self.pack_blit, self.pack_blit_groups.get(id))
                          {
                              pack.draw_with(&mut pass, group, range.clone(), coverage.is_some());
@@ -34225,7 +34323,7 @@ index 6096f08..d8744e9 100644
                          }
                          continue;
                      }
-@@ -5131,7 +5425,7 @@ impl HudRenderer {
+@@ -5131,7 +5426,7 @@ impl HudRenderer {
                          });
                          if let Some((pack, group)) = text {
                              pack.draw_with(&mut pass, group, part, coverage.is_some());
@@ -35761,7 +35859,7 @@ index 82791dc..b3fe2b3 100644
      }
  }
 diff --git a/crates/horizon-client-render/src/pad_glyph.rs b/crates/horizon-client-render/src/pad_glyph.rs
-index a517a6a..2330670 100644
+index a517a6a4..9aafb07d 100644
 --- a/crates/horizon-client-render/src/pad_glyph.rs
 +++ b/crates/horizon-client-render/src/pad_glyph.rs
 @@ -8,8 +8,9 @@ use crate::gamepad::{Button, GlyphOf, GlyphStyle, MenuJob, PadSettings};
@@ -35825,10 +35923,26 @@ index a517a6a..2330670 100644
                  $file,
                  ".png"
              )),
-@@ -150,6 +155,102 @@ static ART: &[Art] = art![
-     Steam DPadDown "st_down",
-     Steam DPadLeft "st_left",
-     Steam DPadRight "st_right",
+@@ -134,22 +139,102 @@ static ART: &[Art] = art![
+     Nintendo DPadDown "nx_down",
+     Nintendo DPadLeft "nx_left",
+     Nintendo DPadRight "nx_right",
+-    Steam South "st_a",
+-    Steam East "st_b",
+-    Steam West "st_x",
+-    Steam North "st_y",
+-    Steam LeftBumper "st_l1",
+-    Steam RightBumper "st_r1",
+-    Steam LeftTrigger "st_l2",
+-    Steam RightTrigger "st_r2",
+-    Steam Select "st_view",
+-    Steam Start "st_menu",
+-    Steam LeftStick "st_l3",
+-    Steam RightStick "st_r3",
+-    Steam DPadUp "st_up",
+-    Steam DPadDown "st_down",
+-    Steam DPadLeft "st_left",
+-    Steam DPadRight "st_right",
 +    Generic South "cf_generic_south",
 +    Generic East "cf_generic_east",
 +    Generic West "cf_generic_west",
@@ -35928,7 +36042,7 @@ index a517a6a..2330670 100644
  ];
  
  /// Which glyph shows an action, and where its picture comes from: the provider the engine's
-@@ -309,6 +410,27 @@ impl Glyphs {
+@@ -309,6 +394,27 @@ impl Glyphs {
  pub struct Glyph {
      part: Button,
      glyphs: Glyphs,
@@ -35956,7 +36070,7 @@ index a517a6a..2330670 100644
  }
  
  impl Glyph {
-@@ -324,7 +446,7 @@ impl Glyph {
+@@ -324,7 +430,7 @@ impl Glyph {
          glyphs: Glyphs,
      ) -> Option<Self> {
          let part = part_of(provider, of, settings)?;
@@ -35965,7 +36079,7 @@ index a517a6a..2330670 100644
      }
      /// A menu job's glyph, as the registered provider answers
      /// ([`GlyphProvider::menu_part`]): menus aren't rebindable, so it is always there.
-@@ -335,6 +457,7 @@ impl Glyph {
+@@ -335,6 +441,7 @@ impl Glyph {
          Self {
              part: provider.map_or_else(|| job.button(), |provider| provider.menu_part(job)),
              glyphs,
@@ -35973,7 +36087,7 @@ index a517a6a..2330670 100644
          }
      }
      /// The artwork of an actual button by position, not the action it plays. An already resolved
-@@ -346,12 +469,21 @@ impl Glyph {
+@@ -346,12 +453,21 @@ impl Glyph {
                  family,
                  letters: false,
              },
@@ -35995,7 +36109,7 @@ index a517a6a..2330670 100644
      /// The part this glyph is for (what the pad reads, after any letters), for `pad status`.
      pub fn part(self) -> Button {
          self.part
-@@ -381,7 +513,7 @@ impl Glyph {
+@@ -381,7 +497,7 @@ impl Glyph {
  fn printed(button: Button, style: GlyphStyle) -> &'static str {
      let i = button as usize;
      match style {
@@ -36004,7 +36118,7 @@ index a517a6a..2330670 100644
              "×", "○", "□", "△", "L1", "R1", "L2", "R2", "Create", "Options", "L3", "R3", "↑", "↓",
              "←", "→",
          ][i],
-@@ -392,7 +524,7 @@ fn printed(button: Button, style: GlyphStyle) -> &'static str {
+@@ -392,7 +508,7 @@ fn printed(button: Button, style: GlyphStyle) -> &'static str {
              "A", "B", "X", "Y", "L1", "R1", "L2", "R2", "View", "Menu", "L3", "R3", "↑", "↓", "←",
              "→",
          ][i],
@@ -36013,7 +36127,7 @@ index a517a6a..2330670 100644
              "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "LS", "RS", "↑", "↓", "←",
              "→",
          ][i],
-@@ -419,14 +551,14 @@ fn colour(button: Button, style: GlyphStyle) -> [u8; 3] {
+@@ -419,14 +535,14 @@ fn colour(button: Button, style: GlyphStyle) -> [u8; 3] {
          _ => return [255, 255, 255],
      };
      match style {
@@ -36030,7 +36144,7 @@ index a517a6a..2330670 100644
              [110, 200, 90],
              [235, 90, 80],
              [80, 150, 240],
-@@ -459,15 +591,26 @@ pub fn art(atlas: &HudAtlas, glyph: Glyph) -> Option<&'static str> {
+@@ -459,15 +575,26 @@ pub fn art(atlas: &HudAtlas, glyph: Glyph) -> Option<&'static str> {
          .filter(|name| atlas.sprites.contains_key(*name))
  }
  
@@ -36061,7 +36175,7 @@ index a517a6a..2330670 100644
      let (family, button) = glyph.glyphs.on_pad(glyph.part);
      match art(atlas, glyph).and_then(|_| provider()?.width(family, button)) {
          Some(width) => width,
-@@ -477,7 +620,7 @@ pub fn width(atlas: &HudAtlas, glyph: Glyph) -> f32 {
+@@ -477,7 +604,7 @@ pub fn width(atlas: &HudAtlas, glyph: Glyph) -> f32 {
  
  /// What the glyph covers with its label's text at `(x, y)`: `[x, y, w, h]` in GUI pixels.
  pub fn rect(atlas: &HudAtlas, glyph: Glyph, x: f32, y: f32) -> [f32; 4] {
@@ -36070,7 +36184,7 @@ index a517a6a..2330670 100644
  }
  
  /// Draw the glyph over the 8 pixel text line at `(x, y)`, filling [`rect`]. A dark key backs text
-@@ -496,12 +639,20 @@ pub fn draw_tinted(
+@@ -496,12 +623,20 @@ pub fn draw_tinted(
      tint: u32,
  ) {
      let [left, top, wide, tall] = rect;
@@ -36096,7 +36210,7 @@ index a517a6a..2330670 100644
          let small = atlas.sprites.get(name).copied().and_then(|full| {
              let (_, texels) = full.texels((atlas.width, atlas.height));
              if h * batch.scale <= DRAWN_HEIGHT && h * batch.scale < texels as f32 {
-@@ -515,7 +666,25 @@ pub fn draw_tinted(
+@@ -515,7 +650,25 @@ pub fn draw_tinted(
              None => batch.sprite_scaled(atlas, name, x, y, w, h, tint),
          }
      } else {
@@ -36123,7 +36237,7 @@ index a517a6a..2330670 100644
      }
  }
  
-@@ -557,11 +726,18 @@ pub fn draw_key_label(
+@@ -557,11 +710,18 @@ pub fn draw_key_label(
  pub fn images() -> impl Iterator<Item = (String, u32, u32, Vec<u8>)> {
      let (name, png) = (pad_cursor::SPRITE, pad_cursor::PNG);
      let (w, h, pixels) = decode(png).expect("Horizon's controller art is PNG");
@@ -36142,7 +36256,7 @@ index a517a6a..2330670 100644
  }
  
  fn decode(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-@@ -654,6 +830,7 @@ mod tests {
+@@ -654,6 +814,7 @@ mod tests {
          Glyph {
              part,
              glyphs: Glyphs::of(&settings(false), family),
@@ -36150,7 +36264,16 @@ index a517a6a..2330670 100644
          }
      }
  
-@@ -741,43 +918,36 @@ mod tests {
+@@ -732,7 +893,7 @@ mod tests {
+             (GlyphStyle::Xbox, "xb_"),
+             (GlyphStyle::PlayStation, "psx_"),
+             (GlyphStyle::Nintendo, "nx_"),
+-            (GlyphStyle::Steam, "st_"),
++            (GlyphStyle::Steam, "cf_steam_"),
+         ] {
+             for button in Button::ALL {
+                 let name = file(button, style).unwrap_or_else(|| panic!("{button:?}"));
+@@ -741,43 +902,36 @@ mod tests {
          }
      }
  
@@ -36212,7 +36335,7 @@ index a517a6a..2330670 100644
          }
      }
  
-@@ -797,16 +967,16 @@ mod tests {
+@@ -797,16 +951,16 @@ mod tests {
      #[test]
      fn art_measures_from_its_shape_and_text_from_its_label() {
          let atlas = atlas();
@@ -36234,7 +36357,7 @@ index a517a6a..2330670 100644
          );
          let mut no_art = atlas;
          no_art
-@@ -841,7 +1011,7 @@ mod tests {
+@@ -841,7 +995,7 @@ mod tests {
              10.0,
              20.0,
          );
@@ -36243,7 +36366,7 @@ index a517a6a..2330670 100644
          let mut batch = HudBatch::scratch([640, 480]);
          draw(
              &mut batch,
-@@ -850,7 +1020,7 @@ mod tests {
+@@ -850,7 +1004,7 @@ mod tests {
              10.0,
              20.0,
          );
@@ -36252,7 +36375,7 @@ index a517a6a..2330670 100644
      }
  
      /// The art's texture is twice the size it shows: at GUI scale 2 that is texel for texel,
-@@ -949,6 +1119,7 @@ mod tests {
+@@ -949,6 +1103,7 @@ mod tests {
              let shown = Glyph {
                  part: part_read_from(button),
                  glyphs: letters,
@@ -36397,7 +36520,7 @@ index 9a81bbd..1182303 100644
      let title = Text::literal(title);
      batch.text_styled(atlas, &title, x, y + 10.0, style::muted(), true);
 diff --git a/crates/horizon-client-render/src/streaming.rs b/crates/horizon-client-render/src/streaming.rs
-index 20c29d3..d755b1e 100644
+index 20c29d34..c7df13c9 100644
 --- a/crates/horizon-client-render/src/streaming.rs
 +++ b/crates/horizon-client-render/src/streaming.rs
 @@ -334,6 +334,7 @@ impl<G: ChunkGenerator> Saves for G {
@@ -36495,6 +36618,15 @@ index 20c29d3..d755b1e 100644
          world.dirty_sections.take_column(x, z);
          let count = order_column_sections(sections, region[1][1].as_deref(), air, &mut order_buf);
          if count == 0 {
+@@ -6075,7 +6111,7 @@ fn submit_mesh_candidates(
+                     sy,
+                     z,
+                     region.clone(),
+-                    model_data.clone(),
++                    model_data.get_or_insert_with(|| model_data_snapshot(world, x, z)).clone(),
+                     *sequence,
+                     MeshSettings {
+                         defer: deferral.job(x, sy, z),
 @@ -7614,6 +7650,15 @@ mod tests {
          assert!(decorated.contains(&(12, 0)));
      }
@@ -44539,7 +44671,7 @@ index fcf98bb..d958e2b 100644
  rng-trace = ["horizon-core/rng-trace", "horizon-client-lib/rng-trace"]
  # horizon-client-lib's own `default` (only `audio` and `controllers`, which `audio` and `controllers` above turn on
 diff --git a/crates/horizon-client/assets/horizon/lang/en_us.json b/crates/horizon-client/assets/horizon/lang/en_us.json
-index 618393a..bc4962d 100644
+index 618393af..3a0751d9 100644
 --- a/crates/horizon-client/assets/horizon/lang/en_us.json
 +++ b/crates/horizon-client/assets/horizon/lang/en_us.json
 @@ -113,7 +113,7 @@
@@ -44556,8 +44688,8 @@ index 618393a..bc4962d 100644
    "horizon.multiplayer.peer_state_too_large": "The server sent more state than the game can hold (%s)",
    "horizon.multiplayer.session_rate_limited": "The authentication servers are busy. Retrying in %s s...",
 +  "nclr.protocol.auto": "Auto",
-+  "nclr.protocol.native": "Native 26.3",
-+  "nclr.protocol.off": "More versions off · 26.3",
++  "nclr.protocol.native": "Native 26.4.1",
++  "nclr.protocol.off": "More versions off · 26.4.1",
 +  "nclr.protocol.title": "Server version",
 +  "nclr.protocol.reported": "Reported",
 +  "nclr.protocol.join": "Join",
@@ -44649,10 +44781,23 @@ index 618393a..bc4962d 100644
 +  "horizon.touch.keyboard": "Keyboard"
  }
 diff --git a/crates/horizon-client/assets/horizon/lang/zh_cn.json b/crates/horizon-client/assets/horizon/lang/zh_cn.json
-index 7cf674d..6e1411a 100644
+index 7cf674d2..c8a05f08 100644
 --- a/crates/horizon-client/assets/horizon/lang/zh_cn.json
 +++ b/crates/horizon-client/assets/horizon/lang/zh_cn.json
-@@ -508,7 +508,7 @@
+@@ -1,4 +1,12 @@
+ {
++  "nclr.protocol.auto": "自动",
++  "nclr.protocol.native": "原生 26.4.1",
++  "nclr.protocol.off": "多版本已关闭 · 26.4.1",
++  "nclr.protocol.title": "服务器版本",
++  "nclr.protocol.reported": "服务器报告",
++  "nclr.protocol.join": "加入",
++  "nclr.protocol.experimental": "跨版本联机仍为实验性功能",
++  "nclr.protocol.incompatible": "不支持此服务器协议（%s）。请检查服务器版本。",
+   "%s KiB/frame": "每帧 %s KiB",
+   "%s MiB/frame": "每帧 %s MiB",
+   "%s chunks": "%s 个区块",
+@@ -508,7 +516,7 @@
    "horizon.options.lightbar.dimension": "维度",
    "horizon.options.lightbar.health": "生命值",
    "horizon.options.look_deadzone": "视角摇杆死区",
@@ -44661,7 +44806,7 @@ index 7cf674d..6e1411a 100644
    "horizon.options.milliseconds": "%s 毫秒",
    "horizon.options.move_deadzone": "移动摇杆死区",
    "horizon.options.nintendo_buttons": "Nintendo 按键",
-@@ -1000,6 +1000,70 @@
+@@ -1000,6 +1008,70 @@
    "horizon.radial.page.camera": "相机",
    "horizon.radial.release_stick": "松开摇杆",
    "horizon.radial.action.key_inventory": "物品栏",
@@ -44732,7 +44877,7 @@ index 7cf674d..6e1411a 100644
    "horizon.radial.action.key_chat": "聊天",
    "horizon.radial.action.key_command": "命令",
    "horizon.radial.action.key_advancements": "进度",
-@@ -1036,12 +1100,12 @@
+@@ -1036,12 +1108,12 @@
    "horizon.radial.pick.current": "当前",
    "horizon.radial.missing.about": "游戏不认识操作 %s：栏位会保留它，但按下时无效果。按此键或“右”可在此放入其他操作。",
    "horizon.radial.page.new": "新建页面",
@@ -44746,7 +44891,7 @@ index 7cf674d..6e1411a 100644
    "horizon.radial.slot.0": "上",
    "horizon.radial.slot.1": "右上",
    "horizon.radial.slot.2": "右",
-@@ -1068,8 +1132,6 @@
+@@ -1068,8 +1140,6 @@
    "horizon.radial.opener.about.either": "按住以打开菜单的按键。先按此键，再按下手柄上要使用的按键：可以是肩键、扳机或“查看”键；两个拇指都要负责转向，B 用于取消。",
    "horizon.radial.unbound": "没有按键可以打开菜单（负责选择的拇指下的按键已让出）：先按此键，再按下一个手柄按键。",
    "horizon.radial.conflict": "与其他操作共用：游戏中菜单会占用该按键。按此键以选择其他按键。",
@@ -44755,7 +44900,7 @@ index 7cf674d..6e1411a 100644
    "Horizon Preset": "Horizon 预设",
    "Dynamic Resolution": "动态分辨率",
    "Target FPS": "目标 FPS",
-@@ -1121,7 +1183,6 @@
+@@ -1121,7 +1191,6 @@
    "key.fullbright": "切换全亮",
    "How hard the handles buzz. Lower it if the pad rattles on a desk.": "握把振动的强度。若手柄放在桌上会晃动，请调低。",
    "How hard an Xbox pad's triggers buzz. Lower it if its triggers rattle.": "Xbox 手柄扳机振动的强度。若扳机会晃动，请调低。",
@@ -44763,7 +44908,7 @@ index 7cf674d..6e1411a 100644
    "horizon.pad.virtual_controller": "虚拟控制器",
    "horizon.debug.pass_detail.title": "Horizon 渲染通道详情（%s）",
    "horizon.debug.pass_detail.inside_passes": "在通道内部计时",
-@@ -1246,5 +1307,13 @@
+@@ -1246,5 +1315,13 @@
    "horizon.screenshot.success_hdr": "已将屏幕截图保存为 %s 和 %s",
    "horizon.graphics.os_energy_saver": "操作系统的节能模式已开启：这是系统自身的开关，不受这些设置控制。",
    "horizon.graphics.os_thermal_limit": "操作系统为保持低温而将 CPU 限制在全速以下，这也会拖慢此游戏。",
@@ -68405,9 +68550,18 @@ index 0000000..ad14f14
 +    }
 +}
 diff --git a/crates/horizon-client/src/item_render.rs b/crates/horizon-client/src/item_render.rs
-index 0ecff3e..933654c 100644
+index 0ecff3e1..7806f35e 100644
 --- a/crates/horizon-client/src/item_render.rs
 +++ b/crates/horizon-client/src/item_render.rs
+@@ -33,7 +33,7 @@ use horizon_assets::{
+     animation::AnimationMetadata,
+     item_bake::{BakedItemModel, SpriteLookup, SpriteMask, bake_item_model, bake_sprite_layer},
+     item_model::{
+-        ClientItem, Context, DisplayContext, FoilType, ItemEnv, ItemModelNode, ItemModels,
++        ClientItem, Context, DisplayContext, DisplayKey, FoilType, ItemEnv, ItemModelNode, ItemModels,
+         LayerContent, LevelState, OwnerState, PreparedParts, SpecialModel, SpecialPartKind,
+         StackView, StaticComponentMask,
+     },
 @@ -235,7 +235,7 @@ pub struct LayerRender {
  /// `ItemStackRenderState`.
  #[derive(Clone, Debug)]
@@ -68488,6 +68642,51 @@ index 0ecff3e..933654c 100644
                  })
              });
          let entry = BakedEntry {
+@@ -1492,7 +1493,7 @@ impl ItemRenderer {
+             .iter()
+             .any(|p| matches!(p.content, PreparedPartContent::Stack { .. }));
+         let _self_active = (has_stack && NESTED_STACKS.with(|s| s.active.borrow().is_empty()))
+-            .then(|| ActiveStackGuard::push(current_stack.clone(), ctx.display));
++            .then(|| ActiveStackGuard::push(current_stack.clone(), ctx.display.clone()));
+         let mut refused = false;
+         for part in &prepared.parts {
+             // Under `applyTransform`'s half-block offset, so a part's pose is about the model's
+@@ -1504,7 +1505,7 @@ impl ItemRenderer {
+                     ctx.display.left_hand(),
+                 )
+                 .mul(&local),
+-                None => base.layer_matrix(ctx.display, &local),
++                None => base.layer_matrix(&ctx.display, &local),
+             };
+             match &part.content {
+                 PreparedPartContent::Model {
+@@ -1529,7 +1530,7 @@ impl ItemRenderer {
+                 } => {
+                     let is_cycle = NESTED_STACKS.with(|s| {
+                         s.active.borrow().iter().any(|(stack, display)| {
+-                            display == inner_display && stack == inner_stack
++                            display.is(*inner_display) && stack == inner_stack
+                         })
+                     });
+                     if is_cycle {
+@@ -1548,7 +1549,7 @@ impl ItemRenderer {
+                         break;
+                     }
+                     NESTED_STACKS.with(|s| s.expanded.set(s.expanded.get() + 1));
+-                    let _inner_active = ActiveStackGuard::push(inner_stack.clone(), *inner_display);
++                    let _inner_active = ActiveStackGuard::push(inner_stack.clone(), (*inner_display).into());
+                     let (inner_state, ok) = self.resolve_inner(
+                         inner_stack,
+                         *inner_display,
+@@ -1584,7 +1585,7 @@ impl ItemRenderer {
+                     tints: Vec::new(),
+                     nested: false,
+                     foil,
+-                    matrix: glam_matrix(&base.layer_matrix(ctx.display, &transform)),
++                    matrix: glam_matrix(&base.layer_matrix(&ctx.display, &transform)),
+                     uses_block_light: base.uses_block_light,
+                     particle: sprite_name(&base.particle.sprite).to_owned(),
+                     extents: entry.extents,
 @@ -1598,7 +1599,7 @@ impl ItemRenderer {
      pub fn resolve(
          &self,
@@ -68515,11 +68714,20 @@ index 0ecff3e..933654c 100644
          owner: Option<&OwnerState>,
          level: Option<&LevelState>,
          seed: i32,
+@@ -1639,7 +1640,7 @@ impl ItemRenderer {
+     fn resolve_inner(
+         &self,
+         stack: &StackView,
+-        display: DisplayContext,
++        display: impl Into<DisplayKey>,
+         owner: Option<&OwnerState>,
+         level: Option<&LevelState>,
+         seed: i32,
 @@ -1649,8 +1650,9 @@ impl ItemRenderer {
      ) -> (ItemRenderState, bool) {
          let _depth = ResolveDepthGuard::enter();
          layers.clear();
-+        let display = display.into();
++        let display: DisplayKey = display.into();
          let ctx = Context {
 -            display,
 +            display: display.clone(),
@@ -68549,7 +68757,7 @@ index 0ecff3e..933654c 100644
 -            },
 -            ok,
 -        )
-+        ItemRenderState {
++        (ItemRenderState {
 +            display: display.clone(),
 +            layers,
 +            oversized_in_gui: resolved.oversized_in_gui,
@@ -68557,10 +68765,28 @@ index 0ecff3e..933654c 100644
 +            cit_glint: None,
 +            hdr_tier: 0,
 +            hdr_light: 0,
-+        }
++        }, ok)
      }
      /// `GrassColor.get` over the loaded colormap.
      pub fn grass_color(&self, temperature: f64, downfall: f64) -> i32 {
+@@ -1831,7 +1830,7 @@ struct PreparedPart {
+ struct NestedStackState {
+     depth: std::cell::Cell<usize>,
+     expanded: std::cell::Cell<usize>,
+-    active: std::cell::RefCell<Vec<(StackView, DisplayContext)>>,
++    active: std::cell::RefCell<Vec<(StackView, DisplayKey)>>,
+ }
+ thread_local! {
+     static NESTED_STACKS: NestedStackState = const {
+@@ -1862,7 +1861,7 @@ impl Drop for ResolveDepthGuard {
+ }
+ struct ActiveStackGuard;
+ impl ActiveStackGuard {
+-    fn push(stack: StackView, display: DisplayContext) -> Self {
++    fn push(stack: StackView, display: DisplayKey) -> Self {
+         NESTED_STACKS.with(|s| s.active.borrow_mut().push((stack, display)));
+         Self
+     }
 @@ -2449,8 +2448,16 @@ mod tests {
                          "on_true": {"type": "minecraft:model", "model": "horizon:item/yes"},
                          "on_false": {"type": "minecraft:model", "model": "horizon:item/no"}}
@@ -69364,7 +69590,7 @@ index 373f67b..c824993 100644
  /// result with a left input, and what the mods may change: the `output`,
  /// its level `cost` and `material_cost`, the units of `right` used (0 or
 diff --git a/crates/horizon-client/src/mobs.rs b/crates/horizon-client/src/mobs.rs
-index 5c11c9a..dc29e78 100644
+index 5c11c9a1..48c5f6d5 100644
 --- a/crates/horizon-client/src/mobs.rs
 +++ b/crates/horizon-client/src/mobs.rs
 @@ -98,6 +98,7 @@ pub mod random_textures;
@@ -69623,7 +69849,15 @@ index 5c11c9a..dc29e78 100644
  /// Events a mob tick asks the game to act on.
  #[derive(Clone, Debug)]
  pub enum MobEvent {
-@@ -6020,6 +6195,25 @@ impl EntityModelDocument {
+@@ -4491,6 +4666,7 @@ impl Mob {
+         random: EntityRandom,
+     ) -> Self {
+         let mut mob = Self {
++            custom_controls: None,
+             emote: None,
+             mod_pose: None,
+             attachment_lifetime: Default::default(),
+@@ -6020,6 +6196,25 @@ impl EntityModelDocument {
          self.0.get(key).map(|m| Part::parse("root", m))
      }
  
@@ -69649,7 +69883,7 @@ index 5c11c9a..dc29e78 100644
      pub fn keys(&self) -> impl Iterator<Item = &str> {
          self.0
              .as_object()
-@@ -6382,6 +6576,8 @@ pub(crate) mod sensor_scan_tests {
+@@ -6382,6 +6577,8 @@ pub(crate) mod sensor_scan_tests {
  
      pub(crate) fn kind() -> Arc<MobType> {
          Arc::new(MobType {
@@ -70566,7 +70800,7 @@ index ff102c9..753b93b 100644
          }
          Ok(())
 diff --git a/crates/horizon-client/src/multiplayer.rs b/crates/horizon-client/src/multiplayer.rs
-index 43dd88c..75fa5fd 100644
+index 43dd88cd..72544cd7 100644
 --- a/crates/horizon-client/src/multiplayer.rs
 +++ b/crates/horizon-client/src/multiplayer.rs
 @@ -4,6 +4,7 @@
@@ -70769,7 +71003,23 @@ index 43dd88c..75fa5fd 100644
          if lines.is_empty() {
              lines = decorations;
          } else {
-@@ -894,6 +954,7 @@ impl Screen {
+@@ -845,6 +905,7 @@ impl Screen {
+     /// The Direct Connection screen, with an empty address field.
+     pub fn direct() -> Self {
+         Self::Direct {
++            protocols: Default::default(),
+             address: String::new(),
+         }
+     }
+@@ -853,6 +914,7 @@ impl Screen {
+     /// focus on the address field.
+     pub fn add_server() -> Self {
+         Self::Edit {
++            protocol: Default::default(),
+             index: None,
+             name: crate::lang::get_or("selectServer.defaultName", "Minecraft Server"),
+             address: String::new(),
+@@ -894,6 +956,7 @@ impl Screen {
                  let saved = selected.is_some_and(|i| i < servers.len());
                  let label = |key: &str, fallback: &str| crate::lang::get_or(key, fallback);
                  vec![
@@ -70777,7 +71027,7 @@ index 43dd88c..75fa5fd 100644
                      b(
                          x,
                          h - 52.0,
-@@ -952,7 +1013,13 @@ impl Screen {
+@@ -952,7 +1015,13 @@ impl Screen {
                      ),
                  ]
              }
@@ -70792,7 +71042,7 @@ index 43dd88c..75fa5fd 100644
                  // ManageServerScreen's CycleButton, above Done.
                  b(
                      half(w) - 100.0,
-@@ -964,7 +1031,15 @@ impl Screen {
+@@ -964,7 +1033,15 @@ impl Screen {
                  ),
                  b(
                      half(w) - 100.0,
@@ -70809,7 +71059,7 @@ index 43dd88c..75fa5fd 100644
                      200.0,
                      &crate::lang::get_or("gui.done", "Done"),
                      servers::is_valid_address(address),
-@@ -972,7 +1047,7 @@ impl Screen {
+@@ -972,7 +1049,7 @@ impl Screen {
                  ),
                  b(
                      half(w) - 100.0,
@@ -70818,7 +71068,7 @@ index 43dd88c..75fa5fd 100644
                      200.0,
                      &crate::lang::get_or("gui.cancel", "Cancel"),
                      true,
-@@ -1002,7 +1077,15 @@ impl Screen {
+@@ -1002,7 +1079,15 @@ impl Screen {
                      ),
                  ]
              }
@@ -70835,7 +71085,7 @@ index 43dd88c..75fa5fd 100644
                  b(
                      half(w) - 100.0,
                      quarter(h) + 96.0 + 12.0,
-@@ -1150,6 +1233,10 @@ impl Screen {
+@@ -1150,6 +1235,10 @@ impl Screen {
                      get("manageServer.add.title", "Add Server")
                  },
              ),
@@ -70846,7 +71096,7 @@ index 43dd88c..75fa5fd 100644
              Self::Direct { .. } => ScreenInfo::new(
                  "multiplayer/direct",
                  get("selectServer.direct", "Direct Connection"),
-@@ -1623,7 +1710,26 @@ impl Screen {
+@@ -1623,7 +1712,26 @@ impl Screen {
                      *focus == 1,
                  );
              }
@@ -70874,7 +71124,7 @@ index 43dd88c..75fa5fd 100644
                  // DirectJoinServerScreen: the title at 20, the label at 100
                  // and the box at 116.
                  centered(
-@@ -1674,11 +1780,11 @@ impl Screen {
+@@ -1674,11 +1782,11 @@ impl Screen {
              }
              Self::Page(form) => form.draw(atlas, batch, caret, focused_at, cursor),
              Self::Friend {
@@ -70888,7 +71138,7 @@ index 43dd88c..75fa5fd 100644
                      20.0,
                      u32::MAX,
                  );
-@@ -1688,26 +1794,15 @@ impl Screen {
+@@ -1688,26 +1796,15 @@ impl Screen {
                      caret,
                      focused_at,
                      cursor,
@@ -70918,7 +71168,7 @@ index 43dd88c..75fa5fd 100644
              }
              Self::Disconnected {
                  title,
-@@ -1761,18 +1856,28 @@ impl Screen {
+@@ -1761,18 +1858,28 @@ impl Screen {
      pub fn confirm(&self) -> Outcome {
          match self {
              Self::Page(form) => form.confirm(),
@@ -70950,7 +71200,7 @@ index 43dd88c..75fa5fd 100644
                      address,
                      lan,
                      server_name,
-@@ -1816,7 +1921,33 @@ impl Screen {
+@@ -1816,7 +1923,33 @@ impl Screen {
          if let Self::Page(form) = self {
              return form.click(id, x, y);
          }
@@ -70984,7 +71234,7 @@ index 43dd88c..75fa5fd 100644
              (
                  Self::List {
                      servers,
-@@ -1826,10 +1957,11 @@ impl Screen {
+@@ -1826,10 +1959,11 @@ impl Screen {
                  },
                  Some(40),
              ) => {
@@ -70997,7 +71247,7 @@ index 43dd88c..75fa5fd 100644
                          address,
                          lan,
                          server_name,
-@@ -1857,6 +1989,7 @@ impl Screen {
+@@ -1857,6 +1991,7 @@ impl Screen {
                          address: s.ip,
                          focus: 0,
                          packs: s.accept_textures,
@@ -71005,7 +71255,7 @@ index 43dd88c..75fa5fd 100644
                      }));
                  }
              }
-@@ -1926,6 +2059,7 @@ impl Screen {
+@@ -1926,6 +2061,7 @@ impl Screen {
                          *selected = Some(k);
                          return Outcome::Connect {
                              address: servers[k].ip.clone(),
@@ -71013,7 +71263,7 @@ index 43dd88c..75fa5fd 100644
                              lan: false,
                              server_name: Some(servers[k].name.clone()),
                          };
-@@ -1956,10 +2090,12 @@ impl Screen {
+@@ -1956,10 +2092,12 @@ impl Screen {
                      None => None,
                  };
                  if let Some(index) = index
@@ -71027,7 +71277,7 @@ index 43dd88c..75fa5fd 100644
                              address,
                              lan,
                              server_name,
-@@ -1989,6 +2125,7 @@ impl Screen {
+@@ -1989,6 +2127,7 @@ impl Screen {
                      name,
                      address,
                      packs,
@@ -71035,7 +71285,7 @@ index 43dd88c..75fa5fd 100644
                      ..
                  },
                  Some(50),
-@@ -1998,11 +2135,13 @@ impl Screen {
+@@ -1998,11 +2137,13 @@ impl Screen {
                  let (mut list, mut hidden) = servers::load_all(&servers_file(saves));
                  let mut entry = ServerEntry::new(name.trim(), address.trim());
                  entry.accept_textures = *packs;
@@ -71049,7 +71299,7 @@ index 43dd88c..75fa5fd 100644
                      }
                      // addServerCallback: ServerList.unhide brings back a hidden entry
                      // for the address, given the new name and icon
-@@ -2012,6 +2151,11 @@ impl Screen {
+@@ -2012,6 +2153,11 @@ impl Screen {
                              let mut e = hidden.remove(h);
                              e.name = entry.name;
                              e.icon = entry.icon;
@@ -71061,7 +71311,7 @@ index 43dd88c..75fa5fd 100644
                              list.push(e);
                          }
                          None => list.push(entry),
-@@ -2066,21 +2210,23 @@ impl Screen {
+@@ -2066,21 +2212,23 @@ impl Screen {
                  CONFIRM_LINK_NO => return Outcome::Open(parent.clone()),
                  _ => {}
              },
@@ -71089,7 +71339,7 @@ index 43dd88c..75fa5fd 100644
                          lan: false,
                          server_name: None,
                      };
-@@ -2090,7 +2236,7 @@ impl Screen {
+@@ -2090,7 +2238,7 @@ impl Screen {
                  let boxes = if matches!(self, Self::Edit { .. }) {
                      [66.0, 106.0]
                  } else {
@@ -71098,7 +71348,7 @@ index 43dd88c..75fa5fd 100644
                  };
                  let (Self::Edit { focus, .. } | Self::Friend { focus, .. }) = self else {
                      unreachable!()
-@@ -2232,7 +2378,6 @@ impl Screen {
+@@ -2232,7 +2380,6 @@ impl Screen {
              Self::Edit { .. } => return None,
              Self::Direct { .. } => 116.0,
              Self::Friend { focus: 0, .. } => 64.0,
@@ -71106,7 +71356,7 @@ index 43dd88c..75fa5fd 100644
              Self::Friend { .. } => return None,
              Self::Page(form) => return form.focused_box(),
              _ => return None,
-@@ -2252,12 +2397,9 @@ impl Screen {
+@@ -2252,12 +2399,9 @@ impl Screen {
                  // A button has the focus.
                  _ => None,
              },
@@ -71121,7 +71371,7 @@ index 43dd88c..75fa5fd 100644
                  _ => None,
              },
              _ => None,
-@@ -2270,12 +2412,11 @@ impl Screen {
+@@ -2270,12 +2414,11 @@ impl Screen {
              Self::Edit { .. } | Self::Friend { .. } | Self::Page(_)
          )
      }
@@ -71135,7 +71385,7 @@ index 43dd88c..75fa5fd 100644
              focus: 0,
          }
      }
-@@ -2337,16 +2478,15 @@ impl Screen {
+@@ -2337,16 +2480,15 @@ impl Screen {
              Self::Edit { .. } => SERVER_ADDRESS,
              Self::Direct { .. } => SERVER_DIRECT,
              Self::Friend { focus: 0, .. } => FRIEND_CODE,
@@ -71154,7 +71404,7 @@ index 43dd88c..75fa5fd 100644
          } else {
              128
          }
-@@ -2359,13 +2499,14 @@ impl Screen {
+@@ -2359,13 +2501,14 @@ impl Screen {
          if let Self::Page(form) = self {
              return form.tab_dir(reverse, buttons, button);
          }
@@ -71172,7 +71422,7 @@ index 43dd88c..75fa5fd 100644
          }
          .unwrap_or(0);
          let next = if reverse {
-@@ -2373,12 +2514,12 @@ impl Screen {
+@@ -2373,12 +2516,12 @@ impl Screen {
          } else {
              (at + 1) % stops
          };
@@ -71187,7 +71437,7 @@ index 43dd88c..75fa5fd 100644
          }
      }
      /// Escape: out of the list (`Back`), or back to it (`Open`).
-@@ -2393,6 +2534,7 @@ impl Screen {
+@@ -2393,6 +2536,7 @@ impl Screen {
              Self::Disconnected { back, .. } => back.outcome(saves),
              // ConfirmScreen.keyPressed: Escape answers no.
              Self::ConfirmDelete { list, .. } => Outcome::Open(list.clone()),
@@ -71195,7 +71445,7 @@ index 43dd88c..75fa5fd 100644
              Self::ConfirmLink { parent, .. } => Outcome::Open(parent.clone()),
              _ => Outcome::Open(Box::new(Self::list(saves))),
          }
-@@ -2403,20 +2545,72 @@ impl Screen {
+@@ -2403,20 +2547,72 @@ impl Screen {
  /// or hidden (`ServerList.get`), gets a hidden one named
  /// `selectServer.defaultName`, which keeps the server's resource pack and Code
  /// of Conduct answers. A friend's invite gets none.
@@ -71274,7 +71524,7 @@ index 43dd88c..75fa5fd 100644
  }
  
  /// Direct Connection's address; a full invite code pasted there joins the
-@@ -2660,6 +2854,7 @@ mod tests {
+@@ -2660,6 +2856,7 @@ mod tests {
              }
              let Outcome::Connect {
                  address: actual,
@@ -71282,7 +71532,7 @@ index 43dd88c..75fa5fd 100644
                  lan,
                  server_name,
              } = click(
-@@ -2678,6 +2873,7 @@ mod tests {
+@@ -2678,6 +2875,7 @@ mod tests {
              assert_eq!(server_name.as_deref(), expected_name);
          }
          let direct = Screen::Direct {
@@ -71290,7 +71540,7 @@ index 43dd88c..75fa5fd 100644
              address: address.into(),
          };
          assert!(matches!(
-@@ -2700,6 +2896,7 @@ mod tests {
+@@ -2700,6 +2898,7 @@ mod tests {
              ("play..example.org", false),
          ] {
              let edit = Screen::Edit {
@@ -71298,7 +71548,7 @@ index 43dd88c..75fa5fd 100644
                  index: None,
                  name: "Server".into(),
                  address: address.into(),
-@@ -2708,6 +2905,7 @@ mod tests {
+@@ -2708,6 +2907,7 @@ mod tests {
              };
              assert_eq!(enabled(&edit, 50), Some(valid), "Done: {address}");
              let direct = Screen::Direct {
@@ -71306,7 +71556,7 @@ index 43dd88c..75fa5fd 100644
                  address: address.into(),
              };
              assert_eq!(enabled(&direct, 52), Some(valid), "Join Server: {address}");
-@@ -2789,17 +2987,23 @@ mod tests {
+@@ -2789,17 +2989,23 @@ mod tests {
          // a 1281-wide one 427 wide: vanilla's `height / 4` is 83 and
          // `width / 2` 213, never 83.5 and 213.5.
          let direct = Screen::Direct {
@@ -71333,7 +71583,7 @@ index 43dd88c..75fa5fd 100644
              focus: 0,
          };
          assert_eq!(at(&friend, 427.0, 253.0), [(113.0, 177.0), (113.0, 201.0)]);
-@@ -2883,9 +3087,9 @@ mod tests {
+@@ -2883,9 +3089,9 @@ mod tests {
  
      #[test]
      fn rows_sit_two_pixels_under_the_header_and_scroll_with_the_list() {
@@ -71358,7 +71608,7 @@ index 2af98ea..7693091 100644
                  lan: false,
                  server_name: None,
 diff --git a/crates/horizon-client/src/net.rs b/crates/horizon-client/src/net.rs
-index 56850e1..cf54583 100644
+index 56850e10..e0e750b2 100644
 --- a/crates/horizon-client/src/net.rs
 +++ b/crates/horizon-client/src/net.rs
 @@ -356,7 +356,21 @@ impl Session {
@@ -71470,7 +71720,15 @@ index 56850e1..cf54583 100644
                      info,
                      &lang,
                      &send,
-@@ -948,7 +991,7 @@ pub const FRIEND: &str = tunnel::PREFIX;
+@@ -606,6 +649,7 @@ impl Session {
+                     &thread_payloads,
+                     &thread_reached,
+                     &thread_cancelled,
++                    protocol,
+                 )
+             });
+             // A disconnect or transfer right after a MAIN payload still runs its handler.
+@@ -948,7 +992,7 @@ pub const FRIEND: &str = tunnel::PREFIX;
  /// Whether `code` is an invite code; with `full`, only a full one (a short
  /// relay code could also be a host name). Without a resolver nothing is one.
  pub fn is_invite(code: &str, full: bool) -> bool {
@@ -71479,7 +71737,7 @@ index 56850e1..cf54583 100644
  }
  
  /// Whether an invite code can be joined: a resolver is registered (horizon-official registers
-@@ -959,7 +1002,7 @@ pub fn joins_friends() -> bool {
+@@ -959,7 +1003,7 @@ pub fn joins_friends() -> bool {
      if JOINS_FRIENDS_IN_TEST.get() {
          return true;
      }
@@ -71488,7 +71746,7 @@ index 56850e1..cf54583 100644
  }
  #[cfg(test)]
  thread_local! {
-@@ -988,51 +1031,29 @@ pub fn logged_reason(reason: &str, key: Option<&str>) -> String {
+@@ -988,51 +1032,29 @@ pub fn logged_reason(reason: &str, key: Option<&str>) -> String {
      }
  }
  
@@ -71561,7 +71819,7 @@ index 56850e1..cf54583 100644
      Ok(("127.0.0.1".to_owned(), opened.port, opened.token))
  }
  
-@@ -1041,7 +1062,7 @@ fn status(send: &ingress::Producer<Event>, text: &str) {
+@@ -1041,7 +1063,7 @@ fn status(send: &ingress::Producer<Event>, text: &str) {
  }
  
  /// Shown when an online-mode server asks a client without an account to authenticate.
@@ -71570,7 +71828,16 @@ index 56850e1..cf54583 100644
  
  /// A translation, or the key itself (Language.getOrDefault).
  fn tr(lang: &Language, key: &str) -> String {
-@@ -1487,7 +1508,7 @@ fn login_once(
+@@ -1476,6 +1498,8 @@ fn login_once(
+     reached: &AtomicU8,
+     cancelled: &AtomicBool,
+     rate_limit_waits: &mut usize,
++    protocol: i32,
++    chat_keys: Option<&crate::auth::ChatKeyPair>,
+     // In: the release the server named when asked again. Out, in `guess`: the one joined as
+     // when it was a guess ([`server_version::changed`]).
+     asked: Option<Option<horizon_protocol::adapter::ServerVersion>>,
+@@ -1487,7 +1511,7 @@ fn login_once(
          (address.to_owned(), 0, Connection::local(pipe))
      } else {
          let (host, port, token) = match address.strip_prefix(FRIEND) {
@@ -71579,7 +71846,27 @@ index 56850e1..cf54583 100644
              None => {
                  let target = if lan {
                      lan_target(address).map(|(host, port)| (host, port, String::new()))
-@@ -1571,6 +1592,15 @@ fn login_once(
+@@ -1522,7 +1546,7 @@ fn login_once(
+         if auth.is_some() {
+             crate::auth::warm_session();
+         }
+-        let lookup = (!address.starts_with(FRIEND)).then(|| {
++        let lookup = (protocol == PROTOCOL_VERSION && !address.starts_with(FRIEND) && !crate::net::older_servers_enabled()).then(|| {
+             asked.map_or_else(
+                 || server_version::Lookup::start(address),
+                 server_version::Lookup::Settled,
+@@ -1540,7 +1564,9 @@ fn login_once(
+                 .write_raw(&token)
+                 .map_err(|e| Reason::plain(e.to_string()))?;
+         }
+-        if let Some(lookup) = lookup {
++        if protocol != PROTOCOL_VERSION {
++            c.adapt_protocol(protocol).map_err(|e| connection_lost(e, lang))?;
++        } else if let Some(lookup) = lookup {
+             let (version, unsure) = lookup.finish();
+             *guess = unsure.then_some(version);
+             if let Some(version) = version {
+@@ -1571,6 +1597,15 @@ fn login_once(
      .map_err(e)?;
      // Vanilla's login sends the account's profile id, or the offline one.
      let uuid = auth.map_or_else(|| offline_uuid(name), |a| a.uuid);
@@ -71595,7 +71882,17 @@ index 56850e1..cf54583 100644
      c.send(
          &login::Serverbound::Hello(login::ServerHello {
              name: name.to_owned(),
-@@ -1811,7 +1841,7 @@ fn run(
+@@ -1669,6 +1704,9 @@ fn login_once(
+                     if cancelled.load(Ordering::Acquire) {
+                         return Err(aborted(lang));
+                     }
++                    if should_authenticate && let Some((chat, keys)) = &legacy_identity {
++                        chat.prove(uuid, &keys.private, &challenge).map_err(e)?;
++                    }
+                     status(send, &tr(lang, "connect.encrypting"));
+                     let mut reply = Writer::new();
+                     reply.byte_array(&key.encrypt(&secret).map_err(e)?);
+@@ -1811,7 +1849,7 @@ fn run(
      local: Option<horizon_protocol::connection::Pipe>,
      address: &str,
      name: &str,
@@ -71604,7 +71901,7 @@ index 56850e1..cf54583 100644
      info: cfg::ClientInformation,
      lang: &Language,
      send: &ingress::Producer<Event>,
-@@ -1828,7 +1858,38 @@ fn run(
+@@ -1828,7 +1866,38 @@ fn run(
      payloads: &Arc<crate::raw_payloads::Transport>,
      reached: &AtomicU8,
      cancelled: &AtomicBool,
@@ -71643,7 +71940,7 @@ index 56850e1..cf54583 100644
      // A 429 from the session service ends the login, not the connection:
      // wait it out on the connecting screen (cancellable there), then start
      // a fresh handshake on a fresh socket. A connection over a local pipe
-@@ -1847,7 +1908,7 @@ fn run(
+@@ -1847,7 +1916,7 @@ fn run(
              local.take(),
              address,
              name,
@@ -71652,7 +71949,16 @@ index 56850e1..cf54583 100644
              lang,
              send,
              shared_counters,
-@@ -6186,6 +6247,10 @@ mod tests {
+@@ -1857,6 +1926,8 @@ fn run(
+             reached,
+             cancelled,
+             &mut rate_limit_waits,
++            protocol,
++            legacy_keys.as_deref(),
+             asked,
+             &mut guess,
+         );
+@@ -6186,6 +6257,10 @@ mod tests {
                  true
              });
              let address = format!("127.0.0.1:{port}");
@@ -71664,7 +71970,7 @@ index 56850e1..cf54583 100644
                  Session::connect_lan
              } else {
 diff --git a/crates/horizon-client/src/net/queued_writer.rs b/crates/horizon-client/src/net/queued_writer.rs
-index 354641c..99a9447 100644
+index 354641cd..ff88847e 100644
 --- a/crates/horizon-client/src/net/queued_writer.rs
 +++ b/crates/horizon-client/src/net/queued_writer.rs
 @@ -40,6 +40,8 @@ pub(crate) struct Inner {
@@ -71676,7 +71982,25 @@ index 354641c..99a9447 100644
      /// The older release this writer's client is on (`ConnWriter::older_client`).
      client: Option<ServerVersion>,
      secure_chat: Box<dyn Fn() -> Option<bool> + Send + Sync>,
-@@ -308,6 +310,9 @@ impl QueuedWriter {
+@@ -160,6 +162,8 @@ impl QueuedWriter {
+         let framing = writer.framing();
+         let closer = Arc::new(writer.closer()?);
+         let alive = Arc::new(AtomicBool::new(true));
++        let wire = writer.wire_protocol();
++        let legacy_chat = writer.legacy_chat();
+         let version = writer.server_version();
+         let client = writer.older_client();
+         let secure_chat = Box::new(writer.legacy_secure_chat_observer());
+@@ -274,6 +278,8 @@ impl QueuedWriter {
+             framing,
+             closer,
+             alive,
++            wire,
++            legacy_chat,
+             version,
+             client,
+             secure_chat,
+@@ -308,6 +314,9 @@ impl QueuedWriter {
      pub(crate) fn payload_capacity(&self) -> usize {
          CAPACITY
      }
@@ -71686,7 +72010,7 @@ index 354641c..99a9447 100644
      pub(crate) fn server_version(&self) -> ServerVersion {
          self.version
      }
-@@ -366,26 +371,31 @@ impl QueuedWriter {
+@@ -366,26 +375,31 @@ impl QueuedWriter {
          body: Vec<u8>,
          id: &PayloadId,
      ) -> std::result::Result<PreparedPayload, PayloadSendError> {
@@ -72152,7 +72476,7 @@ index 97f3940..587fa06 100644
              player: None,
              player_entity_id: None,
 diff --git a/crates/horizon-client/src/title.rs b/crates/horizon-client/src/title.rs
-index 458fe26..29c7792 100644
+index 458fe262..15845fe2 100644
 --- a/crates/horizon-client/src/title.rs
 +++ b/crates/horizon-client/src/title.rs
 @@ -518,6 +518,7 @@ pub enum Action {
@@ -72163,6 +72487,15 @@ index 458fe26..29c7792 100644
          lan: bool,
          realm: bool,
          /// The joined saved row's name (`None` for a direct, friend or Realm
+@@ -1053,7 +1054,7 @@ impl Title {
+         if matches!(mode, Mode::Main) {
+             self.request_folder = None;
+         }
+-        if let Mode::Multiplayer(crate::multiplayer::Screen::Direct { address }) = mode {
++        if let Mode::Multiplayer(crate::multiplayer::Screen::Direct { address, .. }) = mode {
+             address.clone_from(&self.last_server);
+         }
+         if let Mode::Create { options, .. } = mode {
 @@ -1620,11 +1621,12 @@ impl Title {
          // Direct Connection keeps what was typed for its next opening (`remember_direct_address`).
          self.last_server = address.to_owned();
@@ -72199,7 +72532,15 @@ index 458fe26..29c7792 100644
                      server_name,
                  },
                  // ConfirmLinkScreen's callback: the parent screen returns, then the link opens
-@@ -4079,6 +4084,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
+@@ -3965,6 +3970,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
+                 Action::None
+             }
+             crate::realms::Outcome::Connect(address) => Action::Connect {
++                protocol: None,
+                 address,
+                 lan: false,
+                 realm: true,
+@@ -4079,6 +4085,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                          address,
                          lan: false,
                          realm: true,
@@ -72207,7 +72548,7 @@ index 458fe26..29c7792 100644
                          server_name: None,
                      },
                      true,
-@@ -4109,16 +4115,18 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
+@@ -4109,16 +4116,18 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                  crate::multiplayer::Outcome::Connect {
                      address,
                      lan,
@@ -72227,7 +72568,7 @@ index 458fe26..29c7792 100644
                              server_name,
                          },
                          true,
-@@ -4588,7 +4596,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
+@@ -4588,7 +4597,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
          }
      }
      pub(crate) fn remember_direct_address(&mut self) {
@@ -72420,7 +72761,7 @@ index 50f2de8..e1a42dc 100644
      // Kept as the last direct address, a hidden entry of the server list.
      let (shown, hidden) =
 diff --git a/crates/horizon-client/src/world_geometry.rs b/crates/horizon-client/src/world_geometry.rs
-index 944cbed..80993ff 100644
+index 944cbed0..bade2193 100644
 --- a/crates/horizon-client/src/world_geometry.rs
 +++ b/crates/horizon-client/src/world_geometry.rs
 @@ -4,7 +4,7 @@ use crate::gfx::world_primitives::{Batch, DEFAULT_CAPACITY as CAPACITY, STAGES};
@@ -72432,7 +72773,7 @@ index 944cbed..80993ff 100644
      RenderLevelStage, WorldDepth, WorldDrawUsage, WorldLine, WorldQuad,
  };
  
-@@ -396,6 +396,78 @@ impl WorldGeometry {
+@@ -396,6 +396,70 @@ impl WorldGeometry {
      pub fn pack_uniforms(&self) -> &[(&'static str, PackUniformValue)] {
          &self.pack_uniforms
      }
@@ -72497,21 +72838,13 @@ index 944cbed..80993ff 100644
 +                    color,
 +                }));
 +        }
-+        let (stage, count) = (self.stage as u32, instances.len() as u32);
-+        match self.pipeline_runs.last_mut() {
-+            Some(run) if run.slot == slot && run.stage == stage => run.quads += count,
-+            _ => self.pipeline_runs.push(PipelineRun {
-+                slot,
-+                stage,
-+                quads: count,
-+            }),
-+        }
++        self.join_run(slot, instances.len() as u32, false);
 +        Ok(())
 +    }
      /// Queue a write of `bytes` from byte `offset` into buffer `buffer` of the mod pipeline in
      /// `slot`, whose buffers have `sizes`, or refuse it whole: no such buffer, past its end, an
      /// offset or length that isn't a multiple of 4, or more this view than the buffer holds.
-@@ -456,15 +528,22 @@ impl WorldGeometry {
+@@ -456,15 +520,22 @@ impl WorldGeometry {
                  time: self.time,
                  writes: &self.buffer_writes,
                  bytes: &self.buffer_bytes,
@@ -72536,7 +72869,7 @@ index 944cbed..80993ff 100644
          batch
      }
      /// Quads, quads through walls, lines and lines through walls queued so far.
-@@ -889,6 +968,103 @@ mod tests {
+@@ -889,6 +960,103 @@ mod tests {
          );
          assert_eq!(draw.batch().pipelines.runs.len(), 4);
          assert_eq!(draw.usage().quads, CAPACITY);
