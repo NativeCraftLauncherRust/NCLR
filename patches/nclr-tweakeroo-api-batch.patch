@@ -1,0 +1,2421 @@
+diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+index f66bdce..af615cb 100644
+--- a/abi/nclr-wire-contract.json
++++ b/abi/nclr-wire-contract.json
+@@ -185,7 +185,7 @@
+     "crates/horizon-mod-vocab/src/client/terrain_draw.rs": "4303958d4762c25301e667578d85a566b7c2a9e9e9f54a568441d8b28e36a72c",
+     "crates/horizon-mod-vocab/src/client/title_request.rs": "c6456f95162fda0fcb1019fd6274f30d2e00e2840284ef97e9df8940cfbda049",
+     "crates/horizon-mod-vocab/src/client/toasts.rs": "26862684d65a71ef37703292ccc84e34a7244b993abc4f441b2e41a953a18f21",
+-    "crates/horizon-mod-vocab/src/client/types.rs": "3f389134c819e461a3764fe5ed9cbdc90a9141b8f50fafb3167de9d43ce1bdae",
++    "crates/horizon-mod-vocab/src/client/types.rs": "f7522b46131feeb0ce9732c34aa322dacfd823f7e43988db470f2ae6e996e84b",
+     "crates/horizon-mod-vocab/src/client/widgets.rs": "52276131f0efd17253e15abf570d3a007283826c7a16aa5be2201bd20edb93d7",
+     "crates/horizon-mod-vocab/src/client/widgets_tests.rs": "603eb079b37f372485f786aab233f6507ac8ab1032536c359896cfaa1f78491d",
+     "crates/horizon-mod-vocab/src/client/widgets_text_edit.rs": "0952487c79ab28b54c0927ab30e6c8c5eb1fe498dcae2247bbd8fdf40ece464b",
+@@ -324,7 +324,7 @@
+     "crates/horizon-mod-vocab/src/exports/dependency_kind.rs": "5a73746a5702c1b2620500b085aa162e079b49f1e2517303c7a8ab27bcee4fc1",
+     "crates/horizon-mod-vocab/src/exports/dependency_order.rs": "588f255c0b46e7e2e2571e4c0c0b39fdc9e173d71e5ccf0c538004bb7e2ca8c0",
+     "crates/horizon-mod-vocab/src/exports/diagnostics.rs": "d29190fb07ab4483a8250f2eb4484afd07f6f179b2058385f48eeb9b21f7e0e5",
+-    "crates/horizon-mod-vocab/src/exports/dimension.rs": "ad2865a6b9b9b5c40c53a6a2d5f6eea64ad3c78c93e14feef5cc932aa3ed8734",
++    "crates/horizon-mod-vocab/src/exports/dimension.rs": "d0b7add31e374945e9bd9cb5100b70b13ad591d4f26e07ebc2aadeaf0168283e",
+     "crates/horizon-mod-vocab/src/exports/dimension_transition.rs": "dc6f756689143b7116baab9e2332d531fa4292a901768117250f288c77060277",
+     "crates/horizon-mod-vocab/src/exports/dispatch_scope.rs": "80c268addc79aa6c15265e659af2cc16c9612e88450f56dd3065ccdde40bc248",
+     "crates/horizon-mod-vocab/src/exports/domains.rs": "6767acf7840fc25faee8ac68cbce5a94ad07373f455d0b04e167f35984ee7ff5",
+@@ -634,7 +634,7 @@
+     "crates/horizon-mod-vocab/src/hooks/brewing_start.rs": "abfae8b2f0eff4ccaa90fb3a08316e7f1b226dffdd350d50be198d38de658a78",
+     "crates/horizon-mod-vocab/src/hooks/broadcast_message.rs": "bdd6a77f95c632334a13282b350b7a642d9498dc3d62786e18b03f75dd38fdcf",
+     "crates/horizon-mod-vocab/src/hooks/bucket_empty.rs": "4738dca3935a5c18c233d11cf9b086f17005b7c1c6faa035170312e874fdbbff",
+-    "crates/horizon-mod-vocab/src/hooks/build_creative_mode_tab_contents.rs": "871f6828aa1651c56f3e015d23d3f344a1ae604d726775ed57d2341f8c042eaa",
++    "crates/horizon-mod-vocab/src/hooks/build_creative_mode_tab_contents.rs": "10e5df6518bef7941f54b48f5ca5db0990cd1d8969bad79870ad11048070bf12",
+     "crates/horizon-mod-vocab/src/hooks/build_stars.rs": "996bc448bc22c0fe5f75af2c6dd88b5e4ecd60bdfd021bef653390d90d192cbc",
+     "crates/horizon-mod-vocab/src/hooks/calculate_player_turn.rs": "9fa3162ea29a34f95730325c2dd3586fa95fe95bea679a567190e47f0e1aba8f",
+     "crates/horizon-mod-vocab/src/hooks/camera_detached.rs": "4b415fc81f54ad0e60d7e6722afeab8d1e4ae4736edde6e46171a35f9562e21c",
+@@ -690,7 +690,7 @@
+     "crates/horizon-mod-vocab/src/hooks/client_level_unload.rs": "f0df776f0b74a51fd6d4cad4e6ac94cb961e9632fb9f2a74f910ef38e13a264a",
+     "crates/horizon-mod-vocab/src/hooks/client_mining_predict.rs": "5d8cc6940868ad1d65b7cdc38bd4e317fc3e5466aec4fa773ecb2522857f3dbd",
+     "crates/horizon-mod-vocab/src/hooks/client_options.rs": "d20ae626ec2689e624af1c4bc9b374b75b3d521861928feef7c0492c02d75c5a",
+-    "crates/horizon-mod-vocab/src/hooks/client_packet.rs": "064444b1f60fbc4b35047e1a10cf20c9f94973eade79c6065d40b26b3a0d020f",
++    "crates/horizon-mod-vocab/src/hooks/client_packet.rs": "31da01527fab5a156164c072b89cc402ab92a101101933a8e784edd5e68e7e6c",
+     "crates/horizon-mod-vocab/src/hooks/client_packet_body.rs": "1b7ea604c88d094da9b902f8d348f5e32cb1fe28b4602746216937d8f7f88ec3",
+     "crates/horizon-mod-vocab/src/hooks/client_packet_send.rs": "e311403b51fd13ee62fec511ef2364f4321809cd4d55f402d3e7ed38f45b91c2",
+     "crates/horizon-mod-vocab/src/hooks/client_packet_send_body.rs": "a73c230c9451e0ae8d3017f531cea2e0d7e0762e7cd100021f86c1552d9131ae",
+@@ -938,7 +938,7 @@
+     "crates/horizon-mod-vocab/src/hooks/item_picked_up_post.rs": "62e2081803cfb1a2fa00c9e06b1f2b535df488ee1795ced7a0cf52787189c927",
+     "crates/horizon-mod-vocab/src/hooks/item_smelted.rs": "d6fb957a52033ce4a19bda60d38c2759ac87493d80cb5da2c012c99d36619b7a",
+     "crates/horizon-mod-vocab/src/hooks/item_spawn.rs": "e528a9ef298fe919fba79289bc6258fae34602d761286fab775ca724b5296a78",
+-    "crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs": "a6235cc84606db5e92d8f19134b1e878e9c885fb850f7f2d18940d56b6fb2899",
++    "crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs": "1cb343861add7aa352efb779b022988b3aca0b7bae1c9a449647b374a9d03303",
+     "crates/horizon-mod-vocab/src/hooks/item_stacked_on_other.rs": "b2efbd8e8de78afb356d35f37a3b4099ba502104f93f339bc2dccd1d21e0b9e5",
+     "crates/horizon-mod-vocab/src/hooks/item_tint_source.rs": "4ba57a0b261a3f946d27609c001287338c0efe451578c39ac3350dfbb1b5f903",
+     "crates/horizon-mod-vocab/src/hooks/item_tooltip.rs": "14bfd072922e3dced67225139dd513dd3377475de3bc44ecb576a7dafcd1d91b",
+@@ -1699,7 +1699,7 @@
+     "crates/horizon-mod-vocab/src/world/datapack_snapshot.rs": "6703df8990040a4d746ee44f825cb47492ae985e58daf06ad98b01f213ba6990",
+     "crates/horizon-mod-vocab/src/world/density_function.rs": "b3642bdc06d43eb9e40b39b7390a34aa3e7cbf57ac4e5c2ad40101e6712ee88e",
+     "crates/horizon-mod-vocab/src/world/diagnostics.rs": "bccbcc132b37ad6c3d3e530160d39a423b25f9503467dbc4710862be8606ac18",
+-    "crates/horizon-mod-vocab/src/world/dimension.rs": "51cdf362c4beac8ce13a483a7b131b4fc77dbfa078728f7a7c14ea41a5050ab3",
++    "crates/horizon-mod-vocab/src/world/dimension.rs": "bed5bcb2d7c849b0fee32453f75833b860f67c2f3e5b107248b211970334b21b",
+     "crates/horizon-mod-vocab/src/world/dimension_transition.rs": "5b9fe1ce4c1d2b8ef21f836ab329093c973282079175767d48f1a08fb34bd46c",
+     "crates/horizon-mod-vocab/src/world/explosion_settings.rs": "032473bef36c2d32a3d0df88c768fabf372e1427260808d4baecc407435ad5e9",
+     "crates/horizon-mod-vocab/src/world/feature_refusal.rs": "1b711518ea719146b4326f53e476085d19e0e23e96b5093296f4df5cd31e234a",
+@@ -1754,7 +1754,7 @@
+     "crates/horizon-mod-vocab/src/hooks/placement_input.rs": "064f21b385718ab146b588cec7354832302c08dd57c15c7979bfa3a77098b977",
+     "crates/horizon-mod-vocab/src/hooks/placement_target_input.rs": "7cc28ecabd237eba52fbabbdfeccabda9f8b0abb15755f9c599106215a5c60bb"
+   },
+-  "generated_host_sha256": "58d7d8e1c84436158f6e06de0053d75eac14e07e29b4c7a18b24a7aff22ca5bf",
++  "generated_host_sha256": "b8fb9c6a1a782e90414b7c8266d10f795f2617aedf5854cd2fde7077320fb628",
+   "imports": [
+     {
+       "id": 0,
+@@ -17422,6 +17422,81 @@
+       "id": 913038254,
+       "owner": "Hooks",
+       "method": "compute_sky_color"
++    },
++    {
++      "id": 452243586,
++      "owner": "Hooks",
++      "method": "block_entity_render_filter"
++    },
++    {
++      "id": 36155362,
++      "owner": "Hooks",
++      "method": "camera_overlay_filter"
++    },
++    {
++      "id": 187698186,
++      "owner": "Hooks",
++      "method": "chat_background_color"
++    },
++    {
++      "id": 840819630,
++      "owner": "Hooks",
++      "method": "chat_history_persistence"
++    },
++    {
++      "id": 81577520,
++      "owner": "Hooks",
++      "method": "chunk_render_filter"
++    },
++    {
++      "id": 160514183,
++      "owner": "Hooks",
++      "method": "chunk_save_filter"
++    },
++    {
++      "id": 278668031,
++      "owner": "Hooks",
++      "method": "client_block_entity_tick_filter"
++    },
++    {
++      "id": 338673609,
++      "owner": "Hooks",
++      "method": "client_entity_tick_filter"
++    },
++    {
++      "id": 678221340,
++      "owner": "Hooks",
++      "method": "entity_render_filter"
++    },
++    {
++      "id": 997746514,
++      "owner": "Hooks",
++      "method": "entity_shadows"
++    },
++    {
++      "id": 752970083,
++      "owner": "Hooks",
++      "method": "register_flat_presets"
++    },
++    {
++      "id": 255089467,
++      "owner": "Hooks",
++      "method": "screen_render_transform"
++    },
++    {
++      "id": 105772252,
++      "owner": "Hooks",
++      "method": "tab_list_visibility"
++    },
++    {
++      "id": 646967064,
++      "owner": "Hooks",
++      "method": "view_bobbing"
++    },
++    {
++      "id": 194965925,
++      "owner": "Hooks",
++      "method": "world_border_render"
+     }
+   ],
+   "legacy_payload_projection": {
+diff --git a/crates/horizon-client-render/src/camera.rs b/crates/horizon-client-render/src/camera.rs
+index 6d949fc..44ca3df 100644
+--- a/crates/horizon-client-render/src/camera.rs
++++ b/crates/horizon-client-render/src/camera.rs
+@@ -1046,28 +1046,50 @@ pub fn bob_hurt(state: &BobState, damage_tilt_strength: f64, pose: &mut Mat4) {
+ }
+ /// `GameRenderer.bobView`.
+ pub fn bob_view(state: &BobState, pose: &mut Mat4) {
++    bob_view_scaled(state, pose, 1.0);
++}
++/// [`bob_view`] with its translation and roll scaled by `strength` (0 disables it).
++pub fn bob_view_scaled(state: &BobState, pose: &mut Mat4, strength: f64) {
+     let Some((walk, bob)) = state.player else {
+         return;
+     };
++    let strength = if strength.is_finite() && strength >= 0.0 {
++        strength as f32
++    } else {
++        0.0
++    };
+     pose.translate(
+-        trig::sin(f64::from(walk * PI)) * bob * 0.5,
+-        -(trig::cos(f64::from(walk * PI)) * bob).abs(),
++        trig::sin(f64::from(walk * PI)) * bob * 0.5 * strength,
++        -(trig::cos(f64::from(walk * PI)) * bob).abs() * strength,
+         0.0,
+     );
+-    rotate_degrees(pose, 2, trig::sin(f64::from(walk * PI)) * bob * 3.0);
++    rotate_degrees(
++        pose,
++        2,
++        trig::sin(f64::from(walk * PI)) * bob * 3.0 * strength,
++    );
+     rotate_degrees(
+         pose,
+         0,
+-        (trig::cos(f64::from(walk * PI - 0.2)) * bob).abs() * 5.0,
++        (trig::cos(f64::from(walk * PI - 0.2)) * bob).abs() * 5.0 * strength,
+     );
+ }
+ /// The bob matrix `GameRenderer.renderLevel` multiplies into the projection
+ /// (and `renderItemInHand` into the hand's pose).
+ pub fn bob_matrix(state: &BobState, damage_tilt_strength: f64, bob_view_option: bool) -> Mat4 {
++    bob_matrix_scaled(state, damage_tilt_strength, bob_view_option, 1.0)
++}
++/// [`bob_matrix`] with the walking bob's amplitude multiplied by `bob_strength`.
++pub fn bob_matrix_scaled(
++    state: &BobState,
++    damage_tilt_strength: f64,
++    bob_view_option: bool,
++    bob_strength: f64,
++) -> Mat4 {
+     let mut pose = Mat4::IDENTITY;
+     bob_hurt(state, damage_tilt_strength, &mut pose);
+     if bob_view_option {
+-        bob_view(state, &mut pose);
++        bob_view_scaled(state, &mut pose, bob_strength);
+     }
+     pose
+ }
+diff --git a/crates/horizon-client-render/src/chat.rs b/crates/horizon-client-render/src/chat.rs
+index 29a28ca..c0a8110 100644
+--- a/crates/horizon-client-render/src/chat.rs
++++ b/crates/horizon-client-render/src/chat.rs
+@@ -187,6 +187,8 @@ pub struct ChatOptions {
+     /// Chat Colors (`chatColors`): legacy `§` codes format the text, or are
+     /// left out.
+     pub colors: bool,
++    /// A mod's RGB `0xRRGGBB` chat line background; `None` is vanilla black.
++    pub background_color: Option<u32>,
+ }
+ impl Default for ChatOptions {
+     fn default() -> Self {
+@@ -199,10 +201,19 @@ impl Default for ChatOptions {
+             height_focused: 1.0,
+             height_unfocused: 70.0 / 160.0,
+             line_spacing: 0.0,
++            background_color: None,
+         }
+     }
+ }
+ impl ChatOptions {
++    /// A line background at `opacity` with the custom RGB colour, when set.
++    pub fn background(&self, opacity: f32) -> u32 {
++        let alpha = hud_layout::as8(opacity) << 24;
++        match self.background_color {
++            Some(rgb) => alpha | (rgb & 0xFF_FFFF),
++            None => alpha,
++        }
++    }
+     /// ChatComponent.getWidth/getHeight.
+     pub fn width_px(&self) -> i32 {
+         (self.width * 280.0 + 40.0).floor() as i32
+@@ -340,6 +351,10 @@ pub struct Chat {
+     /// in the game folder once `load_history` has set it.
+     commands: Vec<String>,
+     history_file: Option<std::path::PathBuf>,
++    /// The game folder `load_history` saw and the mod-enabled chat log.
++    game_folder: Option<std::path::PathBuf>,
++    chat_history_file: Option<std::path::PathBuf>,
++    chat_history_loaded: bool,
+     scroll: usize,
+     new_since_scroll: bool,
+     /// `ChatComponent`'s delayed queue size (`ChatListener.queueSize`): the
+@@ -708,6 +723,7 @@ impl Chat {
+                 self.scroll_by(last.wrapped as i32 - shown as i32, focused);
+             }
+             self.messages.push_front(last);
++            self.persist_chat_history();
+             return;
+         }
+         message.wrapped = self.add_lines(font, &message, focused);
+@@ -715,6 +731,7 @@ impl Chat {
+             self.messages.pop_back();
+         }
+         self.messages.push_front(message);
++        self.persist_chat_history();
+     }
+     fn now(&self) -> (u8, u8) {
+         #[cfg(test)]
+@@ -953,6 +970,66 @@ impl Chat {
+             self.recent.extend(self.commands.iter().cloned());
+         }
+         self.history_file = Some(file);
++        self.game_folder = Some(game_folder.to_path_buf());
++    }
++    /// Turns on (or off) the mod's cross-session chat log; on first enable it
++    /// loads the earlier lines into the history.
++    pub fn set_chat_history_persistence(
++        &mut self,
++        persist: bool,
++        font: &crate::font::Font,
++    ) {
++        if !persist {
++            self.chat_history_file = None;
++            return;
++        }
++        let Some(dir) = &self.game_folder else {
++            return;
++        };
++        let file = dir.join("chat_history.txt");
++        if !self.chat_history_loaded {
++            self.chat_history_loaded = true;
++            if let Ok(text) = std::fs::read_to_string(&file) {
++                let lines: Vec<String> = text
++                    .lines()
++                    .filter(|line| !line.trim().is_empty())
++                    .map(str::to_owned)
++                    .collect();
++                for line in lines.into_iter().rev() {
++                    if self.messages.len() == self.history_capacity() {
++                        self.messages.pop_front();
++                    }
++                    self.messages.push_back(Message {
++                        added: 0,
++                        time: (0, 0),
++                        repeats: 1,
++                        wrapped: 0,
++                        content: Text::literal(line),
++                        tag: None,
++                        source: ChatSource::Server,
++                        signature: None,
++                        key: None,
++                    });
++                }
++                self.rewrap(font);
++            }
++        }
++        self.chat_history_file = Some(file);
++    }
++    /// Rewrites the whole persisted chat log, oldest first.
++    fn persist_chat_history(&self) {
++        let Some(file) = &self.chat_history_file else {
++            return;
++        };
++        let mut text = String::new();
++        for message in self.messages.iter().rev() {
++            let line = message.content.plain().replace(['\r', '\n'], " ");
++            text.push_str(&line);
++            text.push('\n');
++        }
++        if let Err(e) = std::fs::write(file, text) {
++            log::error!("Failed to write chat_history.txt: {e}");
++        }
+     }
+     /// `ChatComponent.addRecentChat`: a command also goes to the saved history.
+     #[horizon_mod_api_macros::replaceable]
+@@ -1059,7 +1136,7 @@ impl Chat {
+                 bottom - entry_height,
+                 max_width + 4 + 4,
+                 bottom,
+-                hud_layout::as8(alpha * background_opacity) << 24,
++                o.background(alpha * background_opacity),
+             ));
+             if slide != 0.0 {
+                 out.push(GuiDraw::Pop);
+@@ -1133,7 +1210,7 @@ impl Chat {
+                 chat_bottom,
+                 max_width + 4,
+                 chat_bottom + 9,
+-                hud_layout::as8(background_opacity) << 24,
++                o.background(background_opacity),
+             ));
+             out.push(GuiDraw::Text {
+                 text: queue_line(self.queue),
+@@ -1291,7 +1368,7 @@ impl Chat {
+                 top,
+                 max_width + 4 + 4,
+                 top + entry_height,
+-                hud_layout::as8(o.background_opacity as f32) << 24,
++                o.background(o.background_opacity as f32),
+             ),
+             GuiDraw::Text {
+                 text: prompt,
+diff --git a/crates/horizon-client-render/src/gfx.rs b/crates/horizon-client-render/src/gfx.rs
+index 3763d91..569d54b 100644
+--- a/crates/horizon-client-render/src/gfx.rs
++++ b/crates/horizon-client-render/src/gfx.rs
+@@ -2458,6 +2458,8 @@ pub struct Renderer {
+     shadow_lods: Vec<lod::Visible>,
+     /// The sections a shader pack's shadow camera sees (`external::ShadowView`).
+     shadow_visible: Vec<resident::Visible>,
++    /// Chunk columns a mod's chunk render filter hides this frame.
++    hidden_chunk_columns: Vec<(i32, i32)>,
+     /// The external shader pipeline world frames call (`external`); `None` draws vanilla's way.
+     external: Option<Box<dyn external::ExternalPipeline>>,
+     translucent_draws: Vec<(u64, usize, [u32; 5], (u32, Option<u32>))>,
+@@ -5917,6 +5919,7 @@ impl Renderer {
+             visible_lods: Vec::new(),
+             shadow_lods: Vec::new(),
+             shadow_visible: Vec::new(),
++            hidden_chunk_columns: Vec::new(),
+             translucent_draws: Vec::new(),
+             origins: Vec::new(),
+             draws: Vec::new(),
+@@ -6569,6 +6572,12 @@ impl Renderer {
+         self.cull_on
+     }
+     /// Switches occlusion culling, for A/B checks.
++    /// Chunk columns whose terrain this and the following frames leave out.
++    pub fn set_hidden_chunk_columns(&mut self, mut columns: Vec<(i32, i32)>) {
++        columns.sort_unstable();
++        columns.dedup();
++        self.hidden_chunk_columns = columns;
++    }
+     pub fn set_section_cull(&mut self, on: bool) -> Result<()> {
+         if on && self.cull.is_none() {
+             return Err("occlusion culling is off on this device".into());
+@@ -11032,6 +11041,21 @@ impl Renderer {
+             );
+             shadow_lods.sort_unstable_by_key(|v| v.key);
+         }
++        if !self.hidden_chunk_columns.is_empty() {
++            let hidden = &self.hidden_chunk_columns;
++            let is_hidden = |x: i32, z: i32| hidden.binary_search(&(x, z)).is_ok();
++            visible.retain(|v| !is_hidden(v.key.0, v.key.2));
++            shadow_visible.retain(|v| !is_hidden(v.key.0, v.key.2));
++            let tile_hidden = |key: crate::lod::TileKey| {
++                let chunks = (key.size() >> 4).max(1);
++                let (x0, z0) = (key.x * chunks, key.z * chunks);
++                (0..chunks).any(|dx| {
++                    (0..chunks).any(|dz| is_hidden(x0 + dx, z0 + dz))
++                })
++            };
++            visible_lods.retain(|v| !tile_hidden(v.key));
++            shadow_lods.retain(|v| !tile_hidden(v.key));
++        }
+         crate::spans::time("world view visibility", || {
+             self.walk_world_views(&mut encoder, frame, radius)
+         });
+diff --git a/crates/horizon-client-render/src/hud_overlays.rs b/crates/horizon-client-render/src/hud_overlays.rs
+index f21700d..a909b60 100644
+--- a/crates/horizon-client-render/src/hud_overlays.rs
++++ b/crates/horizon-client-render/src/hud_overlays.rs
+@@ -987,18 +987,28 @@ pub struct CameraOverlays {
+     /// `getEffectBlendFactor(NAUSEA, partial)` and `Options.screenEffectScale`.
+     pub nausea: f32,
+     pub screen_effect_scale: f32,
++    /// A listener canceled this overlay kind this frame.
++    pub hide_vignette: bool,
++    pub hide_spyglass: bool,
++    pub hide_freezing: bool,
++    pub hide_portal: bool,
++    pub hide_nausea: bool,
+ }
+ 
+ /// `Hud.extractCameraOverlays`, easing `scope_scale` (`Hud.scopeScale`).
+ pub fn camera_overlays(w: i32, h: i32, i: &CameraOverlays, scope_scale: &mut f32) -> Vec<GuiDraw> {
+     let mut out = Vec::new();
+-    if let Some((brightness, warning)) = i.vignette {
++    if !i.hide_vignette
++        && let Some((brightness, warning)) = i.vignette
++    {
+         out.push(vignette(w, h, brightness, warning));
+     }
+     *scope_scale += 0.5 * i.game_time_delta * (1.125 - *scope_scale);
+     if i.first_person {
+         if i.scoping {
+-            out.extend(spyglass(w, h, *scope_scale));
++            if !i.hide_spyglass {
++                out.extend(spyglass(w, h, *scope_scale));
++            }
+         } else {
+             *scope_scale = 0.5;
+             for texture in &i.equipment {
+@@ -1012,7 +1022,7 @@ pub fn camera_overlays(w: i32, h: i32, i: &CameraOverlays, scope_scale: &mut f32
+             }
+         }
+     }
+-    if i.ticks_frozen > 0 {
++    if i.ticks_frozen > 0 && !i.hide_freezing {
+         out.push(screen_blit(
+             w,
+             h,
+@@ -1022,9 +1032,9 @@ pub fn camera_overlays(w: i32, h: i32, i: &CameraOverlays, scope_scale: &mut f32
+         ));
+     }
+     let portal = i.portal[0] + i.partial * (i.portal[1] - i.portal[0]);
+-    if portal > 0.0 {
++    if portal > 0.0 && !i.hide_portal {
+         out.push(portal_overlay(w, h, portal, &i.portal_sprite));
+-    } else if i.nausea > 0.0 && i.screen_effect_scale < 1.0 {
++    } else if i.nausea > 0.0 && i.screen_effect_scale < 1.0 && !i.hide_nausea {
+         out.extend(confusion_overlay(
+             w,
+             h,
+diff --git a/crates/horizon-client-render/src/settings.rs b/crates/horizon-client-render/src/settings.rs
+index a2afd16..a1f9711 100644
+--- a/crates/horizon-client-render/src/settings.rs
++++ b/crates/horizon-client-render/src/settings.rs
+@@ -952,6 +952,7 @@ impl Settings {
+             height_unfocused: f64::from(self.chat_height_unfocused),
+             line_spacing: f64::from(self.chat_line_spacing),
+             colors: self.chat_colors,
++            background_color: None,
+         }
+     }
+ }
+diff --git a/crates/horizon-client/examples/probe/hud_fixture/kinds.rs b/crates/horizon-client/examples/probe/hud_fixture/kinds.rs
+index 35257c6..0ad13aa 100644
+--- a/crates/horizon-client/examples/probe/hud_fixture/kinds.rs
++++ b/crates/horizon-client/examples/probe/hud_fixture/kinds.rs
+@@ -313,6 +313,7 @@ fn chat(c: &Value, h: i32, atlas: &HudAtlas) -> Vec<GuiDraw> {
+         height_unfocused: option("chatHeightUnfocused"),
+         line_spacing: option("chatLineSpacing"),
+         colors: c["chatColors"].as_bool().unwrap_or(true),
++        background_color: None,
+     };
+     for m in c["messages"].as_array().into_iter().flatten() {
+         // GuiMessageTag indicator colours: systemSinglePlayer and chatError.
+diff --git a/crates/horizon-client/src/creative.rs b/crates/horizon-client/src/creative.rs
+index 099d19e..ed89051 100644
+--- a/crates/horizon-client/src/creative.rs
++++ b/crates/horizon-client/src/creative.rs
+@@ -195,6 +195,9 @@ pub struct Creative {
+     /// The stacks mods added to item tabs in the last build
+     /// (`BuildCreativeModeTabContentsEvent`), by tab id, in the order asked.
+     added: Vec<(String, Vec<ItemStack>)>,
++    /// The stacks mods removed from item tabs in the last build, by tab id. A stack matching
++    /// one of these (same item and components) is left out of the tab and the search tab.
++    removed: Vec<(String, Vec<ItemStack>)>,
+     /// ItemPickerMenu.items: what the grid shows, filled when the tab or the
+     /// search changes (selectTab, refreshSearchResults), not on every frame.
+     shown: Mutex<Option<Shown>>,
+@@ -575,6 +578,7 @@ impl Creative {
+             permissions: false,
+             built: false,
+             added: Vec::new(),
++            removed: Vec::new(),
+             shown: Mutex::new(None),
+             lines_cache: Mutex::new(None),
+             pack: Vec::new(),
+@@ -595,6 +599,7 @@ impl Creative {
+         let keep = |operator: bool| permissions || !operator;
+         let usable = |s: &&ItemStack| s.count > 0 && s.item.as_ref() != "minecraft:air";
+         let added = &self.added;
++        let removed = &self.removed;
+         let regenerated_stews = self
+             .stew_holders
+             .as_ref()
+@@ -622,6 +627,11 @@ impl Creative {
+                     .flat_map(|(_, stacks)| stacks)
+                     .filter(usable);
+                 append_unique_stacks(&mut items, stacks, |_| {});
++                if let Some(rem) = removed.iter().find(|(tab, _)| *tab == e.tab.id) {
++                    items.retain(|stack| {
++                        !rem.1.iter().any(|r| stack.same_item_same_components(r))
++                    });
++                }
+                 let mut tab = Tab {
+                     items,
+                     ..e.tab.header()
+@@ -714,6 +724,39 @@ impl Creative {
+             let (namespace, path) = split_id(&java_lower(&id));
+             self.search_index.push(SearchEntry { namespace, path, ..Default::default() });
+         });
++        if let Some(flat_removed) = removed
++            .iter()
++            .flat_map(|(_, stacks)| stacks.iter())
++            .next()
++        {
++            let dropped: Vec<usize> = self
++                .search_items
++                .iter()
++                .enumerate()
++                .filter(|(_, stack)| {
++                    removed
++                        .iter()
++                        .flat_map(|(_, stacks)| stacks.iter())
++                        .any(|r| stack.same_item_same_components(r))
++                })
++                .map(|(i, _)| i)
++                .collect();
++            let _ = flat_removed;
++            if !dropped.is_empty() {
++                let mut i = 0;
++                self.search_items.retain(|_| {
++                    let keep = !dropped.contains(&i);
++                    i += 1;
++                    keep
++                });
++                let mut i = 0;
++                self.search_index.retain(|_| {
++                    let keep = !dropped.contains(&i);
++                    i += 1;
++                    keep
++                });
++            }
++        }
+         self.forget_items();
+     }
+     /// The packs' Polytone creative tab modifiers (wiki "Creative Tab Modifiers"): the tabs are
+@@ -849,12 +892,25 @@ impl Creative {
+         permissions: bool,
+         added: Vec<(String, Vec<ItemStack>)>,
+         names: &Names,
++    ) {
++        self.build_with_removals(permissions, added, Vec::new(), names);
++    }
++    /// [`CreativeInventory::build`] with per-tab removals from the same
++    /// `BuildCreativeModeTabContentsEvent` call: each `(tab, stacks)` names stacks to remove
++    /// from that tab's contents and the search tab after vanilla items and additions are merged.
++    pub fn build_with_removals(
++        &mut self,
++        permissions: bool,
++        added: Vec<(String, Vec<ItemStack>)>,
++        removed: Vec<(String, Vec<ItemStack>)>,
++        names: &Names,
+     ) {
+         let selected = self.tab().id.clone();
+         let row = self.first_row(names);
+         self.permissions = permissions;
+         self.built = true;
+         self.added = added;
++        self.removed = removed;
+         self.rebuild();
+         self.page = self.page.min(self.pages() - 1);
+         match self.tabs.iter().position(|t| t.id == selected) {
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 6408a60..e07f125 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -5890,7 +5890,13 @@ impl Game<'_> {
+         let pack_shadows = self.renderer.as_ref().is_some_and(|r| {
+             r.pack_entity_shadows() || (self.overworld_skybox() && r.native_entity_shadow())
+         });
+-        let shadows = self.settings.entity_shadows && self.pack.polytone_colors.entity_shadows();
++        let mut shadows_canceled = false;
++        if mod_api::__private::listened(mod_api::HookId::EntityShadows) {
++            self.native_entity_shadows(&mut shadows_canceled);
++        }
++        let shadows = self.settings.entity_shadows
++            && !shadows_canceled
++            && self.pack.polytone_colors.entity_shadows();
+         let shadow_sprite = (shadows && !pack_shadows)
+             .then(|| self.gui.atlas.sprites.get("misc/shadow").copied())
+             .flatten();
+@@ -5967,6 +5973,21 @@ impl Game<'_> {
+                 (Vec::new(), Vec::new(), None)
+             };
+             let dynamic_visible = |pos: [i32; 3], state: u32, lo: glam::DVec3, hi: glam::DVec3| {
++                {
++                    let name = &*self.res.facts().get(BlockStateId(state)).name;
++                    let mut canceled = false;
++                    self.native_block_entity_render_filter(
++                        name,
++                        pos[0],
++                        pos[1],
++                        pos[2],
++                        mod_api::BlockEntityRenderPart::Body,
++                        &mut canceled,
++                    );
++                    if canceled {
++                        return false;
++                    }
++                }
+                 if block_entity_off_screen(&reach, state)
+                     || shadow_only_at
+                         .as_ref()
+@@ -9597,6 +9618,9 @@ impl Game<'_> {
+         let glowing = std::mem::take(self.glowing_vertices.get_mut());
+         let shadow_only = std::mem::take(self.shadow_only_vertices.get_mut());
+         let skin = std::mem::take(self.skin_frame.get_mut());
++        if !title {
++            self.refresh_chunk_render_filter(camera);
++        }
+         let frame = Frame {
+             weather: &weather,
+             weather_time: horizon_client::weather::Time::new(self.world.game_time, alpha as f32),
+diff --git a/crates/horizon-client/src/game/blocks/beacon.rs b/crates/horizon-client/src/game/blocks/beacon.rs
+index d1aa896..8669578 100644
+--- a/crates/horizon-client/src/game/blocks/beacon.rs
++++ b/crates/horizon-client/src/game/blocks/beacon.rs
+@@ -742,6 +742,26 @@ impl Game<'_> {
+             self.far_beacons.insert(k, sections);
+         }
+         for (k, sections) in &self.far_beacons {
++            let kind = if matches!(
++                self.world.block_entities.get(k),
++                Some(BlockEntity::TestInstanceBlock(_))
++            ) {
++                "minecraft:test_instance_block"
++            } else {
++                "minecraft:beacon"
++            };
++            let mut canceled = false;
++            self.native_block_entity_render_filter(
++                kind,
++                k.0,
++                k.1,
++                k.2,
++                mod_api::BlockEntityRenderPart::BeaconBeam,
++                &mut canceled,
++            );
++            if canceled {
++                continue;
++            }
+             let base = glam::DVec3::new(f64::from(k.0) + 0.5, f64::from(k.1), f64::from(k.2) + 0.5);
+             let offset = base - camera;
+             let horizontal = glam::DVec2::new(offset.x, offset.z).length();
+diff --git a/crates/horizon-client/src/game/blocks/block_entity_anims.rs b/crates/horizon-client/src/game/blocks/block_entity_anims.rs
+index 91ca266..8770c6f 100644
+--- a/crates/horizon-client/src/game/blocks/block_entity_anims.rs
++++ b/crates/horizon-client/src/game/blocks/block_entity_anims.rs
+@@ -443,6 +443,15 @@ impl Game<'_> {
+         // this client moves itself.
+         let mut shulker_pushes = Vec::new();
+         for &(pos, ticker) in &positions {
++            let state = self.world.block(pos[0], pos[1], pos[2]);
++            let kind = self.res.facts().get(state).name.clone();
++            let mut canceled = false;
++            self.native_client_block_entity_tick_filter(
++                &kind, pos[0], pos[1], pos[2], &mut canceled,
++            );
++            if canceled {
++                continue;
++            }
+             match ticker {
+                 Ticker::Lid => self.tick_chest_lid(pos),
+                 Ticker::Book => {
+diff --git a/crates/horizon-client/src/game/blocks/piston_carry_state.rs b/crates/horizon-client/src/game/blocks/piston_carry_state.rs
+index 810bae7..f6c236b 100644
+--- a/crates/horizon-client/src/game/blocks/piston_carry_state.rs
++++ b/crates/horizon-client/src/game/blocks/piston_carry_state.rs
+@@ -88,8 +88,22 @@ pub(super) fn land_position_data(world: &mut World, at: Pos, data: &Compound) {
+ impl Game<'_> {
+     /// Reject obsolete mesh entries even if an old asynchronous upload arrives after a move.
+     pub(super) fn live_block_entity_render(&self, pos: [i32; 3], state: u32) -> bool {
+-        self.world.block(pos[0], pos[1], pos[2]).0 == state
+-            && self.res.block_entity_render().renders(state)
++        if self.world.block(pos[0], pos[1], pos[2]).0 != state
++            || !self.res.block_entity_render().renders(state)
++        {
++            return false;
++        }
++        let name = &*self.res.facts().get(horizon_world::registry::BlockStateId(state)).name;
++        let mut canceled = false;
++        self.native_block_entity_render_filter(
++            name,
++            pos[0],
++            pos[1],
++            pos[2],
++            mod_api::BlockEntityRenderPart::Body,
++            &mut canceled,
++        );
++        !canceled
+     }
+     /// Runs before with_level returns: no menu, ticker, save or packet sees an old owner.
+     pub(super) fn finish_piston_position_changes(&mut self, changes: Vec<PositionChange>) {
+diff --git a/crates/horizon-client/src/game/entities/armor_stands.rs b/crates/horizon-client/src/game/entities/armor_stands.rs
+index 52a6489..fbdb56b 100644
+--- a/crates/horizon-client/src/game/entities/armor_stands.rs
++++ b/crates/horizon-client/src/game/entities/armor_stands.rs
+@@ -2345,7 +2345,11 @@ impl Game<'_> {
+         for a in self
+             .armor_stands
+             .iter()
+-            .filter(|a| !self.hides_as_camera(a.id))
++            .filter(|a| {
++                !self.hides_as_camera(a.id)
++                    && self.entity_render_action(a.id, "minecraft:armor_stand")
++                        != mod_api::EntityRenderAction::Skip
++            })
+         {
+             // ArmorStand.shouldRenderAtSqrDistance: 256 times the box's mean
+             // edge (4 for a marker's empty box), whatever the entity distance.
+diff --git a/crates/horizon-client/src/game/entities/boats/mod.rs b/crates/horizon-client/src/game/entities/boats/mod.rs
+index 2938c9e..3eccd0c 100644
+--- a/crates/horizon-client/src/game/entities/boats/mod.rs
++++ b/crates/horizon-client/src/game/entities/boats/mod.rs
+@@ -1749,7 +1749,10 @@ impl Game<'_> {
+         let mut sprite = String::with_capacity(32);
+         for b in &self.boats {
+             // LevelExtractor: the camera entity is not drawn from its own eyes.
+-            if self.hides_as_camera(b.id) {
++            if self.hides_as_camera(b.id)
++                || self.entity_render_action(b.id, &b.entity_type())
++                    == mod_api::EntityRenderAction::Skip
++            {
+                 continue;
+             }
+             // EntityRenderer.shouldRender.
+diff --git a/crates/horizon-client/src/game/entities/fireworks.rs b/crates/horizon-client/src/game/entities/fireworks.rs
+index 9780dba..48a5013 100644
+--- a/crates/horizon-client/src/game/entities/fireworks.rs
++++ b/crates/horizon-client/src/game/entities/fireworks.rs
+@@ -811,7 +811,12 @@ impl Game<'_> {
+         for r in self
+             .rockets
+             .iter()
+-            .filter(|r| !r.attached && r.attached_to.is_none())
++            .filter(|r| {
++                !r.attached
++                    && r.attached_to.is_none()
++                    && self.entity_render_action(r.id, "minecraft:firework_rocket")
++                        != mod_api::EntityRenderAction::Skip
++            })
+         {
+             // FireworkRocketEntity.shouldRenderAtSqrDistance: within 64 blocks;
+             // EntityRenderer.shouldRender: its 0.25 box in the view.
+diff --git a/crates/horizon-client/src/game/entities/frames.rs b/crates/horizon-client/src/game/entities/frames.rs
+index b834f68..a8c7abe 100644
+--- a/crates/horizon-client/src/game/entities/frames.rs
++++ b/crates/horizon-client/src/game/entities/frames.rs
+@@ -1011,7 +1011,9 @@ impl Game<'_> {
+         let range = 16.0 * 64.0 * self.view_scale();
+         for (frame_idx, f) in self.item_frames.iter().enumerate() {
+             // LevelExtractor: the camera entity is not drawn from its own eyes.
+-            if self.hides_as_camera(f.id) {
++            if self.hides_as_camera(f.id)
++                || self.entity_render_action(f.id, f.kind()) == mod_api::EntityRenderAction::Skip
++            {
+                 continue;
+             }
+             let entity_start = out.len();
+diff --git a/crates/horizon-client/src/game/entities/minecarts.rs b/crates/horizon-client/src/game/entities/minecarts.rs
+index 054a5fe..51d4a9a 100644
+--- a/crates/horizon-client/src/game/entities/minecarts.rs
++++ b/crates/horizon-client/src/game/entities/minecarts.rs
+@@ -2495,6 +2495,11 @@ impl Game<'_> {
+         // edge, scaled by the view scale.
+         let range = (WIDTH + HEIGHT + WIDTH) / 3.0 * 64.0 * self.view_scale();
+         for c in &self.carts {
++            if self.entity_render_action(c.id, c.kind.id())
++                == mod_api::EntityRenderAction::Skip
++            {
++                continue;
++            }
+             let Some(model) = self.cart_models.models.get(&c.kind) else {
+                 continue;
+             };
+diff --git a/crates/horizon-client/src/game/entities/orb_draw.rs b/crates/horizon-client/src/game/entities/orb_draw.rs
+index 9820335..2b621e5 100644
+--- a/crates/horizon-client/src/game/entities/orb_draw.rs
++++ b/crates/horizon-client/src/game/entities/orb_draw.rs
+@@ -30,6 +30,11 @@ impl Game<'_> {
+         let right = forward.cross(glam::Vec3::Y).normalize_or_zero();
+         let up = right.cross(forward).normalize_or_zero();
+         for (o, at, partial) in orbs {
++            if self.entity_render_action(o.id, "minecraft:experience_orb")
++                == mod_api::EntityRenderAction::Skip
++            {
++                continue;
++            }
+             let p = glam::DVec3::new(at[0], at[1] + 0.1, at[2]) - camera;
+             let c = p.as_vec3();
+             if orb_view.is_some_and(|view| {
+diff --git a/crates/horizon-client/src/game/entities/paintings.rs b/crates/horizon-client/src/game/entities/paintings.rs
+index 6fe76c7..cbf6830 100644
+--- a/crates/horizon-client/src/game/entities/paintings.rs
++++ b/crates/horizon-client/src/game/entities/paintings.rs
+@@ -674,6 +674,11 @@ impl Game<'_> {
+         };
+         let mut key = String::with_capacity(32);
+         for p in &self.paintings {
++            if self.entity_render_action(p.id, "minecraft:painting")
++                == mod_api::EntityRenderAction::Skip
++            {
++                continue;
++            }
+             // EntityRenderer.shouldRender: the default range and its box,
+             // measured from the box's centre (HangingEntity's position).
+             let (lo, hi) = p.bounds();
+diff --git a/crates/horizon-client/src/game/entities/tnt_draw.rs b/crates/horizon-client/src/game/entities/tnt_draw.rs
+index e239760..7daf244 100644
+--- a/crates/horizon-client/src/game/entities/tnt_draw.rs
++++ b/crates/horizon-client/src/game/entities/tnt_draw.rs
+@@ -50,7 +50,10 @@ impl Game<'_> {
+         );
+         for t in &self.tnts {
+             // LevelExtractor: the camera entity is not drawn from its own eyes.
+-            if self.hides_as_camera(t.id) {
++            if self.hides_as_camera(t.id)
++                || self.entity_render_action(t.id, "minecraft:tnt")
++                    == mod_api::EntityRenderAction::Skip
++            {
+                 continue;
+             }
+             // EntityRenderer.shouldRender.
+diff --git a/crates/horizon-client/src/game/interface/chat.rs b/crates/horizon-client/src/game/interface/chat.rs
+index e3392f0..ca9d7d1 100644
+--- a/crates/horizon-client/src/game/interface/chat.rs
++++ b/crates/horizon-client/src/game/interface/chat.rs
+@@ -192,6 +192,11 @@ impl Game<'_> {
+         if let Some(capacity) = capacity {
+             self.ui.chat.configure_history_capacity(capacity);
+         }
++        let mut persist = false;
++        self.native_chat_history_persistence(&mut persist);
++        self.ui
++            .chat
++            .set_chat_history_persistence(persist, &self.gui.atlas.font);
+     }
+ 
+     /// The tree the chat box colours, completes and parses with for the
+@@ -1859,6 +1864,19 @@ impl Game<'_> {
+         // The fractional tick makes the smooth chat extra's slide move every
+         // frame; vanilla's fade reads it too.
+         let now = self.visual_ticks() as f32 + self.clock.fraction() as f32;
++        let mut background_opacity = self.ui.chat.options.background_opacity;
++        let mut background_color = 0u32;
++        let mut custom_color = false;
++        self.native_chat_background_color(
++            &mut background_opacity,
++            &mut background_color,
++            &mut custom_color,
++        );
++        if background_opacity.is_finite() {
++            self.ui.chat.options.background_opacity = background_opacity.clamp(0.0, 1.0);
++        }
++        self.ui.chat.options.background_color =
++            custom_color.then_some(background_color & 0xFF_FFFF);
+         // NeoForge's `CustomizeGuiOverlayEvent.Chat`: a mod may move the chat's bottom-left
+         // corner, and the chat is drawn shifted by as much (`Gui.renderChat`'s translate).
+         let (width, height) = (batch.width as i32, batch.height as i32);
+diff --git a/crates/horizon-client/src/game/interface/creative_screen.rs b/crates/horizon-client/src/game/interface/creative_screen.rs
+index be4ba6b..06a43da 100644
+--- a/crates/horizon-client/src/game/interface/creative_screen.rs
++++ b/crates/horizon-client/src/game/interface/creative_screen.rs
+@@ -15,16 +15,24 @@ impl Game<'_> {
+         let Some(tabs) = self.creative_screen.tabs_to_build(permissions) else {
+             return;
+         };
+-        let added = tabs
+-            .into_iter()
+-            .map(|tab| {
+-                let mut items = Vec::new();
+-                self.native_build_creative_mode_tab_contents(&tab, permissions, &mut items);
+-                (tab, items)
+-            })
+-            .collect();
++        let mut added = Vec::with_capacity(tabs.len());
++        let mut removed = Vec::with_capacity(tabs.len());
++        for tab in tabs {
++            let mut items = Vec::new();
++            let mut remove = Vec::new();
++            self.native_build_creative_mode_tab_contents(
++                &tab,
++                permissions,
++                &mut items,
++                &mut remove,
++            );
++            added.push((tab.clone(), items));
++            if !remove.is_empty() {
++                removed.push((tab, remove));
++            }
++        }
+         self.creative_screen
+-            .build(permissions, added, &self.pack.names);
++            .build_with_removals(permissions, added, removed, &self.pack.names);
+     }
+     pub(super) fn creative_inventory_open(&self) -> bool {
+         self.screen == Screen::Creative && self.creative_screen.tab().inventory
+diff --git a/crates/horizon-client/src/game/interface/fov.rs b/crates/horizon-client/src/game/interface/fov.rs
+index 495a0b1..c2fe128 100644
+--- a/crates/horizon-client/src/game/interface/fov.rs
++++ b/crates/horizon-client/src/game/interface/fov.rs
+@@ -15,7 +15,7 @@ pub(super) fn studio_draws_hand(studio_freecam: bool, ordinary_hand_visible: boo
+ }
+ use horizon_client::{
+     camera::{
+-        BobState, CameraFluid, FovPlayer, HurtBob, UseItem, bob_matrix, field_of_view_modifier,
++        BobState, CameraFluid, FovPlayer, HurtBob, UseItem, bob_matrix_scaled, field_of_view_modifier,
+         spinning_effect_matrix,
+     },
+     fog::{FogType, fog_type},
+@@ -346,8 +346,17 @@ impl Game<'_> {
+                 self.avatar.interpolated_bob(partial),
+             )),
+         };
+-        glam::Mat4::from_cols_array(&bob_matrix(&state, strength, self.settings.view_bobbing).m)
+-            * self.native_shake_matrix(partial)
++        let mut bob_view = self.settings.view_bobbing;
++        let mut bob_strength = 1.0;
++        if mod_api::__private::listened(mod_api::HookId::ViewBobbing) {
++            self.native_view_bobbing(&mut bob_view, &mut bob_strength);
++        }
++        if !bob_strength.is_finite() || bob_strength < 0.0 {
++            bob_strength = 0.0;
++        }
++        glam::Mat4::from_cols_array(
++            &bob_matrix_scaled(&state, strength, bob_view, bob_strength).m,
++        ) * self.native_shake_matrix(partial)
+     }
+     /// `AbstractClientPlayer.tick` and `aiStep` (`ClientAvatarState.tick`,
+     /// `updateBob`), `rideTick`'s `resetBob` and `LocalPlayer.move`'s walked
+diff --git a/crates/horizon-client/src/game/interface/item_draw.rs b/crates/horizon-client/src/game/interface/item_draw.rs
+index 6a62260..0d6fe4a 100644
+--- a/crates/horizon-client/src/game/interface/item_draw.rs
++++ b/crates/horizon-client/src/game/interface/item_draw.rs
+@@ -898,7 +898,10 @@ impl Game<'_> {
+         if self.dropped.is_empty() {
+             return;
+         }
+-        let live = self.dropped.iter().map(|item| {
++        let live = self.dropped.iter().filter(|item| {
++            self.entity_render_action(item.id, "minecraft:item")
++                != mod_api::EntityRenderAction::Skip
++        }).map(|item| {
+             let (p, q) = (item.previous, item.position);
+             let at = [
+                 p.x + (q.x - p.x) * alpha,
+diff --git a/crates/horizon-client/src/game/interface/render_tick.rs b/crates/horizon-client/src/game/interface/render_tick.rs
+index ded4d5e..4ba7cfc 100644
+--- a/crates/horizon-client/src/game/interface/render_tick.rs
++++ b/crates/horizon-client/src/game/interface/render_tick.rs
+@@ -375,7 +375,7 @@ impl Game<'_> {
+         // Hud.extractCameraOverlays; the spyglass scope (and its easing) is
+         // drawn on the HUD by draw_spyglass.
+         let fx = &self.screen_fx;
+-        let overlays = hud_overlays::CameraOverlays {
++        let mut overlays = hud_overlays::CameraOverlays {
+             vignette: self.vignette_shown().then_some((
+                 fx.vignette_brightness,
+                 self.border.warning_strength(p.position.x, p.position.z),
+@@ -391,7 +391,29 @@ impl Game<'_> {
+             portal: [fx.o_portal, fx.portal],
+             nausea: self.nausea_blend(partial),
+             screen_effect_scale: self.screen_effect_scale(),
++            ..Default::default()
+         };
++        if mod_api::__private::listened(mod_api::HookId::CameraOverlayFilter) {
++            let mut check = |kind: mod_api::CameraOverlayKind| {
++                let mut canceled = false;
++                self.native_camera_overlay_filter(kind, "", &mut canceled);
++                canceled
++            };
++            overlays.hide_vignette = check(mod_api::CameraOverlayKind::Vignette);
++            overlays.hide_spyglass = check(mod_api::CameraOverlayKind::Spyglass);
++            overlays.hide_freezing = check(mod_api::CameraOverlayKind::Freezing);
++            overlays.hide_portal = check(mod_api::CameraOverlayKind::Portal);
++            overlays.hide_nausea = check(mod_api::CameraOverlayKind::Nausea);
++            overlays.equipment.retain(|texture| {
++                let mut canceled = false;
++                self.native_camera_overlay_filter(
++                    mod_api::CameraOverlayKind::Equipment,
++                    texture,
++                    &mut canceled,
++                );
++                !canceled
++            });
++        }
+         let mut scope = self.scope_scale;
+         let gui_overlays =
+             hud_overlays::camera_overlays(size[0] as i32, size[1] as i32, &overlays, &mut scope);
+diff --git a/crates/horizon-client/src/game/interface/scoreboard/mod.rs b/crates/horizon-client/src/game/interface/scoreboard/mod.rs
+index c409240..1debe6d 100644
+--- a/crates/horizon-client/src/game/interface/scoreboard/mod.rs
++++ b/crates/horizon-client/src/game/interface/scoreboard/mod.rs
+@@ -1167,14 +1167,29 @@ impl Game<'_> {
+             |r| r.listed_player_count(),
+         );
+         let has_objective = self.score.board.display_objective(sb::SLOT_LIST).is_some();
+-        let shown = tab_list::visible(
++        let hud_shown = !self.ui.hide_gui;
++        let singleplayer = self.has_singleplayer_server();
++        let mut shown = tab_list::visible(
+             // `Hud.extractRenderState` draws the list inside `if (!isHidden)`.
+-            !self.ui.hide_gui,
++            hud_shown,
+             key,
+-            self.has_singleplayer_server(),
++            singleplayer,
+             count,
+             has_objective,
+         );
++        let mut mod_visible = shown;
++        self.native_tab_list_visibility(
++            hud_shown,
++            key,
++            singleplayer,
++            count.min(u32::MAX as usize) as u32,
++            has_objective,
++            &mut mod_visible,
++        );
++        if mod_visible && !shown {
++            self.skins_frame_without_tab_list();
++        }
++        let shown = mod_visible;
+         let changed = self.tab_list.set_visible(shown);
+         if !tab_players_needed(shown, changed) {
+             // World skins still need download polling and atlas residency checks.
+@@ -1299,7 +1314,7 @@ fn hidden_tab_skips_players_except_for_visibility_narration() {
+ }
+ 
+ /// The host and guests that have entered the world, rebuilt from live state.
+-pub(super) fn local_tab_players(me: TabPlayer, guests: &[Guest]) -> Vec<TabPlayer> {
++pub(in crate::game) fn local_tab_players(me: TabPlayer, guests: &[Guest]) -> Vec<TabPlayer> {
+     let mut players = vec![me];
+     players.extend(guests.iter().filter(|g| g.placed).map(|g| {
+         let mut player = TabPlayer::new(g.uuid, &g.name);
+diff --git a/crates/horizon-client/src/game/interface/screen_backgrounds.rs b/crates/horizon-client/src/game/interface/screen_backgrounds.rs
+index a728eff..905b0b3 100644
+--- a/crates/horizon-client/src/game/interface/screen_backgrounds.rs
++++ b/crates/horizon-client/src/game/interface/screen_backgrounds.rs
+@@ -149,6 +149,11 @@ impl Game<'_> {
+         partial: f32,
+     ) -> Option<horizon_client::gfx::BorderDraw> {
+         use horizon_client::border_render::{self, BorderRenderer};
++        let mut canceled = false;
++        self.native_world_border_render(&mut canceled);
++        if canceled {
++            return None;
++        }
+         // The wall and its fade span the effective render distance, never the
+         // streaming radius's margin nor the far-terrain LOD distance: the
+         // wall's texture coordinates are f32, and at LOD depths one ulp of the
+@@ -193,6 +198,34 @@ impl Game<'_> {
+     /// `ScreenEvent.Render.Post`, after the screen's drawing and tooltips,
+     /// including when Pre cancelled. Editors have their own render boundaries.
+     pub(super) fn draw_screen_with_post_hook(&self, batch: &mut HudBatch) {
++        let screen = self.screen;
++        let view = self.screen_view(batch, screen);
++        let mut scale = 1.0;
++        let mut offset_x = 0.0;
++        let mut offset_y = 0.0;
++        self.native_screen_render_transform(
++            view.id,
++            batch.width.round() as i32,
++            batch.height.round() as i32,
++            &mut scale,
++            &mut offset_x,
++            &mut offset_y,
++        );
++        if scale.is_finite()
++            && offset_x.is_finite()
++            && offset_y.is_finite()
++            && ((scale - 1.0).abs() > 1e-6 || offset_x.abs() > 1e-6 || offset_y.abs() > 1e-6)
++            && scale > 0.0
++        {
++            let start = batch.blur_at as usize;
++            let (cx, cy) = (batch.width / 2.0, batch.height / 2.0);
++            let (scale, offset_x, offset_y) = (scale as f32, offset_x as f32, offset_y as f32);
++            let start = start.min(batch.vertices.len());
++            for v in &mut batch.vertices[start..] {
++                v.pos[0] = (v.pos[0] - cx) * scale + cx + offset_x;
++                v.pos[1] = (v.pos[1] - cy) * scale + cy + offset_y;
++            }
++        }
+         if let Some(view) = self.screen_render_view(batch) {
+             self.screen_render_end(batch, &view);
+         }
+diff --git a/crates/horizon-client/src/game/mobs/creatures/mod.rs b/crates/horizon-client/src/game/mobs/creatures/mod.rs
+index 6e13afc..c3696b2 100644
+--- a/crates/horizon-client/src/game/mobs/creatures/mod.rs
++++ b/crates/horizon-client/src/game/mobs/creatures/mod.rs
+@@ -9452,6 +9452,11 @@ impl Game<'_> {
+             if self.hides_as_camera(mob.id) {
+                 continue;
+             }
++            let render_action = self.entity_render_action(mob.id, &mob.kind.id);
++            if render_action == mod_api::EntityRenderAction::Skip {
++                continue;
++            }
++            let force_render = render_action == mod_api::EntityRenderAction::Render;
+             let is_player = &*mob.kind.id == "minecraft:player";
+             let d = glam::DVec3::new(mob.position.x, mob.position.y, mob.position.z) - camera;
+             // Entity.shouldRenderAtSqrDistance: 64 times the bounding box's
+@@ -9460,7 +9465,7 @@ impl Game<'_> {
+             let (w, h, _) = mob.dims();
+             let edge = (w + h + w) / 3.0 * if is_player { 10.0 } else { 1.0 };
+             let range = edge * 64.0 * scale;
+-            if d.length_squared() >= range * range {
++            if !force_render && d.length_squared() >= range * range {
+                 continue;
+             }
+             let beam = horizon_client::mobs::guardian::beam(mob, alpha as f32);
+@@ -9471,7 +9476,12 @@ impl Game<'_> {
+                 camera: true,
+                 rays: false,
+             };
+-            if beam.is_none() {
++            if force_render {
++                sight = super::entity_culling::Sight {
++                    camera: true,
++                    rays: true,
++                };
++            } else if beam.is_none() {
+                 let (lo, hi) =
+                     horizon_client_gameplay::entity_occlusion::cull_box_with_dims(mob, alpha, w, h);
+                 let (lo, hi) = (
+@@ -9520,12 +9530,13 @@ impl Game<'_> {
+             );
+             // A sulfur cube a mod draws stays in the loop for the mod's hooks; what its
+             // renderer drew is cut below, as for any invisible mob the loop draws whole.
+-            if pass.skip {
++            if pass.skip && !force_render {
+                 continue;
+             }
+             let layers_only = pass.layers_only;
+             let illusioner_mirrors = pass.illusioner_mirrors;
+-            let culling = if PRECHECK
++            let culling = if !force_render
++                && PRECHECK
+                 && sight.camera
+                 && outline.is_none()
+                 && !is_player
+@@ -9867,6 +9878,11 @@ impl Game<'_> {
+         // A glowing projectile's outline: what it drew up to the next one.
+         let mut glowing = None;
+         for (a, at) in projectiles {
++            if self.entity_render_action(a.id, a.kind.id())
++                == mod_api::EntityRenderAction::Skip
++            {
++                continue;
++            }
+             if let Some((start, rgb)) = glowing.take() {
+                 self.mark_outline(&out[start..], rgb);
+             }
+diff --git a/crates/horizon-client/src/game/mobs/spawner.rs b/crates/horizon-client/src/game/mobs/spawner.rs
+index ed77167..1bec49b 100644
+--- a/crates/horizon-client/src/game/mobs/spawner.rs
++++ b/crates/horizon-client/src/game/mobs/spawner.rs
+@@ -770,6 +770,20 @@ impl Game<'_> {
+             .as_ref()
+             .filter(|_| self.pack_ids.is_some() && self.occlusion.shadow_casters.0);
+         for (key, (_, mob)) in &self.spawners.displays {
++            let block = self.world.block(key.0, key.1, key.2);
++            let kind = self.res.facts().get(block).name.clone();
++            let mut canceled = false;
++            self.native_block_entity_render_filter(
++                &kind,
++                key.0,
++                key.1,
++                key.2,
++                mod_api::BlockEntityRenderPart::SpawnerEntity,
++                &mut canceled,
++            );
++            if canceled {
++                continue;
++            }
+             let at = glam::DVec3::new(f64::from(key.0), f64::from(key.1), f64::from(key.2));
+             if at.distance_squared(camera) >= 64.0 * 64.0 {
+                 continue;
+diff --git a/crates/horizon-client/src/game/modding/mods/mod.rs b/crates/horizon-client/src/game/modding/mods/mod.rs
+index bddc5a6..19e462b 100644
+--- a/crates/horizon-client/src/game/modding/mods/mod.rs
++++ b/crates/horizon-client/src/game/modding/mods/mod.rs
+@@ -640,6 +640,7 @@ fn register_special_model_renderers() {
+ /// renderers.
+ pub(super) fn register_client_presentations(role: ExecutionRole) {
+     register_preset_editors(role);
++    register_flat_presets(role);
+     register_dimension_transition_screens(role);
+     register_entity_spectator_shaders(role);
+     register_render_pipelines(role);
+@@ -683,6 +684,15 @@ pub(super) fn register_entity_spectator_shaders(role: ExecutionRole) {
+     horizon_client_render::spectator_shaders::register(shaders);
+ }
+ 
++fn register_flat_presets(role: ExecutionRole) {
++    if !role.is_client() {
++        return;
++    }
++    let mut presets = Vec::new();
++    Game::native_register_flat_presets(&RegistrationContext::new(), &mut presets);
++    horizon_client::title::register_presets(presets);
++}
++
+ pub(super) fn register_preset_editors(role: ExecutionRole) {
+     if !role.is_client() {
+         return;
+diff --git a/crates/horizon-client/src/game/modding/native_client_session.rs b/crates/horizon-client/src/game/modding/native_client_session.rs
+index debaa99..1e988e3 100644
+--- a/crates/horizon-client/src/game/modding/native_client_session.rs
++++ b/crates/horizon-client/src/game/modding/native_client_session.rs
+@@ -60,9 +60,31 @@ impl Game<'_> {
+     /// The player list as the Tab overlay draws it ([`tab_list`]); None outside a logged-in
+     /// client world.
+     pub(super) fn native_client_tab_list(&self) -> Option<mod_api::ClientTabList> {
+-        let remote = self.native_session()?;
++        if let Some(remote) = self.native_session() {
++            return Some(tab_list(
++                &remote.listed_tab_players(),
++                &self.score.board,
++                self.tab_list.header.as_ref(),
++                self.tab_list.footer.as_ref(),
++            ));
++        }
++        // A local world (integrated singleplayer or a LAN host): the local
++        // player and the joined LAN guests, as the overlay draws them.
++        self.native_window().then_some(())?;
++        if self.title.is_some() || self.player.is_none() {
++            return None;
++        }
++        let uuid = self.level.player_uuid.map_or(0, |u| {
++            u.iter()
++                .fold(0u128, |a, &w| (a << 32) | u128::from(w as u32))
++        });
++        let mut me = horizon_client::tab_list::TabPlayer::new(uuid, "Player");
++        me.game_mode = self.mode_id();
++        me.skin = "entity/player/wide/steve".into();
++        let guests = self.lan.as_ref().map_or(&[][..], |h| &h.hub.guests);
++        let players = crate::game::scoreboard::local_tab_players(me, guests);
+         Some(tab_list(
+-            &remote.listed_tab_players(),
++            &players,
+             &self.score.board,
+             self.tab_list.header.as_ref(),
+             self.tab_list.footer.as_ref(),
+diff --git a/crates/horizon-client/src/game/native_hooks/block_entity_client_tick.rs b/crates/horizon-client/src/game/native_hooks/block_entity_client_tick.rs
+index c72accb..5753e6d 100644
+--- a/crates/horizon-client/src/game/native_hooks/block_entity_client_tick.rs
++++ b/crates/horizon-client/src/game/native_hooks/block_entity_client_tick.rs
+@@ -106,6 +106,12 @@ impl Game<'_> {
+                 continue;
+             };
+             let state = self.world.block(x, y, z);
++            let kind = self.res.facts().get(state).name.clone();
++            let mut canceled = false;
++            self.native_client_block_entity_tick_filter(&kind, x, y, z, &mut canceled);
++            if canceled {
++                continue;
++            }
+             let handle = mod_api::__private::game::block_entity_ref(level, [x, y, z], generation);
+             self.native_block_entity_client_tick([x, y, z], handle, state, entity);
+         }
+diff --git a/crates/horizon-client/src/game/native_hooks/build_creative_mode_tab_contents.rs b/crates/horizon-client/src/game/native_hooks/build_creative_mode_tab_contents.rs
+index 7fd3eb8..4438ebe 100644
+--- a/crates/horizon-client/src/game/native_hooks/build_creative_mode_tab_contents.rs
++++ b/crates/horizon-client/src/game/native_hooks/build_creative_mode_tab_contents.rs
+@@ -12,7 +12,8 @@ impl Game<'_> {
+         tab: &str,
+         has_permissions: bool,
+         items: &mut Vec<ItemStack>,
++        remove: &mut Vec<ItemStack>,
+     ) {
+-        self.fire_build_creative_mode_tab_contents(tab, has_permissions, items);
++        self.fire_build_creative_mode_tab_contents(tab, has_permissions, items, remove);
+     }
+ }
+diff --git a/crates/horizon-client/src/game/native_hooks/client_packet.rs b/crates/horizon-client/src/game/native_hooks/client_packet.rs
+index 5ca18cc..946979e 100644
+--- a/crates/horizon-client/src/game/native_hooks/client_packet.rs
++++ b/crates/horizon-client/src/game/native_hooks/client_packet.rs
+@@ -10,11 +10,15 @@ impl Game<'_> {
+     /// delimiters, resource pack pushes and pops, cookies, server links,
+     /// transfers, disconnects, the configuration switch, `minecraft:brand`
+     /// and far terrain tiles; neither is the configuration phase.
+-    /// Read-only: the game handles the packet as it would without the mod.
++    /// Cancel to drop the packet and every handling it would have caused.
+     /// Client-side, on any server, single player's own included.
+     /// Every packet exposes its protocol type id. Custom payloads also expose
+     /// their channel and raw bytes; no other decoded fields cross the API.
+-    pub(in crate::game) fn native_client_packet(&mut self, packet: &ClientPacket) {
+-        self.fire_client_packet(packet);
++    pub(in crate::game) fn native_client_packet(
++        &mut self,
++        packet: &ClientPacket,
++        canceled: &mut bool,
++    ) {
++        self.fire_client_packet(packet, canceled);
+     }
+ }
+diff --git a/crates/horizon-client/src/game/native_hooks/register_flat_presets.rs b/crates/horizon-client/src/game/native_hooks/register_flat_presets.rs
+new file mode 100644
+index 0000000..c8f8e0b
+--- /dev/null
++++ b/crates/horizon-client/src/game/native_hooks/register_flat_presets.rs
+@@ -0,0 +1,11 @@
++use super::*;
++
++impl Game<'_> {
++    /// Collect flat-level preset registrations once at client startup.
++    pub(in crate::game) fn native_register_flat_presets(
++        context: &mod_api::RegistrationContext,
++        presets: &mut Vec<mod_api::FlatWorldPreset>,
++    ) {
++        Self::fire_register_flat_presets(context, presets);
++    }
++}
+diff --git a/crates/horizon-client/src/game/native_hooks/shared.rs b/crates/horizon-client/src/game/native_hooks/shared.rs
+index 9607c3c..fa7614b 100644
+--- a/crates/horizon-client/src/game/native_hooks/shared.rs
++++ b/crates/horizon-client/src/game/native_hooks/shared.rs
+@@ -1009,10 +1009,27 @@ impl Game<'_> {
+             HookId::ScreenRenderBackground,
+             HookId::ScreenRenderForeground,
+             HookId::ScreenRenderPost,
++            HookId::ScreenRenderTransform,
+         ]
+         .into_iter()
+         .any(mod_api::__private::listened)
+     }
++    /// The screen's drawing transform for this frame: scale around the GUI centre and offset.
++    pub(in crate::game) fn native_screen_render_transform(
++        &self,
++        screen: &str,
++        gui_width: i32,
++        gui_height: i32,
++        scale: &mut f64,
++        offset_x: &mut f64,
++        offset_y: &mut f64,
++    ) {
++        if mod_api::__private::listened(mod_api::HookId::ScreenRenderTransform) {
++            self.fire_screen_render_transform(
++                screen, gui_width, gui_height, scale, offset_x, offset_y,
++            );
++        }
++    }
+     /// `Render.Pre`: whether the screen draws. The screen owns its later phases.
+     pub(super) fn screen_render_begin(&self, draw: &mut HudBatch, screen: &ScreenView<'_>) -> bool {
+         let mut canceled = false;
+@@ -1425,20 +1442,22 @@ impl Game<'_> {
+     pub(super) fn observe_client_packet(
+         &mut self,
+         packet: &horizon_protocol::packets::play::Clientbound,
+-    ) {
++    ) -> bool {
+         let heard = mod_api::__private::listened(mod_api::HookId::ClientPacket);
+         let body = mod_api::__private::listened(mod_api::HookId::ClientPacketBody);
+         if !heard && !body {
+-            return;
++            return false;
+         }
+         let view = client_packet_view(packet);
++        let mut canceled = false;
+         if heard {
+-            self.native_client_packet(&view);
++            self.native_client_packet(&view, &mut canceled);
+         }
+-        if body {
++        if body && !canceled {
+             let mut bytes = body_after_id(&packet.encode());
+             self.native_client_packet_body(&view, &mut bytes);
+         }
++        canceled
+     }
+     /// Whether a mod cancelled `packet` on its way to the server (`client_packet_send`).
+     /// Builds the packet's view only when a mod listens.
+@@ -7064,3 +7083,205 @@ color = [0.0, 1.0, 0.0]
+         host.clear_particles()
+     }
+ }
++
++/// Native entry points for the camera, render, tick, save and chat hooks added for Tweakeroo.
++impl Game<'_> {
++    /// One camera HUD overlay is about to be drawn; cancel skips only that overlay.
++    pub(in crate::game) fn native_camera_overlay_filter(
++        &self,
++        kind: mod_api::CameraOverlayKind,
++        texture: &str,
++        canceled: &mut bool,
++    ) {
++        if !self.is_logical_server() {
++            self.fire_camera_overlay_filter(kind, texture, canceled);
++        }
++    }
++
++    /// The walking view-bobbing switch and strength for this frame.
++    pub(in crate::game) fn native_view_bobbing(
++        &self,
++        bob_view: &mut bool,
++        strength: &mut f64,
++    ) {
++        if !self.is_logical_server() {
++            self.fire_view_bobbing(bob_view, strength);
++        }
++    }
++
++    /// Whether vanilla's round entity shadows are skipped this frame.
++    pub(in crate::game) fn native_entity_shadows(&self, canceled: &mut bool) {
++        if !self.is_logical_server() {
++            self.fire_entity_shadows(canceled);
++        }
++    }
++
++    /// The render action for one entity this frame.
++    /// Asks the chunk render filter for every chunk column in view and passes
++    /// the hidden columns to the renderer.
++    pub(in crate::game) fn refresh_chunk_render_filter(&mut self, camera: glam::DVec3) {
++        let mut hidden = Vec::new();
++        if mod_api::__private::listened(mod_api::HookId::ChunkRenderFilter)
++            && !self.is_logical_server()
++        {
++            let radius = self.effective_render_distance() as i32 + 1;
++            let cx = (camera.x.floor() as i32) >> 4;
++            let cz = (camera.z.floor() as i32) >> 4;
++            for x in (cx - radius)..=(cx + radius) {
++                for z in (cz - radius)..=(cz + radius) {
++                    let mut canceled = false;
++                    self.native_chunk_render_filter(x, z, &mut canceled);
++                    if canceled {
++                        hidden.push((x, z));
++                    }
++                }
++            }
++        }
++        if let Some(renderer) = self.renderer.as_mut() {
++            renderer.set_hidden_chunk_columns(hidden);
++        }
++    }
++    /// The render filter answer for one entity (Default without a listener).
++    pub(in crate::game) fn entity_render_action(
++        &self,
++        entity_id: u32,
++        kind: &str,
++    ) -> mod_api::EntityRenderAction {
++        let mut action = None;
++        self.native_entity_render_filter(crate::game::entity_id_to_wire(entity_id), kind, &mut action);
++        action.unwrap_or_default()
++    }
++    pub(in crate::game) fn native_entity_render_filter(
++        &self,
++        entity_id: i32,
++        kind: &str,
++        action: &mut Option<mod_api::EntityRenderAction>,
++    ) {
++        if !self.is_logical_server() && mod_api::__private::listened(mod_api::HookId::EntityRenderFilter) {
++            self.fire_entity_render_filter(entity_id, kind, action);
++        }
++    }
++
++    /// Whether one block entity render part is skipped.
++    pub(in crate::game) fn native_block_entity_render_filter(
++        &self,
++        kind: &str,
++        x: i32,
++        y: i32,
++        z: i32,
++        part: mod_api::BlockEntityRenderPart,
++        canceled: &mut bool,
++    ) {
++        if !self.is_logical_server()
++            && mod_api::__private::listened(mod_api::HookId::BlockEntityRenderFilter)
++        {
++            self.fire_block_entity_render_filter(kind, x, y, z, part, canceled);
++        }
++    }
++
++    /// Whether one client-side entity tick is skipped.
++    pub(in crate::game) fn native_client_entity_tick_filter(
++        &self,
++        entity_id: i32,
++        kind: &str,
++        canceled: &mut bool,
++    ) {
++        if !self.is_logical_server()
++            && mod_api::__private::listened(mod_api::HookId::ClientEntityTickFilter)
++        {
++            self.fire_client_entity_tick_filter(entity_id, kind, canceled);
++        }
++    }
++
++    /// Whether one client-side block entity tick is skipped.
++    pub(in crate::game) fn native_client_block_entity_tick_filter(
++        &self,
++        kind: &str,
++        x: i32,
++        y: i32,
++        z: i32,
++        canceled: &mut bool,
++    ) {
++        if !self.is_logical_server()
++            && mod_api::__private::listened(mod_api::HookId::ClientBlockEntityTickFilter)
++        {
++            self.fire_client_block_entity_tick_filter(kind, x, y, z, canceled);
++        }
++    }
++
++    /// Whether one chunk column's terrain is skipped this frame.
++    pub(in crate::game) fn native_chunk_render_filter(
++        &self,
++        chunk_x: i32,
++        chunk_z: i32,
++        canceled: &mut bool,
++    ) {
++        if !self.is_logical_server()
++            && mod_api::__private::listened(mod_api::HookId::ChunkRenderFilter)
++        {
++            self.fire_chunk_render_filter(chunk_x, chunk_z, canceled);
++        }
++    }
++
++    /// Whether the world border is skipped this frame.
++    pub(in crate::game) fn native_world_border_render(&self, canceled: &mut bool) {
++        if !self.is_logical_server() {
++            self.fire_world_border_render(canceled);
++        }
++    }
++
++    /// Whether one modified chunk's write is skipped.
++    pub(in crate::game) fn native_chunk_save_filter(
++        &self,
++        dimension: &str,
++        chunk_x: i32,
++        chunk_z: i32,
++        canceled: &mut bool,
++    ) {
++        if mod_api::__private::listened(mod_api::HookId::ChunkSaveFilter) {
++            self.fire_chunk_save_filter(dimension, chunk_x, chunk_z, canceled);
++        }
++    }
++
++    /// The chat line background colour and opacity for this frame.
++    pub(in crate::game) fn native_chat_background_color(
++        &self,
++        opacity: &mut f64,
++        color: &mut u32,
++        custom_color: &mut bool,
++    ) {
++        if mod_api::__private::listened(mod_api::HookId::ChatBackgroundColor)
++            && !self.is_logical_server()
++        {
++            self.fire_chat_background_color(opacity, color, custom_color);
++        }
++    }
++    /// Whether chat history persistence is enabled for this client run.
++    pub(in crate::game) fn native_chat_history_persistence(&self, persist: &mut bool) {
++        if !self.is_logical_server() {
++            self.fire_chat_history_persistence(persist);
++        }
++    }
++
++    /// The player list's visibility for this frame.
++    pub(in crate::game) fn native_tab_list_visibility(
++        &self,
++        hud_shown: bool,
++        key_down: bool,
++        singleplayer: bool,
++        listed: u32,
++        objective: bool,
++        visible: &mut bool,
++    ) {
++        if !self.is_logical_server() {
++            self.fire_tab_list_visibility(
++                hud_shown,
++                key_down,
++                singleplayer,
++                listed,
++                objective,
++                visible,
++            );
++        }
++    }
++}
+diff --git a/crates/horizon-client/src/game/network/lan_actions/hub_click.rs b/crates/horizon-client/src/game/network/lan_actions/hub_click.rs
+index 2a787b3..3e8b458 100644
+--- a/crates/horizon-client/src/game/network/lan_actions/hub_click.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/hub_click.rs
+@@ -535,6 +535,7 @@ impl Game<'_> {
+                 world_items!(game),
+                 &world_stations!(game).enchantments,
+                 Some(&*game),
++                &game.loop_context,
+             );
+             let Some(mut prepared) = host.hub.prepare_click(conn, p, &game.world) else {
+                 return (Vec::new(), None, None);
+diff --git a/crates/horizon-client/src/game/network/lan_actions/shared.rs b/crates/horizon-client/src/game/network/lan_actions/shared.rs
+index 4ca4e8d..a488156 100644
+--- a/crates/horizon-client/src/game/network/lan_actions/shared.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/shared.rs
+@@ -330,6 +330,7 @@ struct ItemRules<'a>(
+     &'a horizon_client::items::Items,
+     &'a horizon_client::enchant::Enchantments,
+     Option<&'a dyn horizon_client::menu::SlotRules>,
++    &'a horizon_world::native_load_context::LoopContext,
+ );
+ impl Rules for ItemRules<'_> {
+     fn items(&self) -> &horizon_client::items::Items {
+@@ -341,6 +342,9 @@ impl Rules for ItemRules<'_> {
+     fn max_stack(&self, item: &str) -> u32 {
+         self.0.get(item).map_or(64, |i| i.max_stack)
+     }
++    fn max_stack_of(&self, stack: &horizon_client::items::ItemStack) -> u32 {
++        crate::menu::item_max_stack(Some(self.3), self.0, stack)
++    }
+     fn slot_rules(&self) -> Option<&dyn horizon_client::menu::SlotRules> {
+         self.2
+     }
+diff --git a/crates/horizon-client/src/game/network/remote/apply_packet.rs b/crates/horizon-client/src/game/network/remote/apply_packet.rs
+index 8561571..b90b40f 100644
+--- a/crates/horizon-client/src/game/network/remote/apply_packet.rs
++++ b/crates/horizon-client/src/game/network/remote/apply_packet.rs
+@@ -5,7 +5,9 @@ use mod_api::DimensionTransitionCause;
+ 
+ impl Game<'_> {
+     pub(super) fn apply_packet_body(&mut self, packet: C) -> Result<()> {
+-        self.observe_client_packet(&packet);
++        if self.observe_client_packet(&packet) {
++            return Ok(());
++        }
+         if let Some(r) = self.remote.as_mut() {
+             r.entity_mirror.apply(&packet);
+         }
+diff --git a/crates/horizon-client/src/game/network/remote/raw_ingress.rs b/crates/horizon-client/src/game/network/remote/raw_ingress.rs
+index 2ebcfaf..58e4c87 100644
+--- a/crates/horizon-client/src/game/network/remote/raw_ingress.rs
++++ b/crates/horizon-client/src/game/network/remote/raw_ingress.rs
+@@ -200,9 +200,10 @@ impl Game<'_> {
+             if let Received::Event(Event::Packet(packet), _) = &item
+                 && let C::ForgetLevelChunk(p) = &**packet
+             {
+-                self.observe_client_packet(packet);
+-                forgotten.insert((p.pos[0], p.pos[1]));
+-                forgotten_credits.push(item.into_event_credit());
++                if !self.observe_client_packet(packet) {
++                    forgotten.insert((p.pos[0], p.pos[1]));
++                    forgotten_credits.push(item.into_event_credit());
++                }
+                 continue;
+             }
+             horizon_client::spans::time("pr_forget", || {
+@@ -252,8 +253,9 @@ impl Game<'_> {
+                             continue;
+                         }
+                     };
+-                    self.observe_client_packet(&packet);
+-                    if let C::LevelChunkWithLight(p) = *packet {
++                    if !self.observe_client_packet(&packet)
++                        && let C::LevelChunkWithLight(p) = *packet
++                    {
+                         horizon_client::spans::time("pr_chunk", || {
+                             self.remote_chunk(&p, Some((&format, column)))
+                         });
+diff --git a/crates/horizon-client/src/game/network/remote/tick_entities.rs b/crates/horizon-client/src/game/network/remote/tick_entities.rs
+index 819f4b9..b0a847c 100644
+--- a/crates/horizon-client/src/game/network/remote/tick_entities.rs
++++ b/crates/horizon-client/src/game/network/remote/tick_entities.rs
+@@ -443,6 +443,14 @@ impl Game<'_> {
+             || mod_api::__private::listened(mod_api::HookId::PlayerTickPost);
+         for (i, rain) in rain.iter().copied().enumerate() {
+             let id = self.mobs[i].id;
++            if id != self.own_entity_id() as u32 {
++                let kind = self.mobs[i].kind.id.clone();
++                let mut canceled = false;
++                self.native_client_entity_tick_filter(id as i32, &kind, &mut canceled);
++                if canceled {
++                    continue;
++                }
++            }
+             let player = self
+                 .remote
+                 .as_ref()
+diff --git a/crates/horizon-client/src/game/world/saving.rs b/crates/horizon-client/src/game/world/saving.rs
+index a4170af..5710c20 100644
+--- a/crates/horizon-client/src/game/world/saving.rs
++++ b/crates/horizon-client/src/game/world/saving.rs
+@@ -558,6 +558,17 @@ impl Game<'_> {
+                     let started = Instant::now();
+                     for _ in 0..SNAPSHOTS_PER_FRAME {
+                         let Some(&key) = keys.front() else { break };
++                        let mut canceled = false;
++                        self.native_chunk_save_filter(
++                            self.dim.id(),
++                            key.0,
++                            key.1,
++                            &mut canceled,
++                        );
++                        if canceled {
++                            keys.pop_front();
++                            continue;
++                        }
+                         let chunks = self.with_entities(self.world.chunks.get(&key));
+                         self.native_full_chunk_snapshots(&chunks);
+                         self.save.save_later_with_poi_claims(
+@@ -919,7 +930,14 @@ impl Game<'_> {
+             }
+         }
+         self.sync_dirty_tick_chunks();
+-        let keys: Vec<_> = self.world.modified.iter().copied().collect();
++        let mut keys: Vec<_> = Vec::new();
++        for &key in self.world.modified.iter() {
++            let mut canceled = false;
++            self.native_chunk_save_filter(self.dim.id(), key.0, key.1, &mut canceled);
++            if !canceled {
++                keys.push(key);
++            }
++        }
+         let census = self.collect_chunk_provenance(keys.iter().copied());
+         // The level's attachments stay with the server's game (`World::lend` leaves them).
+         if !region {
+diff --git a/crates/horizon-client/src/game/world/world_update.rs b/crates/horizon-client/src/game/world/world_update.rs
+index 626c81f..bc74f62 100644
+--- a/crates/horizon-client/src/game/world/world_update.rs
++++ b/crates/horizon-client/src/game/world/world_update.rs
+@@ -493,11 +493,17 @@ impl Game<'_> {
+     ) {
+         self.sync_dirty_tick_chunks_with(unloaded);
+         let census = self.collect_unloaded_chunk_provenance(unloaded);
+-        let dirty: Vec<_> = unloaded
+-            .iter()
+-            .filter(|c| self.world.modified.remove(&(c.x, c.z)))
+-            .cloned()
+-            .collect();
++        let mut dirty = Vec::new();
++        for chunk in unloaded.iter() {
++            if !self.world.modified.remove(&(chunk.x, chunk.z)) {
++                continue;
++            }
++            let mut canceled = false;
++            self.native_chunk_save_filter(self.dim.id(), chunk.x, chunk.z, &mut canceled);
++            if !canceled {
++                dirty.push(Arc::clone(chunk));
++            }
++        }
+         let timing = Instant::now();
+         let modified = horizon_client::spans::time("with_entities", || self.with_entities(&dirty));
+         self.regions
+diff --git a/crates/horizon-client/src/title.rs b/crates/horizon-client/src/title.rs
+index f8bbef7..bdcb654 100644
+--- a/crates/horizon-client/src/title.rs
++++ b/crates/horizon-client/src/title.rs
+@@ -27,6 +27,7 @@ mod draw;
+ mod edit_world;
+ mod experiments;
+ mod flat;
++pub use flat::register_presets;
+ mod missing_biome_regions;
+ mod missing_mods;
+ mod onboarding;
+diff --git a/crates/horizon-client/src/title/flat.rs b/crates/horizon-client/src/title/flat.rs
+index 4e802e4..8d03d9a 100644
+--- a/crates/horizon-client/src/title/flat.rs
++++ b/crates/horizon-client/src/title/flat.rs
+@@ -17,6 +17,39 @@ use std::{collections::BTreeSet, path::Path};
+ /// DimensionType.Y_SIZE: the most blocks a flat generator takes.
+ const Y_SIZE: i32 = 4064;
+ /// The list's row width (ObjectSelectionList.getRowWidth).
++static MOD_PRESETS: std::sync::LazyLock<std::sync::RwLock<Vec<mod_api::FlatWorldPreset>>> =
++    std::sync::LazyLock::new(Default::default);
++
++/// Install the custom flat-level presets registered at client startup.
++pub fn register_presets(presets: Vec<mod_api::FlatWorldPreset>) {
++    let mut table = Vec::new();
++    for preset in presets {
++        let valid = horizon_core::level_id::valid_level_id(&preset.id)
++            && !preset.id.starts_with("minecraft:")
++            && !preset.layers.is_empty()
++            && preset
++                .layers
++                .iter()
++                .all(|layer| (0..=4064).contains(&layer.height))
++            && preset
++                .layers
++                .iter()
++                .map(|layer| layer.height)
++                .sum::<i32>()
++                <= 4064;
++        if !valid {
++            log::warn!("Invalid flat world preset: {}", preset.id);
++            continue;
++        }
++        if table.iter().any(|p: &mod_api::FlatWorldPreset| p.id == preset.id) {
++            log::warn!("Duplicate flat world preset: {}", preset.id);
++            continue;
++        }
++        table.push(preset);
++    }
++    *MOD_PRESETS.write().unwrap() = table;
++}
++
+ const ROW_WIDTH: f32 = 220.0;
+ /// The header row above the layers.
+ const HEADER: f32 = 14.0;
+@@ -280,7 +313,34 @@ impl State {
+     }
+     pub(super) fn new(root: &Path, current: Option<FlatSettings>) -> Self {
+         let settings = current.unwrap_or_default();
+-        let (presets, blocks, biomes) = load(root);
++        let (mut presets, blocks, biomes) = load(root);
++        for preset in MOD_PRESETS.read().unwrap().iter() {
++            if presets.iter().any(|p| p.id == preset.id) {
++                continue;
++            }
++            presets.push(Preset {
++                id: preset.id.clone(),
++                display: if preset.display.is_empty() {
++                    "minecraft:grass_block".into()
++                } else {
++                    preset.display.clone()
++                },
++                settings: FlatSettings {
++                    biome: preset.biome.clone(),
++                    features: preset.features,
++                    lakes: preset.lakes,
++                    layers: preset
++                        .layers
++                        .iter()
++                        .map(|layer| FlatLayer {
++                            block: layer.block.clone(),
++                            height: layer.height,
++                        })
++                        .collect(),
++                    structure_overrides: Some(preset.structure_sets.clone()),
++                },
++            });
++        }
+         Self {
+             page: Page::Layers,
+             share: settings.to_share(),
+diff --git a/crates/horizon-mod-vocab/src/client/types.rs b/crates/horizon-mod-vocab/src/client/types.rs
+index 47ba046..4bc836f 100644
+--- a/crates/horizon-mod-vocab/src/client/types.rs
++++ b/crates/horizon-mod-vocab/src/client/types.rs
+@@ -1519,3 +1519,50 @@ pub struct ClientTargeting {
+     /// Stale, self, unsupported, out-of-reach or occluded targets cannot be attacked.
+     pub entity: Option<EntityRef>,
+ }
++
++/// The kind of camera HUD overlay about to be drawn (`camera_overlay_filter`).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[non_exhaustive]
++#[derive(horizon_mod_api_macros::Wire)]
++pub enum CameraOverlayKind {
++    /// The dark screen-edge vignette (`vignette` option and world border warning).
++    Vignette,
++    /// A worn equipment's full-screen camera overlay, such as a carved pumpkin's blur.
++    Equipment,
++    /// The spyglass scope overlay and its frame.
++    Spyglass,
++    /// The powder-snow freezing outline.
++    Freezing,
++    /// The Nether portal overlay.
++    Portal,
++    /// The nausea / portal confusion effect.
++    Nausea,
++}
++
++/// What a mod wants done with one entity's rendering (`entity_render_filter`).
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++#[non_exhaustive]
++#[derive(horizon_mod_api_macros::Wire)]
++pub enum EntityRenderAction {
++    /// Keep vanilla's visibility and culling decisions.
++    #[default]
++    Default,
++    /// Draw the entity even when vanilla's distance, frustum, occlusion or invisibility culling
++    /// would drop it.
++    Render,
++    /// Do not draw the entity this frame.
++    Skip,
++}
++
++/// The part of a block entity's rendering about to be drawn (`block_entity_render_filter`).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[non_exhaustive]
++#[derive(horizon_mod_api_macros::Wire)]
++pub enum BlockEntityRenderPart {
++    /// The block entity's ordinary model or geometry.
++    Body,
++    /// The entity a monster spawner or trial spawner displays inside itself.
++    SpawnerEntity,
++    /// A beacon's beam (the beacon block's model is [`BlockEntityRenderPart::Body`]).
++    BeaconBeam,
++}
+diff --git a/crates/horizon-mod-vocab/src/exports/dimension.rs b/crates/horizon-mod-vocab/src/exports/dimension.rs
+index c589f3c..fc42624 100644
+--- a/crates/horizon-mod-vocab/src/exports/dimension.rs
++++ b/crates/horizon-mod-vocab/src/exports/dimension.rs
+@@ -1,5 +1,5 @@
+ pub use world::dimension::{
+-    BiomePoint, BiomeSourceKind, DimensionSettings, DimensionSettingsV1, FLAT_GENERATOR, FlatGenerator, FlatLayer,
++    BiomePoint, BiomeSourceKind, DimensionSettings, DimensionSettingsV1, FLAT_GENERATOR, FlatGenerator, FlatLayer, FlatWorldPreset,
+     LevelDimensionType, LevelDimensionTypeV1,
+ };
+ mod __private {
+diff --git a/crates/horizon-mod-vocab/src/hooks/block_entity_render_filter.rs b/crates/horizon-mod-vocab/src/hooks/block_entity_render_filter.rs
+new file mode 100644
+index 0000000..9458aea
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/block_entity_render_filter.rs
+@@ -0,0 +1,19 @@
++//! The `block_entity_render_filter` hook: block entity render cancellation by type and part.
++
++pub trait Hooks {
++    /// Before one part of a block entity is drawn: its model (`Body`), the mob a spawner
++    /// displays inside itself (`SpawnerEntity`), or a beacon's beam (`BeaconBeam`). `kind`
++    /// is the block entity type id (`minecraft:chest`, `minecraft:mob_spawner`,
++    /// `minecraft:beacon`, ...); `pos` is the block's position. Cancel only that part:
++    /// cancelling a spawner's `SpawnerEntity` keeps its cage, and cancelling a beacon's
++    /// `BeaconBeam` keeps the beacon block. A cancelled body is left out of cached geometry
++    /// too.
++    #[hook(
++        side = "client",
++        contract = "cancel",
++        out = "canceled",
++        neoforge = "none (vanilla BlockEntityRenderer shouldRender/submit)",
++        cancellable = true
++    )]
++    fn block_entity_render_filter();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/build_creative_mode_tab_contents.rs b/crates/horizon-mod-vocab/src/hooks/build_creative_mode_tab_contents.rs
+index 8acadaa..abe059f 100644
+--- a/crates/horizon-mod-vocab/src/hooks/build_creative_mode_tab_contents.rs
++++ b/crates/horizon-mod-vocab/src/hooks/build_creative_mode_tab_contents.rs
+@@ -12,7 +12,10 @@ pub trait Hooks {
+     /// option is on). Asked for every item tab, the operator items tab and the mods' tabs among
+     /// them, not for the search, saved toolbars or survival inventory tabs. Asked when the tabs
+     /// are built: the first time the creative inventory opens after the game's resources load,
+-    /// and again whenever `has_permissions` changes. Client-side.
++    /// and again whenever `has_permissions` changes. To remove the tab's own or previously
++    /// added stacks, push one matching stack (same item and components) per entry to remove;
++    /// matching stacks are dropped from the tab and the search tab after additions are merged.
++    /// Client-side.
+     #[hook(
+         side = "client",
+         contract = "collect",
+diff --git a/crates/horizon-mod-vocab/src/hooks/camera_overlay_filter.rs b/crates/horizon-mod-vocab/src/hooks/camera_overlay_filter.rs
+new file mode 100644
+index 0000000..bb78dda
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/camera_overlay_filter.rs
+@@ -0,0 +1,18 @@
++//! The `camera_overlay_filter` hook: per-overlay camera HUD cancellation.
++
++pub trait Hooks {
++    /// Before one full-screen camera HUD overlay is drawn, once for each overlay active this
++    /// frame. `kind` identifies the overlay; `texture` is the overlay's texture path for
++    /// `CameraOverlayKind::Equipment` and empty for every other kind. Cancel to skip only this
++    /// overlay: the gameplay state that produced it (scoping FOV, portal travel, nausea and a
++    /// frozen body) is unchanged. The vignette, equipment overlays, spyglass scope, freezing
++    /// outline, portal overlay and nausea effect are each reported separately.
++    #[hook(
++        side = "client",
++        contract = "cancel",
++        out = "canceled",
++        neoforge = "none (vanilla Hud.extractCameraOverlays)",
++        cancellable = true
++    )]
++    fn camera_overlay_filter();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/chat_background_color.rs b/crates/horizon-mod-vocab/src/hooks/chat_background_color.rs
+new file mode 100644
+index 0000000..b420b46
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/chat_background_color.rs
+@@ -0,0 +1,15 @@
++
++//! The `chat_background_color` hook and helpers: declarations the mod API generator reads (see `hooks/mod.rs`).
++
++pub trait Hooks {
++    /// The in-game chat's line backgrounds are about to be drawn: change their colour or opacity.
++    /// `opacity` starts at the Options text background opacity (0..=1) and multiplies each line's
++    /// fade too; `color` is an RGB `0xRRGGBB` used only when `custom_color` is set true (the
++    /// default background is black). Asked once a frame the chat draws. Client-side.
++    #[hook(
++        side = "client",
++        contract = "listen",
++        cancellable = false
++    )]
++    fn chat_background_color();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/chat_history_persistence.rs b/crates/horizon-mod-vocab/src/hooks/chat_history_persistence.rs
+new file mode 100644
+index 0000000..f226b9d
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/chat_history_persistence.rs
+@@ -0,0 +1,15 @@
++//! The `chat_history_persistence` hook: persistent chat history enablement.
++
++pub trait Hooks {
++    /// Asked once at client startup, before joining a world or server. Set `persist` to
++    /// `true` to persist the local chat history across restarts in the game folder and load
++    /// the previous session's messages when the client starts. Persistence keeps the text of
++    /// each chat line (capped to the configured chat history capacity); command history is
++    /// already persisted separately.
++    #[hook(
++        side = "client",
++        contract = "listen",
++        neoforge = "none (vanilla ChatComponent history)"
++    )]
++    fn chat_history_persistence();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/chunk_render_filter.rs b/crates/horizon-mod-vocab/src/hooks/chunk_render_filter.rs
+new file mode 100644
+index 0000000..e7109b0
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/chunk_render_filter.rs
+@@ -0,0 +1,15 @@
++//! The `chunk_render_filter` hook: per chunk-column terrain render cancellation.
++
++pub trait Hooks {
++    /// Before a loaded chunk column is drawn this frame, with its chunk coordinates
++    /// `chunk_x`/`chunk_z`. Cancel to omit that column's terrain and LOD geometry from this
++    /// frame's solid, translucent, shadow and distant draws. The chunk stays loaded and
++    /// simulated; only its terrain rendering is skipped.
++    #[hook(
++        side = "client",
++        contract = "cancel",
++        out = "canceled",
++        neoforge = "none (vanilla LevelRenderer visible sections)"
++    )]
++    fn chunk_render_filter();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/chunk_save_filter.rs b/crates/horizon-mod-vocab/src/hooks/chunk_save_filter.rs
+new file mode 100644
+index 0000000..d5a320a
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/chunk_save_filter.rs
+@@ -0,0 +1,18 @@
++//! The `chunk_save_filter` hook: per-chunk save cancellation.
++
++pub trait Hooks {
++    /// Before a modified chunk is written to disk, whether by an autosave, an unload, an
++    /// explicit save or the save-on-exit path. `dimension` is the level's dimension id and
++    /// `chunk_x`/`chunk_z` identify the chunk. Cancel to skip writing that chunk this time:
++    /// its dirty mark stays in memory so it can still be saved later (or not at all while
++    /// every save is cancelled).
++    #[hook(
++        side = "both",
++        contract = "cancel",
++        out = "canceled",
++        host = "read",
++        neoforge = "none (vanilla ChunkMap.save)",
++        cancellable = true
++    )]
++    fn chunk_save_filter();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/client_block_entity_tick_filter.rs b/crates/horizon-mod-vocab/src/hooks/client_block_entity_tick_filter.rs
+new file mode 100644
+index 0000000..e24a7ce
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/client_block_entity_tick_filter.rs
+@@ -0,0 +1,17 @@
++//! The `client_block_entity_tick_filter` hook: client-side block entity update cancellation.
++
++pub trait Hooks {
++    /// Before one block entity runs its client-side ticker or client animation tick.
++    /// `kind` is the block's id (`minecraft:chest`, `minecraft:bell`, ...), and `x`, `y`,
++    /// `z` are the block's position. Cancel to skip that block entity's client update for
++    /// the tick; server-side block entity ticks and mod `block_entity_client_tick` hooks are
++    /// left out for a cancelled ticker.
++    #[hook(
++        side = "client",
++        contract = "cancel",
++        out = "canceled",
++        neoforge = "none (vanilla ClientLevel.tickBlockEntities)",
++        cancellable = true
++    )]
++    fn client_block_entity_tick_filter();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/client_entity_tick_filter.rs b/crates/horizon-mod-vocab/src/hooks/client_entity_tick_filter.rs
+new file mode 100644
+index 0000000..64bda7d
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/client_entity_tick_filter.rs
+@@ -0,0 +1,17 @@
++//! The `client_entity_tick_filter` hook: client-side entity update cancellation.
++
++pub trait Hooks {
++    /// Before one client-side entity or player copy ticks its client animation and update
++    /// logic. `entity_id` is the entity's network id, `kind` its namespaced entity type id
++    /// (`minecraft:player` for players). Cancel to skip this entity's client tick for the
++    /// tick, freezing its client-side animation/state; server simulation and the local
++    /// player's own entity are unaffected.
++    #[hook(
++        side = "client",
++        contract = "cancel",
++        out = "canceled",
++        neoforge = "none (vanilla ClientLevel.tickEntities)",
++        cancellable = true
++    )]
++    fn client_entity_tick_filter();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/client_packet.rs b/crates/horizon-mod-vocab/src/hooks/client_packet.rs
+index f6560d9..0a08b27 100644
+--- a/crates/horizon-mod-vocab/src/hooks/client_packet.rs
++++ b/crates/horizon-mod-vocab/src/hooks/client_packet.rs
+@@ -9,23 +9,27 @@ pub trait Hooks {
+     /// delimiters, resource pack pushes and pops, cookies, server links,
+     /// transfers, disconnects, the configuration switch, `minecraft:brand`
+     /// and far terrain tiles; neither is the configuration phase.
+-    /// Read-only: the game handles the packet as it would without the mod.
++    /// Return `Flow::Cancel` (or set `canceled` in a native listener) to drop the
++    /// packet: the game handles the packet as if it had never arrived, and
++    /// `client_packet_body` is not fired for a cancelled packet.
+     /// Client-side, on any server, single player's own included.
+     /// Every packet exposes its protocol type id. Custom payloads also expose
+     /// their channel and raw bytes; no other decoded fields cross the API.
+     /// `client_packet_body` offers each packet's bytes after its id.
+     #[notes = r#"## Decoded client packets
+ 
+-`Hooks::client_packet` receives `&mut dyn ClientHost` and a read-only
++`Hooks::client_packet` receives `&mut dyn ClientHost` and a
+ `ClientPacketEvent` before the window handles a decoded server play packet.
+-The read-only `event.packet` is a `mod_api::ClientPacket`: `id` identifies the
++Set `canceled` (or return `Flow::Cancel`) to drop the packet entirely; the
++game then behaves as if it had never arrived. `event.packet` is a
++`mod_api::ClientPacket`: `id` identifies the
+ packet type (for example, `minecraft:custom_payload`); `custom_payload` contains
+ the channel and raw bytes for a custom payload, or `None` otherwise. An id
+ outside the protocol's packet table is reported as `horizon:unknown`.
+ Other decoded fields are not exposed. This one plain-data contract works
+ for native and wasm mods, with a generated codec.
+ 
+-The hook cannot cancel or replace a packet. It also observes chunk packets
++The hook cancels or observes a packet; it cannot rewrite its contents. It also observes chunk packets
+ handled by the batching path, once each. Configuration packets and the network
+ thread's own handling (including keep-alives and resource pack messages) do not fire it.
+ 
+@@ -38,8 +42,9 @@ a dialog's custom click action) and far terrain requests do not fire it. With no
+ send path checks one flag and builds nothing."#]
+     #[hook(
+         side = "client",
+-        contract = "listen",
+-        cancellable = false,
++        contract = "cancel",
++        out = "canceled",
++        cancellable = true,
+         neoforge = "none (NeoForge has no raw play-packet receive event)"
+     )]
+     fn client_packet();
+diff --git a/crates/horizon-mod-vocab/src/hooks/entity_render_filter.rs b/crates/horizon-mod-vocab/src/hooks/entity_render_filter.rs
+new file mode 100644
+index 0000000..df81791
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/entity_render_filter.rs
+@@ -0,0 +1,17 @@
++//! The `entity_render_filter` hook: per-entity render cancellation and forced rendering.
++
++pub trait Hooks {
++    /// Before an entity is drawn this frame, with its network `entity_id` and namespaced
++    /// `kind` (its entity type id, such as `minecraft:zombie`). Set `action` to
++    /// `EntityRenderAction::Skip` to drop the entity's model, layers and shadow for the frame,
++    /// or `EntityRenderAction::Render` to force it to draw even when vanilla's distance,
++    /// view-frustum, occlusion or invisibility culling would hide it. `Default` keeps
++    /// vanilla's decision. The local player's own body is not filtered.
++    #[hook(
++        side = "client",
++        contract = "replace",
++        out = "action",
++        neoforge = "none (vanilla EntityRenderDispatcher.shouldRender)"
++    )]
++    fn entity_render_filter();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/entity_shadows.rs b/crates/horizon-mod-vocab/src/hooks/entity_shadows.rs
+new file mode 100644
+index 0000000..966945b
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/entity_shadows.rs
+@@ -0,0 +1,15 @@
++//! The `entity_shadows` hook: the vanilla round entity shadow switch.
++
++pub trait Hooks {
++    /// Before the vanilla round entity shadow pass is built for a frame. Cancel to skip every
++    /// vanilla round shadow (mobs, players, item entities and other shadow-casting entities)
++    /// while keeping the entities themselves and shader-pack shadow-map passes unchanged.
++    #[hook(
++        side = "client",
++        contract = "cancel",
++        out = "canceled",
++        neoforge = "none (vanilla EntityRenderer shadows)",
++        cancellable = true
++    )]
++    fn entity_shadows();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs b/crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs
+index cb509a7..3dd6f01 100644
+--- a/crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs
++++ b/crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs
+@@ -1,9 +1,9 @@
+ //! The `item_stack_max_stack_size` hook: declarations the mod API generator reads (see `hooks/mod.rs`).
+ 
+ pub trait Hooks {
+-    /// The maximum stack size for a specific item stack in a menu. Global client-side
+-    /// hook (`side = "client"`): it only affects client menus; server-side/LAN paths
+-    /// keep the vanilla limit unless the hook is extended to `both`.
++    /// The maximum stack size for a specific item stack in a menu. Global two-sided
++    /// hook (`side = "both"`): it affects client menus and the integrated/LAN server's
++    /// authoritative menu operations alike, so both sides agree on merge and fit limits.
+     /// `stack` is the item stack being queried. `max_stack` arrives with
+     /// the vanilla maximum (1-99). A listener may change `max_stack` to
+     /// override the limit for this stack; the result is clamped to 1..=99.
+@@ -12,7 +12,7 @@ pub trait Hooks {
+     /// global hook, not an item-part hook: every listener sees every queried stack.
+     /// Diverges from upstream: new hook.
+     #[hook(
+-        side = "client",
++        side = "both",
+         contract = "listen",
+         context = "loop",
+         cancellable = false,
+diff --git a/crates/horizon-mod-vocab/src/hooks/register_flat_presets.rs b/crates/horizon-mod-vocab/src/hooks/register_flat_presets.rs
+new file mode 100644
+index 0000000..27d8d16
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/register_flat_presets.rs
+@@ -0,0 +1,34 @@
++
++//! Custom flat-level preset registration.
++
++pub trait Hooks {
++    /// Register flat-level presets once at client startup. Each valid preset
++    /// (`example:my_flat`, id namespaced outside `minecraft`, layers within the
++    /// flat bounds) is appended to the Create Flat World preset list in
++    /// registration order; an id already in the list is refused.
++    ///
++    /// ```rust,ignore
++    /// fn register_flat_presets(
++    ///     &self,
++    ///     _: &RegistrationContext,
++    ///     event: &mut RegisterFlatPresetsEvent<'_>,
++    /// ) {
++    ///     event.presets.push(FlatWorldPreset {
++    ///         id: "example:stone_flat".into(),
++    ///         display: "minecraft:stone".into(),
++    ///         biome: "minecraft:plains".into(),
++    ///         features: false,
++    ///         lakes: false,
++    ///         layers: vec![FlatLayer::new("minecraft:stone", 4)],
++    ///         structure_sets: Vec::new(),
++    ///     });
++    /// }
++    /// ```
++    #[hook(
++        side = "client",
++        contract = "collect",
++        out = "presets",
++        context = "registration"
++    )]
++    fn register_flat_presets();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/screen_render_transform.rs b/crates/horizon-mod-vocab/src/hooks/screen_render_transform.rs
+new file mode 100644
+index 0000000..c810d1e
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/screen_render_transform.rs
+@@ -0,0 +1,17 @@
++
++//! The `screen_render_transform` hook and helpers: declarations the mod API generator reads (see `hooks/mod.rs`).
++
++pub trait Hooks {
++    /// An open screen is about to be drawn (`Screen`): change where and how large its drawing is.
++    /// `screen` is the screen id (`inventory`, `creative`, `paused`…), and `gui_width`/`gui_height`
++    /// the scaled GUI size. `scale` multiplies the screen's drawing around the GUI centre and
++    /// `offset_x`/`offset_y` then move it, in GUI pixels.
++    /// Only the drawing moves: the screen's slots, clicks, hovers and text input stay at vanilla
++    /// positions, as with `Scale` in the HUD layers. Client-side.
++    #[hook(
++        side = "client",
++        contract = "listen",
++        cancellable = false
++    )]
++    fn screen_render_transform();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/tab_list_visibility.rs b/crates/horizon-mod-vocab/src/hooks/tab_list_visibility.rs
+new file mode 100644
+index 0000000..12d2b82
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/tab_list_visibility.rs
+@@ -0,0 +1,17 @@
++//! The `tab_list_visibility` hook: player list visibility override.
++
++pub trait Hooks {
++    /// Before the player list (tab list) is drawn, once per frame while a world is shown.
++    /// `hud_shown` is whether the HUD is visible, `key_down` whether the player is holding
++    /// the Player List key, `singleplayer` whether the current world is local, `listed` the
++    /// number of listed players, `objective` whether a scoreboard objective is present, and
++    /// `visible` starts at vanilla's visibility decision. Set `visible` to `true` to keep
++    /// the player list always shown (for example while `hud_shown` is true and the key is
++    /// not held), or `false` to hide it. Called only while playing (not on title screens).
++    #[hook(
++        side = "client",
++        contract = "listen",
++        neoforge = "none (vanilla Gui.renderTabList)"
++    )]
++    fn tab_list_visibility();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/view_bobbing.rs b/crates/horizon-mod-vocab/src/hooks/view_bobbing.rs
+new file mode 100644
+index 0000000..e315dfd
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/view_bobbing.rs
+@@ -0,0 +1,15 @@
++//! The `view_bobbing` hook: the first-person walking bob switch and strength.
++
++pub trait Hooks {
++    /// Before the walking view-bobbing matrix is built for a frame. `bob_view` starts at the
++    /// player's View Bobbing option (`false` when it is off); `strength` starts at `1.0` and
++    /// scales the bob's translation and roll. Set `bob_view` to enable or disable the bob
++    /// regardless of the option; a non-finite or negative `strength` is treated as `0.0`.
++    /// The hurt tilt (`hurt_camera`), free-camera roll and mod `camera_shake` are separate.
++    #[hook(
++        side = "client",
++        contract = "listen",
++        neoforge = "none (vanilla GameRenderer.bobView / Options.bobView)"
++    )]
++    fn view_bobbing();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/world_border_render.rs b/crates/horizon-mod-vocab/src/hooks/world_border_render.rs
+new file mode 100644
+index 0000000..dde502d
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/world_border_render.rs
+@@ -0,0 +1,13 @@
++//! The `world_border_render` hook: world border rendering cancellation.
++
++pub trait Hooks {
++    /// Before the world border is drawn for a frame. Cancel to skip the world border mesh
++    /// and its vignette while leaving terrain and entities untouched.
++    #[hook(
++        side = "client",
++        contract = "cancel",
++        out = "canceled",
++        neoforge = "none (vanilla WorldBorderRenderer)"
++    )]
++    fn world_border_render();
++}
+diff --git a/crates/horizon-mod-vocab/src/world/dimension.rs b/crates/horizon-mod-vocab/src/world/dimension.rs
+index ffa1ec6..a5df1cc 100644
+--- a/crates/horizon-mod-vocab/src/world/dimension.rs
++++ b/crates/horizon-mod-vocab/src/world/dimension.rs
+@@ -130,6 +130,28 @@ pub struct FlatGenerator {
+     pub structure_sets: Vec<String>,
+ }
+ 
++/// A custom flat-level preset a mod offers in the Create Flat World preset list
++/// (`flat_level_generator_preset`): its id, icon item, biome, layers and decorations.
++#[derive(Clone, Debug, PartialEq)]
++// exhaustive: mods build it themselves as register_flat_presets entries
++#[derive(horizon_mod_api_macros::Wire)]
++pub struct FlatWorldPreset {
++    /// Namespaced preset id (`example:my_flat`), outside `minecraft`.
++    pub id: String,
++    /// The item id shown as the preset's icon (`minecraft:grass_block`).
++    pub display: String,
++    /// The biome id of the level (`minecraft:plains`).
++    pub biome: String,
++    /// `features`: the biome's own placed features decorate the level.
++    pub features: bool,
++    /// `lakes`: the biome's lakes step runs.
++    pub lakes: bool,
++    /// The layers from the lowest block up, together at most 4064 blocks.
++    pub layers: Vec<FlatLayer>,
++    /// The structure sets (`minecraft:villages`) that may generate; empty generates none.
++    pub structure_sets: Vec<String>,
++}
++
+ /// What a mod's dimension is made of. The default is the Overworld's shape
+ /// and terrain over plains; the parts of a dimension type not named here are
+ /// the Overworld's.

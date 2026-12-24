@@ -109,6 +109,7 @@ sources = [
     root / "patches/nclr-structure-bounds-api.patch",
     root / "patches/nclr-client-seed-api.patch",
     root / "patches/nclr-spawn-chunk-range-api.patch",
+    root / "patches/nclr-tweakeroo-api-batch.patch",
     root / "patches/nclr-native-ui-hooks.patch",
     root / "patches/nclr-mod-ui.patch", root / "ios/NCLRGlassFrame.m",
     root / "ios/NCLRModPanel.m",

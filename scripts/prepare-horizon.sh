@@ -183,6 +183,7 @@ overlays=(
     nclr-play
     nclr-metal-render
     nclr-render-reuse
+    nclr-tweakeroo-api-batch
 )
 patches=()
 for overlay in "${overlays[@]}"; do
