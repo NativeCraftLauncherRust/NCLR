@@ -71,6 +71,10 @@ if __name__=='__main__':
     for root,patch in patches:
         run(root,'git','apply','--whitespace=nowarn',str(patch))
     install_port(n,h)
+    ios=h/'crates/horizon-ios/src/lib.rs'
+    ios.write_bytes(ios.read_bytes().replace(b'\r\n',b'\n'))
+    run(h,'git','apply','--whitespace=nowarn',str(HERE/'ios-runtime.patch'))
+    shutil.copyfile(HERE/'mobile_mods.rs',h/'crates/horizon-ios/src/mobile_mods.rs')
     verify(h)
     for tool in ['check-media-abi.py','gen-frozen-imports.py']:
         run(n,sys.executable,'scripts/'+tool,*(['--engine-root'] if tool.startswith('gen') else []),str(h))

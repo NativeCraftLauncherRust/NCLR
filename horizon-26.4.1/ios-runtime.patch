@@ -1,0 +1,77 @@
+--- a/crates/horizon-ios/src/lib.rs
++++ b/crates/horizon-ios/src/lib.rs
+@@ -670,44 +670,25 @@
+         "Horizon: iOS run: platform installed; entering entry::start after {} ms",
+         entry_started.elapsed().as_millis()
+     );
+-    horizon_client::entry::start(
++    let mut failed = false;
++    horizon_client::entry::start_checked(
+         horizon_mod_package::runtime::Runtime::default(),
+-        |_, launch| {
+-            // Content and behaviour are one mod: load the wasm group before the
+-            // game selects content, so a refused behaviour also hides its
+-            // models and items (`code_startup_refused`).
+-            let (mut wasm, packages) = horizon_mod_wasm::load_installed(
+-                launch,
+-                &horizon_client::logging::player_dir(),
+-            );
+-            // The launcher's Mods page reads this after the run; a refused
+-            // behaviour also disables that mod's content (`startup_refused`).
+-            let _ = WASM_REFUSAL_REPORT.set(launch.context.game_dir.join("nclr-wasm-refusals.txt"));
+-            let report: String = wasm
+-                .refused
+-                .iter()
+-                .map(|(id, why)| format!("{id}\t{why}\n"))
+-                .collect();
+-            let _ = std::fs::write(
+-                launch.context.game_dir.join("nclr-wasm-refusals.txt"),
+-                report,
+-            );
+-            let mods = std::mem::take(&mut wasm.mods);
+-            mod_api::__private::install(mods.into());
+-            (packages, wasm)
++        |native, launch| {
++            let result = load_mobile_mods(native, launch);
++            let report = match &result {
++                Ok((_, wasm)) => wasm.refused.iter().map(|(id, why)| format!("{id}\t{why}\n")).collect::<String>(),
++                Err(error) => {
++                    failed = true;
++                    eprintln!("NCLR: mod startup failed: {error}");
++                    format!("startup\t{error}\n")
++                }
++            };
++            if let Err(error) = std::fs::write(launch.context.game_dir.join("nclr-wasm-refusals.txt"), report) {
++                eprintln!("NCLR: cannot write mod report: {error}");
++            }
++            result.ok()
+         },
+         horizon_client::entry::CodeRuntime {
+-            initialize: |inventory| {
+-                horizon_mod_wasm::initialize(inventory);
+-                if let Some(path) = WASM_REFUSAL_REPORT.get() {
+-                    let report: String = horizon_mod_wasm::refused().iter()
+-                        .map(|(id, why)| format!("{id}\t{why}\n"))
+-                        .collect();
+-                    if let Err(error) = std::fs::write(path, report) {
+-                        eprintln!("write wasm initialization refusals: {error}");
+-                    }
+-                }
+-            },
+             refusal: |id| horizon_mod_wasm::refusal(id).map(|reason| reason.to_string()),
+             startup_refused: |id| {
+                 horizon_mod_wasm::refused()
+@@ -721,9 +702,10 @@
+         "Horizon: iOS run: entry::start returned after {} ms",
+         entry_started.elapsed().as_millis()
+     );
+-    0
+-}
+-static WASM_REFUSAL_REPORT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
++    if failed { 4 } else { 0 }
++}
++
++include!("mobile_mods.rs");
+ 
+ /// The resource tables a prepared folder cannot boot without (`route3/AUDIT.md`).
+ ///

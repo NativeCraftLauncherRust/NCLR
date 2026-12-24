@@ -45395,7 +45395,7 @@ index 09a9a10..f55b36e 100644
      m.head_pitch = pitch;
      // LivingEntity.readAdditionalSaveData: `setSharedFlag(7, getBooleanOr(FallFlying, false))`.
 diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
-index 93e2d66..bbd36f6 100644
+index 93e2d66f..75861601 100644
 --- a/crates/horizon-client/src/entry.rs
 +++ b/crates/horizon-client/src/entry.rs
 @@ -1,9 +1,149 @@
@@ -45946,7 +45946,35 @@ index 93e2d66..bbd36f6 100644
  /// Refuse startup if any merged copy could not be installed, before loading any mod.
  /// Cells cannot roll back: each copy merges all requesting rows, so stopping the whole
  /// start is how we ensure none of a refused mod's rows run.
-@@ -171,6 +702,7 @@ pub fn start<G>(
+@@ -97,13 +628,26 @@ pub(crate) fn code_refusal(id: &str) -> Option<String> {
+ 
+ /// Start the engine with dependency-ordered code supplied by the host.
+ pub fn start<G>(
+-    mut native: horizon_mod_package::runtime::Runtime,
++    native: horizon_mod_package::runtime::Runtime,
+     load: impl FnOnce(
+         &mut horizon_mod_package::runtime::Runtime,
+         &LaunchArguments,
+     ) -> (horizon_mod_package::selection::StartupPackages, G),
+     code: CodeRuntime,
+     startup: Startup,
++) {
++    start_checked(native, |native, launch| Some(load(native, launch)), code, startup);
++}
++
++/// A mobile host can refuse a launch without terminating the entire application.
++pub fn start_checked<G>(
++    mut native: horizon_mod_package::runtime::Runtime,
++    load: impl FnOnce(
++        &mut horizon_mod_package::runtime::Runtime,
++        &LaunchArguments,
++    ) -> Option<(horizon_mod_package::selection::StartupPackages, G)>,
++    code: CodeRuntime,
++    startup: Startup,
+ ) {
+     // The startup spans count from here, before the allocator, hooks and languages are set up.
+     let started = std::time::Instant::now();
+@@ -171,6 +715,7 @@ pub fn start<G>(
      }
      // The log's first line names the build, so a bug report that carries the log says which one it was.
      log::info!("Horizon {}", crash::version());
@@ -45954,16 +45982,18 @@ index 93e2d66..bbd36f6 100644
      // The machine's power state, on its own thread at 1 Hz and never in the frame loop: the
      // window's tick says in the log what changed, and the graphics page says what the OS is
      // reporting about the machine (its energy saver, or a CPU held below full speed;
-@@ -183,6 +715,8 @@ pub fn start<G>(
+@@ -182,7 +727,9 @@ pub fn start<G>(
+     // Mods' startup bars and lines (`RegistrationContext::progress`), before they register.
      game::startup_progress::install(side == "server");
      // Mod loading emits refusals; both client and dedicated logs must exist first.
-     let (packages, _loaded_code) = load(&mut native, &launch);
+-    let (packages, _loaded_code) = load(&mut native, &launch);
++    let Some((packages, _loaded_code)) = load(&mut native, &launch) else { return; };
 +    #[cfg(target_os = "ios")]
 +    crate::entry::ios_menu_task(1);
      if !is_convert {
          crash::install(home.clone(), side);
      }
-@@ -248,6 +782,8 @@ pub fn start<G>(
+@@ -248,6 +795,8 @@ pub fn start<G>(
      // engine's fluid tag check asks here for the ids it may name (#22352).
      horizon_world::tag_layers::install_declared_fluids(mod_api::__private::declared_fluid_ids);
      install_client_hooks();
@@ -45972,7 +46002,7 @@ index 93e2d66..bbd36f6 100644
      raise_open_file_limit();
      if let Err(error) = game::run_with(options, native, packages) {
          // A bad command line is the caller's mistake, not a crash: no report.
-@@ -560,6 +1096,66 @@ fn raise_open_file_limit() {
+@@ -560,6 +1109,66 @@ fn raise_open_file_limit() {
      }
  }
  
@@ -46040,7 +46070,7 @@ index 93e2d66..bbd36f6 100644
  mod installation_tests {
      #[test]
 diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
-index fd3874c7..215488b0 100644
+index fd3874c7..484bff26 100644
 --- a/crates/horizon-client/src/game.rs
 +++ b/crates/horizon-client/src/game.rs
 @@ -100,6 +100,62 @@ fn pack_files(world_tables: &Option<Arc<WorldTables>>) -> horizon_world::loot::P
@@ -46516,7 +46546,15 @@ index fd3874c7..215488b0 100644
      /// `EditBox.keyPressed` on the title screens' caret fields: Backspace,
      /// Delete, the arrows, Home and End, word-stepping on
      /// `hasControlDownWithQuirk`.
-@@ -6469,7 +6831,43 @@ impl Game<'_> {
+@@ -6016,6 +6378,7 @@ impl Game<'_> {
+         self.campfire_geometry(camera, &mut out);
+         self.brushable_geometry(camera, &mut out);
+         self.shelf_geometry(camera, &mut out);
++        self.tf_trophy_geometry(camera, &mut out);
+         self.spawner_geometry(camera, alpha, &mut out);
+         if let Some(r) = &self.renderer {
+             // Block entities outside the view frustum are skipped (with a
+@@ -6469,7 +6832,43 @@ impl Game<'_> {
              // so a later click this tick finds nothing, not the cached hit.
              return hit.filter(|(i, _, _)| self.mobs.get(*i).is_some_and(|m| !m.removed));
          }
@@ -46561,7 +46599,7 @@ index fd3874c7..215488b0 100644
      }
      /// [`Game::mob_hit`] out to `reach` instead of the entity interaction range
      /// (`ProjectileUtil.getHitResultOnViewVector` with another range).
-@@ -6969,6 +7367,7 @@ impl Game<'_> {
+@@ -6969,6 +7368,7 @@ impl Game<'_> {
          self.stand_draws.get_mut().clear();
          *self.distant_entities.get_mut() = Default::default();
          self.mobs.clear();
@@ -46569,7 +46607,7 @@ index fd3874c7..215488b0 100644
          self.last_hurt_by_player.clear();
          self.dropped.clear();
          self.orbs.clear();
-@@ -8425,6 +8824,7 @@ impl Game<'_> {
+@@ -8425,6 +8825,7 @@ impl Game<'_> {
              level.fall_flying = p.fall_flying;
              level.food = p.health.food.food;
              level.saturation = p.health.food.saturation;
@@ -46577,7 +46615,7 @@ index fd3874c7..215488b0 100644
              level.flying = p.flying;
          }
          level.inventory = self
-@@ -9674,6 +10074,9 @@ impl Game<'_> {
+@@ -9674,6 +10075,9 @@ impl Game<'_> {
                  size[1].max(1) as f32,
                  depth_far,
              );
@@ -46587,7 +46625,7 @@ index fd3874c7..215488b0 100644
              self.screen_quads(alpha as f32, size, scale, hand_projection)
          };
          self.outline_fill(&outline, camera, &mut entities);
-@@ -9698,6 +10101,15 @@ impl Game<'_> {
+@@ -9698,6 +10102,15 @@ impl Game<'_> {
          pr.lap("pr_shader_inputs");
          // Fog hooks may clear particles too. They must run before the final clear
          // boundary, not while constructing Frame after geometry has been extracted.
@@ -46603,7 +46641,7 @@ index fd3874c7..215488b0 100644
          let fog = self.frame_fog(camera, &sky, biome, water_fog);
          if !title {
              // Cloud colour follows the frame's sky, as fog does: a client mod may tint it
-@@ -9740,6 +10152,11 @@ impl Game<'_> {
+@@ -9740,6 +10153,11 @@ impl Game<'_> {
          hud.dynamic_commands = self.dynamic_textures.take_commands();
          hud.dynamic_store = Some(self.dynamic_textures.gpu_store());
          hud.patches.append(self.text_patches.get_mut());
@@ -46615,7 +46653,7 @@ index fd3874c7..215488b0 100644
          let entity_spans = std::mem::take(self.entity_spans.get_mut());
          let entity_motion = std::mem::take(self.entity_motion.get_mut());
          let entity_motion_posed = std::mem::take(self.entity_motion_posed.get_mut());
-@@ -9852,7 +10269,8 @@ impl Game<'_> {
+@@ -9852,7 +10270,8 @@ impl Game<'_> {
              },
              additive: &additive,
              see_through: &see_through,
@@ -46625,7 +46663,7 @@ index fd3874c7..215488b0 100644
              shadow_only: &shadow_only,
              celestial: if self.settings.horizon.sky || title {
                  &celestial
-@@ -10088,6 +10506,19 @@ impl Game<'_> {
+@@ -10088,6 +10507,19 @@ impl Game<'_> {
      /// it a handler both can call and a `gamepad::Route` (screenshot and fullscreen do this). A
      /// screen's own raw keys, text and mods' key hooks stay raw on purpose.
      fn handle_window_event_inner(&mut self, event_loop: &dyn EventLoopCtl, mut event: WindowEvent) {
@@ -46645,7 +46683,7 @@ index fd3874c7..215488b0 100644
          let pressed = match &event {
              WindowEvent::KeyboardInput { event, .. } => {
                  event.state == ElementState::Pressed && !event.repeat
-@@ -10099,7 +10530,18 @@ impl Game<'_> {
+@@ -10099,7 +10531,18 @@ impl Game<'_> {
              self.pad_radial_cancel();
          }
          if let WindowEvent::Focused(false) = &event {
@@ -46664,7 +46702,7 @@ index fd3874c7..215488b0 100644
              self.physical_keys.clear();
              self.physical_buttons.clear();
              self.raw_physical_buttons.clear();
-@@ -10547,7 +10989,7 @@ impl Game<'_> {
+@@ -10547,7 +10990,7 @@ impl Game<'_> {
                  && self.screen_mouse_hooks_input()
                  && let Some(screen) = self.screen_view_now()
              {
@@ -46673,7 +46711,7 @@ index fd3874c7..215488b0 100644
                  let mut canceled = false;
                  if *state == ElementState::Pressed {
                      self.native_screen_mouse_button_pressed_pre(
-@@ -10757,7 +11199,7 @@ impl Game<'_> {
+@@ -10757,7 +11200,7 @@ impl Game<'_> {
                          self.native_screen_mouse_scrolled_pre(
                              &screen,
                              [scaled(raw_x), scaled(raw_y)],
@@ -46682,7 +46720,7 @@ index fd3874c7..215488b0 100644
                              &mut canceled,
                          );
                          if canceled {
-@@ -10929,7 +11371,10 @@ impl Game<'_> {
+@@ -10929,7 +11372,10 @@ impl Game<'_> {
                  }
                  WindowEvent::MouseInput { .. } if self.screen == Screen::Win => {}
                  WindowEvent::MouseInput { state, button, .. } if self.screen == Screen::Options => {
@@ -46694,7 +46732,7 @@ index fd3874c7..215488b0 100644
                          self.options_bind_mouse(button)?;
                      } else if matches!(button, MouseButton::Left | MouseButton::Right) {
                          self.options_mouse(
-@@ -11051,9 +11496,10 @@ impl Game<'_> {
+@@ -11051,9 +11497,10 @@ impl Game<'_> {
                      }
                      match self.screen {
                          Screen::Playing => {
@@ -46708,7 +46746,7 @@ index fd3874c7..215488b0 100644
                                  self.capture_vanilla_grab();
                                  return Ok(());
                              }
-@@ -11489,6 +11935,54 @@ impl Game<'_> {
+@@ -11489,6 +11936,54 @@ impl Game<'_> {
                      horizon_client::spans::time("recover_device", || self.recover_device())?;
                      self.observe_fullscreen();
                      self.sync_ime();
@@ -46763,7 +46801,7 @@ index fd3874c7..215488b0 100644
                      let now = Instant::now();
                      horizon_threads::work::tick_start();
                      // The simulation delta: every pass advances `previous`, so ticking,
-@@ -12056,6 +12550,7 @@ impl<'a> Game<'a> {
+@@ -12056,6 +12551,7 @@ impl<'a> Game<'a> {
              scratch_slot: None,
              mining: None,
              destroying: HashMap::new(),
@@ -46771,7 +46809,7 @@ index fd3874c7..215488b0 100644
              destroy_delay: 0,
              use_delay: 0,
              creative,
-@@ -12091,9 +12586,16 @@ impl<'a> Game<'a> {
+@@ -12091,9 +12587,16 @@ impl<'a> Game<'a> {
              unclaimed_modifiers: None,
              focus_after_run: None,
              ime_allowed: false,
@@ -46788,7 +46826,7 @@ index fd3874c7..215488b0 100644
              fullscreen: horizon_client::window::FullscreenState::new(false),
              video_modes: Default::default(),
              mouse: MouseLook::default(),
-@@ -12106,6 +12608,10 @@ impl<'a> Game<'a> {
+@@ -12106,6 +12609,10 @@ impl<'a> Game<'a> {
              gpu_passes: false,
              gpu_pass_detail: false,
              screen: Screen::Playing,
@@ -46799,7 +46837,7 @@ index fd3874c7..215488b0 100644
              screen_state: screen_build::ScreenState::default(),
              window: None,
              resize_state: None,
-@@ -12142,6 +12648,24 @@ impl<'a> Game<'a> {
+@@ -12142,6 +12649,24 @@ impl<'a> Game<'a> {
              last_input: now,
              pad: Default::default(),
              input_source: play_input::input_source(role),
@@ -46824,7 +46862,7 @@ index fd3874c7..215488b0 100644
              frames: 0,
              framerate_limit_answer: None,
              glint_frame: Default::default(),
-@@ -12152,6 +12676,7 @@ impl<'a> Game<'a> {
+@@ -12152,6 +12677,7 @@ impl<'a> Game<'a> {
              prepared_model_draws: Default::default(),
              particle_quads: Default::default(),
              // Only a client draws a view. Region games never submit world geometry.
@@ -46832,7 +46870,7 @@ index fd3874c7..215488b0 100644
              world_geometry: (!role.is_logical_server()).then(Default::default),
              debug_renderers: Vec::new(),
              debug_renderers_version: None,
-@@ -12390,6 +12915,7 @@ impl<'a> Game<'a> {
+@@ -12390,6 +12916,7 @@ impl<'a> Game<'a> {
              crystal_model: prepared.crystal_model,
              cushion_model: prepared.cushion_model,
              entity_models: prepared.entity_models,
@@ -46840,7 +46878,7 @@ index fd3874c7..215488b0 100644
              carts: Default::default(),
              watched_vehicles: Vec::new(),
              jukebox_sounds: HashMap::new(),
-@@ -12554,6 +13080,10 @@ impl<'a> Game<'a> {
+@@ -12554,6 +13081,10 @@ impl<'a> Game<'a> {
              game_tests: game_tests::GameTests::default(),
              #[cfg(feature = "friends")]
              friends: None,
@@ -46851,7 +46889,7 @@ index fd3874c7..215488b0 100644
              social: Default::default(),
              debug_keys: Default::default(),
              debug_charts: Default::default(),
-@@ -12760,7 +13290,9 @@ pub(crate) fn run_with(
+@@ -12760,7 +13291,9 @@ pub(crate) fn run_with(
      native: horizon_mod_package::runtime::Runtime,
      packages: horizon_mod_package::selection::StartupPackages,
  ) -> Result<()> {
@@ -46861,7 +46899,7 @@ index fd3874c7..215488b0 100644
      options.mods.native = Arc::new(native);
      options.mods.startup_packages = Some(Arc::new(packages));
      // `convert --server` takes the dedicated server's mod side but runs no server: no EULA or
-@@ -12874,8 +13406,14 @@ pub(crate) fn run_with(
+@@ -12874,8 +13407,14 @@ pub(crate) fn run_with(
      crate::game::part_admission::admit_parts(mod_api::__private::mods())?;
      // The structure types those mods registered, handed to the engine before
      // any world opens, as its StructureRegistry reads them.
@@ -46877,7 +46915,7 @@ index fd3874c7..215488b0 100644
      )
      .is_err()
      {
-@@ -12936,7 +13474,8 @@ pub(crate) fn run_with(
+@@ -12936,7 +13475,8 @@ pub(crate) fn run_with(
          if !Game::options_path().exists() {
              FIRST_LAUNCH.store(true, std::sync::atomic::Ordering::Relaxed);
          }
@@ -46887,7 +46925,7 @@ index fd3874c7..215488b0 100644
              log::warn!(
                  "Detected unexpected shutdown during last game startup: resetting fullscreen mode and MSAA"
              );
-@@ -12949,7 +13488,9 @@ pub(crate) fn run_with(
+@@ -12949,7 +13489,9 @@ pub(crate) fn run_with(
      }
      // Minecraft's constructor opens the narrator; a server has none.
      if options.execution_role.is_client() {
@@ -46897,7 +46935,7 @@ index fd3874c7..215488b0 100644
      }
      // Someone is playing: the anonymous ping behind the launcher's "N playing now", and the
      // official server in their list (servers.dat in the game folder, the working directory). Not
-@@ -12969,6 +13510,7 @@ pub(crate) fn run_with(
+@@ -12969,6 +13511,7 @@ pub(crate) fn run_with(
      horizon_client::hud::decode_cache::set_cache_dir(&cache_dir);
      Behaviours::set_cache_dir(cache_dir);
      if !synchronous_startup(&options) {

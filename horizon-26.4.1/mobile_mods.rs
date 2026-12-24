@@ -1,0 +1,148 @@
+// Adapted from Horizon 26.4.1 horizon-mod-host/src/loading.rs.
+// Both signed iOS engines load user code through WASM. No native mods are bundled.
+fn load_mobile_mods(
+    native: &horizon_mod_package::runtime::Runtime,
+    launch: &horizon_mod_package::selection::LaunchArguments,
+) -> Result<
+    (
+        horizon_mod_package::selection::StartupPackages,
+        horizon_mod_wasm::Loaded,
+    ),
+    String,
+> {
+    use mod_api::__private::game::Fields as _;
+    use horizon_mod_package::{dependencies as deps, mod_list, selection};
+    let dir = &launch.context.game_dir;
+    let settings = mod_list::ModList::load(dir);
+    let side = launch.installation_side();
+    let overrides = deps::Overrides::read(&dir.join(mod_list::DIR))?;
+    let mut failed = Vec::new();
+    loop {
+        let (mut wasm, packages) = horizon_mod_wasm::load_installed(
+            launch,
+            &horizon_client::logging::player_dir(),
+            &[],
+            &[],
+            &failed,
+        );
+        let selected: Vec<_> = selection::content_packages_with_snapshot(
+            dir,
+            &settings.enabled,
+            &launch.context.dev_mods,
+            Some(&packages),
+        )
+        .filter(|p| {
+            !wasm
+                .refused
+                .iter()
+                .any(|(id, _)| id == &p.package.manifest.id)
+        })
+        .collect();
+        let code: std::collections::HashSet<_> = wasm.mods.iter().map(|m| m.fields().id).collect();
+        let manifests: Vec<_> = wasm
+            .manifests
+            .iter()
+            .filter(|m| code.contains(m.id.as_str()))
+            .chain(
+                selected
+                    .iter()
+                    .map(|p| &p.package.manifest)
+                    .filter(|m| !code.contains(m.id.as_str())),
+            )
+            .collect();
+        let code_manifests: Vec<_> = wasm
+            .manifests
+            .iter()
+            .filter(|m| code.contains(m.id.as_str()))
+            .collect();
+        let declared: Vec<_> = code_manifests
+            .iter()
+            .map(|m| deps::from_manifest(&m.dependencies, side))
+            .collect();
+        let inputs: Vec<_> = code_manifests
+            .iter()
+            .zip(&declared)
+            .map(|(m, dependencies)| deps::Mod {
+                id: &m.id,
+                version: &m.version,
+                has_api: true,
+                code: true,
+                dependencies,
+            })
+            .collect();
+        let order = match deps::resolve_manifests(&manifests, side, &overrides)
+            .and_then(|order| deps::resolve_links(&inputs).map(|_| order))
+        {
+            Ok(order) => order,
+            Err(error) => {
+                let Some((id, why)) = horizon_mod_wasm::needs_refused(&error, &wasm.refused)
+                    .or_else(|| horizon_mod_wasm::without_library(&error, &manifests, side))
+                else {
+                    return Err(error.to_string());
+                };
+                if failed.iter().any(|(known, _)| known == &id) {
+                    return Err(error.to_string());
+                }
+                failed.push((id, why));
+                continue;
+            }
+        };
+        let loaded: Vec<_> = order
+            .order
+            .iter()
+            .map(|&i| manifests[i])
+            .filter(|m| code.contains(m.id.as_str()))
+            .collect();
+        let ids: Vec<_> = loaded.iter().map(|m| m.id.as_str()).collect();
+        let inventory = horizon_client::entry::package_inventory(native, &selected, &ids);
+        if let Err(more) = wasm.initialize(&inventory) {
+            let count = failed.len();
+            for (id, why) in more {
+                if !failed.iter().any(|(known, _)| known == &id) {
+                    failed.push((id, why));
+                }
+            }
+            if failed.len() == count {
+                return Err("WASM initialization made no progress".into());
+            }
+            continue;
+        }
+        let mut entries: std::collections::HashMap<_, _> = std::mem::take(&mut wasm.mods)
+            .into_iter()
+            .map(|m| (m.fields().id, m))
+            .collect();
+        let mods: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                entries
+                    .remove(id)
+                    .ok_or_else(|| format!("Missing dispatch entry {id}"))
+            })
+            .collect::<Result<_, _>>()?;
+        if !entries.is_empty() {
+            return Err("Incomplete WASM dispatch order".into());
+        }
+        use horizon_client::save::level_mods;
+        level_mods::set_unrecorded(Some(
+            loaded
+                .iter()
+                .filter(|m| m.builtin && m.side == horizon_mod_package::manifest::Side::Client)
+                .map(|m| m.id.clone())
+                .collect(),
+        ));
+        level_mods::set_loaded(Some(
+            loaded
+                .iter()
+                .map(|m| level_mods::ModRecord {
+                    id: m.id.clone(),
+                    version: m.version.clone(),
+                })
+                .collect(),
+        ));
+        level_mods::leave_out(wasm.refused.iter().map(|(id, _)| id.clone()));
+        wasm.report(&[]);
+        wasm.publish();
+        mod_api::__private::install(mods.into());
+        return Ok((packages, wasm));
+    }
+}
