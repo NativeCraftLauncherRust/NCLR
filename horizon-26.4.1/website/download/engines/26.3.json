@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "version": "26.3",
+  "protocol": 777,
+  "modABI": 1,
+  "versions": [
+    {
+      "id": "26.3",
+      "url": "https://piston-meta.mojang.com/v1/packages/8a56e718e635b6285e362744be29149f3402cc6c/26.3.json",
+      "sha1": "8a56e718e635b6285e362744be29149f3402cc6c"
+    }
+  ]
+}

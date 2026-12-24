@@ -1,0 +1,16 @@
+{
+  "import": {
+    "old": 2101,
+    "current": 2302,
+    "lost": 0,
+    "added": 201,
+    "different_ids": 0
+  },
+  "export": {
+    "old": 1032,
+    "current": 1094,
+    "lost": 0,
+    "added": 62,
+    "different_ids": 1026
+  }
+}

@@ -67,43 +67,174 @@ static void NCLRInviteAction(uint32_t number, bool share) {
     });
 }
 
+#import <dlfcn.h>
+static NSString *const NCLRNextEngineKey = @"NCLRNextEngine";
+static NSString *NCLREngineBinary(void) {
+    return [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"Horizon264.framework/Horizon264"];
+}
+// Select once. Never unload a Rust runtime with live callbacks, threads or allocations.
+static void *NCLRActiveFramework(void) {
+    static dispatch_once_t once;
+    static void *engine;
+    dispatch_once(&once, ^{
+        NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+        if (![[prefs stringForKey:NCLRNextEngineKey] isEqual:@"26.4.1"]) return;
+        NSString *path = NCLREngineBinary();
+        if (path.length) engine = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
+        const char *required[] = {
+            "nclr_direct_install",
+            "nclr_direct_background",
+            "horizon_ios_run",
+            "horizon_ios_add_motion",
+            "horizon_ios_set_hardware_input",
+            "horizon_ios_set_keyboard_connected",
+            "horizon_ios_set_indirect_pointer_as_mouse",
+            "horizon_ios_pointer_hidden",
+            "horizon_ios_menu_open",
+            "horizon_ios_hardware_key",
+            "horizon_ios_hardware_mouse_motion",
+            "horizon_ios_hardware_mouse_delta",
+            "horizon_ios_hardware_mouse_position",
+            "horizon_ios_set_locked_mouse_cursor",
+            "horizon_ios_hardware_mouse_button",
+            "horizon_ios_hardware_mouse_scroll",
+            "horizon_ios_poll_hardware_mouse",
+            "horizon_ios_set_mouse_look_sensitivity",
+            "horizon_ios_release_hardware_keys",
+            "horizon_ios_gamepad_state",
+            "horizon_ios_set_touches_idle",
+            "horizon_ios_set_game_foreground",
+            "horizon_ios_gamepad_device",
+            "horizon_ios_take_rumble",
+            "horizon_ios_set_touch_option",
+            "horizon_ios_set_virtual_mouse_speed",
+            "horizon_ios_take_touch_haptic",
+            "horizon_ios_audio_output_changed",
+            "horizon_ios_text_commit",
+            "horizon_ios_set_keyboard_layout",
+            "horizon_ios_set_text_input_hooks",
+            "horizon_ios_set_file_picker_hook",
+            "horizon_ios_file_picker_done",
+            "horizon_ios_touch",
+            "horizon_ios_set_virtual_mouse",
+            "horizon_ios_set_virtual_mouse_mode",
+            "horizon_ios_assemble_from_jar",
+            "horizon_ios_free_string",
+            "horizon_ios_boot_stage",
+            "horizon_ios_menu_tasks",
+            "horizon_ios_attach_launcher",
+            "horizon_ios_launcher_parked",
+            "horizon_ios_resume_title",
+            "nclr_community_open",
+            "nclr_community_call",
+            "nclr_community_link",
+            "nclr_community_asset_redirect",
+            "nclr_community_validate_archive",
+            "nclr_community_free",
+            "horizon_ios_local_mod_info",
+            "horizon_ios_mod_target_versions",
+        };
+        for (size_t i=0; engine && i<sizeof(required)/sizeof(required[0]); ++i) {
+            if (!dlsym(engine,required[i])) { dlclose(engine); engine=NULL; }
+        }
+        if (engine) {
+            char *(*info)(void) = (char *(*)(void))dlsym(engine,"horizon_ios_mod_target_versions");
+            void (*release)(char *) = (void (*)(char *))dlsym(engine,"horizon_ios_free_string");
+            char *raw = info();
+            NSData *json = raw ? [NSData dataWithBytes:raw length:strlen(raw)] : nil;
+            if (raw) release(raw);
+            id version = json ? [NSJSONSerialization JSONObjectWithData:json options:0 error:nil] : nil;
+            if (![version isKindOfClass:NSDictionary.class] || ![version[@"game"] isEqual:@"26.4.1"]) {
+                dlclose(engine); engine=NULL;
+            }
+        }
+        if (!engine) {
+            NSLog(@"NCLR: Horizon 26.4 unavailable, using bundled 26.3");
+            [prefs removeObjectForKey:NCLRNextEngineKey];
+        }
+    });
+    return engine;
+}
+void *NCLREngineSymbol(const char *name, void *base) {
+    void *engine = NCLRActiveFramework();
+    return engine ? dlsym(engine,name) : base;
+}
+#define NCLRLinkedGame (NCLRActiveFramework() ? @"26.4.1" : @"26.3")
+#define NCLROtherGame (NCLRActiveFramework() ? @"26.3" : @"26.4.1")
+
+#define nclr_direct_install ((__typeof__(&nclr_direct_install))NCLREngineSymbol("nclr_direct_install", (void *)&nclr_direct_install))
+#define nclr_direct_background ((__typeof__(&nclr_direct_background))NCLREngineSymbol("nclr_direct_background", (void *)&nclr_direct_background))
 extern int horizon_ios_run(const char *resources, const char *game_dir);
+#define horizon_ios_run (*(__typeof__(&horizon_ios_run))NCLREngineSymbol("horizon_ios_run", (void *)&horizon_ios_run))
 extern void horizon_ios_add_motion(double dx, double dy);
+#define horizon_ios_add_motion (*(__typeof__(&horizon_ios_add_motion))NCLREngineSymbol("horizon_ios_add_motion", (void *)&horizon_ios_add_motion))
 extern void horizon_ios_set_hardware_input(int attached, int mouse, int ownPointer);
+#define horizon_ios_set_hardware_input (*(__typeof__(&horizon_ios_set_hardware_input))NCLREngineSymbol("horizon_ios_set_hardware_input", (void *)&horizon_ios_set_hardware_input))
 extern void horizon_ios_set_keyboard_connected(int connected);
+#define horizon_ios_set_keyboard_connected (*(__typeof__(&horizon_ios_set_keyboard_connected))NCLREngineSymbol("horizon_ios_set_keyboard_connected", (void *)&horizon_ios_set_keyboard_connected))
 extern void horizon_ios_set_indirect_pointer_as_mouse(int enabled);
+#define horizon_ios_set_indirect_pointer_as_mouse (*(__typeof__(&horizon_ios_set_indirect_pointer_as_mouse))NCLREngineSymbol("horizon_ios_set_indirect_pointer_as_mouse", (void *)&horizon_ios_set_indirect_pointer_as_mouse))
 extern int horizon_ios_pointer_hidden(void);
+#define horizon_ios_pointer_hidden (*(__typeof__(&horizon_ios_pointer_hidden))NCLREngineSymbol("horizon_ios_pointer_hidden", (void *)&horizon_ios_pointer_hidden))
 extern int horizon_ios_menu_open(void);
+#define horizon_ios_menu_open (*(__typeof__(&horizon_ios_menu_open))NCLREngineSymbol("horizon_ios_menu_open", (void *)&horizon_ios_menu_open))
 extern void horizon_ios_hardware_key(uint16_t usage, int pressed, int repeat, uint8_t modifiers);
+#define horizon_ios_hardware_key (*(__typeof__(&horizon_ios_hardware_key))NCLREngineSymbol("horizon_ios_hardware_key", (void *)&horizon_ios_hardware_key))
 extern void horizon_ios_hardware_mouse_motion(double dx, double dy, double x, double y);
+#define horizon_ios_hardware_mouse_motion (*(__typeof__(&horizon_ios_hardware_mouse_motion))NCLREngineSymbol("horizon_ios_hardware_mouse_motion", (void *)&horizon_ios_hardware_mouse_motion))
 extern void horizon_ios_hardware_mouse_delta(double dx, double dy);
+#define horizon_ios_hardware_mouse_delta (*(__typeof__(&horizon_ios_hardware_mouse_delta))NCLREngineSymbol("horizon_ios_hardware_mouse_delta", (void *)&horizon_ios_hardware_mouse_delta))
 extern void horizon_ios_hardware_mouse_position(double x, double y);
+#define horizon_ios_hardware_mouse_position (*(__typeof__(&horizon_ios_hardware_mouse_position))NCLREngineSymbol("horizon_ios_hardware_mouse_position", (void *)&horizon_ios_hardware_mouse_position))
 extern void horizon_ios_set_locked_mouse_cursor(int locked);
+#define horizon_ios_set_locked_mouse_cursor (*(__typeof__(&horizon_ios_set_locked_mouse_cursor))NCLREngineSymbol("horizon_ios_set_locked_mouse_cursor", (void *)&horizon_ios_set_locked_mouse_cursor))
 extern void horizon_ios_hardware_mouse_button(int button, int pressed);
+#define horizon_ios_hardware_mouse_button (*(__typeof__(&horizon_ios_hardware_mouse_button))NCLREngineSymbol("horizon_ios_hardware_mouse_button", (void *)&horizon_ios_hardware_mouse_button))
 extern void horizon_ios_hardware_mouse_scroll(double dx, double dy);
+#define horizon_ios_hardware_mouse_scroll (*(__typeof__(&horizon_ios_hardware_mouse_scroll))NCLREngineSymbol("horizon_ios_hardware_mouse_scroll", (void *)&horizon_ios_hardware_mouse_scroll))
 extern void horizon_ios_poll_hardware_mouse(void);
+#define horizon_ios_poll_hardware_mouse (*(__typeof__(&horizon_ios_poll_hardware_mouse))NCLREngineSymbol("horizon_ios_poll_hardware_mouse", (void *)&horizon_ios_poll_hardware_mouse))
 extern void horizon_ios_set_mouse_look_sensitivity(double sensitivity);
+#define horizon_ios_set_mouse_look_sensitivity (*(__typeof__(&horizon_ios_set_mouse_look_sensitivity))NCLREngineSymbol("horizon_ios_set_mouse_look_sensitivity", (void *)&horizon_ios_set_mouse_look_sensitivity))
 extern void horizon_ios_release_hardware_keys(void);
+#define horizon_ios_release_hardware_keys (*(__typeof__(&horizon_ios_release_hardware_keys))NCLREngineSymbol("horizon_ios_release_hardware_keys", (void *)&horizon_ios_release_hardware_keys))
 extern void horizon_ios_gamepad_state(uint32_t buttons, float left_x, float left_y,
                                       float right_x, float right_y, float left_trigger,
                                       float right_trigger);
+#define horizon_ios_gamepad_state (*(__typeof__(&horizon_ios_gamepad_state))NCLREngineSymbol("horizon_ios_gamepad_state", (void *)&horizon_ios_gamepad_state))
 extern void horizon_ios_set_touches_idle(int idle);
+#define horizon_ios_set_touches_idle (*(__typeof__(&horizon_ios_set_touches_idle))NCLREngineSymbol("horizon_ios_set_touches_idle", (void *)&horizon_ios_set_touches_idle))
 extern void horizon_ios_set_game_foreground(int active);
+#define horizon_ios_set_game_foreground (*(__typeof__(&horizon_ios_set_game_foreground))NCLREngineSymbol("horizon_ios_set_game_foreground", (void *)&horizon_ios_set_game_foreground))
 extern void horizon_ios_gamepad_device(int family);
+#define horizon_ios_gamepad_device (*(__typeof__(&horizon_ios_gamepad_device))NCLREngineSymbol("horizon_ios_gamepad_device", (void *)&horizon_ios_gamepad_device))
 extern unsigned long long horizon_ios_take_rumble(void);
+#define horizon_ios_take_rumble (*(__typeof__(&horizon_ios_take_rumble))NCLREngineSymbol("horizon_ios_take_rumble", (void *)&horizon_ios_take_rumble))
 extern void horizon_ios_set_touch_option(int option, double value);
+#define horizon_ios_set_touch_option (*(__typeof__(&horizon_ios_set_touch_option))NCLREngineSymbol("horizon_ios_set_touch_option", (void *)&horizon_ios_set_touch_option))
 extern void horizon_ios_set_virtual_mouse_speed(double speed);
+#define horizon_ios_set_virtual_mouse_speed (*(__typeof__(&horizon_ios_set_virtual_mouse_speed))NCLREngineSymbol("horizon_ios_set_virtual_mouse_speed", (void *)&horizon_ios_set_virtual_mouse_speed))
 extern uint32_t horizon_ios_take_touch_haptic(void);
+#define horizon_ios_take_touch_haptic (*(__typeof__(&horizon_ios_take_touch_haptic))NCLREngineSymbol("horizon_ios_take_touch_haptic", (void *)&horizon_ios_take_touch_haptic))
 extern void horizon_ios_audio_output_changed(void);
+#define horizon_ios_audio_output_changed (*(__typeof__(&horizon_ios_audio_output_changed))NCLREngineSymbol("horizon_ios_audio_output_changed", (void *)&horizon_ios_audio_output_changed))
 extern void horizon_ios_text_commit(const char *text);
+#define horizon_ios_text_commit (*(__typeof__(&horizon_ios_text_commit))NCLREngineSymbol("horizon_ios_text_commit", (void *)&horizon_ios_text_commit))
 extern void horizon_ios_set_keyboard_layout(double top, double bottom, double safeTop, double safeBottom,
                                             double safeLeft, double safeRight);
+#define horizon_ios_set_keyboard_layout (*(__typeof__(&horizon_ios_set_keyboard_layout))NCLREngineSymbol("horizon_ios_set_keyboard_layout", (void *)&horizon_ios_set_keyboard_layout))
 extern void horizon_ios_set_text_input_hooks(void (*begin)(void), void (*end)(void));
+#define horizon_ios_set_text_input_hooks (*(__typeof__(&horizon_ios_set_text_input_hooks))NCLREngineSymbol("horizon_ios_set_text_input_hooks", (void *)&horizon_ios_set_text_input_hooks))
 extern void horizon_ios_set_file_picker_hook(void (*hook)(uint64_t request, const char *destination, const char *extensions));
+#define horizon_ios_set_file_picker_hook (*(__typeof__(&horizon_ios_set_file_picker_hook))NCLREngineSymbol("horizon_ios_set_file_picker_hook", (void *)&horizon_ios_set_file_picker_hook))
 extern void horizon_ios_file_picker_done(uint64_t request, int32_t copied);
+#define horizon_ios_file_picker_done (*(__typeof__(&horizon_ios_file_picker_done))NCLREngineSymbol("horizon_ios_file_picker_done", (void *)&horizon_ios_file_picker_done))
 extern void horizon_ios_touch(uint64_t touch_id, int phase, double x, double y);
+#define horizon_ios_touch (*(__typeof__(&horizon_ios_touch))NCLREngineSymbol("horizon_ios_touch", (void *)&horizon_ios_touch))
 extern void horizon_ios_set_virtual_mouse(int active);
+#define horizon_ios_set_virtual_mouse (*(__typeof__(&horizon_ios_set_virtual_mouse))NCLREngineSymbol("horizon_ios_set_virtual_mouse", (void *)&horizon_ios_set_virtual_mouse))
 extern void horizon_ios_set_virtual_mouse_mode(int enabled);
+#define horizon_ios_set_virtual_mouse_mode (*(__typeof__(&horizon_ios_set_virtual_mouse_mode))NCLREngineSymbol("horizon_ios_set_virtual_mouse_mode", (void *)&horizon_ios_set_virtual_mouse_mode))
 
 static BOOL NCLRPointerLockWanted = NO;
 static BOOL NCLRHardwareGameActive = NO;
@@ -179,7 +310,9 @@ void NCLRAssemblyProgress(int done, int total) {
 }
 extern const char *horizon_ios_assemble_from_jar(const char *client_jar, const char *index,
                                                   const char *store, const char *out);
+#define horizon_ios_assemble_from_jar (*(__typeof__(&horizon_ios_assemble_from_jar))NCLREngineSymbol("horizon_ios_assemble_from_jar", (void *)&horizon_ios_assemble_from_jar))
 extern void horizon_ios_free_string(char *value);
+#define horizon_ios_free_string (*(__typeof__(&horizon_ios_free_string))NCLREngineSymbol("horizon_ios_free_string", (void *)&horizon_ios_free_string))
 
 
 static NSString *const kNCLRService = @"dev.zrxmaxlnx.nclr.launcher";
@@ -460,7 +593,11 @@ static NSString *NCLRString(id value) {
 static NSString *NCLRDocuments(void) {
     NSArray<NSString *> *paths =
         NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-    return paths.firstObject ?: NSTemporaryDirectory();
+    NSString *root = paths.firstObject ?: NSTemporaryDirectory();
+    if (!NCLRActiveFramework()) return root;
+    NSString *dir = [root stringByAppendingPathComponent:@"NCLR-26.4.1"];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
 }
 
 /// A user-visible switch: dropping a file into Documents (Files app, no
@@ -974,10 +1111,15 @@ static BOOL NCLRAuthCanRenewAccount(NSString *accountKey) {
 
 
 extern uint32_t horizon_ios_boot_stage(int reset);
+#define horizon_ios_boot_stage (*(__typeof__(&horizon_ios_boot_stage))NCLREngineSymbol("horizon_ios_boot_stage", (void *)&horizon_ios_boot_stage))
 extern uint32_t horizon_ios_menu_tasks(int reset);
+#define horizon_ios_menu_tasks (*(__typeof__(&horizon_ios_menu_tasks))NCLREngineSymbol("horizon_ios_menu_tasks", (void *)&horizon_ios_menu_tasks))
 extern void horizon_ios_attach_launcher(void);
+#define horizon_ios_attach_launcher (*(__typeof__(&horizon_ios_attach_launcher))NCLREngineSymbol("horizon_ios_attach_launcher", (void *)&horizon_ios_attach_launcher))
 extern int horizon_ios_launcher_parked(void);
+#define horizon_ios_launcher_parked (*(__typeof__(&horizon_ios_launcher_parked))NCLREngineSymbol("horizon_ios_launcher_parked", (void *)&horizon_ios_launcher_parked))
 extern int horizon_ios_resume_title(void);
+#define horizon_ios_resume_title (*(__typeof__(&horizon_ios_resume_title))NCLREngineSymbol("horizon_ios_resume_title", (void *)&horizon_ios_resume_title))
 
 // Keep the launcher and winit windows independent. Never take key status
 // from winit or make this window a candidate for the touch bridge.
@@ -5107,9 +5249,9 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
     }
     if (self.versions.count == 0) {
         NCLRVersion *version = [[NCLRVersion alloc] init];
-        version.identifier = @"26.3";
-        version.name = @"Minecraft 26.3";
-        version.gameVersion = @"26.3";
+        version.identifier = NCLRLinkedGame;
+        version.name = [NSString stringWithFormat:@"Minecraft %@", NCLRLinkedGame];
+        version.gameVersion = NCLRLinkedGame;
         version.loader = @"Vanilla";
         version.installed = NO;
         [self.versions addObject:version];
@@ -5163,7 +5305,7 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
     NCLRVersion *version = [[NCLRVersion alloc] init];
     version.identifier = identifier;
     version.name = name.length > 0 ? name : [NSString stringWithFormat:@"Minecraft %@", game];
-    version.gameVersion = game.length > 0 ? game : @"26.3";
+    version.gameVersion = game.length > 0 ? game : NCLRLinkedGame;
     version.loader = loader.length > 0 ? loader : @"Vanilla";
     version.installed = NO;
     [self.versions addObject:version];
@@ -6291,17 +6433,86 @@ static NSDictionary<NSString *, UIColor *> *NCLRLauncherPageColors(void) {
     };
 }
 
+// The website supplies data only. The IPA pins the exact descriptor, including
+// Mojang's URL and content digest. Never use a download as a framework path.
+static BOOL NCLRValidProfile(NSData *data, NSString *version) {
+    if (!data.length || data.length > 4096) return NO;
+    NSString *expected = [version isEqual:@"26.3"] ? @"e40ca94eb0d16d2bc2aaf7ea8220b68eebc84ef87aa7255dbff8b7a371b9168f" : @"dfb6e1c7563c7027114e2879f15bc6e5663a380b1724b2f1f7f2e0ff74ed0b0e";
+    unsigned char bytes[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, bytes);
+    NSMutableString *actual = [NSMutableString string];
+    for (size_t i=0;i<sizeof bytes;i++) [actual appendFormat:@"%02x",bytes[i]];
+    return [actual isEqual:expected];
+}
+static NSString *NCLRProfileKey(NSString *version) {
+    return [@"NCLR.Profile." stringByAppendingString:version];
+}
+static void NCLRFetchProfile(UIViewController *owner, NSString *game) {
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://nclauncher.top/download/engines/%@.json",game]];
+    __weak UIViewController *weakOwner = owner;
+    NSURLRequest *req = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15];
+    [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *res, NSError *error) {
+        BOOL valid = !error && [res isKindOfClass:NSHTTPURLResponse.class] &&
+            ((NSHTTPURLResponse *)res).statusCode==200 && [res.URL isEqual:url] && NCLRValidProfile(data,game);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIViewController *host = weakOwner;
+            if (!host.viewIfLoaded.window || host.presentedViewController) return;
+            UIAlertController *notice = [UIAlertController alertControllerWithTitle:valid ? @"已校验官网版本配置" : @"官网版本配置不可用"
+                message:valid ? @"确认后完全退出并重新打开应用，首次启动游戏会准备资源。" : @"下载失败或校验不通过。仍可用内置引擎从 Mojang 获取清单。"
+                preferredStyle:UIAlertControllerStyleAlert];
+            [notice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [notice addAction:[UIAlertAction actionWithTitle:@"下次启动切换" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+                NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+                if (valid) [prefs setObject:data forKey:NCLRProfileKey(game)];
+                else [prefs removeObjectForKey:NCLRProfileKey(game)];
+                [prefs setObject:game forKey:NCLRNextEngineKey];
+            }]];
+            [host presentViewController:notice animated:YES completion:nil];
+        });
+    }] resume];
+}
+
+static void NCLRChooseEngine(UIViewController *owner, NSString *game) {
+    BOOL supported = [game isEqual:NCLROtherGame];
+    BOOL present = supported && ([game isEqual:@"26.3"] ||
+        [NSFileManager.defaultManager fileExistsAtPath:NCLREngineBinary()]);
+    NSString *message = present ? @"完全退出并重新打开启动器后生效。两个版本使用独立的游戏目录，首次启动会下载游戏资源。"
+        : @"当前安装包未包含此引擎。请先安装包含双引擎的签名版本。";
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Horizon %@",game]
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    if (present) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"下载官网版本配置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            NCLRFetchProfile(owner, game);
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"下次启动切换" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [NSUserDefaults.standardUserDefaults setObject:game forKey:NCLRNextEngineKey];
+        }]];
+    } else {
+        [alert addAction:[UIAlertAction actionWithTitle:@"官网查看版本" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://nclauncher.top/download/"] options:@{} completionHandler:nil];
+        }]];
+    }
+    [owner presentViewController:alert animated:YES completion:nil];
+}
+
 static NSArray<NSDictionary *> *NCLRLauncherVersionRows(BOOL home) {
     NCLRStore *store = NCLRStore.shared;
     NSMutableArray *rows = [NSMutableArray arrayWithCapacity:store.versions.count];
     [store.versions enumerateObjectsUsingBlock:^(NCLRVersion *version, NSUInteger index, BOOL *stop) {
         BOOL current = [version.identifier isEqualToString:store.selectedVersion];
         NSString *detail = [NSString stringWithFormat:@"%@ · %@", version.gameVersion, version.loader];
-        if (!home) detail = [detail stringByAppendingFormat:@" · %@", version.installed ? @"已安装" : @"仅配置"];
+        if (![version.gameVersion isEqualToString:NCLRLinkedGame]) detail = [detail stringByAppendingString:@" · 需要其他引擎"];
+        else if (!home) detail = [detail stringByAppendingFormat:@" · %@", version.installed ? @"已安装" : @"仅配置"];
         NSString *badge = current ? @"当前" : version.installed ? @"已安装" : @"配置";
+        if (![version.gameVersion isEqualToString:NCLRLinkedGame]) badge = @"未内置";
         [rows addObject:@{@"id": version.identifier, @"title": version.name, @"detail": detail,
                           @"index": @(index), @"current": @(current), @"badge": badge}];
     }];
+    BOOL ready = [NCLROtherGame isEqual:@"26.3"] || [NSFileManager.defaultManager fileExistsAtPath:NCLREngineBinary()];
+    [rows addObject:@{@"id": @"engine:other", @"title": [@"Horizon " stringByAppendingString:NCLROtherGame],
+        @"detail": ready ? @"切换内置引擎 · 重启应用生效" : @"此安装包尚未内置",
+        @"index": @(store.versions.count), @"current": @NO, @"badge": ready ? @"切换" : @"官网"}];
     return rows;
 }
 
@@ -7053,9 +7264,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     NCLRAuth *auth = NCLRAuth.shared;
     NSDictionary *account = auth.selectedAccount;
     NCLRPlayerStage *stage = [[NCLRPlayerStage alloc] initWithFrame:CGRectZero skyIsland:YES];
-    NSString *game = selected.gameVersion ?: @"26.3";
+    NSString *game = selected.gameVersion ?: NCLRLinkedGame;
     NSString *loader = selected.loader ?: @"Vanilla";
     NSString *state = selected.installed ? @"已安装" : @"配置文件";
+    if (![game isEqualToString:NCLRLinkedGame]) state = @"需要其他引擎";
     self.prepareStatus = NCLRResourcePreparer.shared.preparing ? NCLRResourcePreparer.shared.lastLine : nil;
     __weak typeof(self) weakSelf = self;
     self.view.clipsToBounds = NO;
@@ -7065,7 +7277,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     self.sceneView.isAccessibilityElement = NO;
     [self.view addSubview:self.sceneView];
     [self hostPage:@"home" values:@{
-        @"title": selected.name ?: @"Minecraft 26.3",
+        @"title": selected.name ?: [NSString stringWithFormat:@"Minecraft %@", NCLRLinkedGame],
         @"subtitle": [NSString stringWithFormat:@"%@ · %@ · %@", game, loader, state],
         @"playerView": stage,
         @"appearancePreview": @(self.appearancePreview),
@@ -7090,6 +7302,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         } else if ([action isEqual:@"select"] && !NCLRResourcePreparer.shared.preparing) {
             NSUInteger index = [values[@"index"] unsignedIntegerValue];
             NCLRStore *library = NCLRStore.shared;
+            if (index == library.versions.count) { NCLRChooseEngine(home, NCLROtherGame); return; }
             if (index >= library.versions.count || library.selected == library.versions[index]) return;
             [library selectVersion:library.versions[index]];
             if (home.onDataChanged) home.onDataChanged();
@@ -7175,6 +7388,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 - (void)launchTapped {
     if (self.launchScheduled || NCLRHardwareGameActive ||
         NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
+    NSString *target = NCLRStore.shared.selected.gameVersion;
+    if (![target isEqualToString:NCLRLinkedGame]) { NCLRChooseEngine(self, target); return; }
     // Unwind the SwiftUI button and UIKit gesture handlers before entering
     // winit's nested run loop, including on hosts with a small main stack.
     self.launchScheduled = YES;
@@ -7193,6 +7408,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 }
 
 - (void)launchGameIfReady {
+    if (![NCLRStore.shared.selected.gameVersion isEqualToString:NCLRLinkedGame]) return;
     if (NCLRHardwareGameActive || NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
     NCLRAuth *auth = NCLRAuth.shared;
     __block NSDictionary *account = auth.selectedAccount;
@@ -7228,7 +7444,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         return;
     }
 
-    NSString *resources = [NCLRDocuments() stringByAppendingPathComponent:@"horizon-client/26.3"];
+    NSString *resources = [NCLRDocuments() stringByAppendingPathComponent:[NSString stringWithFormat:@"horizon-client/%@", NCLRLinkedGame]];
     NSFileManager *files = NSFileManager.defaultManager;
     NSArray<NSString *> *required = @[@"horizon-resources.json", @"assets/minecraft/sounds.json", @"assets/minecraft/sounds"];
     for (NSString *relative in required) {
@@ -7457,11 +7673,11 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                                                                    message:@"创建本地配置。真实文件安装会由游戏端完成。"
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.placeholder = @"名称，例如 Fabric 26.3";
+        field.placeholder = [NSString stringWithFormat:@"名称，例如 Fabric %@", NCLRLinkedGame];
     }];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.placeholder = @"游戏版本，例如 26.3";
-        field.text = @"26.3";
+        field.placeholder = [NSString stringWithFormat:@"游戏版本，例如 %@", NCLRLinkedGame];
+        field.text = NCLRLinkedGame;
     }];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.placeholder = @"加载器：Vanilla / Fabric / Forge / NeoForge";
@@ -7480,6 +7696,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 }
 
 - (void)selectVersionAtIndex:(NSInteger)index {
+    if (NCLRResourcePreparer.shared.preparing) return;
+    if (index == (NSInteger)NCLRStore.shared.versions.count) { NCLRChooseEngine(self, NCLROtherGame); return; }
     if (index < 0 || index >= (NSInteger)NCLRStore.shared.versions.count) {
         return;
     }
@@ -11101,7 +11319,7 @@ static BOOL NCLRValidResourceMetadata(id metadata) {
 
 static NSDictionary *NCLRParseResourceVersion(NSData *data) {
     id version = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    if (![version isKindOfClass:NSDictionary.class] || ![NCLRString(version[@"id"]) isEqualToString:@"26.3"]) return nil;
+    if (![version isKindOfClass:NSDictionary.class] || ![NCLRString(version[@"id"]) isEqualToString:NCLRLinkedGame]) return nil;
     id downloads = version[@"downloads"];
     if (![downloads isKindOfClass:NSDictionary.class] || !NCLRValidResourceMetadata(downloads[@"client"]) ||
         !NCLRValidResourceMetadata(version[@"assetIndex"])) return nil;
@@ -11136,7 +11354,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
 
 - (NSDictionary *)resourceVersionInCache:(NSString *)cache
                                   report:(NCLRResourceReport)report error:(NSString **)error {
-    NSString *path = [cache stringByAppendingPathComponent:@"version-26.3.plist"];
+    NSString *path = [cache stringByAppendingPathComponent:[NSString stringWithFormat:@"version-%@.plist", NCLRLinkedGame]];
     NSDictionary *record = [NSDictionary dictionaryWithContentsOfFile:path];
     NSData *bytes = [record[@"bytes"] isKindOfClass:NSData.class] ? record[@"bytes"] : nil;
     NSString *sha1 = NCLRString(record[@"sha1"]);
@@ -11149,16 +11367,17 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     report(@"读取 Mojang 版本清单…", 0.01);
     NSURL *manifestURL = [NSURL URLWithString:@"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"];
     NSError *problem = nil;
-    NSData *manifestData = [self.downloader fetchResource:manifestURL toPath:nil sha1:nil size:nil
+    NSData *profile = [NSUserDefaults.standardUserDefaults dataForKey:NCLRProfileKey(NCLRLinkedGame)];
+    NSData *manifestData = NCLRValidProfile(profile,NCLRLinkedGame) ? profile : [self.downloader fetchResource:manifestURL toPath:nil sha1:nil size:nil
                                              preferMirror:NO usedMirror:NULL progress:nil error:&problem];
     id manifest = manifestData ? [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:nil] : nil;
     id versions = [manifest isKindOfClass:NSDictionary.class] ? manifest[@"versions"] : nil;
     for (id entry in [versions isKindOfClass:NSArray.class] ? versions : @[]) {
-        if (![entry isKindOfClass:NSDictionary.class] || ![NCLRString(entry[@"id"]) isEqualToString:@"26.3"]) continue;
+        if (![entry isKindOfClass:NSDictionary.class] || ![NCLRString(entry[@"id"]) isEqualToString:NCLRLinkedGame]) continue;
         NSString *expected = NCLRString(entry[@"sha1"]);
         NSString *address = NCLRString(entry[@"url"]);
         if (!NCLRIsResourceSHA1(expected) || !address.length) break;
-        report(@"读取 26.3 版本信息…", 0.02);
+        report([NSString stringWithFormat:@"读取 %@ 版本信息…", NCLRLinkedGame], 0.02);
         NSData *versionData = [self.downloader fetchResource:[NSURL URLWithString:address] toPath:nil
                         sha1:expected size:nil preferMirror:NO usedMirror:NULL progress:nil error:&problem];
         NSDictionary *version = NCLRParseResourceVersion(versionData);
@@ -11170,11 +11389,11 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     }
 
     if (cached && !self.cancelRequested) {
-        NCLRLog(@"resource metadata: reused validated 26.3 cache (%@)", problem.localizedDescription ?: @"invalid version data");
+        NCLRLog(@"resource metadata: reused validated %@ cache (%@)", NCLRLinkedGame, problem.localizedDescription ?: @"invalid version data");
         report(@"暂时无法刷新版本信息，使用已校验的缓存…", 0.02);
         return cached;
     }
-    if (error) *error = problem.localizedDescription ?: @"Mojang 版本清单或 26.3 版本信息无效";
+    if (error) *error = problem.localizedDescription ?: [NSString stringWithFormat:@"Mojang 版本清单或 %@ 版本信息无效", NCLRLinkedGame];
     return nil;
 }
 
@@ -11268,7 +11487,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
         NSString *jarPath = [cache stringByAppendingPathComponent:@"client.jar"];
         NSString *indexPath = [cache stringByAppendingPathComponent:@"index.json"];
         NSString *objects = [cache stringByAppendingPathComponent:@"objects"];
-        NSString *out = [NCLRDocuments() stringByAppendingPathComponent:@"horizon-client/26.3"];
+        NSString *out = [NCLRDocuments() stringByAppendingPathComponent:[NSString stringWithFormat:@"horizon-client/%@", NCLRLinkedGame]];
         NCLRCreateDirectory(cache);
         NCLRCreateDirectory(objects);
         NSString *error = nil;
@@ -12019,7 +12238,7 @@ static CIContext *NCLRTransitionCIContext(void) {
             break;
         }
         case NCLRDownloadPage: {
-            NSString *gameVersion = NCLRStore.shared.selected.gameVersion ?: @"26.3";
+            NSString *gameVersion = NCLRStore.shared.selected.gameVersion ?: NCLRLinkedGame;
             NCLRDownloadCenterController *download = [[NCLRDownloadCenterController alloc]
                 initWithGameHome:NCLRDocuments()
                       gameVersion:gameVersion

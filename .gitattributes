@@ -2,3 +2,5 @@ patches/*.patch -text
 scripts/*.sh -text
 ios/*.sh -text
 vendor/nclrf/engine/patches/*.patch -text
+horizon-26.4.1/**/*.json -text
+horizon-26.4.1/*.patch -text

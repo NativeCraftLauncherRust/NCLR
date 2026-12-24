@@ -55,6 +55,7 @@ python3 "$ROOT/scripts/wasm-std.py" "$WASM_STD_DIR" ${STD_ARGS[@]+"${STD_ARGS[@]
 source "$ROOT/scripts/ios-swift-support.sh"
 nclr_configure_ios_toolchain
 test -f "$MAIN_SOURCE"
+
 if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
     bash "$ROOT/scripts/check-launcher-source.sh" "$MAIN_SOURCE"
 fi
@@ -95,6 +96,55 @@ nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
     "${IOS_OBJECTS[@]}" \
     "$STATIC_LIB" \
     -o "$APP/$APP_NAME"
+
+# Optional second engine, linked and signed before the app bundle is sealed.
+if [ -n "${NCLR_264_STATIC_LIB:-}" ]; then
+    test -f "$NCLR_264_STATIC_LIB"
+    FW="$APP/Frameworks/Horizon264.framework"
+    mkdir -p "$FW"
+    sed -n 's/^            "\([a-zA-Z0-9_]*\)",$/_\1/p' "$MAIN_SOURCE" | grep -E '^_(horizon_ios_|nclr_community_|nclr_direct_)' | sort -u > "$OUT/engine264.exports"
+    test "$(wc -l < "$OUT/engine264.exports" | tr -d ' ')" = 51
+    xcrun --sdk "$SDK_NAME" clang -target "$IOS_TARGET" -isysroot "$SDK" -dynamiclib \
+        -Wl,-install_name,@rpath/Horizon264.framework/Horizon264 \
+        -Wl,-exported_symbols_list,"$OUT/engine264.exports" \
+        -Wl,-force_load,"$NCLR_264_STATIC_LIB" -lc++ -lz \
+    -framework UIKit \
+    -framework Foundation \
+    -framework CoreFoundation \
+    -framework CoreGraphics \
+    -framework CoreImage \
+    -framework Metal \
+    -framework QuartzCore \
+    -framework Security \
+    -framework AuthenticationServices \
+    -framework SafariServices \
+    -framework IOKit \
+    -framework AudioToolbox \
+    -framework CoreAudio \
+    -framework AVFoundation \
+    -framework SceneKit \
+    -framework CoreMotion \
+    -framework GameController \
+    -framework CoreHaptics \
+    -framework ImageIO \
+    -framework UniformTypeIdentifiers \
+        -o "$FW/Horizon264"
+    xcrun nm -gjU "$FW/Horizon264" > "$OUT/engine264.actual"
+    while read -r sym; do grep -Fxq "$sym" "$OUT/engine264.actual"; done < "$OUT/engine264.exports"
+    cat > "$FW/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>$BUNDLE_ID.engine264</string>
+<key>CFBundleName</key><string>Horizon264</string>
+<key>CFBundleExecutable</key><string>Horizon264</string>
+<key>CFBundlePackageType</key><string>FMWK</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>26.4.1</string>
+<key>MinimumOSVersion</key><string>$IPHONEOS_DEPLOYMENT_TARGET</string>
+</dict></plist>
+PLIST
+    codesign --force --sign "${NCLR_SIGNING_IDENTITY:--}" --timestamp=none "$FW"
+fi
 
 if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
     xcrun nm -m -U "$APP/$APP_NAME" > "$OUT/launcher-symbols.txt"

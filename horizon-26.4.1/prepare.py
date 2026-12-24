@@ -1,0 +1,70 @@
+"""Prepare local copies only. Inputs are clean NCLR and Horizon checkouts."""
+import argparse, hashlib, json, re, shutil, subprocess
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+NCLR = 'a46aca2db77617b383acdc11092201e2e21ee9d0'
+HORIZON = '5204d24083fcde627ab5237ad89341a53ce6b62a'
+
+def run(root, *args):
+    subprocess.run(args, cwd=root, check=True)
+
+def check(root, rev):
+    actual = subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
+    if rev != actual or subprocess.check_output(['git','status','--porcelain'],cwd=root):
+        raise SystemExit(f'Expected clean {rev} at {root}')
+
+def install_port(n,h):
+    for src in (n/'port').iterdir():
+        if not src.is_dir() or src.name in ('winit','hzr-legacy'):
+            continue
+        dst=h/'crates'/src.name
+        shutil.copytree(src,dst)
+        p=dst/'Cargo.toml'
+        text=re.sub(r'(?m)^\[workspace\]$','',p.read_text(encoding='utf8'))
+        if src.name=='hzr-p2p':
+            text=text.replace('=0.2.189','0.2.190')
+        p.write_bytes(text.encode())
+    p=h/'crates/hzr-device/src/lib.rs'
+    text=p.read_text(encoding='utf8').replace('"minecraft": "26.3"','"minecraft": "26.4.1"').replace('"data_version": 5023','"data_version": 5141')
+    p.write_bytes(text.encode())
+    for src,dst in [
+        ('port/winit','third_party/winit'),
+        ('port/hzr-legacy/client','crates/horizon-client/src/multiversion'),
+        ('port/hzr-legacy/protocol','crates/horizon-protocol/src/adapter/pre_config'),
+        ('assets/bedrock-touch','crates/horizon-client-render/src/touch/assets'),
+        ('assets/controlify','crates/horizon-client-render/src/controlify_assets')]:
+        shutil.copytree(n/src,h/dst)
+    p=h/'crates/horizon-client/src/multiversion/mod.rs'
+    p.write_bytes(p.read_text(encoding='utf8').replace('26.3','26.4.1').replace('777','779').encode())
+    for src,dst in [('acceptance.rs','horizon-protocol/examples/nclr_acceptance.rs'),
+                    ('game.rs','horizon-client/src/game/network/remote/nclr_live_tests.rs')]:
+        target=h/'crates'/dst
+        target.parent.mkdir(exist_ok=True,parents=True)
+        shutil.copyfile(n/'tools/multiversion'/src,target)
+
+def verify(h):
+    c=json.loads((h/'abi/nclr-wire-contract.json').read_bytes())
+    for name, expected in c['source_sha256'].items():
+        b=(h/name).read_bytes().replace(b'\r\n',b'\n')
+        if hashlib.sha256(b).hexdigest()!=expected:
+            raise SystemExit('Wire input mismatch: '+name)
+    print('Verified', len(c['source_sha256']), 'wire inputs')
+
+if __name__=='__main__':
+    ap=argparse.ArgumentParser()
+    ap.add_argument('nclr',type=Path)
+    ap.add_argument('horizon',type=Path)
+    args=ap.parse_args()
+    n,h=args.nclr.resolve(),args.horizon.resolve()
+    check(n,NCLR)
+    check(h,HORIZON)
+    patches=[(n,HERE/'launcher-dual.patch'),(h,HERE/'horizon-26.4.1.patch')]
+    for root,patch in patches:
+        run(root,'git','apply','--check',str(patch))
+    for root,patch in patches:
+        run(root,'git','apply','--whitespace=nowarn',str(patch))
+    install_port(n,h)
+    verify(h)
+    for tool in ['check-media-abi.py','gen-frozen-imports.py']:
+        run(n,'python3','scripts/'+tool,*(['--engine-root'] if tool.startswith('gen') else []),str(h))

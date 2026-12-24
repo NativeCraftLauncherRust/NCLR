@@ -1,15 +1,24 @@
+extern void *NCLREngineSymbol(const char *, void *);
 #import "NCLRModCommunity.h"
 #include <stdbool.h>
 
 typedef struct NCLRCommunityCore NCLRCommunityCore;
 extern NCLRCommunityCore *nclr_community_open(const char *settings, char **error);
+#define nclr_community_open (*(__typeof__(&nclr_community_open))NCLREngineSymbol("nclr_community_open", (void *)&nclr_community_open))
 extern char *nclr_community_call(NCLRCommunityCore *core, const char *request);
+#define nclr_community_call (*(__typeof__(&nclr_community_call))NCLREngineSymbol("nclr_community_call", (void *)&nclr_community_call))
 extern char *nclr_community_link(const char *url);
+#define nclr_community_link (*(__typeof__(&nclr_community_link))NCLREngineSymbol("nclr_community_link", (void *)&nclr_community_link))
 extern bool nclr_community_asset_redirect(const char *start, const char *target);
+#define nclr_community_asset_redirect (*(__typeof__(&nclr_community_asset_redirect))NCLREngineSymbol("nclr_community_asset_redirect", (void *)&nclr_community_asset_redirect))
 extern char *nclr_community_validate_archive(const char *path);
+#define nclr_community_validate_archive (*(__typeof__(&nclr_community_validate_archive))NCLREngineSymbol("nclr_community_validate_archive", (void *)&nclr_community_validate_archive))
 extern void nclr_community_free(char *result);
+#define nclr_community_free (*(__typeof__(&nclr_community_free))NCLREngineSymbol("nclr_community_free", (void *)&nclr_community_free))
 extern char *horizon_ios_local_mod_info(const char *path);
+#define horizon_ios_local_mod_info (*(__typeof__(&horizon_ios_local_mod_info))NCLREngineSymbol("horizon_ios_local_mod_info", (void *)&horizon_ios_local_mod_info))
 extern char *horizon_ios_mod_target_versions(void);
+#define horizon_ios_mod_target_versions (*(__typeof__(&horizon_ios_mod_target_versions))NCLREngineSymbol("horizon_ios_mod_target_versions", (void *)&horizon_ios_mod_target_versions))
 
 typedef void (^NCLRCommunityResult)(NSDictionary *, NSString *);
 typedef void (^NCLRCommunityTransferResult)(NSData *, NSString *);

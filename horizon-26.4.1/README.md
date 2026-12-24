@@ -1,0 +1,40 @@
+# NCLR 26.3 与 Horizon 26.4.1 双引擎开发包
+
+此包用于本地移植和回归验证，尚不能发布。没有推送远端、上传官网或生成 IPA。以本包替代前一版局部补丁，不要叠加。
+
+## 使用范围
+
+启动器保留 26.3 静态库作为默认引擎。可选的 26.4.1 Framework 在构建阶段随 IPA 打包、签名，启动时检查 51 个 C 入口和引擎自报版本。切换在下一次完全退出重开后生效。失败时退回 26.3。新版本在 Documents/NCLR-26.4.1 下建立独立游戏目录，旧目录不迁移。独立目录也可能要求重新配置账号、模组和控制设置，首次试用请备份存档。
+
+website/download/engines/ 下两个 JSON 供网站维护者按原始字节部署到 https://nclauncher.top/download/engines/ 。文件已按 SHA-256 固定，必须禁用自动重排和换行转换。它们仅包含对应版本的 Mojang 元数据地址、摘要、协议号与模组 ABI。选择器可下载校验该配置，也可走内置的 Mojang 清单路径。游戏资源仍由原资源准备链下载。未实现运行从网站下载的原生二进制。只装过旧单引擎包的用户必须先安装一次双引擎版。
+
+## 本地复现
+
+需要两个独立、干净的 Git 工作副本。以下命令仅在本地修改工作副本。脚本使用 Python 3.10 或更新版本和 Git。
+
+- NativeCraftLauncherRust/NCLR 固定 a46aca2db77617b383acdc11092201e2e21ee9d0
+- horizon-rust/horizon 固定 5204d24083fcde627ab5237ad89341a53ce6b62a，源码声明 26.4.1，协议 779，DataVersion 5141
+
+从本包所在目录执行，替换下面的绝对路径。
+
+```sh
+N=/path/to/NCLR
+H=/path/to/horizon-264
+python3 prepare.py "$N" "$H"
+cd "$H"
+cargo build --locked -p horizon-mod-wasm --features release-verifier --bin nclr-wasm-verify
+python3 "$N/scripts/check-mod-compat.py" --verifier "$H/target/debug/nclr-wasm-verify" --std "$N/ios/wasm-std"
+cargo check --locked -p horizon-protocol
+cargo check --locked -p horizon-client
+```
+
+Windows 下验证程序带 .exe 后缀。原版 prepare-horizon.sh 仅用于另一个 26.3 工作树，不能对 26.4.1 目录重复执行。完成客户端编译修复后，在 Mac 上分别构建两份 arm64 静态库。保持 HORIZON_DIR 和 CARGO_TARGET_DIR 指向 26.3 的标准构建，给修改后的 ios/build.sh 额外设置 NCLR_264_STATIC_LIB 为 26.4.1 的 libhorizon_ios.a 绝对路径。未设置时仍为单引擎构建。需要检查 Framework 链接的宿主符号、两套 winit 的 Objective-C 类名冲突、嵌套签名、冷启动和切回行为。
+
+## 验证结果与边界
+
+- 原 95 个冲突文件已完成文本合并，Git 未合并项为零。已改接移动后的手柄光标。两个补丁在对应原始文件上做过应用检查，Horizon 补丁回放后比对了修改文件。未实测从两个完整全新克隆调用 prepare.py 的全流程。
+- 重新生成宿主接口并核查了 1860 个 ABI 输入文件。2101 个旧宿主调用均在原编号，新增 201 个。1032 个旧回调名称均存在，新增 62 个。1026 个旧数字回调与当前按名称计算的编号不同，旧版依赖按 SDK 分派和名称映射。不能据此认定每个参数、返回值和运行行为都等价。
+- Windows GNU 上构建了 release-verifier 功能的调试版验证器。使用同一份程序按独立进程并行运行了仓库九个样例和 SDK 身份变体。10 项均通过链接、初始化和注册，见 validation.zip。验证器使用 Pulley，维度注册使用测试专用宽松校验器。未运行存档加载、实际回调、联机和渲染验收。
+- 对旧 87f37a SDK，缺少调用使用清单时允许未使用的差异留在注册表里，对没有适配的变更调用仍保留运行时拦截。这些调用一旦触发可能停用对应模组。旧界面槽位图标、装备扩展、容器朝向和自定义渲染还需游戏内核对。
+- overlay-review.zip 保留另外 64 个增量补丁首次尝试的日志及 69 个历史拒绝文件，部分已手工改写，不能重复直接应用。这些记录与原来的 95 个文件不是同一份清单。仍需逐项核对跨版本协议、渲染、资源链、触控、性能及语言文件，不能认定所有补丁语义已迁移。
+- 完整协议检查在下载 cipher 0.4.4 依赖时超时。没有完成整个客户端及 iOS 目标编译。构建脚本只通过 shell 语法检查，设备安装、签名、官网下载和切换尚未实测。

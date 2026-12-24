@@ -368,7 +368,7 @@ private final class NCLRCommunityProvider: NCLRResourceProvider {
             items: values.compactMap { NCLRResourceParsing.communityResource($0, kind: .mods) },
             hasMore: (body["hasMore"] as? Bool) ?? false,
             filters: filters,
-            gameVersions: ["26.3"]
+            gameVersions: ["26.4.1", "26.3"]
         )
     }
 
@@ -1551,7 +1551,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
     @Published private(set) var kind: NCLRResourceKind = .mods
     @Published private(set) var items: [NCLRResource] = []
     @Published private(set) var filters: [NCLRResourceFilter] = []
-    @Published private(set) var gameVersions: [String] = ["26.3"]
+    @Published private(set) var gameVersions: [String] = ["26.4.1", "26.3"]
     @Published private(set) var isLoading = false
     @Published private(set) var hasMore = true
     @Published private(set) var errorMessage: String?
