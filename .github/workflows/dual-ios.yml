@@ -1,0 +1,98 @@
+name: NCLR Dual iOS
+on:
+  push:
+    branches: [upstream/horizon-26.4.1]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: "0"
+  IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+jobs:
+  engine:
+    runs-on: xcode-27
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["26.3", "26.4.1"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.0
+          targets: aarch64-apple-ios, wasm32-unknown-unknown
+      - name: Prepare engine
+        env:
+          HORIZON_DIR: ${{ runner.temp }}/horizon
+        run: |
+          set -euo pipefail
+          echo "HORIZON_DIR=$HORIZON_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          if [[ "${{ matrix.version }}" == 26.3 ]]; then
+            bash scripts/prepare-horizon.sh
+          else
+            git init "$HORIZON_DIR"
+            git -C "$HORIZON_DIR" fetch --depth=1 https://github.com/horizon-rust/horizon.git 5204d24083fcde627ab5237ad89341a53ce6b62a
+            git -C "$HORIZON_DIR" checkout --detach FETCH_HEAD
+            python3 horizon-26.4.1/prepare.py "$PWD" "$HORIZON_DIR"
+          fi
+      - name: Compile arm64 iOS
+        run: |
+          cd "$HORIZON_DIR"
+          cargo +1.100.0 build --target-dir target --profile fast --target aarch64-apple-ios -p horizon-ios
+      - name: Check legacy WASM fixtures
+        run: |
+          set -eo pipefail
+          cargo +1.100.0 build --manifest-path "$HORIZON_DIR/Cargo.toml" --target-dir "$HORIZON_DIR/target" --profile fast -p horizon-mod-wasm --features release-verifier --bin nclr-wasm-verify
+          mkdir -p stage
+          cp "$HORIZON_DIR/target/aarch64-apple-ios/fast/libhorizon_ios.a" "$HORIZON_DIR/target/fast/nclr-wasm-verify" stage/
+          python3 scripts/check-mod-compat.py --verifier stage/nclr-wasm-verify --std "$PWD/ios/wasm-std" | tee stage/compat.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.version }}
+          path: stage/
+          retention-days: 3
+          if-no-files-found: error
+  ipa:
+    needs: engine
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.0
+          targets: aarch64-apple-ios, wasm32-unknown-unknown
+      - uses: actions/download-artifact@v4
+        with:
+          path: engines
+      - name: Package and inspect dual IPA
+        run: |
+          set -euo pipefail
+          export HORIZON_DIR="$RUNNER_TEMP/horizon" PROFILE=fast
+          bash scripts/prepare-horizon.sh
+          target="$HORIZON_DIR/target"
+          mkdir -p "$target/aarch64-apple-ios/fast" "$target/fast"
+          cp engines/engine-26.3/libhorizon_ios.a "$target/aarch64-apple-ios/fast/"
+          install -m755 engines/engine-26.3/nclr-wasm-verify "$target/fast/"
+          export NCLR_USE_PREBUILT_WASM_VERIFIER=1
+          export NCLR_264_STATIC_LIB="$PWD/engines/engine-26.4.1/libhorizon_ios.a"
+          export INFO_PLIST="$PWD/ios/Info-launcher.plist" ICON_DIR="$PWD/ios/icons"
+          export IPA_NAME=NCLR-dual-unsigned.ipa BUILD_DIR="$PWD/build-nclr" DIST_DIR="$PWD/dist-nclr"
+          bash ios/build.sh
+          unzip -q "$DIST_DIR/$IPA_NAME" -d "$RUNNER_TEMP/check"
+          app="$RUNNER_TEMP/check/Payload/NCLR.app"
+          fw="$app/Frameworks/Horizon264.framework"
+          codesign --verify --strict "$fw"
+          xcrun lipo -verify_arch arm64 "$fw/Horizon264"
+          xcrun lipo -verify_arch arm64 "$app/NCLR"
+          python3 horizon-26.4.1/check-launcher.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NCLR-dual-unsigned
+          path: dist-nclr/*.ipa
+          if-no-files-found: error
