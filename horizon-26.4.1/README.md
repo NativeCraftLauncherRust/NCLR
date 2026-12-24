@@ -28,7 +28,7 @@ cargo check --locked -p horizon-protocol
 cargo check --locked -p horizon-client
 ```
 
-Windows 下验证程序带 .exe 后缀。原版 prepare-horizon.sh 仅用于另一个 26.3 工作树，不能对 26.4.1 目录重复执行。完成客户端编译修复后，在 Mac 上分别构建两份 arm64 静态库。保持 HORIZON_DIR 和 CARGO_TARGET_DIR 指向 26.3 的标准构建，给修改后的 ios/build.sh 额外设置 NCLR_264_STATIC_LIB 为 26.4.1 的 libhorizon_ios.a 绝对路径。未设置时仍为单引擎构建。需要检查 Framework 链接的宿主符号、两套 winit 的 Objective-C 类名冲突、嵌套签名、冷启动和切回行为。
+Windows 下验证程序带 .exe 后缀。原版 prepare-horizon.sh 仅用于另一个 26.3 工作树，不能对 26.4.1 目录重复执行。在 Mac 上分别构建两份 arm64 静态库。保持 HORIZON_DIR 和 CARGO_TARGET_DIR 指向 26.3 的标准构建，给修改后的 ios/build.sh 额外设置 NCLR_264_STATIC_LIB 为 26.4.1 的 libhorizon_ios.a 绝对路径。未设置时仍为单引擎构建。需要检查 Framework 链接的宿主符号、两套 winit 的 Objective-C 类名冲突、嵌套签名、冷启动和切回行为。
 
 ## 验证结果与边界
 
@@ -37,4 +37,8 @@ Windows 下验证程序带 .exe 后缀。原版 prepare-horizon.sh 仅用于另�
 - Windows GNU 上构建了 release-verifier 功能的调试版验证器。使用同一份程序按独立进程并行运行了仓库九个样例和 SDK 身份变体。10 项均通过链接、初始化和注册，见 validation.zip。验证器使用 Pulley，维度注册使用测试专用宽松校验器。未运行存档加载、实际回调、联机和渲染验收。
 - 对旧 87f37a SDK，缺少调用使用清单时允许未使用的差异留在注册表里，对没有适配的变更调用仍保留运行时拦截。这些调用一旦触发可能停用对应模组。旧界面槽位图标、装备扩展、容器朝向和自定义渲染还需游戏内核对。
 - overlay-review.zip 保留另外 64 个增量补丁首次尝试的日志及 69 个历史拒绝文件，部分已手工改写，不能重复直接应用。这些记录与原来的 95 个文件不是同一份清单。仍需逐项核对跨版本协议、渲染、资源链、触控、性能及语言文件，不能认定所有补丁语义已迁移。
-- Windows GNU 环境下 horizon-protocol 和 nclrf-engine-api 的 cargo check 已通过。启动器通过 scripts/check-launcher-source.sh 和 check-launcher.py。没有完成整个客户端及 iOS 目标编译。构建脚本只通过 shell 语法检查，设备安装、签名、官网下载和切换尚未实测。
+- Windows GNU 环境下 horizon-protocol、nclrf-engine-api 与 horizon-client 的 cargo check 已通过。客户端仍有警告。启动器通过 scripts/check-launcher-source.sh 和 check-launcher.py。尚未完成 iOS 目标编译。构建脚本只通过 shell 语法检查，设备安装、签名、官网下载和切换尚未实测。
+
+## 需重点回归的功能
+
+手柄图标和菜单输入、地图装饰、物品自定义展示上下文、模组合成结果、方块放置角度、动态纹理与阴影缓存均需要游戏内验证。编译器仍报告部分函数未使用，包括 native_wasm_mob_goal、show_held_map、tf_trophy_geometry。需要对照旧版确认实际调用路径。请勿把注册验证作为完整游戏兼容性结论。
