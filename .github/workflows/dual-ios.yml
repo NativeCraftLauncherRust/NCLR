@@ -6,7 +6,6 @@ permissions:
   contents: read
 env:
   CARGO_INCREMENTAL: "0"
-  IPHONEOS_DEPLOYMENT_TARGET: "15.0"
 jobs:
   selector:
     runs-on: macos-26
@@ -47,10 +46,18 @@ jobs:
             git -C "$HORIZON_DIR" checkout --detach FETCH_HEAD
             python3 horizon-26.4.1/prepare.py "$PWD" "$HORIZON_DIR"
           fi
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/horizon/target
+          key: dual-${{ runner.os }}-${{ runner.arch }}-${{ matrix.version }}-rust100-${{ github.sha }}
+          restore-keys: dual-${{ runner.os }}-${{ runner.arch }}-${{ matrix.version }}-rust100-
       - name: Compile arm64 iOS
         run: |
           cd "$HORIZON_DIR"
-          cargo +1.100.0 build --target-dir target --profile fast --target aarch64-apple-ios -p horizon-ios
+          IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo +1.100.0 build --target-dir target --profile fast --target aarch64-apple-ios -p horizon-ios
       - name: Check legacy WASM fixtures
         run: |
           set -eo pipefail
