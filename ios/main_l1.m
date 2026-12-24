@@ -68,6 +68,10 @@ static void NCLRInviteAction(uint32_t number, bool share) {
 }
 
 #import <dlfcn.h>
+extern void NCLRAssemblyProgress(int, int);
+extern int32_t nclr_glass_frame(const uint8_t *, size_t);
+extern int32_t nclr_present_mod_panel(const uint8_t *, size_t, const uint8_t *, size_t);
+typedef int (*NCLRBindHost)(__typeof__(&NCLRAssemblyProgress), __typeof__(&nclr_glass_frame), __typeof__(&nclr_present_mod_panel));
 static NSString *const NCLRNextEngineKey = @"NCLRNextEngine";
 static NSString *NCLREngineBinary(void) {
     return [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"Horizon264.framework/Horizon264"];
@@ -146,6 +150,13 @@ static void *NCLRActiveFramework(void) {
             id version = json ? [NSJSONSerialization JSONObjectWithData:json options:0 error:nil] : nil;
             if (![version isKindOfClass:NSDictionary.class] || ![version[@"game"] isEqual:@"26.4.1"]) {
                 dlclose(engine); engine=NULL;
+            }
+        }
+        if (engine) {
+            NCLRBindHost bindHost = (NCLRBindHost)dlsym(engine, "nclr_bind_host");
+            if (!bindHost || !bindHost(NCLRAssemblyProgress, nclr_glass_frame, nclr_present_mod_panel)) {
+                dlclose(engine);
+                engine = NULL;
             }
         }
         if (!engine) {

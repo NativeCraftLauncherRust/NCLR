@@ -8,8 +8,17 @@ env:
   CARGO_INCREMENTAL: "0"
   IPHONEOS_DEPLOYMENT_TARGET: "15.0"
 jobs:
+  selector:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 horizon-26.4.1/test-switch.py
+      - run: bash scripts/check-launcher-source.sh --compile ios/main_l1.m
   engine:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -56,8 +65,8 @@ jobs:
           retention-days: 3
           if-no-files-found: error
   ipa:
-    needs: engine
-    runs-on: xcode-27
+    needs: [engine, selector]
+    runs-on: macos-26
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -83,7 +92,9 @@ jobs:
           export NCLR_264_STATIC_LIB="$PWD/engines/engine-26.4.1/libhorizon_ios.a"
           export INFO_PLIST="$PWD/ios/Info-launcher.plist" ICON_DIR="$PWD/ios/icons"
           export IPA_NAME=NCLR-dual-unsigned.ipa BUILD_DIR="$PWD/build-nclr" DIST_DIR="$PWD/dist-nclr"
-          bash ios/build.sh
+          cargo +1.100.0 build --manifest-path "$HORIZON_DIR/Cargo.toml" --target-dir "$target" --profile fast -p cargo-horizon-mod
+          bash scripts/build-wasm-smoke.sh
+          NCLR_DUAL_BUILD=1 bash ios/build.sh
           unzip -q "$DIST_DIR/$IPA_NAME" -d "$RUNNER_TEMP/check"
           app="$RUNNER_TEMP/check/Payload/NCLR.app"
           fw="$app/Frameworks/Horizon264.framework"

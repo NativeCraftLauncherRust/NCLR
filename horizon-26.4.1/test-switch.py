@@ -1,0 +1,83 @@
+"""Exercise the actual Objective-C selector across cold processes with fixture dylibs."""
+import os, re, subprocess, tempfile
+from pathlib import Path
+
+repo = Path(__file__).resolve().parents[1]
+src = (repo/'ios/main_l1.m').read_text()
+def section(a,b):
+    start = src.index(a)
+    return src[start:src.index(b,start)]
+
+selector = section('#import <dlfcn.h>', '#define nclr_direct_install')
+selector = selector.replace('NSBundle.mainBundle.privateFrameworksPath', 'testRoot()')
+documents = section('static NSString *NCLRDocuments(void) {','/// A user-visible switch')
+documents = documents.replace('paths.firstObject ?: NSTemporaryDirectory()', 'testRoot()')
+profile = section('static BOOL NCLRValidProfile(', 'static void NCLRFetchProfile')
+symbols = re.findall(r'^            "(\w+)",$', selector, re.M)
+assert len(symbols)==51
+driver = r'''
+#import <Foundation/Foundation.h>
+#import <CommonCrypto/CommonDigest.h>
+#include <assert.h>
+static NSString *testRoot(void) { return [NSString stringWithUTF8String:getenv("TESTROOT")]; }
+static int progress;
+void NCLRAssemblyProgress(int d,int t){progress=d+t;}
+int32_t nclr_glass_frame(const uint8_t *b,size_t n){return (int)n;}
+int32_t nclr_present_mod_panel(const uint8_t *i,size_t n,const uint8_t *b,size_t l){return (int)(n+l);}
+''' + selector + documents + profile + r'''
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+        [prefs removeObjectForKey:NCLRNextEngineKey];
+        NSString *requested=[NSString stringWithUTF8String:argv[1]];
+        if (requested.length) [prefs setObject:requested forKey:NCLRNextEngineKey];
+        NSString *expected=[NSString stringWithUTF8String:argv[2]];
+        assert([NCLRLinkedGame isEqual:expected]);
+        BOOL modern=[expected isEqual:@"26.4.1"];
+        assert([NCLRDocuments() hasSuffix:@"NCLR-26.4.1"]==modern);
+        if (modern) {
+            int (*probe)(void)=dlsym(NCLRActiveFramework(),"test_callbacks");
+            assert(probe && probe()==9 && progress==7);
+        } else if ([requested isEqual:@"26.4.1"]) {
+            assert(![prefs objectForKey:NCLRNextEngineKey]);
+        }
+        [prefs setObject:NCLROtherGame forKey:NCLRNextEngineKey];
+        assert([NCLRLinkedGame isEqual:expected]);
+        for (NSString *v in @[@"26.3",@"26.4.1"]) {
+            NSData *data=[NSData dataWithContentsOfFile:[NSString stringWithFormat:@"%@/%@.json",[NSString stringWithUTF8String:argv[3]],v]];
+            assert(NCLRValidProfile(data,v));
+            assert(!NCLRValidProfile(data,[v isEqual:@"26.3"]?@"26.4.1":@"26.3"));
+        }
+        [prefs removeObjectForKey:NCLRNextEngineKey];
+        NSLog(@"PASS %@ -> %@",requested,expected);
+    }
+}
+'''
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp)
+    exe=root/'selector'
+    lib=root/'Horizon264.framework/Horizon264'
+    lib.parent.mkdir()
+    (root/'test.m').write_text(driver)
+    def run(*args):
+        subprocess.run(args,cwd=root,check=True,env=dict(os.environ,TESTROOT=tmp))
+    run('clang','-fobjc-arc','-fblocks','test.m','-framework','Foundation','-o',exe)
+    def check(request,expected):
+        run(exe,request,expected,repo/'horizon-26.4.1/website/download/engines')
+    check('', '26.3')
+    check('26.4.1','26.3')
+    for mode in ('partial','wrong','valid'):
+        code = '#include <stdlib.h>\n#include <string.h>\n#include "engine_host.c"\n'
+        for name in symbols:
+            if name=='horizon_ios_mod_target_versions':
+                version='26.3' if mode=='wrong' else '26.4.1'
+                code += 'char *'+name+'(void){return strdup("{\\"game\\":\\"'+version+'\\"}");}\n'
+            elif name=='horizon_ios_free_string':
+                code += 'void '+name+'(char *s){free(s);}\n'
+            elif name!='horizon_ios_run' or mode!='partial':
+                code += 'void '+name+'(void){}\n'
+        code+='int test_callbacks(void){NCLRAssemblyProgress(3,4);return nclr_glass_frame(NULL,2)+nclr_present_mod_panel(NULL,3,NULL,4);}\n'
+        (root/'fixture.c').write_text(code)
+        run('clang','-dynamiclib','-I',repo/'ios','fixture.c','-o',lib)
+        check('26.4.1','26.4.1' if mode=='valid' else '26.3')
+    check('26.3','26.3')

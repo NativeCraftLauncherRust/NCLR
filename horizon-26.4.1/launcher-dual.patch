@@ -50,7 +50,7 @@ index b42d1a9..efcb8fb 100644
  typedef void (^NCLRCommunityResult)(NSDictionary *, NSString *);
  typedef void (^NCLRCommunityTransferResult)(NSData *, NSString *);
 diff --git a/ios/build.sh b/ios/build.sh
-index 9df4e2b..6e7f0d1 100644
+index 9df4e2b..731f54b 100644
 --- a/ios/build.sh
 +++ b/ios/build.sh
 @@ -55,6 +55,7 @@ python3 "$ROOT/scripts/wasm-std.py" "$WASM_STD_DIR" ${STD_ARGS[@]+"${STD_ARGS[@]
@@ -61,7 +61,7 @@ index 9df4e2b..6e7f0d1 100644
  if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
      bash "$ROOT/scripts/check-launcher-source.sh" "$MAIN_SOURCE"
  fi
-@@ -96,6 +97,55 @@ nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
+@@ -96,6 +97,56 @@ nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
      "$STATIC_LIB" \
      -o "$APP/$APP_NAME"
  
@@ -72,7 +72,8 @@ index 9df4e2b..6e7f0d1 100644
 +    mkdir -p "$FW"
 +    sed -n 's/^            "\([a-zA-Z0-9_]*\)",$/_\1/p' "$MAIN_SOURCE" | grep -E '^_(horizon_ios_|nclr_community_|nclr_direct_)' | sort -u > "$OUT/engine264.exports"
 +    test "$(wc -l < "$OUT/engine264.exports" | tr -d ' ')" = 51
-+    xcrun --sdk "$SDK_NAME" clang -target "$IOS_TARGET" -isysroot "$SDK" -dynamiclib \
++    echo _nclr_bind_host >> "$OUT/engine264.exports"
++    xcrun --sdk "$SDK_NAME" clang -target "$IOS_TARGET" -isysroot "$SDK" -dynamiclib "$ROOT/ios/engine_host.c" \
 +        -Wl,-install_name,@rpath/Horizon264.framework/Horizon264 \
 +        -Wl,-exported_symbols_list,"$OUT/engine264.exports" \
 +        -Wl,-force_load,"$NCLR_264_STATIC_LIB" -lc++ -lz \
@@ -117,15 +118,73 @@ index 9df4e2b..6e7f0d1 100644
  if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
      xcrun nm -m -U "$APP/$APP_NAME" > "$OUT/launcher-symbols.txt"
      if nclr_uses_swift_page_content "$MAIN_SOURCE"; then
+diff --git a/ios/compile-app-icon.sh b/ios/compile-app-icon.sh
+index 265a06b..34322e5 100644
+--- a/ios/compile-app-icon.sh
++++ b/ios/compile-app-icon.sh
+@@ -11,7 +11,11 @@ PARTIAL="$OUT/NCLRG-partial.plist"
+ SDK_NAME="${SDK_NAME:-iphoneos}"
+ IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-15.0}"
+ 
+-xcodebuild -version | grep -E '^Xcode 27(\.|$)'
++if [[ "${NCLR_DUAL_BUILD:-0}" == 1 ]]; then
++    xcodebuild -version | grep -E '^Xcode (26|27)(\.|$)'
++else
++    xcodebuild -version | grep -E '^Xcode 27(\.|$)'
++fi
+ test -f "$ICON_SOURCE/icon.json"
+ test -d "$ICON_SOURCE/Assets"
+ 
+diff --git a/ios/engine_host.c b/ios/engine_host.c
+new file mode 100644
+index 0000000..86ba5e8
+--- /dev/null
++++ b/ios/engine_host.c
+@@ -0,0 +1,31 @@
++#include <stdint.h>
++#include <stddef.h>
++
++typedef void (*Progress)(int, int);
++typedef int32_t (*Glass)(const uint8_t *, size_t);
++typedef int32_t (*Panel)(const uint8_t *, size_t, const uint8_t *, size_t);
++static Progress progress;
++static Glass glass;
++static Panel panel;
++
++// Installed once by the launcher before it exposes the second engine.
++__attribute__((visibility("default")))
++int nclr_bind_host(Progress p, Glass g, Panel m) {
++    if (!p || !g || !m || progress) return 0;
++    progress = p;
++    glass = g;
++    panel = m;
++    return 1;
++}
++
++void NCLRAssemblyProgress(int done, int total) {
++    if (progress) progress(done, total);
++}
++
++int32_t nclr_glass_frame(const uint8_t *bytes, size_t len) {
++    return glass ? glass(bytes, len) : 0;
++}
++
++int32_t nclr_present_mod_panel(const uint8_t *id, size_t count, const uint8_t *bytes, size_t len) {
++    return panel ? panel(id, count, bytes, len) : 0;
++}
 diff --git a/ios/main_l1.m b/ios/main_l1.m
-index dc6516f..2eefd71 100644
+index dc6516f..09c2b79 100644
 --- a/ios/main_l1.m
 +++ b/ios/main_l1.m
-@@ -67,43 +67,174 @@ static void NCLRInviteAction(uint32_t number, bool share) {
+@@ -67,43 +67,185 @@ static void NCLRInviteAction(uint32_t number, bool share) {
      });
  }
  
 +#import <dlfcn.h>
++extern void NCLRAssemblyProgress(int, int);
++extern int32_t nclr_glass_frame(const uint8_t *, size_t);
++extern int32_t nclr_present_mod_panel(const uint8_t *, size_t, const uint8_t *, size_t);
++typedef int (*NCLRBindHost)(__typeof__(&NCLRAssemblyProgress), __typeof__(&nclr_glass_frame), __typeof__(&nclr_present_mod_panel));
 +static NSString *const NCLRNextEngineKey = @"NCLRNextEngine";
 +static NSString *NCLREngineBinary(void) {
 +    return [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"Horizon264.framework/Horizon264"];
@@ -204,6 +263,13 @@ index dc6516f..2eefd71 100644
 +            id version = json ? [NSJSONSerialization JSONObjectWithData:json options:0 error:nil] : nil;
 +            if (![version isKindOfClass:NSDictionary.class] || ![version[@"game"] isEqual:@"26.4.1"]) {
 +                dlclose(engine); engine=NULL;
++            }
++        }
++        if (engine) {
++            NCLRBindHost bindHost = (NCLRBindHost)dlsym(engine, "nclr_bind_host");
++            if (!bindHost || !bindHost(NCLRAssemblyProgress, nclr_glass_frame, nclr_present_mod_panel)) {
++                dlclose(engine);
++                engine = NULL;
 +            }
 +        }
 +        if (!engine) {
@@ -296,7 +362,7 @@ index dc6516f..2eefd71 100644
  
  static BOOL NCLRPointerLockWanted = NO;
  static BOOL NCLRHardwareGameActive = NO;
-@@ -179,7 +310,9 @@ void NCLRAssemblyProgress(int done, int total) {
+@@ -179,7 +321,9 @@ void NCLRAssemblyProgress(int done, int total) {
  }
  extern const char *horizon_ios_assemble_from_jar(const char *client_jar, const char *index,
                                                    const char *store, const char *out);
@@ -306,7 +372,7 @@ index dc6516f..2eefd71 100644
  
  
  static NSString *const kNCLRService = @"dev.zrxmaxlnx.nclr.launcher";
-@@ -460,7 +593,11 @@ static NSString *NCLRString(id value) {
+@@ -460,7 +604,11 @@ static NSString *NCLRString(id value) {
  static NSString *NCLRDocuments(void) {
      NSArray<NSString *> *paths =
          NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
@@ -319,7 +385,7 @@ index dc6516f..2eefd71 100644
  }
  
  /// A user-visible switch: dropping a file into Documents (Files app, no
-@@ -974,10 +1111,15 @@ static BOOL NCLRAuthCanRenewAccount(NSString *accountKey) {
+@@ -974,10 +1122,15 @@ static BOOL NCLRAuthCanRenewAccount(NSString *accountKey) {
  
  
  extern uint32_t horizon_ios_boot_stage(int reset);
@@ -335,7 +401,7 @@ index dc6516f..2eefd71 100644
  
  // Keep the launcher and winit windows independent. Never take key status
  // from winit or make this window a candidate for the touch bridge.
-@@ -5107,9 +5249,9 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
+@@ -5107,9 +5260,9 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
      }
      if (self.versions.count == 0) {
          NCLRVersion *version = [[NCLRVersion alloc] init];
@@ -348,7 +414,7 @@ index dc6516f..2eefd71 100644
          version.loader = @"Vanilla";
          version.installed = NO;
          [self.versions addObject:version];
-@@ -5163,7 +5305,7 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
+@@ -5163,7 +5316,7 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
      NCLRVersion *version = [[NCLRVersion alloc] init];
      version.identifier = identifier;
      version.name = name.length > 0 ? name : [NSString stringWithFormat:@"Minecraft %@", game];
@@ -357,7 +423,7 @@ index dc6516f..2eefd71 100644
      version.loader = loader.length > 0 ? loader : @"Vanilla";
      version.installed = NO;
      [self.versions addObject:version];
-@@ -6291,17 +6433,99 @@ static NSDictionary<NSString *, UIColor *> *NCLRLauncherPageColors(void) {
+@@ -6291,17 +6444,99 @@ static NSDictionary<NSString *, UIColor *> *NCLRLauncherPageColors(void) {
      };
  }
  
@@ -458,7 +524,7 @@ index dc6516f..2eefd71 100644
      return rows;
  }
  
-@@ -7053,9 +7277,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7053,9 +7288,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      NCLRAuth *auth = NCLRAuth.shared;
      NSDictionary *account = auth.selectedAccount;
      NCLRPlayerStage *stage = [[NCLRPlayerStage alloc] initWithFrame:CGRectZero skyIsland:YES];
@@ -470,7 +536,7 @@ index dc6516f..2eefd71 100644
      self.prepareStatus = NCLRResourcePreparer.shared.preparing ? NCLRResourcePreparer.shared.lastLine : nil;
      __weak typeof(self) weakSelf = self;
      self.view.clipsToBounds = NO;
-@@ -7065,7 +7290,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7065,7 +7301,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      self.sceneView.isAccessibilityElement = NO;
      [self.view addSubview:self.sceneView];
      [self hostPage:@"home" values:@{
@@ -479,7 +545,7 @@ index dc6516f..2eefd71 100644
          @"subtitle": [NSString stringWithFormat:@"%@ · %@ · %@", game, loader, state],
          @"playerView": stage,
          @"appearancePreview": @(self.appearancePreview),
-@@ -7090,6 +7315,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7090,6 +7326,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
          } else if ([action isEqual:@"select"] && !NCLRResourcePreparer.shared.preparing) {
              NSUInteger index = [values[@"index"] unsignedIntegerValue];
              NCLRStore *library = NCLRStore.shared;
@@ -487,7 +553,7 @@ index dc6516f..2eefd71 100644
              if (index >= library.versions.count || library.selected == library.versions[index]) return;
              [library selectVersion:library.versions[index]];
              if (home.onDataChanged) home.onDataChanged();
-@@ -7175,6 +7401,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7175,6 +7412,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  - (void)launchTapped {
      if (self.launchScheduled || NCLRHardwareGameActive ||
          NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
@@ -496,7 +562,7 @@ index dc6516f..2eefd71 100644
      // Unwind the SwiftUI button and UIKit gesture handlers before entering
      // winit's nested run loop, including on hosts with a small main stack.
      self.launchScheduled = YES;
-@@ -7193,6 +7421,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7193,6 +7432,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  }
  
  - (void)launchGameIfReady {
@@ -504,7 +570,7 @@ index dc6516f..2eefd71 100644
      if (NCLRHardwareGameActive || NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
      NCLRAuth *auth = NCLRAuth.shared;
      __block NSDictionary *account = auth.selectedAccount;
-@@ -7228,7 +7457,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7228,7 +7468,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
          return;
      }
  
@@ -513,7 +579,7 @@ index dc6516f..2eefd71 100644
      NSFileManager *files = NSFileManager.defaultManager;
      NSArray<NSString *> *required = @[@"horizon-resources.json", @"assets/minecraft/sounds.json", @"assets/minecraft/sounds"];
      for (NSString *relative in required) {
-@@ -7457,11 +7686,11 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7457,11 +7697,11 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                                                                     message:@"创建本地配置。真实文件安装会由游戏端完成。"
                                                              preferredStyle:UIAlertControllerStyleAlert];
      [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
@@ -528,7 +594,7 @@ index dc6516f..2eefd71 100644
      }];
      [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
          field.placeholder = @"加载器：Vanilla / Fabric / Forge / NeoForge";
-@@ -7480,6 +7709,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7480,6 +7720,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  }
  
  - (void)selectVersionAtIndex:(NSInteger)index {
@@ -537,7 +603,7 @@ index dc6516f..2eefd71 100644
      if (index < 0 || index >= (NSInteger)NCLRStore.shared.versions.count) {
          return;
      }
-@@ -11101,7 +11332,7 @@ static BOOL NCLRValidResourceMetadata(id metadata) {
+@@ -11101,7 +11343,7 @@ static BOOL NCLRValidResourceMetadata(id metadata) {
  
  static NSDictionary *NCLRParseResourceVersion(NSData *data) {
      id version = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
@@ -546,7 +612,7 @@ index dc6516f..2eefd71 100644
      id downloads = version[@"downloads"];
      if (![downloads isKindOfClass:NSDictionary.class] || !NCLRValidResourceMetadata(downloads[@"client"]) ||
          !NCLRValidResourceMetadata(version[@"assetIndex"])) return nil;
-@@ -11136,7 +11367,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
+@@ -11136,7 +11378,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
  
  - (NSDictionary *)resourceVersionInCache:(NSString *)cache
                                    report:(NCLRResourceReport)report error:(NSString **)error {
@@ -555,7 +621,7 @@ index dc6516f..2eefd71 100644
      NSDictionary *record = [NSDictionary dictionaryWithContentsOfFile:path];
      NSData *bytes = [record[@"bytes"] isKindOfClass:NSData.class] ? record[@"bytes"] : nil;
      NSString *sha1 = NCLRString(record[@"sha1"]);
-@@ -11149,16 +11380,17 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
+@@ -11149,16 +11391,17 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
      report(@"读取 Mojang 版本清单…", 0.01);
      NSURL *manifestURL = [NSURL URLWithString:@"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"];
      NSError *problem = nil;
@@ -576,7 +642,7 @@ index dc6516f..2eefd71 100644
          NSData *versionData = [self.downloader fetchResource:[NSURL URLWithString:address] toPath:nil
                          sha1:expected size:nil preferMirror:NO usedMirror:NULL progress:nil error:&problem];
          NSDictionary *version = NCLRParseResourceVersion(versionData);
-@@ -11170,11 +11402,11 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
+@@ -11170,11 +11413,11 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
      }
  
      if (cached && !self.cancelRequested) {
@@ -590,7 +656,7 @@ index dc6516f..2eefd71 100644
      return nil;
  }
  
-@@ -11268,7 +11500,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
+@@ -11268,7 +11511,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
          NSString *jarPath = [cache stringByAppendingPathComponent:@"client.jar"];
          NSString *indexPath = [cache stringByAppendingPathComponent:@"index.json"];
          NSString *objects = [cache stringByAppendingPathComponent:@"objects"];
@@ -599,7 +665,7 @@ index dc6516f..2eefd71 100644
          NCLRCreateDirectory(cache);
          NCLRCreateDirectory(objects);
          NSString *error = nil;
-@@ -12019,7 +12251,7 @@ static CIContext *NCLRTransitionCIContext(void) {
+@@ -12019,7 +12262,7 @@ static CIContext *NCLRTransitionCIContext(void) {
              break;
          }
          case NCLRDownloadPage: {
