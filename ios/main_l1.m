@@ -6472,15 +6472,28 @@ static void NCLRFetchProfile(UIViewController *owner, NSString *game) {
     }] resume];
 }
 
-static void NCLRChooseEngine(UIViewController *owner, NSString *game) {
-    BOOL supported = [game isEqual:NCLROtherGame];
-    BOOL present = supported && ([game isEqual:@"26.3"] ||
+static BOOL NCLRHasEngine(NSString *game) {
+    return [game isEqual:@"26.3"] || ([game isEqual:@"26.4.1"] &&
         [NSFileManager.defaultManager fileExistsAtPath:NCLREngineBinary()]);
+}
+
+static BOOL NCLRPendingEngine(NSString *game) {
+    return [game isEqual:NCLROtherGame] &&
+        [[NSUserDefaults.standardUserDefaults stringForKey:NCLRNextEngineKey] isEqual:game];
+}
+
+static void NCLRChooseEngine(UIViewController *owner, NSString *game) {
+    BOOL present = [game isEqual:NCLROtherGame] && NCLRHasEngine(game);
     NSString *message = present ? @"完全退出并重新打开启动器后生效。两个版本使用独立的游戏目录，首次启动会下载游戏资源。"
         : @"当前安装包未包含此引擎。请先安装包含双引擎的签名版本。";
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Horizon %@",game]
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    if (NCLRPendingEngine(game)) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"撤销下次启动切换" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:NCLRNextEngineKey];
+        }]];
+    }
     if (present) {
         [alert addAction:[UIAlertAction actionWithTitle:@"下载官网版本配置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             NCLRFetchProfile(owner, game);
@@ -6505,13 +6518,13 @@ static NSArray<NSDictionary *> *NCLRLauncherVersionRows(BOOL home) {
         if (![version.gameVersion isEqualToString:NCLRLinkedGame]) detail = [detail stringByAppendingString:@" · 需要其他引擎"];
         else if (!home) detail = [detail stringByAppendingFormat:@" · %@", version.installed ? @"已安装" : @"仅配置"];
         NSString *badge = current ? @"当前" : version.installed ? @"已安装" : @"配置";
-        if (![version.gameVersion isEqualToString:NCLRLinkedGame]) badge = @"未内置";
+        if (![version.gameVersion isEqualToString:NCLRLinkedGame]) badge = NCLRHasEngine(version.gameVersion) ? @"可切换" : @"未内置";
         [rows addObject:@{@"id": version.identifier, @"title": version.name, @"detail": detail,
                           @"index": @(index), @"current": @(current), @"badge": badge}];
     }];
-    BOOL ready = [NCLROtherGame isEqual:@"26.3"] || [NSFileManager.defaultManager fileExistsAtPath:NCLREngineBinary()];
+    BOOL ready = NCLRHasEngine(NCLROtherGame);
     [rows addObject:@{@"id": @"engine:other", @"title": [@"Horizon " stringByAppendingString:NCLROtherGame],
-        @"detail": ready ? @"切换内置引擎 · 重启应用生效" : @"此安装包尚未内置",
+        @"detail": NCLRPendingEngine(NCLROtherGame) ? @"下次启动生效 · 点按可撤销" : ready ? @"切换内置引擎 · 重启应用生效" : @"此安装包尚未内置",
         @"index": @(store.versions.count), @"current": @NO, @"badge": ready ? @"切换" : @"官网"}];
     return rows;
 }

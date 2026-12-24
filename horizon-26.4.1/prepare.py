@@ -1,5 +1,5 @@
 """Prepare local copies only. Inputs are clean NCLR and Horizon checkouts."""
-import argparse, hashlib, json, re, shutil, subprocess
+import argparse, hashlib, json, re, shutil, subprocess, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -25,6 +25,8 @@ def install_port(n,h):
         if src.name=='hzr-p2p':
             text=text.replace('=0.2.189','0.2.190')
         p.write_bytes(text.encode())
+    p=h/'crates/hzr-download/src/main.rs'
+    p.write_bytes(p.read_text(encoding='utf8').replace('let mut version = "26.3"', 'let mut version = "26.4.1"').encode())
     p=h/'crates/hzr-device/src/lib.rs'
     text=p.read_text(encoding='utf8').replace('"minecraft": "26.3"','"minecraft": "26.4.1"').replace('"data_version": 5023','"data_version": 5141')
     p.write_bytes(text.encode())
@@ -57,9 +59,13 @@ if __name__=='__main__':
     ap.add_argument('horizon',type=Path)
     args=ap.parse_args()
     n,h=args.nclr.resolve(),args.horizon.resolve()
-    check(n,NCLR)
     check(h,HORIZON)
-    patches=[(n,HERE/'launcher-dual.patch'),(h,HERE/'horizon-26.4.1.patch')]
+    patches=[(h,HERE/'horizon-26.4.1.patch')]
+    if HERE.parent != n:
+        check(n,NCLR)
+        patches.insert(0,(n,HERE/'launcher-dual.patch'))
+    else:
+        run(n,sys.executable,str(HERE/'check-launcher.py'))
     for root,patch in patches:
         run(root,'git','apply','--check',str(patch))
     for root,patch in patches:
@@ -67,4 +73,4 @@ if __name__=='__main__':
     install_port(n,h)
     verify(h)
     for tool in ['check-media-abi.py','gen-frozen-imports.py']:
-        run(n,'python3','scripts/'+tool,*(['--engine-root'] if tool.startswith('gen') else []),str(h))
+        run(n,sys.executable,'scripts/'+tool,*(['--engine-root'] if tool.startswith('gen') else []),str(h))
