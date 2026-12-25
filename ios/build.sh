@@ -94,7 +94,8 @@ nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
     -framework ImageIO \
     -framework UniformTypeIdentifiers \
     "${IOS_OBJECTS[@]}" \
-    -Wl,-u,_nclr_run_baseline_263 -Wl,-u,_nclr_run_baseline_263_abi "$STATIC_LIB" \
+    -Xlinker -u -Xlinker _nclr_run_baseline_263 \
+    -Xlinker -u -Xlinker _nclr_run_baseline_263_abi "$STATIC_LIB" \
     -o "$APP/$APP_NAME"
 
 # Optional second engine, linked and signed before the app bundle is sealed.
