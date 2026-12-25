@@ -375,7 +375,13 @@ def validate(data):
     v4 = doc.get("schema") in (4, 5, 6, 7, 8, 9, 10, 11)
     v5 = doc.get("schema") in (5, 6, 7, 8, 9, 10, 11)
     v6 = doc.get("schema") in (6, 7, 8, 9, 10, 11)
-    extra = {"worldgen", "render"} if v3 else set()
+    extra = {"worldgen", "render", "saved_tick_aliases"} if v3 else set()
+    saved = doc.get("saved_tick_aliases", {})
+    require(type(saved) is dict and len(saved) <= 2, "saved tick aliases")
+    for registry, aliases in saved.items():
+        require(registry in ("minecraft:block", "minecraft:fluid") and type(aliases) is dict
+                and len(aliases) <= 4096 and all(ident(a) and ident(b) and a != b
+                for a, b in aliases.items()), "saved tick alias")
     network = {"incoming_fields", "outgoing_fields", "registry_aliases"} if v3 else set()
     if v4:
         extra.update(("density", "lightmap"))

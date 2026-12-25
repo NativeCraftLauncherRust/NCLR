@@ -1,6 +1,14 @@
 //! Ordered registry identifier validation and aliasing shared with the NCLR runtime.
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Read-only, single-hop fallback for a missing saved identifier.
+pub fn resolve_saved_id(
+    aliases: Option<&BTreeMap<String, String>>, name: &str,
+    lookup: impl Fn(&str) -> Option<u32>,
+) -> Option<u32> {
+    lookup(name).or_else(|| lookup(aliases?.get(name)?))
+}
+
 pub fn valid_id(s: &str) -> bool {
     s.len() <= 128 && s.split_once(':').is_some_and(|(ns, path)| {
         !ns.is_empty() && !ns.contains('/')
@@ -41,6 +49,20 @@ pub fn apply_entries<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_ids_preserve_mods_and_separate_versions() {
+        let a = BTreeMap::from([("mod:old".into(), "mod:a".into())]);
+        let b = BTreeMap::from([("mod:old".into(), "mod:b".into())]);
+        let lookup = |s: &str| match s { "mod:a" => Some(1), "mod:b" => Some(2), _ => None };
+        assert_eq!(resolve_saved_id(Some(&a), "mod:old", lookup), Some(1));
+        assert_eq!(resolve_saved_id(Some(&b), "mod:old", lookup), Some(2));
+        assert_eq!(resolve_saved_id(None, "mod:old", lookup), None);
+        assert_eq!(resolve_saved_id(Some(&a), "mod:old", |s| {
+            if s == "mod:old" { Some(7) } else { panic!("native mod id replaced") }
+        }), Some(7));
+        let cycle = BTreeMap::from([("mod:a".into(), "mod:b".into()), ("mod:b".into(), "mod:a".into())]);
+        assert_eq!(resolve_saved_id(Some(&cycle), "mod:a", |_| None), None);
+    }
     #[test]
     fn opaque_payloads_survive_and_failures_are_atomic() {
         let mut entries = vec![("old:a".to_owned(), vec![10u8, 0, 255]), ("mod:b".to_owned(), vec![42])];

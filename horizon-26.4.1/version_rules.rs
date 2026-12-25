@@ -21,6 +21,14 @@ pub fn apply_registry_aliases<T>(wire: i32, registry: &str, entries: &mut [T], i
 }
 
 use registry_aliases::valid_id;
+
+/// Resolve an unknown saved tick id through the active core's admitted profile.
+/// Native mod ids take precedence. The disk representation remains unchanged.
+pub fn saved_tick_id(registry: &str, name: &str, lookup: impl Fn(&str) -> Option<u32>) -> Option<u32> {
+    registry_aliases::resolve_saved_id(
+        ACTIVE.get().and_then(|p| p.saved_tick_aliases.get(registry)), name, lookup,
+    )
+}
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Render {
@@ -87,6 +95,8 @@ struct Document {
     #[serde(default)]
     worldgen: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     core_protocol: i32,
+    #[serde(default)]
+    saved_tick_aliases: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default)]
     gameplay: Gameplay,
     #[serde(default)]
@@ -210,6 +220,7 @@ pub fn evaluate(name: &str, base: f64, args: [f64; 4], limit: f64) -> f64 {
 }
 #[derive(Default)]
 struct Profile {
+    saved_tick_aliases: BTreeMap<String, BTreeMap<String, String>>,
     names: Vec<String>,
     dispatch: Option<Dispatch>,
     render: Option<Render>,
@@ -280,6 +291,17 @@ impl Pending {
             return Err("unsupported version profile".into());
         }
         doc.gameplay.validate()?;
+        if doc.schema < 3 && !doc.saved_tick_aliases.is_empty() {
+            return Err("saved tick aliases require schema 3".into());
+        }
+        for (registry, aliases) in &doc.saved_tick_aliases {
+            if !matches!(registry.as_str(), "minecraft:block" | "minecraft:fluid")
+                || aliases.len() > 4096
+                || aliases.iter().any(|(a, b)| a == b || !valid_id(a) || !valid_id(b))
+            {
+                return Err("invalid saved tick aliases".into());
+            }
+        }
         for (key, chain) in &doc.density {
             if !valid_id(key)
                 || !(key.starts_with("minecraft:") || key.starts_with("nclr_runtime:"))
@@ -478,6 +500,7 @@ impl Pending {
         Ok(Self(
             Profile {
                 names: doc.logic_hooks,
+                saved_tick_aliases: doc.saved_tick_aliases,
                 dispatch: None,
                 render: doc.render,
                 gameplay: doc.gameplay,

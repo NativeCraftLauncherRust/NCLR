@@ -1,0 +1,18 @@
+--- a/crates/horizon-client/src/save.rs
++++ b/crates/horizon-client/src/save.rs
+@@ -2581,9 +2581,13 @@
+     }
+     if let Some(t) = tables {
+         extras.block_ticks = read_ticks(tag.get("block_ticks"), (x, z), |n| {
+-            t.block_ids.get(n).map(|&i| u32::from(i))
++            crate::version_rules::saved_tick_id("minecraft:block", n, |id| {
++                t.block_ids.get(id).map(|&i| u32::from(i))
++            })
+         });
+-        extras.fluid_ticks = read_ticks(tag.get("fluid_ticks"), (x, z), fluid_id);
++        extras.fluid_ticks = read_ticks(tag.get("fluid_ticks"), (x, z), |n| {
++            crate::version_rules::saved_tick_id("minecraft:fluid", n, fluid_id)
++        });
+     }
+     chunk.saved = Some(Arc::new(extras));
+ }

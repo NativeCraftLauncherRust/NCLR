@@ -41,3 +41,13 @@
 check-core-migration.py 会在每次准备后检查世界模拟、网络状态机、注册表、渲染主循环和存档流程的原生源码入口。该检查确认单核心源码树具备这些入口，同时保留它们由原生核心执行的事实。引擎包当前通过参数、协议布局、注册表快照、渲染后处理和存档兼容策略接入这些路径，尚未把需要线程、设备句柄、连接状态和持久化语义的完整主循环变成可独立替换的 .nclr 模块。
 
 - 存档迁移本轮把实际 FoodData/FoodRules 的 NBT 读写实现纳入共享引擎源码安装路径，仍由 Horizon 的 Compound 类型承载，未引入孤立包级 DTO。
+
+## 区块计划刻标识符兼容
+
+saved-tick-aliases.patch 接入真实区块加载流程。block_ticks 和 fluid_ticks 的原生查找失败后，使用当前核心已接纳的 .nclr profile 的 saved_tick_aliases 进行一次回退查找。原生可识别的模组 ID 优先使用。规则按 minecraft:block 和 minecraft:fluid 分组，每组最多 4096 项。旧包缺字段时沿用原行为。
+
+包作者可在 schema 3 至 11 的 profile 顶层提供该字段。例如 {"saved_tick_aliases":{"minecraft:block":{"example:old":"example:new"}}}。旧宿主拒绝新字段，需要先安装包含此支持的 IPA。ABI 12 至 14 baseline 包尚未支持此字段，本次未发布新包。
+
+本次将计划刻缺失 ID 的兼容规则移到包内。计划刻 NBT 解析、边界过滤、优先级处理、全部写入路径、世界 NBT 和完整区块编解码仍由原生核心执行。没有改写未知 Compound 字段，也没有增加任意 NBT 字节执行能力。每核心 OnceLock 生命周期限制仍存在，同进程任意换包尚未完成。
+
+验证覆盖字段接纳和拒绝、两个显式规则集隔离、模组 ID 优先、循环别名有限终止，以及对真实源码临时副本应用补丁并确认计划刻读写函数未变。尚未完成整个客户端类型检查、26.3 同等接入和 iOS 实机存档验证。未构建 IPA。
