@@ -88,6 +88,10 @@ def install(root, core):
     if symbol not in existing:
         with ios.open("ab") as f:
             f.write(("\n"+BRIDGE.replace("RUN_BASELINE",symbol)).encode())
+    # Both prepared clients consume the same reviewed simulation/network/render
+    # implementations, preserving each containing module's visibility and imports.
+    import runpy
+    runpy.run_path(str(HERE / "install-shared-core.py"))["install"](root)
 
 
 BRIDGE = """

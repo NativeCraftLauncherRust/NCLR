@@ -1,5 +1,6 @@
 """Audit native single-core entry points after NCLR patches are prepared."""
-import argparse, json
+import argparse, json, hashlib
+import runpy
 from pathlib import Path
 REQUIRED = {
  "world_simulation": ["crates/horizon-client/src/game.rs", "crates/horizon-world/src/lib.rs"],
@@ -19,4 +20,13 @@ for name, paths in REQUIRED.items():
 print(json.dumps({"root": str(root), "checks": report}, indent=2))
 if missing: raise SystemExit("Missing native core entry points:\n" + "\n".join(missing))
 print("Native core entry-point audit passed for", len(REQUIRED), "subsystems")
+shared = runpy.run_path(str(Path(__file__).with_name("install-shared-core.py")))["HERE"]
+rows = json.loads((shared / "manifest.json").read_text(encoding="utf8"))
+for row in rows:
+ source = root / row["path"]
+ content = source.read_bytes()
+ sibling = source.with_name("nclr_shared_" + row["shared"])
+ if row["shared"].encode() not in content or not sibling.is_file() or hashlib.sha256(sibling.read_bytes()).hexdigest() != row["content_sha256"]:
+  raise SystemExit("Missing shared native implementation: " + row["area"])
+print("Reviewed shared native implementations:", len(rows))
 
