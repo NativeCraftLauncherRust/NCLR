@@ -13,6 +13,20 @@ selector = selector.replace('NSBundle.mainBundle.privateFrameworksPath', 'testRo
 documents = section('static NSString *NCLRDocuments(void) {','/// A user-visible switch')
 documents = documents.replace('paths.firstObject ?: NSTemporaryDirectory()', 'testRoot()')
 profile = section('static BOOL NCLRValidProfile(', 'static void NCLRFetchProfile')
+instances = (
+    section('static NSString *NCLRString(id value) {', 'static NSString *NCLRDocuments(void) {')
+    + section('static void NCLRCreateDirectory(NSString *path) {','static NSString *NCLRReadAccountSecret')
+    + section('@interface NCLRVersion : NSObject', 'extern uint32_t horizon_ios_boot_stage')
+    + section('static BOOL NCLRValidInstanceFolder(', '@interface NCLRStore : NSObject')
+    + """@interface NCLRStore : NSObject
+@property(nonatomic, strong) NCLRVersion *selected;
+@end
+@implementation NCLRStore
+"""
+    + section('- (NSString *)versionsDirectory {','- (NSString *)configPath {')
+    + section('- (BOOL)prepareDirectoryForVersion:(NCLRVersion *)version {','- (BOOL)prepareRuntimeLinks {')
+    + "@end\n"
+)
 symbols = re.findall(r'^            "(\w+)",$', selector, re.M)
 assert len(symbols)==51
 driver = r'''
@@ -25,7 +39,7 @@ static int progress;
 void NCLRAssemblyProgress(int d,int t){progress=d+t;}
 int32_t nclr_glass_frame(const uint8_t *b,size_t n){return (int)n;}
 int32_t nclr_present_mod_panel(const uint8_t *i,size_t n,const uint8_t *b,size_t l){return (int)(n+l);}
-''' + selector + documents + profile + r'''
+''' + selector + documents + instances + profile + r'''
 int main(int argc, char **argv) {
     @autoreleasepool {
         NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
@@ -66,6 +80,37 @@ int main(int argc, char **argv) {
                     assert([[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] isEqual:v]);
                 }
             }
+            NSMutableSet *homes = [NSMutableSet set];
+            for (NSString *engine in @[@"26.3", @"26.4.1"]) {
+                assert(NCLRSelectFramework(engine));
+                for (NSString *name in @[@"A", @"B"]) {
+                    NCLRStore *store = [NCLRStore new];
+                    NCLRVersion *v = [NCLRVersion fromDictionary:@{@"identifier":name, @"name":name, @"gameVersion":engine}];
+                    store.selected = v;
+                    assert(v.useSharedKeymap && v.useSharedResources && !v.useSharedGameSettings);
+                    assert([store prepareDirectoryForVersion:v]);
+                    NSString *home = store.instanceDirectory;
+                    [homes addObject:home];
+                    assert([store.resourceHome isEqual:NCLRDocuments()]);
+                    assert([store.modsDirectory isEqual:[home stringByAppendingPathComponent:@"horizon-mods"]]);
+                    assert(!NCLRValidInstanceFolder(@"../A"));
+                    NSString *key = [home stringByAppendingPathComponent:@"keymap.json"];
+                    assert([[fm destinationOfSymbolicLinkAtPath:key error:nil] isEqual:@"../../keymap.json"]);
+                    v.useSharedKeymap = v.useSharedResources = NO;
+                    assert([store prepareDirectoryForVersion:v]);
+                    assert([store.resourceHome isEqual:home]);
+                    assert(![fm destinationOfSymbolicLinkAtPath:key error:nil]);
+                    assert([home writeToFile:key atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+                    v.useSharedKeymap = YES;
+                    assert([store prepareDirectoryForVersion:v]);
+                    v.useSharedKeymap = NO;
+                    assert([store prepareDirectoryForVersion:v]);
+                    assert([[NSString stringWithContentsOfFile:key encoding:NSUTF8StringEncoding error:nil] isEqual:home]);
+                    v.storageID = NSUUID.UUID.UUIDString;
+                    assert(![store prepareDirectoryForVersion:v]);
+                }
+            }
+            assert(homes.count == 4);
             assert(NCLRSelectFramework(@"26.3") && !NCLRActiveFramework());
             assert([NCLRLinkedGame isEqual:@"26.3"]);
             assert(![NCLRDocuments() hasSuffix:@"NCLR-26.4.1"]);
