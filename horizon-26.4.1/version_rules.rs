@@ -8,6 +8,18 @@ use std::{collections::BTreeMap, io::Read, path::Path, sync::OnceLock};
 use horizon_protocol::adapter::pre_config::pack_layouts::Fields;
 use horizon_world::worldgen::version_overlays::{self, Bundles};
 
+#[path = "registry_aliases.rs"]
+mod registry_aliases;
+
+/// Apply the active version package's aliases to one registry's ordered ids.
+/// The host adapts its registry entries to strings and retains payloads locally.
+pub fn apply_registry_aliases(wire: i32, registry: &str, ids: &mut [String]) -> Result<(), String> {
+    let Some(aliases) = protocol(wire).and_then(|p| p.registry_aliases.get(registry)) else {
+        return Ok(());
+    };
+    registry_aliases::apply(ids, aliases)
+}
+
 fn valid_id(s: &str) -> bool {
     s.len() <= 128
         && s.split_once(':').is_some_and(|(ns, path)| {
