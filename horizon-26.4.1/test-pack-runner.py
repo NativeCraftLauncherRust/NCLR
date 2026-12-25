@@ -1,0 +1,56 @@
+"""Compile and exercise the exact C routing predicates used by the iOS host."""
+import os
+import shlex
+import subprocess
+import tempfile
+from pathlib import Path
+
+repo = Path(__file__).resolve().parents[1]
+source = r'''
+#include <assert.h>
+#include "NCLRPackRunner.h"
+int main(void) {
+    const char *baseline[] = {"runtime-v12.nclr", "runtime-v13.nclr",
+        "runtime-v14.nclr", "runtime-v12.hmod", "runtime-v13.hmod"};
+    for (unsigned i = 0; i < sizeof baseline / sizeof baseline[0]; ++i) {
+        assert(nclr_pack_uses_baseline_runner(baseline[i]));
+        assert(!nclr_pack_uses_version_runner(baseline[i]));
+    }
+    assert(nclr_pack_uses_version_runner("runtime.nclr"));
+    for (int abi = 2; abi <= 11; ++abi) {
+        char name[32];
+        __builtin_snprintf(name, sizeof name, "runtime-v%d.nclr", abi);
+        assert(nclr_pack_uses_version_runner(name));
+        assert(!nclr_pack_uses_baseline_runner(name));
+    }
+    const char *invalid[] = {0, "runtime-v1.nclr", "runtime-v02.nclr",
+        "runtime-vx.nclr", "runtime-v15.hmod", "runtime-v15.nclr",
+        "../runtime-v12.nclr", "runtime-v12.nclr.bak", "runtime-v.nclr"};
+    for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
+        assert(!nclr_pack_uses_baseline_runner(invalid[i]));
+        assert(!nclr_pack_uses_version_runner(invalid[i]));
+    }
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory() as td:
+    root = Path(td)
+    (root / 'test.c').write_text(source, encoding='utf8')
+    exe = root / 'test.exe'
+    compiler = os.environ.get('CC', 'cc')
+    try:
+        subprocess.run(shlex.split(compiler) + ['-std=c11', '-Wall', '-Wextra', '-Werror',
+                        '-I', str(repo / 'ios'), str(root / 'test.c'), '-o', str(exe)], check=True)
+    except FileNotFoundError:
+        # Keep portable source invariants useful on Windows machines without a C toolchain.
+        header = (repo / 'ios/NCLRPackRunner.h').read_text(encoding='utf8')
+        main = (repo / 'ios/main_l1.m').read_text(encoding='utf8')
+        assert 'nclr_pack_uses_baseline_runner(packName)' in main
+        assert 'nclr_pack_uses_version_runner(packName)' in main
+        for name in ('runtime-v12.nclr', 'runtime-v13.nclr', 'runtime-v14.nclr',
+                     'runtime-v12.hmod', 'runtime-v13.hmod', 'runtime.nclr'):
+            assert name in header
+        print('PASS iOS pack-runner source invariants (C compiler unavailable)')
+    else:
+        subprocess.run([str(exe)], check=True)
+        print('PASS exact iOS pack-runner routing for ABI 1–14, legacy suffixes and invalid names')

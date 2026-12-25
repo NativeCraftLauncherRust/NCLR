@@ -68,6 +68,7 @@ static void NCLRInviteAction(uint32_t number, bool share) {
 }
 
 #import <dlfcn.h>
+#import "NCLRPackRunner.h"
 extern void NCLRAssemblyProgress(int, int);
 extern int32_t nclr_glass_frame(const uint8_t *, size_t);
 extern int32_t nclr_present_mod_panel(const uint8_t *, size_t, const uint8_t *, size_t);
@@ -7993,9 +7994,11 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     int result;
     if (loading.runtimePath.length) {
         typedef int (*RunPack)(const char *, const char *, const char *);
-        RunPack run = [@[@"runtime-v12.hmod", @"runtime-v13.hmod", @"runtime-v14.nclr"] containsObject:loading.runtimePath.lastPathComponent]
+        const char *packName = loading.runtimePath.lastPathComponent.UTF8String;
+        RunPack run = nclr_pack_uses_baseline_runner(packName)
             ? (RunPack)NCLREngineSymbol("nclr_run_baseline_264", (void *)&nclr_run_baseline_263)
-            : (RunPack)NCLREngineSymbol("nclr_run_version_pack_v1", NULL);
+            : (nclr_pack_uses_version_runner(packName)
+                ? (RunPack)NCLREngineSymbol("nclr_run_version_pack_v1", NULL) : NULL);
         result = run ? run(resources.UTF8String, game.UTF8String, loading.runtimePath.fileSystemRepresentation) : 4;
     } else {
         result = horizon_ios_run(resources.UTF8String, game.UTF8String);
