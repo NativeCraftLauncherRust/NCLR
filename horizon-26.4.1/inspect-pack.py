@@ -89,6 +89,28 @@ def ident(value):
             and not set(value.split(":")[1].split("/")) & {"", ".", ".."})
 
 
+def noise(value):
+    count = value.get("octave_count", 1)
+    amp = value.get("base_amplitude", 1)
+    mods = value.get("amplitude_modifiers", [])
+    norm = value.get("normalize", True)
+    require(integer(value.get("base_octave"), -32, 32) and integer(count, 1, 32) and
+            number(amp, 1e6) and amp >= 1e-5 and (type(norm) is bool or norm == "legacy") and
+            type(mods) is list and len(mods) in (0, count) and all(number(m, 1e6) for m in mods), "noise definition")
+
+
+def samplers(doc):
+    gpu = doc.get("gpu_sampler", ["linear", "linear", "clamp"])
+    require(type(gpu) is list and len(gpu) == 3 and all(f in ("nearest", "linear") for f in gpu[:2])
+            and gpu[2] in ("clamp", "mirror", "repeat"), "GPU sampler")
+    tables = doc.get("octave_samplers", {})
+    require(type(tables) is dict and len(tables) <= 32, "octave samplers")
+    for key, settings in tables.items():
+        require(key.startswith("nclr_runtime:") and key in doc.get("worldgen", {}).get("noises", {}) and
+                type(settings) is list and len(settings) == 3 and number(settings[0], 4) and settings[0] >= .125
+                and number(settings[1], 2) and settings[1] >= .5 and integer(settings[2], 0, 2**32-1), key)
+
+
 def overlays(doc):
     world = doc.get("worldgen", {})
     require(type(world) is dict and world.keys() <= BUNDLES, "worldgen")
@@ -97,6 +119,8 @@ def overlays(doc):
         for key, value in rows.items():
             require(ident(key) and (key.startswith("minecraft:") or
                     (name != "biomes" and key.startswith("nclr_runtime:"))) and type(value) is dict, key)
+            if name == "noises":
+                noise(value)
     json.dumps(world, allow_nan=False)
     render = doc.get("render", {})
     require(type(render) is dict and render.keys() <= {"matrix", "sky", "cloud", "distance"}, "render")
@@ -202,10 +226,10 @@ def validate(data):
     require(len(data) <= LIMIT, "oversize profile")
     doc = json.loads(data.decode("utf8"), object_pairs_hook=unique)
     require(type(doc) is dict, "profile")
-    v3 = doc.get("schema") in (3, 4, 5, 6)
-    v4 = doc.get("schema") in (4, 5, 6)
-    v5 = doc.get("schema") in (5, 6)
-    v6 = doc.get("schema") == 6
+    v3 = doc.get("schema") in (3, 4, 5, 6, 7)
+    v4 = doc.get("schema") in (4, 5, 6, 7)
+    v5 = doc.get("schema") in (5, 6, 7)
+    v6 = doc.get("schema") in (6, 7)
     extra = {"worldgen", "render"} if v3 else set()
     network = {"incoming_fields", "outgoing_fields", "registry_aliases"} if v3 else set()
     if v4:
@@ -220,8 +244,12 @@ def validate(data):
         network.add("compression")
         filters(doc)
     overlays(doc)
+    if doc.get("schema") == 7:
+        extra.update(("gpu_sampler", "octave_samplers"))
+        network.add("run_codec")
+        samplers(doc)
     require(doc.keys() <= extra | {"schema", "core_protocol", "gameplay", "protocols"}, "schema")
-    require(integer(doc.get("schema"), 2, 6) and integer(doc.get("core_protocol"), 779, 779), "core")
+    require(integer(doc.get("schema"), 2, 7) and integer(doc.get("core_protocol"), 779, 779), "core")
     validate_rules(doc.get("gameplay", {}))
     rows = doc.get("protocols", [])
     require(type(rows) is list and len(rows) <= 128, "protocols")
@@ -231,6 +259,13 @@ def validate(data):
             "local_chunk_center", "incoming", "outgoing", "incoming_swaps", "outgoing_swaps"}, "protocol fields")
         p = row.get("wire")
         compatible = "same_layout_as" in row
+        if "run_codec" in row:
+            codec = row["run_codec"]
+            require(compatible and "compression" not in row and type(codec) is list and len(codec) == 2
+                    and integer(codec[0], 3, 16) and type(codec[1]) is list and len(codec[1]) <= 4, "run codec")
+            for step in codec[1]:
+                require(type(step) is list and len(step) == 2 and step[0] in ("delta", "xor")
+                        and integer(step[1], 1, 64), "byte filter")
         if "compression" in row:
             mode = row["compression"]
             require(compatible and type(mode) is list and len(mode) == 2 and
@@ -284,6 +319,9 @@ def inspect(data):
         if ENTRY.replace("v2", "v6") in names:
             entry = ENTRY.replace("v2", "v6")
             abi = 6
+        if ENTRY.replace("v2", "v7") in names:
+            entry = ENTRY.replace("v2", "v7")
+            abi = 7
         if abi == 2:
             entry = ENTRY
         require(not any(n != entry and n.lower().startswith("assets/nclr_runtime/runtime-") for n in names), "unknown ABI")

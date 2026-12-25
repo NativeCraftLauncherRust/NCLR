@@ -138,3 +138,25 @@
  }
  
  impl Post {
+@@ -452,10 +453,19 @@
+                 }
+             }
+         };
++        let (mag, min, edge) = horizon_world::worldgen::version_overlays::sampler();
++        let filter = |nearest| if nearest { wgpu::FilterMode::Nearest } else { wgpu::FilterMode::Linear };
++        let address = match edge {
++            1 => wgpu::AddressMode::Repeat,
++            2 => wgpu::AddressMode::MirrorRepeat,
++            _ => wgpu::AddressMode::ClampToEdge,
++        };
+         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+             label: Some("Horizon post"),
+-            mag_filter: wgpu::FilterMode::Linear,
+-            min_filter: wgpu::FilterMode::Linear,
++            mag_filter: filter(mag),
++            min_filter: filter(min),
++            address_mode_u: address,
++            address_mode_v: address,
+             ..Default::default()
+         });
+         Self {

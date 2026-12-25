@@ -54,6 +54,9 @@ const LIMIT: u64 = 256 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
+    gpu_sampler: Option<(String, String, String)>,
+    #[serde(default)]
+    octave_samplers: version_overlays::Octaves,
     gpu_kernel: Option<[f32; 9]>,
     #[serde(default)]
     warped_noise: version_overlays::Warps,
@@ -162,6 +165,7 @@ pub struct Protocol {
     wire: i32,
     framing: Option<String>,
     compression: Option<(String, u8)>,
+    run_codec: Option<(u8, Vec<(String, u8)>)>,
     #[serde(default)]
     pub(crate) registry_aliases: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default)]
@@ -204,7 +208,8 @@ impl Pending {
     fn parse(data: &[u8]) -> Result<Self, String> {
         let doc: Document =
             serde_json::from_slice(data).map_err(|e| format!("version profile: {e}"))?;
-        if !matches!(doc.schema, 2 | 3 | 4 | 5 | 6)
+        if !matches!(doc.schema, 2 | 3 | 4 | 5 | 6 | 7)
+            || (doc.schema < 7 && (doc.gpu_sampler.is_some() || !doc.octave_samplers.is_empty()))
             || (doc.schema < 6 && (doc.gpu_kernel.is_some() || !doc.warped_noise.is_empty()))
             || (doc.schema < 5 && (!doc.noise_layers.is_empty() || !doc.gpu_post.is_empty()))
             || (doc.schema < 4 && (!doc.density.is_empty() || !doc.lightmap.is_empty()))
@@ -240,9 +245,20 @@ impl Pending {
                 return Err("invalid noise id".into());
             }
         }
+        for key in doc.octave_samplers.keys() {
+            if !key.starts_with("nclr_runtime:")
+                || !doc
+                    .worldgen
+                    .get("noises")
+                    .is_some_and(|n| n.contains_key(key))
+            {
+                return Err("missing version noise".into());
+            }
+        }
         let algorithms = version_overlays::Algorithms::checked(doc.density, doc.lightmap)?
             .extend(doc.noise_layers, doc.gpu_post)?
-            .filters(doc.gpu_kernel, doc.warped_noise)?;
+            .filters(doc.gpu_kernel, doc.warped_noise)?
+            .native(doc.gpu_sampler, doc.octave_samplers)?;
         if let Some(r) = &doc.render {
             if ![r.distance, r.sky, r.cloud]
                 .iter()
@@ -282,6 +298,10 @@ impl Pending {
                     || !value.is_object()
                 {
                     return Err("invalid worldgen entry".into());
+                }
+                if doc.schema >= 7 && name == "noises" {
+                    horizon_world::worldgen::decode_noise(&value.to_string())
+                        .map_err(|_| format!("invalid noise {id}"))?;
                 }
                 bundles
                     .entry(name.clone())
@@ -343,10 +363,16 @@ impl Pending {
                 layouts.framing(p.wire, mode)?;
             }
             if let Some((codec, level)) = &p.compression {
-                if doc.schema != 6 {
+                if doc.schema < 6 {
                     return Err("compression requires ABI 6".into());
                 }
                 layouts.set_compression(p.wire, codec, *level)?;
+            }
+            if let Some((min, steps)) = &p.run_codec {
+                if doc.schema != 7 || p.compression.is_some() {
+                    return Err("conflicting compression profile".into());
+                }
+                layouts.set_runs(p.wire, *min, steps)?;
             }
             if fields {
                 layouts.fields(
@@ -381,7 +407,9 @@ impl Pending {
     pub fn read(path: &Path) -> Result<Option<Self>, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-        let abi = if path.ends_with("runtime-v6.hmod") {
+        let abi = if path.ends_with("runtime-v7.hmod") {
+            7
+        } else if path.ends_with("runtime-v6.hmod") {
             6
         } else if path.ends_with("runtime-v5.hmod") {
             5
@@ -394,7 +422,9 @@ impl Pending {
         } else {
             1
         };
-        let entry = if abi == 6 {
+        let entry = if abi == 7 {
+            "assets/nclr_runtime/runtime-v7.json"
+        } else if abi == 6 {
             "assets/nclr_runtime/runtime-v6.json"
         } else if abi == 5 {
             "assets/nclr_runtime/runtime-v5.json"

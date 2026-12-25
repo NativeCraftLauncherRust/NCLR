@@ -1,0 +1,69 @@
+--- a/crates/horizon-core/src/noise/normal.rs
++++ b/crates/horizon-core/src/noise/normal.rs
+@@ -68,10 +68,18 @@
+     octaves: Vec<OctaveInfo>,
+     normalization_factor: f64,
+     range: [f32; 2],
++    pack_octaves: Option<(f64, f64, u32)>,
+ }
+ impl NormalNoise {
+     pub fn builder() -> NormalNoiseBuilder {
+         NormalNoiseBuilder::default()
++    }
++    /// Override the two seeded Perlin stacks without changing amplitude bounds.
++    pub fn with_pack_octaves(mut self, scale: f64, ratio: f64, salt: u32) -> Self {
++        if (0.125..=4.0).contains(&scale) && (0.5..=2.0).contains(&ratio) {
++            self.pack_octaves = Some((scale, ratio, salt));
++        }
++        self
+     }
+     pub fn octaves(&self) -> &[OctaveInfo] {
+         &self.octaves
+@@ -89,14 +97,19 @@
+         let second = random.fork_positional();
+         let mut builder = NoiseStack::builder();
+         for octave in &self.octaves {
+-            let name = octave.seed();
++            let (scale, ratio, salt) = self.pack_octaves.unwrap_or((1.0, 1.018_126_888_217_522_7, 0));
++            let mut name = octave.seed();
++            if salt != 0 {
++                name.push_str(&format!("_nclr_{salt}"));
++            }
++            let frequency = octave.frequency * scale;
+             let a = PerlinNoise::new(&mut first.from_hash_of(&name));
+             let b = PerlinNoise::new(&mut second.from_hash_of(&name));
+             let amplitude = (self.normalization_factor * octave.amplitude) as f32;
+-            builder.add(Arc::new(a), octave.frequency, amplitude);
++            builder.add(Arc::new(a), frequency, amplitude);
+             builder.add(
+                 Arc::new(b),
+-                octave.frequency * 1.018_126_888_217_522_7,
++                frequency * ratio,
+                 amplitude,
+             );
+         }
+@@ -234,6 +247,7 @@
+             return Err(NoiseBuildError::InvertedRange);
+         }
+         Ok(NormalNoise {
++            pack_octaves: None,
+             parameters: self.clone(),
+             octaves,
+             normalization_factor: factor,
+--- a/crates/horizon-world/src/worldgen/density.rs
++++ b/crates/horizon-world/src/worldgen/density.rs
+@@ -196,9 +196,11 @@
+         };
+         for (name, json) in noises {
+             let name = identifier(name)?;
+-            let noise = loader
+-                .graph
+-                .register_noise(name.clone(), decode_noise(json)?)?;
++            let mut definition = decode_noise(json)?;
++            if let Some((scale, ratio, salt)) = crate::worldgen::version_overlays::octaves(&name, json) {
++                definition = definition.with_pack_octaves(scale, ratio, salt);
++            }
++            let noise = loader.graph.register_noise(name.clone(), definition)?;
+             loader.noises.insert(name, noise);
+         }
+         for (name, json) in densities {

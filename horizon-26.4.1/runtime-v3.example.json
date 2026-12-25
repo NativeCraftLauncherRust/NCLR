@@ -3,7 +3,7 @@
   "core_protocol": 779,
   "worldgen": {
     "noises": {
-      "nclr_runtime:example": {"firstOctave": -6, "amplitudes": [1.0, 0.5]}
+      "nclr_runtime:example": {"base_octave": -6, "octave_count": 2, "amplitude_modifiers": [1.0, 0.5]}
     }
   },
   "render": {

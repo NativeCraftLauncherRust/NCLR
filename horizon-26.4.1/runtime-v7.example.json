@@ -1,0 +1,13 @@
+{
+  "schema": 7,
+  "core_protocol": 779,
+  "gpu_sampler": ["nearest", "linear", "clamp"],
+  "worldgen": {
+    "noises": {
+      "nclr_runtime:ridge": {"base_octave": -6, "octave_count": 3, "amplitude_modifiers": [1, 0.5, 0.25]}
+    }
+  },
+  "octave_samplers": {"nclr_runtime:ridge": [0.75, 1.125, 42]},
+  "noise_layers": {"minecraft:overworld": [["ridge", "nclr_runtime:ridge", 1, 0, 0.015]]},
+  "protocols": [{"wire": 800, "same_layout_as": 779, "label": "fixture", "run_codec": [3, [["delta", 1], ["xor", 4]]]}]
+}

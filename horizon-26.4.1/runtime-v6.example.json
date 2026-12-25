@@ -4,9 +4,9 @@
   "gpu_kernel": [0, -0.1, 0, -0.1, 1.4, -0.1, 0, -0.1, 0],
   "worldgen": {
     "noises": {
-      "nclr_runtime:base": {"firstOctave": -5, "amplitudes": [1, 0.5]},
-      "nclr_runtime:dx": {"firstOctave": -7, "amplitudes": [1]},
-      "nclr_runtime:dz": {"firstOctave": -6, "amplitudes": [1]}
+      "nclr_runtime:base": {"base_octave": -5, "octave_count": 2, "amplitude_modifiers": [1, 0.5]},
+      "nclr_runtime:dx": {"base_octave": -7, "octave_count": 1, "amplitude_modifiers": [1]},
+      "nclr_runtime:dz": {"base_octave": -6, "octave_count": 1, "amplitude_modifiers": [1]}
     }
   },
   "warped_noise": {

@@ -1,6 +1,8 @@
 //! Per-release play packet numbering. Packet bodies still use the checked
 //! codec for the selected wire protocol. Only new wire aliases may opt into fixed outer lengths.
 use super::{number, profile};
+#[path = "pack_runs.rs"]
+pub(crate) mod pack_runs;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -259,6 +261,31 @@ pub(crate) fn compression(wire: i32) -> Option<crate::frame::PackCompression> {
     ACTIVE.get()?.4.get(&wire).copied()
 }
 impl Layouts {
+    pub fn set_runs(&mut self, wire: i32, min: u8, steps: &[(String, u8)]) -> Result<(), String> {
+        if !self.2.contains_key(&wire) || !(3..=16).contains(&min) || steps.len() > 4 {
+            return Err("invalid run codec".into());
+        }
+        let mut filters = [0i8; 4];
+        for (slot, (op, stride)) in filters.iter_mut().zip(steps) {
+            if !(1..=64).contains(stride) {
+                return Err("invalid stride".into());
+            }
+            *slot = match op.as_str() {
+                "delta" => *stride as i8,
+                "xor" => -(*stride as i8),
+                _ => return Err("invalid byte filter".into()),
+            };
+        }
+        self.4.insert(
+            wire,
+            crate::frame::PackCompression {
+                wrapped: false,
+                level: 0,
+                runs: Some((min, filters)),
+            },
+        );
+        Ok(())
+    }
     pub fn set_compression(&mut self, wire: i32, codec: &str, level: u8) -> Result<(), String> {
         if !self.2.contains_key(&wire)
             || !(1..=9).contains(&level)
@@ -271,6 +298,7 @@ impl Layouts {
             crate::frame::PackCompression {
                 wrapped: codec == "zlib",
                 level,
+                runs: None,
             },
         );
         Ok(())

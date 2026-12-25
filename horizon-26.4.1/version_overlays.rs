@@ -3,6 +3,7 @@ pub type Bundles = BTreeMap<String, BTreeMap<String, String>>;
 use serde_json::{Value, json};
 pub type Density = BTreeMap<String, Vec<(String, Value)>>;
 // source, horizontal warp sources, frequency, displacement, gain, octaves, persistence
+pub type Octaves = BTreeMap<String, (f64, f64, u32)>;
 pub type Warps = BTreeMap<String, (String, String, String, f64, f64, f64, u8, f64)>;
 pub type Layers = BTreeMap<String, Vec<(String, String, f64, f64, f64)>>;
 pub type Light = Vec<(String, f32)>;
@@ -10,6 +11,8 @@ pub type Light = Vec<(String, f32)>;
 pub struct Algorithms {
     density: Density,
     light: Light,
+    sampler: (bool, bool, u8),
+    octaves: Octaves,
     kernel: Option<[f32; 9]>,
     warps: Warps,
     layers: Layers,
@@ -109,6 +112,38 @@ impl Algorithms {
         }
         self.kernel = kernel;
         self.warps = warps;
+        Ok(self)
+    }
+    pub fn native(
+        mut self,
+        sampler: Option<(String, String, String)>,
+        octaves: Octaves,
+    ) -> Result<Self, String> {
+        if let Some((mag, min, edge)) = sampler {
+            let filter = |s: &str| match s {
+                "linear" => Ok(false),
+                "nearest" => Ok(true),
+                _ => Err("invalid sampler filter"),
+            };
+            self.sampler = (
+                filter(&mag)?,
+                filter(&min)?,
+                match edge.as_str() {
+                    "clamp" => 0,
+                    "repeat" => 1,
+                    "mirror" => 2,
+                    _ => return Err("invalid address mode".into()),
+                },
+            );
+        }
+        if octaves.len() > 32
+            || octaves
+                .values()
+                .any(|(s, r, _)| !(0.125..=4.).contains(s) || !(0.5..=2.).contains(r))
+        {
+            return Err("invalid octave sampler".into());
+        }
+        self.octaves = octaves;
         Ok(self)
     }
     fn terrain(&self, bundle: &mut BTreeMap<String, String>) {
@@ -270,6 +305,14 @@ fn convolution(mut source: String, kernel: Option<[f32; 9]>) -> String {
     }
     source.push_str("return vec4<f32>(clamp(acc, vec3<f32>(0.0), vec3<f32>(1.0)), base.a);\n}\n");
     source
+}
+pub fn sampler() -> (bool, bool, u8) {
+    ACTIVE.get().map(|(_, a)| a.sampler).unwrap_or_default()
+}
+pub(super) fn octaves(name: &str, raw: &str) -> Option<(f64, f64, u32)> {
+    let (bundles, a) = ACTIVE.get()?;
+    let settings = a.octaves.get(name)?;
+    (bundles.get("noises")?.get(name)? == raw).then_some(*settings)
 }
 pub fn post_shader(source: String) -> String {
     match ACTIVE.get() {

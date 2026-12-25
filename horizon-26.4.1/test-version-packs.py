@@ -122,10 +122,25 @@ for i, bad in enumerate(["bad","a:../x","a:",0,65,-3,5,1.1]):
     bad_v6.append(document(schema=6, warped_noise={"minecraft:overworld":args}))
 for mode in [["zlib",0],["deflate",10],["unknown",1],["zlib",True],["deflate"]]:
     bad_v6.append(document(schema=6, protocols=[dict(alias, compression=mode)]))
-for name, data in [(v6,b) for b in bad_v6] + [(v5,b) for b in bad_v5] + [(v4,b) for b in bad_v4] + [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
+v7 = entry.replace("v2", "v7")
+example7 = (HERE / "runtime-v7.example.json").read_bytes()
+assert inspect(sample(example7, v7)) == 7
+bad_v6.extend([example7, document(schema=6, gpu_sampler=["linear","nearest","clamp"]),
+               document(schema=6, protocols=[dict(alias, run_codec=[3, []])])])
+bad_v7 = [example6, document(schema=7, gpu_sampler=["linear","nearest","border"]),
+          document(schema=7, octave_samplers={"nclr_runtime:a":[1,1,0]}),
+          document(schema=7, protocols=[{"wire":779,"run_codec":[3,[]]}]),
+          document(schema=7, protocols=[dict(alias, compression=["zlib",1], run_codec=[3,[]])])]
+for args in [[2,[]],[17,[]],[3,[["bad",1]]],[3,[["xor",0]]],[3,[["delta",65]]],[3,[["xor",1]]*5]]:
+    bad_v7.append(document(schema=7, protocols=[dict(alias, run_codec=args)]))
+for a,b in [(b"base_octave",b"firstOctave"),(b"0.75",b"0.01"),(b"1.125",b"3.0"),
+            (b"42",b"-1"),(b'"octave_count": 3',b'"octave_count": 2')]:
+    assert a in example7
+    bad_v7.append(example7.replace(a,b))
+for name, data in [(v7,b) for b in bad_v7] + [(v6,b) for b in bad_v6] + [(v5,b) for b in bad_v5] + [(v4,b) for b in bad_v4] + [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
     try:
         inspect(sample(data,name))
     except ValueError:
         continue
     raise AssertionError(data[:128])
-print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)+len(bad_v6)} refusals")
+print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)+len(bad_v6)+len(bad_v7)} refusals")

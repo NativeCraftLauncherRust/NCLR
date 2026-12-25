@@ -1,6 +1,6 @@
 --- a/crates/horizon-protocol/src/frame.rs
 +++ b/crates/horizon-protocol/src/frame.rs
-@@ -76,6 +76,17 @@
+@@ -76,6 +76,18 @@
  /// Like [`contents`], but clears and writes into `out` so callers can reuse
  /// the allocation across packets.
  pub fn contents_into(body: &[u8], threshold: Option<usize>, out: &mut Vec<u8>) -> Result<()> {
@@ -9,6 +9,7 @@
 +
 +#[derive(Clone, Copy, PartialEq, Eq)]
 +pub(crate) struct PackCompression {
++    pub(crate) runs: Option<(u8, [i8; 4])>,
 +    pub(crate) wrapped: bool,
 +    pub(crate) level: u8,
 +}
@@ -18,16 +19,20 @@
      check_body_size(body, threshold)?;
      out.clear();
      match threshold {
-@@ -101,7 +112,7 @@
+@@ -101,7 +113,11 @@
              // little over the body's length.
              out.reserve(body.len() + (body.len() >> 10) + 72);
              write_varint(out, body.len() as i32);
 -            deflate_into(body, out)?;
-+            deflate_into(body, out, mode)?;
++            if let Some((min, steps)) = mode.and_then(|m| m.runs) {
++                crate::adapter::pre_config::pack_layouts::pack_runs::encode(body, out, min, steps);
++            } else {
++                deflate_into(body, out, mode)?;
++            }
          }
      }
      if out.len() > MAX_FRAME {
-@@ -118,14 +129,19 @@
+@@ -118,14 +134,19 @@
      /// This thread's zlib compressor, reset for each packet. A new one per
      /// packet allocated and cleared zlib's window and hash tables (some
      /// 300 KiB) every time, which cost more than compressing a small packet.
@@ -41,7 +46,7 @@
 +fn deflate_into(body: &[u8], out: &mut Vec<u8>, mode: Option<PackCompression>) -> Result<()> {
      DEFLATER.with_borrow_mut(|deflater| {
 -        let z = deflater.get_or_insert_with(|| Compress::new(Compression::new(2), true));
-+        let mode = mode.unwrap_or(PackCompression { wrapped: true, level: 2 });
++        let mode = mode.unwrap_or(PackCompression { runs: None, wrapped: true, level: 2 });
 +        if deflater.as_ref().is_some_and(|(old, _)| *old != mode) {
 +            *deflater = None;
 +        }
@@ -50,7 +55,7 @@
          z.reset();
          let start = z.total_in();
          // ZlibEncoder's calls: the whole input without a flush, then finish.
-@@ -187,8 +203,8 @@
+@@ -187,8 +208,8 @@
  }
  impl Inflater {
      /// The zlib stream at the front of `input`, which must hold exactly `size` bytes.
@@ -61,7 +66,7 @@
          // One byte more than declared: a longer stream fills it. Reserved as the output grows, not
          // all at once: a few bytes declaring 8 MiB would otherwise allocate 8 MiB per frame.
          // DEFLATE expands at most about 1032:1.
-@@ -233,6 +249,11 @@
+@@ -233,6 +254,11 @@
  
  /// `CompressionDecoder`: the body of a frame, inflated when its data length says so.
  pub fn body(frame: &[u8], threshold: Option<usize>, inflater: &mut Inflater) -> Result<Body> {
@@ -73,16 +78,21 @@
      let Some(threshold) = threshold else {
          return Ok(Body::Plain(0));
      };
-@@ -253,7 +274,7 @@
+@@ -252,8 +278,12 @@
+             "Badly compressed packet - size of {size} is larger than protocol maximum"
          )));
      }
++    if let Some((min, steps)) = mode.and_then(|m| m.runs) {
++        return crate::adapter::pre_config::pack_layouts::pack_runs::decode(
++            &frame[r.position()..], size, min, steps).map(Body::Inflated);
++    }
      inflater
 -        .inflate(&frame[r.position()..], size)
 +        .inflate(&frame[r.position()..], size, mode.is_none_or(|m| m.wrapped))
          .map(Body::Inflated)
  }
  
-@@ -471,3 +492,21 @@
+@@ -471,3 +501,21 @@
          assert_eq!(decompress(frame, Some(256)).unwrap(), body);
      }
  }
@@ -92,8 +102,8 @@
 +fn pack_compression_transitions() {
 +    let mut decoder = Inflater::default();
 +    let mut out = Vec::new();
-+    for mode in [None, Some(PackCompression { wrapped: false, level: 1 }),
-+                 Some(PackCompression { wrapped: true, level: 9 }), None] {
++    for mode in [None, Some(PackCompression { runs: Some((3, [1,-4,0,0])), wrapped:false, level:0 }), Some(PackCompression { runs: None, wrapped: false, level: 1 }),
++                 Some(PackCompression { runs: None, wrapped: true, level: 9 }), None] {
 +        let packet = vec![42u8; 4096];
 +        pack_contents(&packet, Some(32), &mut out, mode).unwrap();
 +        let Body::Inflated(bytes) = pack_body(&out, Some(32), &mut decoder, mode).unwrap()
