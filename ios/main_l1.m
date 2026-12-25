@@ -7720,12 +7720,8 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     launcherWindow.hidden = YES;
     CADisplayLink *display = [CADisplayLink displayLinkWithTarget:cadence selector:@selector(displayTick:)];
     cadence.display = display;
-    [cadence refreshDisplay:nil];
-    for (NSNotificationName name in @[NSProcessInfoPowerStateDidChangeNotification,
-                                      UIApplicationDidBecomeActiveNotification]) {
-        [NSNotificationCenter.defaultCenter addObserver:cadence selector:@selector(refreshDisplay:)
-                                                  name:name object:nil];
-    }
+    display.preferredFrameRateRange = highRefresh ? CAFrameRateRangeMake(80, 120, 120)
+                                                 : CAFrameRateRangeMake(30, 60, 60);
     [display addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     NCLRInputPreferences *input = NCLRInputPreferences.shared;
     NCLRActiveGame = cadence;
@@ -8238,7 +8234,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     NSData *identity = NCLRGameIdentity(account, token);
     if (NCLRActiveGame) {
         NSString *home = NCLRStore.shared.instanceDirectory;
-        if (![NCLRActiveGame.gameIdentity isEqual:identity] ||
+        if (![NCLRRunningInstanceID isEqual:NCLRStore.shared.selected.storageID] ||
             ![NSFileManager.defaultManager changeCurrentDirectoryPath:home]) {
             [self showLaunchError:@"无法恢复此实例。请选回原实例，或重新打开应用。"];
             return;
