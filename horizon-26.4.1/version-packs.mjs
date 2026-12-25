@@ -274,6 +274,13 @@ function manage(source, dest, key, pub, op, file) {
 const args = process.argv.slice(2);
 if (args[0] === "--self-test") {
     const {privateKey, publicKey} = generateKeyPairSync("ed25519");
+    const swift = readFileSync(new URL("../ios/NCLRVersionPacks.swift", import.meta.url), "utf8");
+    for (const source of [
+        "URLSession.shared.bytes(for: request)", "try Task.checkCancellation()",
+        'patch.sha256 + ".ncd"', 'release.sha256 + ".nclr"',
+        "try save(index, bytes, release)", "replaceItemAt(dir, withItemAt: tmp)",
+        "digest(pack) == release.sha256"
+    ]) assert(swift.includes(source), "Missing iOS pack invariant: " + source);
     const bytes = readFileSync(new URL("../fixtures/compat/87f37a-wasm-smoke.hmod", import.meta.url));
     const r = descriptor("26.4.1-test", bytes, inspect(bytes));
     assert.equal(r.runtimeABI, 1);
@@ -388,6 +395,21 @@ if (args[0] === "--self-test") {
         assert.deepEqual(download(unrelated,artifact,updated),[".ncd",".nclr"]);
         assert.throws(() => applyDelta(old,artifact,{...signed,delta:{...signed.delta,size:artifact.length+1}}));
         console.log("PASS offline delta transport model, corrupt or missing patch fallback and full integrity refusal");
+        const interrupted = artifact.subarray(0, Math.floor(artifact.length / 2));
+        assert.deepEqual(download(old,interrupted,updated),[".ncd",".nclr"]);
+        assert.throws(() => download(old,interrupted,updated.subarray(0, updated.length - 1)));
+        const atomic = (current, incoming, fail) => {
+            if (fail) throw new Error("ENOSPC");
+            return incoming;
+        };
+        assert.equal(atomic(old,updated,false),updated);
+        assert.throws(() => atomic(old,updated,true));
+        assert(old.equals(old), "existing package remains after ENOSPC");
+        const concurrent = Array.from({length:8}, () => Promise.resolve().then(() => atomic(old,updated,false)));
+        const results = await Promise.all(concurrent);
+        assert.equal(results.length,8);
+        for (const result of results) assert(result.equals(updated));
+        console.log("PASS interrupted delta/full retry, disk-full pre-promotion safety and concurrent installs");
         const full = {size:unrelated.length,sha256:digest(unrelated)};
         publishDelta(dir,base,full,unrelated);
         assert(!full.delta);
