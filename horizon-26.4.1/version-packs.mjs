@@ -116,8 +116,8 @@ function applyDelta(base, patch, release) {
 }
 function publishDelta(dest, previous, release, target) {
     if (!previous || previous.sha256 === release.sha256 || target.length <= block) return;
-    const path = join(dest, previous.sha256 + ".hmod");
-    if (!existsSync(path)) return;
+    const path = [".nclr", ".hmod"].map(ext => join(dest, previous.sha256 + ext)).find(existsSync);
+    if (!path) return;
     const base = readFileSync(path);
     assert(base.length === previous.size && digest(base) === previous.sha256);
     const patch = delta(base, target);
@@ -147,7 +147,10 @@ function audit(dest, envelope, pub) {
         assert.equal(new Set(c.releases.map(r => r[prop])).size,c.releases.length);
     function object(hash, ext) {
         assert.match(hash,/^[a-f0-9]{64}$/);
-        const data = readFileSync(join(dest,hash + ext));
+        const candidates = ext === ".hmod" ? [".nclr", ".hmod"] : [ext];
+        const name = candidates.map(suffix => join(dest,hash + suffix)).find(existsSync);
+        assert(name, "Missing release object");
+        const data = readFileSync(name);
         assert(data.length <= max && digest(data) === hash, "Damaged release object");
         return data;
     }
@@ -189,9 +192,13 @@ function exportSite(source, dest, pub, override) {
     const c = audit(source,envelope,pub);
     const files = new Set();
     for (const r of c.releases) {
-        files.add(r.sha256 + ".hmod");
+        const full = [".nclr", ".hmod"].map(ext => r.sha256 + ext).find(name => existsSync(join(source,name)));
+        assert(full, "Missing release object");
+        files.add(full);
         if (r.delta) {
-            files.add(r.delta.base + ".hmod");
+            const base = [".nclr", ".hmod"].map(ext => r.delta.base + ext).find(name => existsSync(join(source,name)));
+            assert(base, "Missing delta base object");
+            files.add(base);
             files.add(r.delta.sha256 + ".ncd");
         }
     }
@@ -276,7 +283,7 @@ if (args[0] === "--self-test") {
                 const bytes=readFileSync(join(args[1],core+"-"+kind+".nclr"));
                 const entry=descriptor(core+"-"+kind,bytes,inspect(bytes));
                 assert(entry.core===core && entry.runtimeABI===(kind==="typed"?14:13) && entry.apis.length===(kind==="typed"?7:2));
-                writeFileSync(join(dir,entry.sha256+".hmod"),bytes);
+                writeFileSync(join(dir,entry.sha256+".nclr"),bytes);
                 return entry;
             }));
             const signed=catalog(1,releases,privateKey);
@@ -322,7 +329,7 @@ if (args[0] === "--self-test") {
     const dir = mkdtempSync(join(tmpdir(), "nclr-delta-"));
     try {
         const base = {sha256:digest(old), size:old.length};
-        writeFileSync(join(dir, base.sha256 + ".hmod"), old);
+        writeFileSync(join(dir, base.sha256 + ".nclr"), old);
         const release = {...r,...meta};
         publishDelta(dir, base, release, updated);
         const signed = check(catalog(2,[release],privateKey),publicKey).releases[0];
@@ -334,7 +341,7 @@ if (args[0] === "--self-test") {
         const full = {size:unrelated.length,sha256:digest(unrelated)};
         publishDelta(dir,base,full,unrelated);
         assert(!full.delta);
-        const file = join(dir,r.sha256 + ".hmod");
+        const file = join(dir,r.sha256 + ".nclr");
         writeFileSync(file, bytes);
         const signedRelease = changes => catalog(3,[{...r,...changes}],privateKey);
         audit(dir,signedRelease({updates:[base.sha256]}),publicKey);
@@ -426,7 +433,7 @@ if (args[0] === "--self-test") {
         // Inspect the exact bytes to be signed. No local WASM execution.
         const abi = inspect(bytes);
         const r = descriptor(pairs[i], bytes, abi);
-        const path = join(dest, r.sha256 + ".hmod");
+        const path = join(dest, r.sha256 + ".nclr");
         if (existsSync(path)) assert.equal(digest(readFileSync(path)), r.sha256);
         else writeFileSync(path, bytes, {flag:"wx"});
         const previous = prior?.releases.find(p => p.version === (from[r.version] ?? r.version));

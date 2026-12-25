@@ -105,13 +105,16 @@ def change(op, user):
             require(meta["revision"] == rev, "历史记录不匹配")
             (old/"catalog.json").write_bytes(archive.read_bytes())
             for r in meta["releases"]:
-                names = [r["sha256"]+".hmod"]
+                names = [r["sha256"]+".nclr", r["sha256"]+".hmod"]
                 if "delta" in r:
-                    names.extend([r["delta"]["base"]+".hmod",r["delta"]["sha256"]+".ncd"])
+                    names.extend([r["delta"]["base"]+".nclr", r["delta"]["base"]+".hmod",r["delta"]["sha256"]+".ncd"])
                 for name in names:
-                    require(re.fullmatch(r"[0-9a-f]{64}\.(hmod|ncd)",name), "无效历史记录")
-                    if not (old/name).exists():
+                    require(re.fullmatch(r"[0-9a-f]{64}\.(nclr|hmod|ncd)",name), "无效历史记录")
+                    if not (old/name).exists() and (PUBLIC/name).exists():
                         (old/name).symlink_to(PUBLIC/name)
+                for hash in [r["sha256"]] + ([r["delta"]["base"]] if "delta" in r else []):
+                    if not any((old/(hash+ext)).exists() for ext in (".nclr", ".hmod")):
+                        raise ValueError("历史版本缺少引擎包对象: " + hash)
             node("--restore",old,site,current+1,KEY)
         else:
             require(re.fullmatch(r"[0-9][0-9A-Za-z._-]{0,39}",op["version"]), "版本名格式不正确")
