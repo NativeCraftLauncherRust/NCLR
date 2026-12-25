@@ -102,7 +102,7 @@ def main():
                 raise ValueError("archive mismatch")
             shutil.copyfile(archive, old / "catalog.json")
             for path in PUBLIC.iterdir():
-                if path.suffix in (".hmod", ".ncd") and path.is_file() and not path.is_symlink():
+                if path.suffix in (".nclr", ".hmod", ".ncd") and path.is_file() and not path.is_symlink():
                     os.link(path, old / path.name)
             node("--restore", old, site, a.revision or current+1, KEY)
         else:

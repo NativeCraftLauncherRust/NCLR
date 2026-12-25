@@ -238,7 +238,8 @@ function manage(source, dest, key, pub, op, file) {
         const base = old.releases.find(x => x.version === op.base);
         if (op.base) assert(base && base.core === r.core,"Cross-core upgrade");
         if (base && op.delta) {
-            const name = base.sha256 + ".hmod";
+            const name = [".nclr", ".hmod"].map(ext => base.sha256 + ext).find(name => existsSync(join(source,name)));
+            assert(name, "Missing delta base object");
             writeFileSync(join(dest,name),readFileSync(join(source,name)),{flag:"wx"});
             publishDelta(dest,base,r,bytes);
             if (!r.delta) rmSync(join(dest,name));
@@ -248,14 +249,14 @@ function manage(source, dest, key, pub, op, file) {
             r.updates = [base.sha256,...(base.updates || [])].slice(0,16);
             releases = releases.map(x => x.version === base.version ? {...x,updates:[]} : x);
         }
-        writeFileSync(join(dest,r.sha256 + ".hmod"),bytes,{flag:"wx"});
+        writeFileSync(join(dest,r.sha256 + ".nclr"),bytes,{flag:"wx"});
         releases.unshift(r);
     }
     for (const r of releases) {
-        const names = [r.sha256 + ".hmod"];
-        if (r.delta) names.push(r.delta.base + ".hmod",r.delta.sha256 + ".ncd");
+        const names = [[".nclr", ".hmod"].map(ext => r.sha256 + ext).find(name => existsSync(join(dest,name)) || existsSync(join(source,name)))];
+        if (r.delta) names.push([[".nclr", ".hmod"].map(ext => r.delta.base + ext).find(name => existsSync(join(dest,name)) || existsSync(join(source,name)))],r.delta.sha256 + ".ncd");
         for (const name of names) {
-            assert.match(name,/^[a-f0-9]{64}\.(hmod|ncd)$/);
+            assert(name && /^[a-f0-9]{64}\.(nclr|hmod|ncd)$/.test(name));
             if (!existsSync(join(dest,name)))
                 writeFileSync(join(dest,name),readFileSync(join(source,name)),{flag:"wx"});
         }
