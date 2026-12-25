@@ -25,6 +25,16 @@ final class NCLRVersionPacks: NSObject {
         }
 
         func incompatibility(_ hostABI: UInt32) -> String? {
+            let legacy = (hostABI & 0x80000000) != 0
+            if runtimeABI == 12 {
+                guard (hostABI & 0x7fffffff) >= 12, core == (legacy ? "26.3" : "26.4.1"),
+                      wireProtocol == (legacy ? 777 : 779), modABI == 1,
+                      Set(requires) == Set(["engine-rules-v12", "regeneration-wasm-v1"]) else {
+                    return "需要 \(core) 核心及运行时 v12"
+                }
+                return nil
+            }
+            if legacy { return "需要 26.4.1 核心" }
             if core != "26.4.1" { return "需要核心 \(core)" }
             if wireProtocol != 779 { return "协议 \(wireProtocol) 不支持" }
             if modABI != 1 { return "模组 ABI \(modABI) 不支持" }
@@ -322,7 +332,7 @@ final class NCLRVersionPacks: NSObject {
                     let (data, list) = try await remoteCatalog()
                     index = data
                     items = list.releases
-                    note = "目录 #\(list.revision) · 新包使用独立实例。增量失败会自动下载完整包。"
+                    note = "目录 #\(list.revision) · 版本包依赖对应的内置核心。新包使用独立实例。增量失败会自动下载完整包。"
                 } catch {
                     note = "官网目录不可用或校验失败，当前仅显示本地版本。"
                 }

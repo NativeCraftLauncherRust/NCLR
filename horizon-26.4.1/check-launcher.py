@@ -40,5 +40,8 @@ for key in ['NCLRRunningSharedPacks', 'NCLRSharedGameSettingsInitialized', 'NCLR
         raise SystemExit('Unscoped instance preference: ' + key)
 if source.count('cadence != NCLRActiveGame || !atomic_load(&NCLRGameRunning)') != 2:
     raise SystemExit('Background and foreground observers must both check session ownership')
+for name in ("nclr_run_baseline_263","nclr_run_baseline_264"):
+    if name not in source or "_"+name not in (ios/"build.sh").read_text(encoding="utf8"):
+        raise SystemExit("Missing baseline bridge: "+name)
 print('Checked 7 version pack selectors and session isolation guards')
 print('Checked 51 engine symbols and both pinned profiles')

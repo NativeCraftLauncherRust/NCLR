@@ -14,12 +14,19 @@ const message = payload => Buffer.concat([domain, payload]);
 const max = 64 * 1024 * 1024;
 function inspect(bytes) {
     const inspector = fileURLToPath(new URL("./inspect-pack.py", import.meta.url));
-    return Number(execFileSync(process.env.PYTHON || "python3", [inspector],
+    return JSON.parse(execFileSync(process.env.PYTHON || "python3", [inspector,"--identity"],
         {input:bytes, encoding:"utf8"}).trim());
 }
 function descriptor(version, bytes, abi = 1) {
     assert.match(version, /^[0-9][0-9A-Za-z._-]{0,39}$/);
     assert(bytes.length <= max && bytes.subarray(0, 4).toString("hex") === "504b0304");
+    if (typeof abi === "object") {
+        assert(["26.3","26.4.1"].includes(abi.core));
+        if (["26.3","26.4.1"].includes(version)) assert.equal(version,abi.core);
+        return {version,core:abi.core,wireProtocol:abi.core==="26.3"?777:779,modABI:1,runtimeABI:12,
+            requires:["engine-rules-v12","regeneration-wasm-v1"],size:bytes.length,sha256:digest(bytes)};
+    }
+    assert(version !== "26.3", "26.3 requires its own core");
     assert(bytes.includes("horizon-mod.toml") && bytes.includes("mod.wasm"), "Expected a WASM hmod");
     assert([1,2,3,4,5,6,7,8,9,10,11].includes(abi));
     const requires = ["wasm-hmod-v1", "content-v1"];
@@ -199,10 +206,11 @@ function manage(source, dest, key, pub, op, file) {
         assert.equal(op.action,"publish");
         const bytes = readFileSync(file);
         const r = descriptor(op.version,bytes,inspect(bytes));
+        assert(!old.releases.some(x => x.version === r.version && x.core !== r.core));
         assert.equal(r.sha256,op.hash);
         assert(!old.releases.some(x => x.sha256 === r.sha256),"Already published");
         const base = old.releases.find(x => x.version === op.base);
-        if (op.base) assert(base);
+        if (op.base) assert(base && base.core === r.core,"Cross-core upgrade");
         if (base && op.delta) {
             const name = base.sha256 + ".hmod";
             writeFileSync(join(dest,name),readFileSync(join(source,name)),{flag:"wx"});
@@ -379,10 +387,12 @@ if (args[0] === "--self-test") {
         if (existsSync(path)) assert.equal(digest(readFileSync(path)), r.sha256);
         else writeFileSync(path, bytes, {flag:"wx"});
         const previous = prior?.releases.find(p => p.version === (from[r.version] ?? r.version));
+        if (previous) assert.equal(previous.core,r.core);
         if (previous?.sha256 === r.sha256 && previous.delta) r.delta = previous.delta;
         else publishDelta(dest, previous, r, bytes);
         const source = prior?.releases.find(p => p.version === upgrades[label]);
         if (source) {
+            assert.equal(source.core,r.core);
             r.updates = [...new Set([source.sha256,...(source.updates || [])])]
                 .filter(hash => hash !== r.sha256).slice(0,16);
         }

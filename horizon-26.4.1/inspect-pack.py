@@ -458,10 +458,35 @@ def validate(data):
     return doc["schema"]
 
 
+def baseline(z):
+    require(sorted(z.namelist()) == ["logic.wasm", "nclr-engine.json"], "unexpected engine files")
+    require(all(i.file_size <= 65536 and i.compress_type == 0 for i in z.infolist()), "engine size")
+    doc = json.loads(z.read("nclr-engine.json"), object_pairs_hook=unique)
+    require(set(doc) == {"schema","core","protocol","mod_abi","profile_sha256","heal_ticks","food_ticks"}, "engine schema")
+    profiles = {
+        "26.3": (777,"e40ca94eb0d16d2bc2aaf7ea8220b68eebc84ef87aa7255dbff8b7a371b9168f"),
+        "26.4.1": (779,"dfb6e1c7563c7027114e2879f15bc6e5663a380b1724b2f1f7f2e0ff74ed0b0e")
+    }
+    require(doc["core"] in profiles and (doc["protocol"],doc["profile_sha256"]) == profiles[doc["core"]], "wrong core")
+    require(all(type(doc[k]) is int for k in ("schema","mod_abi","protocol","heal_ticks","food_ticks"))
+            and doc["schema"] == 12 and doc["mod_abi"] == 1 and
+            all(1 <= doc[k] <= 12000 for k in ("heal_ticks","food_ticks")), "engine rules")
+    logic = z.read("logic.wasm")
+    logic_abi(logic, ["regeneration"])
+    # ABI 12 accepts a single reviewed, stateless schedule. New programs
+    # require separate review before the origin can sign them.
+    import hashlib
+    require(hashlib.sha256(logic).hexdigest() == "175af2f84d1e0f00c0ae4e5298a47241145fd498898167cd63ec23d6de8f1fe7", "unreviewed schedule")
+    return doc["core"]
+
+
 def inspect(data):
     require(len(data) <= 64 * 1024 * 1024, "oversize hmod")
     with ZipFile(io.BytesIO(data)) as z:
         names = z.namelist()
+        if "nclr-engine.json" in names:
+            baseline(z)
+            return 12
         require(len(set(n.casefold() for n in names)) == len(names), "duplicate archive entry")
         require({"horizon-mod.toml", "mod.wasm"} <= set(names), "expected WASM hmod")
         with z.open("mod.wasm") as wasm:
@@ -490,4 +515,10 @@ def inspect(data):
 
 
 if __name__ == "__main__":
-    print(inspect(sys.stdin.buffer.read(64 * 1024 * 1024 + 1)))
+    raw = sys.stdin.buffer.read(64 * 1024 * 1024 + 1)
+    abi = inspect(raw)
+    if abi == 12 and "--identity" in sys.argv:
+        with ZipFile(io.BytesIO(raw)) as z:
+            print(json.dumps({"core":baseline(z)}))
+    else:
+        print(abi)

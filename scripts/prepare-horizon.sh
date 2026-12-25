@@ -782,4 +782,5 @@ if ! apply_horizon_patch --reverse --check "$ROOT/patches/mobile-ui-bridge.patch
     apply_horizon_patch "$ROOT/patches/mobile-ui-bridge.patch"
 fi
 
+python3 "$ROOT/horizon-26.4.1/install-baselines.py" "$HORIZON_DIR" 26.3
 echo "prepared $HORIZON_DIR at $PIN"

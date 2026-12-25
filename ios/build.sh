@@ -94,7 +94,7 @@ nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
     -framework ImageIO \
     -framework UniformTypeIdentifiers \
     "${IOS_OBJECTS[@]}" \
-    "$STATIC_LIB" \
+    -Wl,-u,_nclr_run_baseline_263 "$STATIC_LIB" \
     -o "$APP/$APP_NAME"
 
 # Optional second engine, linked and signed before the app bundle is sealed.
@@ -105,6 +105,7 @@ if [ -n "${NCLR_264_STATIC_LIB:-}" ]; then
     sed -n 's/^            "\([a-zA-Z0-9_]*\)",$/_\1/p' "$MAIN_SOURCE" | grep -E '^_(horizon_ios_|nclr_community_|nclr_direct_)' | sort -u > "$OUT/engine264.exports"
     test "$(wc -l < "$OUT/engine264.exports" | tr -d ' ')" = 51
     echo _nclr_bind_host >> "$OUT/engine264.exports"
+    echo _nclr_run_baseline_264 >> "$OUT/engine264.exports"
     echo _nclr_version_pack_abi >> "$OUT/engine264.exports"
     echo _nclr_run_version_pack_v1 >> "$OUT/engine264.exports"
     xcrun --sdk "$SDK_NAME" clang -target "$IOS_TARGET" -isysroot "$SDK" -dynamiclib "$ROOT/ios/engine_host.c" \

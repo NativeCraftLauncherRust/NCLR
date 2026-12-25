@@ -31,7 +31,7 @@ async function refresh(selected) {
         a.href = "/download/engines/v1/"+r.sha256+".hmod";
         a.textContent = r.version+" ↗";
         const detail = document.createElement("small");
-        detail.textContent = [size(r.size),"运行时 v"+r.runtimeABI,"模组 ABI "+r.modABI,
+        detail.textContent = ["核心 "+r.core,"协议 "+r.wireProtocol,size(r.size),"运行时 v"+r.runtimeABI,"模组 ABI "+r.modABI,
             r.delta ? "增量 "+size(r.delta.size) : "完整包", (r.updates||[]).length+" 条升级路径",r.sha256.slice(0,12)].join(" · ");
         detail.title = r.sha256;
         info.append(a,document.createElement("br"),detail);

@@ -215,4 +215,24 @@ for name, data in [(v10,b) for b in bad_v10] + [(v9,b) for b in bad_v9] + [(v8,b
     except ValueError:
         continue
     raise AssertionError(data[:128])
+release = runpy.run_path(str(HERE/"release-baselines.py"))
+for core in ("26.3","26.4.1"):
+    raw = release["package"](core)
+    assert inspect(raw)==12
+    with ZipFile(io.BytesIO(raw)) as z:
+        assert api["baseline"](z)==core
+        profile=json.loads(z.read("nclr-engine.json"))
+        logic=z.read("logic.wasm")
+    for bad in ({"core":"26.5"},{"protocol":0},{"profile_sha256":"0"*64},
+                {"mod_abi":2},{"heal_ticks":0},{"food_ticks":True},{"extra":1},{}):
+        buf=io.BytesIO()
+        with ZipFile(buf,"w") as z:
+            z.writestr("nclr-engine.json",json.dumps({**profile,**bad}))
+            z.writestr("logic.wasm",logic if bad else logic.replace(bytes([0x6f]),bytes([0x70])))
+        try:
+            inspect(buf.getvalue())
+        except ValueError:
+            continue
+        raise AssertionError("accepted malformed baseline")
+print("PASS v12 dual-core baseline and 16 invalid package cases")
 print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)+len(bad_v6)+len(bad_v7)+len(bad_v8)+len(bad_v9)+len(bad_v10)+len(bad_logic)} refusals")

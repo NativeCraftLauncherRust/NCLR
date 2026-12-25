@@ -1,0 +1,69 @@
+"""Reproducible signed-catalog inputs. No iOS build or mod fixture required."""
+from pathlib import Path
+import hashlib
+import io
+import json
+import subprocess
+import sys
+from zipfile import ZipFile, ZipInfo
+
+HERE = Path(__file__).resolve().parent
+
+
+def logic():
+    # (fallback mask, player tick, health interval, food interval, reserved)
+    # Return bit 0 for healing + saturation and bit 1 for food regeneration.
+    def vec(data):
+        assert len(data) < 128
+        return bytes([len(data)]) + data
+
+    def section(i, data):
+        return bytes([i]) + vec(b"\1" + data)
+
+    def due(arg):
+        # local.get 1; i32.trunc_f64_s; local.get arg; i32.trunc_f64_s;
+        # i32.rem_s; i32.eqz
+        return bytes([0x20, 1, 0xaa, 0x20, arg, 0xaa, 0x6f, 0x45])
+
+    body = b"\0" + due(2) + due(3) + bytes([0x41, 1, 0x74, 0x72, 0xb8, 0x0b])
+    return (b"\0asm\1\0\0\0" + section(1, b"\x60\5" + b"\x7c"*5 + b"\1\x7c")
+            + section(3, b"\0") + section(7, vec(b"regeneration") + b"\0\0")
+            + section(10, vec(body)))
+
+
+def package(core):
+    profile = (HERE/"website/download/engines"/(core+".json")).read_bytes()
+    doc = json.loads(profile)
+    data = {"schema":12, "core":core, "protocol":doc["protocol"], "mod_abi":1,
+            "profile_sha256":hashlib.sha256(profile).hexdigest(), "heal_ticks":20, "food_ticks":10}
+    buf = io.BytesIO()
+    with ZipFile(buf, "w") as archive:
+        for name, content in [("nclr-engine.json",json.dumps(data, sort_keys=True).encode()),("logic.wasm",logic())]:
+            entry = ZipInfo(name)
+            entry.create_system = 0
+            archive.writestr(entry,content)
+    return buf.getvalue()
+
+
+if __name__ == "__main__":
+    dest = Path(sys.argv[1])
+    dest.mkdir(exist_ok=True, parents=True)
+    for version in ("26.3","26.4.1"):
+        raw = package(version)
+        assert raw == package(version)
+        assert hashlib.sha256(raw).hexdigest() == {
+            "26.3":"72af50dfc404c182c387ec554469fa8a509cbb36ef1e4ff588c25a7aca82401d",
+            "26.4.1":"99a6a9559cf13bf11b549a439a3735743005b5eca1bc1ba34a4d37d9e8bbd7cc"
+        }[version]
+        subprocess.run([sys.executable,HERE/"inspect-pack.py"],input=raw,check=True)
+        (dest/(version+".hmod")).write_bytes(raw)
+        print(version,hashlib.sha256(raw).hexdigest())
+    subprocess.run(["node","-e", """
+const fn = new WebAssembly.Instance(new WebAssembly.Module(require('node:fs').readFileSync(0))).exports.regeneration;
+for (const [a,b] of [[20,10],[13,7]]) {
+    for(let i=-100000;i<=100000;i++) {
+        if(fn(0,i,a,b,0)!==Number(i%a===0)+2*Number(i%b===0)) throw Error("regeneration mismatch");
+    }
+}
+console.log("PASS 400002 signed tick cases");
+"""],input=logic(),check=True)

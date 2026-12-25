@@ -5527,7 +5527,7 @@ static uint32_t NCLRPackABI(void);
     self.packPreviousID = NCLRString(json[@"packPreviousID"]);
     self.packReadyID = NCLRString(json[@"packReadyID"]);
     self.packTrialID = NCLRString(json[@"packTrialID"]);
-    if (NCLRSlot && self.packTrialID.length && [self.packTrialID isEqual:self.selected.storageID]) {
+    if (self.packTrialID.length && [self.packTrialID isEqual:self.selected.storageID]) {
         [self rollbackPack];
     }
     self.packTrialID = nil;
@@ -5868,10 +5868,10 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
 
 - (BOOL)selectVersion:(NCLRVersion *)version {
     if (![self.versions containsObject:version]) return NO;
-    if (version.runtimeHash.length && (![self ownsInstanceDirectory:version] || !NCLRSlot)) return NO;
+    if (version.runtimeHash.length && ![self ownsInstanceDirectory:version]) return NO;
     NSString *oldSelection = self.selectedVersion, *oldPrevious = self.packPreviousID, *oldTrial = self.packTrialID;
     NCLRVersion *previous = self.selected;
-    if (NCLRSlot && previous != version) {
+    if (previous != version) {
         self.packTrialID = nil;
         if (version.runtimeHash.length && previous && [self.versions containsObject:previous] &&
             (!previous.runtimeHash.length || [previous.storageID isEqual:self.packReadyID] || !self.packPreviousID.length)) {
@@ -5899,7 +5899,7 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
 }
 
 - (BOOL)rollbackPack {
-    if (!NCLRSlot || !self.selected.runtimeHash.length || !self.packPreviousID.length ||
+    if (!self.selected.runtimeHash.length || !self.packPreviousID.length ||
         ![self captureSharedSettings]) return NO;
     for (NCLRVersion *candidate in self.versions) {
         if (candidate == self.selected || ![candidate.storageID isEqual:self.packPreviousID] ||
@@ -7259,7 +7259,11 @@ static void NCLRFetchProfile(UIViewController *owner, NSString *game) {
     }] resume];
 }
 
+extern int nclr_run_baseline_263(const char *, const char *, const char *) __attribute__((weak_import));
 static uint32_t NCLRPackABI(void) {
+    // Bit 31 flags the legacy static core. Its only downloadable ABI is 12.
+    if (!NCLRSlot) return nclr_run_baseline_263 ? 0x8000000cu : 0;
+    if (NCLREngineSymbol("nclr_run_baseline_264", NULL)) return 12;
     if (!NCLREngineSymbol("nclr_run_version_pack_v1", NULL)) return 0;
     typedef uint32_t (*VersionFn)(void);
     VersionFn version = (VersionFn)NCLREngineSymbol("nclr_version_pack_abi", NULL);
@@ -7982,7 +7986,9 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     int result;
     if (loading.runtimePath.length) {
         typedef int (*RunPack)(const char *, const char *, const char *);
-        RunPack run = (RunPack)NCLREngineSymbol("nclr_run_version_pack_v1", NULL);
+        RunPack run = [loading.runtimePath.lastPathComponent isEqual:@"runtime-v12.hmod"]
+            ? (RunPack)NCLREngineSymbol("nclr_run_baseline_264", (void *)&nclr_run_baseline_263)
+            : (RunPack)NCLREngineSymbol("nclr_run_version_pack_v1", NULL);
         result = run ? run(resources.UTF8String, game.UTF8String, loading.runtimePath.fileSystemRepresentation) : 4;
     } else {
         result = horizon_ios_run(resources.UTF8String, game.UTF8String);
@@ -8140,7 +8146,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 }
 
 - (void)refreshCounts {
-    if (NCLRSlot && NCLRStore.shared.selected.runtimeHash.length && !atomic_load(&NCLRGameRunning)) {
+    if (NCLRStore.shared.selected.runtimeHash.length && !atomic_load(&NCLRGameRunning)) {
         [NCLRVersionPacks checkUpdatesFor:NCLRStore.shared.selected.runtimeHash hostABI:NCLRPackABI()];
     }
     NSUInteger enabled = 0;
@@ -8380,7 +8386,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     NCLRVersion *selectedRuntime = NCLRStore.shared.selected;
     NSString *binding = [NCLRStore.shared.instanceDirectory stringByAppendingPathComponent:@".nclr-version-pack"];
     if ([files destinationOfSymbolicLinkAtPath:binding error:nil] ||
-        (selectedRuntime.runtimeHash.length && (!NCLRSlot || ![NCLRStore.shared ownsInstanceDirectory:selectedRuntime]))) {
+        (selectedRuntime.runtimeHash.length && ![NCLRStore.shared ownsInstanceDirectory:selectedRuntime])) {
         [self showLaunchError:@"版本包实例目录或绑定异常，已停止启动。"];
         return;
     }
@@ -8393,7 +8399,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     }
     NSString *runtimePath = nil;
     if (selectedRuntime.runtimeHash.length) {
-        if (!NCLREngineSymbol("nclr_run_version_pack_v1", NULL) || !(runtimePath = [NCLRVersionPacks verifiedPath:selectedRuntime.runtimeHash hostABI:NCLRPackABI()])) {
+        if (!NCLRPackABI() || !(runtimePath = [NCLRVersionPacks verifiedPath:selectedRuntime.runtimeHash hostABI:NCLRPackABI()])) {
             BOOL restored = [NCLRStore.shared rollbackPack];
             [self refreshCounts];
             [self showLaunchError:restored ? @"版本包校验失败，已选回原实例。" : @"版本包缺失、损坏或与当前核心不兼容。请重新下载对应版本包。"];
@@ -8643,7 +8649,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 }
 
 - (void)addVersion {
-    if (!NCLREngineSymbol("nclr_run_version_pack_v1", NULL)) { [self presentInstanceEditor:nil]; return; }
+    if (!NCLRPackABI()) { [self presentInstanceEditor:nil]; return; }
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"新建实例"
         message:[NCLRVersionPacks updateStatusFor:NCLRStore.shared.selected.runtimeHash ?: @""]
         preferredStyle:UIAlertControllerStyleAlert];
@@ -8652,12 +8658,12 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     NCLRStore *store = NCLRStore.shared;
     [menu addAction:[UIAlertAction actionWithTitle:([NCLRVersionPacks autoEnabled] ? @"关闭自动预下载" : @"开启自动预下载")
         style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            if (!NCLRSlot || store != NCLRStore.shared) return;
+            if (store != NCLRStore.shared) return;
             [NCLRVersionPacks setAutoEnabled:![NCLRVersionPacks autoEnabled]];
             [NCLRVersionPacks checkUpdatesFor:store.selected.runtimeHash ?: @"" hostABI:NCLRPackABI()];
         }]];
     void (^selectPack)(NSString *, NSString *) = ^(NSString *label, NSString *hash) {
-                if (!NCLRSlot || store != NCLRStore.shared || !self.viewIfLoaded.window) return;
+                if (store != NCLRStore.shared || !self.viewIfLoaded.window) return;
                 if (NCLRResourcePreparer.shared.preparing || atomic_load(&NCLRGameRunning)) {
                     [self showInstanceError:@"请等待游戏或资源准备结束后重试。"];
                     return;
