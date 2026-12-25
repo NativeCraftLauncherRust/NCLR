@@ -79,10 +79,23 @@ for wire, ops in [(779, [["copy",1]]), (47, [["copy",1]]), (777, [["copy",0]]),
                   (777, [["expect_u8",256]]), (777, [["copy",1]] * 33), (777, [["unknown",1]])]:
     bad_v3.append(document(schema=3, protocols=[{"wire":wire,"incoming_fields":[[1,ops]]}]))
 bad_v3.append(document(schema=3, protocols=[{"wire":777,"registry_aliases":{"a:b":{"a:c":"a:d","a:e":"a:d"}}}]))
-for name, data in [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
+v4 = entry.replace("v2", "v4")
+example4 = (HERE / "runtime-v4.example.json").read_bytes()
+assert inspect(sample(example4, v4)) == 4
+bad_v3.extend([example4, document(schema=3, lightmap=[]), document(schema=3, protocols=[
+    {"wire":777, "incoming_fields":[[1,[["zigzag_decode",0]]]]}])])
+bad_v4 = [example, document(schema=4, density={"minecraft:overworld":[["mul",65]]}),
+          document(schema=4, density={"minecraft:overworld":[["add","../file"]]}),
+          document(schema=4, density={"minecraft:overworld":[["add",1]]*13})]
+for chain in [[["unknown",0]], [["constant",5]], [["add",0]], [["channel",0]]*2,
+              [["u",0]]*9+[["mul",0]]*8, [["channel",0]]+[["invert",0]]*32]:
+    bad_v4.append(document(schema=4, lightmap=chain))
+for op in [["zigzag_encode",1], ["bytes_varint_to_u16",65536], ["bytes_u16_to_varint",0]]:
+    bad_v4.append(document(schema=4, protocols=[{"wire":777,"incoming_fields":[[1,[op]]]}]))
+for name, data in [(v4,b) for b in bad_v4] + [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
     try:
         inspect(sample(data,name))
     except ValueError:
         continue
     raise AssertionError(data[:128])
-print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)} refusals")
+print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)} refusals")

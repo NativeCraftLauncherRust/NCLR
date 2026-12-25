@@ -1,0 +1,11 @@
+{
+  "schema": 4,
+  "core_protocol": 779,
+  "density": {"minecraft:overworld": [["mul", 0.98], ["add", 0.002]]},
+  "lightmap": [["channel", 0], ["sqrt", 0], ["constant", 0.98], ["mul", 0]],
+  "protocols": [{
+    "wire": 800, "same_layout_as": 779, "label": "fixture",
+    "incoming_fields": [[2, [["varlong_to_i64", 0], ["zigzag_decode", 0], ["bytes_varint_to_u16", 4096]]]],
+    "outgoing_fields": [[1, [["i64_to_varlong", 0], ["zigzag_encode", 0], ["bytes_u16_to_varint", 4096]]]]
+  }]
+}

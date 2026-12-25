@@ -54,6 +54,10 @@ const LIMIT: u64 = 256 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
+    #[serde(default)]
+    density: version_overlays::Density,
+    #[serde(default)]
+    lightmap: version_overlays::Light,
     schema: u32,
     render: Option<Render>,
     #[serde(default)]
@@ -176,7 +180,7 @@ struct Profile {
     gameplay: Gameplay,
     protocols: BTreeMap<i32, Protocol>,
 }
-pub struct Pending(Profile, Layouts, Bundles, u32);
+pub struct Pending(Profile, Layouts, Bundles, u32, version_overlays::Algorithms);
 static ACTIVE: OnceLock<Profile> = OnceLock::new();
 static DEFAULTS: std::sync::LazyLock<Gameplay> = std::sync::LazyLock::new(Gameplay::default);
 
@@ -191,7 +195,8 @@ impl Pending {
     fn parse(data: &[u8]) -> Result<Self, String> {
         let doc: Document =
             serde_json::from_slice(data).map_err(|e| format!("version profile: {e}"))?;
-        if !matches!(doc.schema, 2 | 3)
+        if !matches!(doc.schema, 2 | 3 | 4)
+            || (doc.schema < 4 && (!doc.density.is_empty() || !doc.lightmap.is_empty()))
             || (doc.schema == 2 && (doc.render.is_some() || !doc.worldgen.is_empty()))
             || doc.core_protocol != horizon_protocol::PROTOCOL_VERSION
             || doc.protocols.len() > 128
@@ -199,6 +204,17 @@ impl Pending {
             return Err("unsupported version profile".into());
         }
         doc.gameplay.validate()?;
+        for (key, chain) in &doc.density {
+            if !valid_id(key)
+                || !(key.starts_with("minecraft:") || key.starts_with("nclr_runtime:"))
+                || chain
+                    .iter()
+                    .any(|(_, arg)| arg.as_str().is_some_and(|s| !valid_id(s)))
+            {
+                return Err("invalid density id".into());
+            }
+        }
+        let algorithms = version_overlays::Algorithms::checked(doc.density, doc.lightmap)?;
         if let Some(r) = &doc.render {
             if ![r.distance, r.sky, r.cloud]
                 .iter()
@@ -251,7 +267,7 @@ impl Pending {
         for p in doc.protocols {
             let fields = !p.incoming_fields.is_empty() || !p.outgoing_fields.is_empty();
             if (fields || !p.registry_aliases.is_empty())
-                && (doc.schema != 3 || p.wire < 764 || p.wire == 779)
+                && (doc.schema < 3 || p.wire < 764 || p.wire == 779)
             {
                 return Err("unsupported v3 wire".into());
             }
@@ -293,7 +309,12 @@ impl Pending {
                 layouts.add_modern(p.wire, &p.incoming_swaps, &p.outgoing_swaps)?;
             }
             if fields {
-                layouts.fields(p.wire, &p.incoming_fields, &p.outgoing_fields)?;
+                layouts.fields(
+                    p.wire,
+                    &p.incoming_fields,
+                    &p.outgoing_fields,
+                    doc.schema >= 4,
+                )?;
             }
             protocols.insert(p.wire, p);
         }
@@ -306,6 +327,7 @@ impl Pending {
             layouts,
             bundles,
             doc.schema,
+            algorithms,
         ))
     }
 
@@ -319,15 +341,25 @@ impl Pending {
     pub fn read(path: &Path) -> Result<Option<Self>, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-        let v3 = path.ends_with("runtime-v3.hmod");
-        let entry = if v3 {
+        let abi = if path.ends_with("runtime-v4.hmod") {
+            4
+        } else if path.ends_with("runtime-v3.hmod") {
+            3
+        } else if path.ends_with("runtime-v2.hmod") {
+            2
+        } else {
+            1
+        };
+        let entry = if abi == 4 {
+            "assets/nclr_runtime/runtime-v4.json"
+        } else if abi == 3 {
             "assets/nclr_runtime/runtime-v3.json"
         } else {
             ENTRY
         };
         let mut count = 0;
-        for entry in archive.file_names() {
-            let name = entry.map_err(|e| e.to_string())?;
+        for item in archive.file_names() {
+            let name = item.map_err(|e| e.to_string())?;
             if name.as_ref() == entry {
                 count += 1;
             } else if name
@@ -340,7 +372,7 @@ impl Pending {
         if count == 0 && path.ends_with("runtime.hmod") {
             return Ok(None);
         }
-        if count != 1 || !v3 && !path.ends_with("runtime-v2.hmod") {
+        if count != 1 || abi == 1 {
             return Err("version pack ABI does not match profile".into());
         }
         let mut bytes = Vec::new();
@@ -354,7 +386,7 @@ impl Pending {
             return Err("version profile too large".into());
         }
         let pack = Self::parse(&bytes)?;
-        if (pack.3 == 3) != v3 {
+        if pack.3 != abi {
             return Err("wrong runtime schema".into());
         }
         Ok(Some(pack))
@@ -365,7 +397,7 @@ impl Pending {
             return Err("version profile already installed".into());
         }
         self.1.activate()?;
-        version_overlays::install(self.2)?;
+        version_overlays::install(self.2, self.4)?;
         ACTIVE
             .set(self.0)
             .map_err(|_| "version profile already installed".to_owned())

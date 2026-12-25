@@ -101,3 +101,12 @@ prepare.py 在复制旧版端口后应用 ios-runtime.patch 并放入 mobile_mod
 - worldgen 按资源集合和完整 ID 提供 JSON 对象。允许集合见 inspect-pack.py 的 BUNDLES。只替换已有 minecraft 条目，新增使用 nclr_runtime 命名空间，禁止新增生物群系。缺失的可选集合不会创建。世界数据包最后应用。发布检查验证外层结构，各资源的游戏语义由宿主加载时解析。更改只作用于后续生成，不重写已有区块。
 - render.matrix 对游戏内雾色 RGB 做三行矩阵变换并限制结果到 0 至 1，保留透明度。distance、sky、cloud 分别调整视距雾、天空与云雾距离，范围 0.25 至 2。关闭距离雾时不调整距离。原有模组回调最后运行。
 - 版本包沿用内容哈希绑定的独立实例。首次使用 v3 需要支持该 ABI 的 IPA。新的底层编解码器、生成算法、原生着色器和新增宿主 API 仍需要升级核心。测试须覆盖旧包、独立存档、返回启动器切换、真实服务器和模组渲染。
+
+## 第四阶段版本包 ABI 4
+
+官方 hmod 使用 assets/nclr_runtime/runtime-v4.json。沿用原签名目录和按哈希隔离的实例，v1 至 v3 仍使用各自的文件名。runtime-v4.example.json 仅提供格式样例，协议 800 为虚构编号。首次使用需支持 ABI 4 的宿主。
+
+- lightmap 在默认 16×16 光照贴图上传前逐通道执行。自定义光照着色器、有效的资源包调色板和全亮模式优先。每步为操作名与参数组成的数组。constant 压入绝对值不超过 4 的常量，其余操作参数为 0。channel、red、green、blue、u、v 分别读取当前通道、原始 RGB 和归一化纹理坐标。add、sub、mul、min、max 消耗两个输入，sqrt、square、invert 分别开平方、平方和取 1 减去输入。最多 32 步，栈深 8，结束时保留一个结果。中间值限制在正负 64，输出限制到 0 至 1，透明度不变。
+- density 按噪声设置 ID 包装已有 final_density，最多 32 组，每组按顺序叠加 1 至 12 个 add、mul、min 或 max 节点。右操作数可用绝对值不超过 64 的常量或密度函数 ID。可配合 worldgen.densities 引入函数。不存在的设置跳过，引用由宿主世界生成器解析。存档数据包仍最后应用。新地形可能与老区块交界不连续。
+- incoming_fields 与 outgoing_fields 增加 varlong_to_i64、i64_to_varlong、zigzag_decode、zigzag_encode，参数为 0。ZigZag 在两种 32 位 VarInt 表示间转换。bytes_varint_to_u16 和 bytes_u16_to_varint 在 VarInt 与大端无符号短整数长度前缀间转换，参数为 1 至 65535 字节的上限，负长度、超限和截断均拒绝。沿用 v3 的协议范围与报文 ID 顺序。
+- 规则无循环，不下载原生可执行库。GPU 管线、新的密度节点种类、网络分帧和登录流程仍由宿主提供。发布前须在设备上验证资源包优先级、相同种子的区块生成与高度查询、双向报文、旧模组回调及实例切换。

@@ -31,7 +31,7 @@ use crate::{
 pub type Fields = Vec<(i32, Vec<(String, i32)>)>;
 type Programs = BTreeMap<i32, Vec<(String, i32)>>;
 
-fn compile(rows: &Fields, known: impl Fn(i32) -> bool) -> Result<Programs, String> {
+fn compile(rows: &Fields, v4: bool, known: impl Fn(i32) -> bool) -> Result<Programs, String> {
     let mut programs = Programs::new();
     for (id, ops) in rows {
         if !known(*id)
@@ -47,6 +47,14 @@ fn compile(rows: &Fields, known: impl Fn(i32) -> bool) -> Result<Programs, Strin
                 "expect_u8" | "emit_u8" if (0..=255).contains(n) => (),
                 "varint_to_i32" | "i32_to_varint" if *n == 0 => (),
                 "emit_varint" => (),
+                "varlong_to_i64" | "i64_to_varlong" | "zigzag_decode" | "zigzag_encode"
+                    if v4 && *n == 0 =>
+                {
+                    ()
+                }
+                "bytes_varint_to_u16" | "bytes_u16_to_varint" if v4 && (1..=65535).contains(n) => {
+                    ()
+                }
                 _ => return Err("invalid field operation".into()),
             }
         }
@@ -67,6 +75,34 @@ fn transform(data: &[u8], ops: &[(String, i32)]) -> crate::Result<Vec<u8>> {
             }
             "emit_u8" => w.u8(*n as u8),
             "emit_varint" => w.varint(*n),
+            "varlong_to_i64" => w.i64(r.varlong()?),
+            "i64_to_varlong" => w.varlong(r.i64()?),
+            "zigzag_decode" => {
+                let x = r.varint()? as u32;
+                w.varint(((x >> 1) as i32) ^ -((x & 1) as i32))
+            }
+            "zigzag_encode" => {
+                let x = r.varint()?;
+                w.varint((x << 1) ^ (x >> 31))
+            }
+            "bytes_varint_to_u16" | "bytes_u16_to_varint" => {
+                let short = op == "bytes_varint_to_u16";
+                let len = if short {
+                    r.varint()?
+                } else {
+                    i32::from(r.u16()?)
+                };
+                if !(0..=*n).contains(&len) {
+                    return Err(crate::Error::new("version byte field length"));
+                }
+                let bytes = r.bytes(len as usize)?;
+                if short {
+                    w.u16(len as u16)
+                } else {
+                    w.varint(len)
+                }
+                w.bytes(bytes);
+            }
             "varint_to_i32" => w.i32(r.varint()?),
             "i32_to_varint" => w.varint(r.i32()?),
             _ => return Err(crate::Error::new("invalid field operation")),
@@ -268,18 +304,24 @@ impl Layouts {
         Ok(())
     }
 
-    pub fn fields(&mut self, wire: i32, input: &Fields, output: &Fields) -> Result<(), String> {
+    pub fn fields(
+        &mut self,
+        wire: i32,
+        input: &Fields,
+        output: &Fields,
+        v4: bool,
+    ) -> Result<(), String> {
         let alias = self.2.contains_key(&wire);
         let m = self.1.get_mut(&wire).ok_or("missing modern layout")?;
         let v = ServerVersion::from_protocol(wire);
-        m.inbound = compile(input, |id| {
+        m.inbound = compile(input, v4, |id| {
             if alias {
                 crate::ids::name(State::Play, crate::Direction::Clientbound, id).is_some()
             } else {
                 v.is_some_and(|v| v.clientbound_id(State::Play, id).is_some())
             }
         })?;
-        m.outbound = compile(output, |id| {
+        m.outbound = compile(output, v4, |id| {
             if alias {
                 crate::ids::name(State::Play, crate::Direction::Serverbound, id).is_some()
             } else {
@@ -314,6 +356,26 @@ impl super::Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn codec_roundtrip() {
+        let read = vec![
+            ("varlong_to_i64".into(), 0),
+            ("zigzag_decode".into(), 0),
+            ("bytes_varint_to_u16".into(), 3),
+        ];
+        let write = vec![
+            ("i64_to_varlong".into(), 0),
+            ("zigzag_encode".into(), 0),
+            ("bytes_u16_to_varint".into(), 3),
+        ];
+        let bytes = [172, 2, 3, 2, 42, 22, 99];
+        assert_eq!(
+            transform(&transform(&bytes, &read).unwrap(), &write).unwrap(),
+            bytes
+        );
+        assert!(transform(&[1, 1, 4, 1, 2, 3, 4], &read).is_err());
+        assert!(transform(&[1, 1, 2, 1], &read).is_err());
+    }
     #[test]
     fn fields_roundtrip() {
         let ops = vec![("expect_u8".into(), 7), ("varint_to_i32".into(), 0)];

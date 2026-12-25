@@ -1,0 +1,15 @@
+--- a/crates/horizon-client-render/src/gfx.rs
++++ b/crates/horizon-client-render/src/gfx.rs
+@@ -7841,7 +7841,11 @@
+                 (Vec3::from(rows[s]) + Vec3::from(rows[16 + b])) / 255.0
+             })
+         } else {
+-            Self::vanilla_lightmap_pixels(sky, darkness, gamma, night_vision, flicker, boss_darken)
++            let mut pixels = Self::vanilla_lightmap_pixels(
++                sky, darkness, gamma, night_vision, flicker, boss_darken,
++            );
++            horizon_world::worldgen::version_overlays::shade(&mut pixels);
++            pixels
+         }
+     }
+     /// Vanilla's `lightmap.fsh` sources, also used for the debug table during a shader draw.

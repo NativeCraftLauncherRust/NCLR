@@ -109,7 +109,33 @@ def overlays(doc):
             require(number(value, 2) and value >= .25, name)
 
 
-def fields(row, wire):
+def algorithms(doc):
+    density = doc.get("density", {})
+    require(type(density) is dict and len(density) <= 32, "density")
+    for key, chain in density.items():
+        require(ident(key) and key.startswith(("minecraft:", "nclr_runtime:"))
+                and type(chain) is list and 1 <= len(chain) <= 12, key)
+        for step in chain:
+            require(type(step) is list and len(step) == 2 and step[0] in ("add", "mul", "min", "max")
+                    and (ident(step[1]) or (type(step[1]) in (int, float) and abs(step[1]) <= 64)), key)
+    light = doc.get("lightmap", [])
+    require(type(light) is list and len(light) <= 32, "lightmap")
+    depth = 0
+    for step in light:
+        require(type(step) is list and len(step) == 2 and type(step[1]) in (int, float), "light step")
+        op, n = step
+        require(abs(n) <= 4 if op == "constant" else n == 0, "operand")
+        if op in ("constant", "channel", "red", "green", "blue", "u", "v"):
+            depth += 1
+        elif op in ("add", "sub", "mul", "min", "max"):
+            depth -= 1
+        else:
+            require(op in ("sqrt", "invert", "square"), "light operation")
+        require(1 <= depth <= 8, "light stack")
+    require(not light or depth == 1, "light result")
+
+
+def fields(row, wire, v4):
     aliases = row.get("registry_aliases", {})
     require(type(aliases) is dict, "aliases")
     for registry, names in aliases.items():
@@ -117,6 +143,9 @@ def fields(row, wire):
                 and len(set(names.values())) == len(names), registry)
     limits = {"copy": (1, 65536), "expect_u8": (0, 255), "emit_u8": (0, 255),
               "emit_varint": (-2**31, 2**31-1), "varint_to_i32": (0, 0), "i32_to_varint": (0, 0)}
+    if v4:
+        limits.update(dict.fromkeys(("varlong_to_i64", "i64_to_varlong", "zigzag_encode", "zigzag_decode"), (0, 0)))
+        limits.update(dict.fromkeys(("bytes_varint_to_u16", "bytes_u16_to_varint"), (1, 65535)))
     for i, name in enumerate(("incoming_fields", "outgoing_fields")):
         rows = row.get(name, [])
         require(type(rows) is list and (not (rows or aliases) or 764 <= wire != 779), name)
@@ -136,12 +165,16 @@ def validate(data):
     require(len(data) <= LIMIT, "oversize profile")
     doc = json.loads(data.decode("utf8"), object_pairs_hook=unique)
     require(type(doc) is dict, "profile")
-    v3 = doc.get("schema") == 3
+    v3 = doc.get("schema") in (3, 4)
+    v4 = doc.get("schema") == 4
     extra = {"worldgen", "render"} if v3 else set()
     network = {"incoming_fields", "outgoing_fields", "registry_aliases"} if v3 else set()
+    if v4:
+        extra.update(("density", "lightmap"))
+        algorithms(doc)
     overlays(doc)
     require(doc.keys() <= extra | {"schema", "core_protocol", "gameplay", "protocols"}, "schema")
-    require(integer(doc.get("schema"), 2, 3) and integer(doc.get("core_protocol"), 779, 779), "core")
+    require(integer(doc.get("schema"), 2, 4) and integer(doc.get("core_protocol"), 779, 779), "core")
     validate_rules(doc.get("gameplay", {}))
     rows = doc.get("protocols", [])
     require(type(rows) is list and len(rows) <= 128, "protocols")
@@ -154,7 +187,7 @@ def validate(data):
         if compatible:
             require(integer(p, 780, 65535) and integer(row["same_layout_as"],779,779) and "label" in row, "wire alias")
         require(type(p) is int and (compatible or p in LEGACY or 764 <= p <= 779) and p not in seen, "wire")
-        fields(row, p)
+        fields(row, p, v4)
         seen.add(p)
         label = row.get("label", "default")
         require(isinstance(label, str) and label.isprintable() and 0 < len(label.encode()) <= 64, "label")
@@ -189,6 +222,9 @@ def inspect(data):
             require(wasm.read(8) == b"\x00asm\x01\x00\x00\x00", "invalid WASM header")
         entry = ENTRY.replace("v2", "v3")
         abi = 3 if entry in names else 2
+        if ENTRY.replace("v2", "v4") in names:
+            entry = ENTRY.replace("v2", "v4")
+            abi = 4
         if abi == 2:
             entry = ENTRY
         require(not any(n != entry and n.lower().startswith("assets/nclr_runtime/runtime-") for n in names), "unknown ABI")
