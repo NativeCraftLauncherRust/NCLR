@@ -183,11 +183,15 @@ static void *NCLRActiveFramework(void) {
     });
     return atomic_load(&NCLRSelectedFramework);
 }
+static NSString *NCLRHomeForEngine(void *engine);
 static BOOL NCLRSelectFramework(NSString *game) {
     if (![game isEqual:@"26.4.1"] && ![game isEqual:@"26.3"]) return NO;
     (void)NCLRActiveFramework();
     void *target = NULL;
     if ([game isEqual:@"26.4.1"] && !(target = NCLRLoadFramework())) return NO;
+    // A parked engine resumes without calling run_engine again.
+    NSString *home = NCLRHomeForEngine(target);
+    if (![NSFileManager.defaultManager changeCurrentDirectoryPath:home]) return NO;
     atomic_store(&NCLRSelectedFramework, target);
     [NSUserDefaults.standardUserDefaults setObject:game forKey:NCLRNextEngineKey];
     return YES;
@@ -636,10 +640,13 @@ static NSString *NCLRString(id value) {
 }
 
 static NSString *NCLRDocuments(void) {
+    return NCLRHomeForEngine(NCLRActiveFramework());
+}
+static NSString *NCLRHomeForEngine(void *engine) {
     NSArray<NSString *> *paths =
         NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
     NSString *root = paths.firstObject ?: NSTemporaryDirectory();
-    if (!NCLRActiveFramework()) return root;
+    if (!engine) return root;
     NSString *dir = [root stringByAppendingPathComponent:@"NCLR-26.4.1"];
     [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
     return dir;

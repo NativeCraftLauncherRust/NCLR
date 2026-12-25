@@ -54,6 +54,18 @@ int main(int argc, char **argv) {
         }
         if (modern) {
             void *original = NCLRActiveFramework();
+            NSFileManager *fm = NSFileManager.defaultManager;
+            for (NSString *v in @[@"26.4.1",@"26.3",@"26.4.1",@"26.3",@"26.4.1"]) {
+                assert(NCLRSelectFramework(v));
+                for (NSString *folder in @[@"saves",@"horizon-mods",@"versions",@"config"]) {
+                    assert([fm createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil]);
+                    NSString *file=[folder stringByAppendingPathComponent:@"same-name"];
+                    if (![fm fileExistsAtPath:file])
+                        assert([v writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+                    NSString *path=[NCLRDocuments() stringByAppendingPathComponent:file];
+                    assert([[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] isEqual:v]);
+                }
+            }
             assert(NCLRSelectFramework(@"26.3") && !NCLRActiveFramework());
             assert([NCLRLinkedGame isEqual:@"26.3"]);
             assert(![NCLRDocuments() hasSuffix:@"NCLR-26.4.1"]);
