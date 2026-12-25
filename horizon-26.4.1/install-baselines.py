@@ -99,7 +99,7 @@ pub extern "C" fn RUN_BASELINE(resources: *const c_char, home: *const c_char, pa
     if pack.is_null() { return 4; }
     let Ok(text) = unsafe { CStr::from_ptr(pack) }.to_str() else { return 4; };
     let path = std::path::Path::new(text);
-    if !path.is_absolute() || !(path.ends_with("runtime-v12.hmod") || path.ends_with("runtime-v13.hmod") || path.ends_with("runtime-v14.nclr")) { return 4; }
+    if !path.is_absolute() || !(path.ends_with("runtime-v12.nclr") || path.ends_with("runtime-v13.nclr") || path.ends_with("runtime-v14.nclr") || path.ends_with("runtime-v12.hmod") || path.ends_with("runtime-v13.hmod")) { return 4; }
     let result = baseline_rules::install(path, |bytes| {
         let module = horizon_mod_wasm::pack_logic::Logic::load(bytes, &["regeneration".into()])?;
         Ok(move |args| module.call("regeneration", args, 3.0))

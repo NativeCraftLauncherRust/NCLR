@@ -23,7 +23,7 @@ final class NCLRVersionPacks: NSObject {
         let size, modABI, runtimeABI, wireProtocol: Int
         let requires: [String]
 
-        var filename: String { runtimeABI == 14 ? "runtime-v14.nclr" : runtimeABI >= 2 ? "runtime-v\(runtimeABI).hmod" : "runtime.hmod" }
+        var filename: String { runtimeABI >= 2 ? "runtime-v\(runtimeABI).nclr" : "runtime.nclr" }
 
         func canUpgrade(_ previous: Release) -> Bool {
             guard previous.core == core, previous.wireProtocol == wireProtocol,
@@ -174,6 +174,20 @@ final class NCLRVersionPacks: NSObject {
             try fm.moveItem(at: tmp, to: dir)
         }
     }
+    private static func migrateLegacyPackage(_ dir: URL, _ release: Release) {
+        let canonical = dir.appendingPathComponent(release.filename)
+        guard !FileManager.default.fileExists(atPath: canonical.path) else { return }
+        let legacyName = release.runtimeABI >= 2 ? "runtime-v\(release.runtimeABI).hmod" : "runtime.hmod"
+        let legacy = dir.appendingPathComponent(legacyName)
+        guard FileManager.default.fileExists(atPath: legacy.path) else { return }
+        try? FileManager.default.moveItem(at: legacy, to: canonical)
+    }
+    private static func packageURL(_ dir: URL, _ release: Release) -> URL? {
+        migrateLegacyPackage(dir, release)
+        let canonical = dir.appendingPathComponent(release.filename)
+        if FileManager.default.fileExists(atPath: canonical.path) { return canonical }
+        return nil
+    }
     @objc(verifiedPath:hostABI:)
     static func verifiedPath(_ hash: String, hostABI: UInt32) -> String? {
         guard validDigest(hash) else { return nil }
@@ -183,8 +197,8 @@ final class NCLRVersionPacks: NSObject {
               let catalog = try? verify(data),
               let release = catalog.releases.first(where: { $0.sha256 == hash && $0.compatible(with: hostABI) })
         else { return nil }
-        let path = dir.appendingPathComponent(release.filename)
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path.path),
+        guard let path = packageURL(dir, release),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: path.path),
               attrs[.type] as? FileAttributeType == .typeRegular,
               (attrs[.size] as? NSNumber)?.intValue == release.size,
               let bytes = try? Data(contentsOf: path, options: .mappedIfSafe),
@@ -257,7 +271,7 @@ final class NCLRVersionPacks: NSObject {
             guard validDigest(hash), let data = try? Data(contentsOf: dir.appendingPathComponent("catalog.json")),
                   let list = try? verify(data),
                   let item = list.releases.first(where: { $0.sha256 == hash && $0.compatible(with: hostABI) }),
-                  FileManager.default.fileExists(atPath: dir.appendingPathComponent(item.filename).path)
+                  packageURL(dir, item) != nil
             else { return nil }
             return item
         }.sorted { $0.version.localizedStandardCompare($1.version) == .orderedDescending }

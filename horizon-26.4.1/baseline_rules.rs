@@ -31,8 +31,10 @@ where
 {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    // Engine packages use .nclr. Keep .hmod accepted only for pre-migration
+    // caches and old release objects so existing installations can recover.
     let typed = path.ends_with("runtime-v14.nclr");
-    let extended = typed || path.ends_with("runtime-v13.hmod");
+    let extended = typed || path.ends_with("runtime-v13.nclr") || path.ends_with("runtime-v13.hmod");
     if archive.len() != if extended { 3 } else { 2 } {
         return Err("unexpected engine files".into());
     }
