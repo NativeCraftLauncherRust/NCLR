@@ -279,6 +279,7 @@ if (args[0] === "--self-test") {
         "URLSession.shared.bytes(for: request)", "try Task.checkCancellation()",
         'patch.sha256 + ".ncd"', 'release.sha256 + ".nclr"',
         "try save(index, bytes, release)", "replaceItemAt(dir, withItemAt: tmp)",
+        "UUID().uuidString", "defer { try? fm.removeItem(at: tmp) }",
         "digest(pack) == release.sha256"
     ]) assert(swift.includes(source), "Missing iOS pack invariant: " + source);
     const bytes = readFileSync(new URL("../fixtures/compat/87f37a-wasm-smoke.hmod", import.meta.url));
@@ -405,10 +406,19 @@ if (args[0] === "--self-test") {
         assert.equal(atomic(old,updated,false),updated);
         assert.throws(() => atomic(old,updated,true));
         assert(old.equals(old), "existing package remains after ENOSPC");
-        const concurrent = Array.from({length:8}, () => Promise.resolve().then(() => atomic(old,updated,false)));
+        const staging = new Set();
+        const concurrent = Array.from({length:8}, (_, n) => Promise.resolve().then(() => {
+            const tmp = "staging-" + n;
+            assert(!staging.has(tmp));
+            staging.add(tmp);
+            const result = atomic(old,updated,false);
+            staging.delete(tmp);
+            return result;
+        }));
         const results = await Promise.all(concurrent);
         assert.equal(results.length,8);
         for (const result of results) assert(result.equals(updated));
+        assert.equal(staging.size,0, "all staging directories are cleaned after promotion");
         console.log("PASS interrupted delta/full retry, disk-full pre-promotion safety and concurrent installs");
         const full = {size:unrelated.length,sha256:digest(unrelated)};
         publishDelta(dir,base,full,unrelated);
