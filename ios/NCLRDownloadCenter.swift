@@ -2176,11 +2176,15 @@ private struct NCLRDownloadCenterView: View {
     }
 
     @ViewBuilder private var browser: some View {
+        #if compiler(>=6.4)
         if #available(iOS 27.1, *) {
             resourceBrowser.toolbarVerticalBehavior(.disabled)
         } else {
             resourceBrowser
         }
+        #else
+        resourceBrowser
+        #endif
     }
 
     private var searchPlacement: SearchFieldPlacement {

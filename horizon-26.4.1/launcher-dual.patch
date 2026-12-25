@@ -1,5 +1,5 @@
 diff --git a/ios/NCLRDownloadCenter.swift b/ios/NCLRDownloadCenter.swift
-index efac20f..608c7ae 100644
+index efac20f..f61f18c 100644
 --- a/ios/NCLRDownloadCenter.swift
 +++ b/ios/NCLRDownloadCenter.swift
 @@ -368,7 +368,7 @@ private final class NCLRCommunityProvider: NCLRResourceProvider {
@@ -20,6 +20,38 @@ index efac20f..608c7ae 100644
      @Published private(set) var isLoading = false
      @Published private(set) var hasMore = true
      @Published private(set) var errorMessage: String?
+@@ -2176,11 +2176,15 @@ private struct NCLRDownloadCenterView: View {
+     }
+ 
+     @ViewBuilder private var browser: some View {
++        #if compiler(>=6.4)
+         if #available(iOS 27.1, *) {
+             resourceBrowser.toolbarVerticalBehavior(.disabled)
+         } else {
+             resourceBrowser
+         }
++        #else
++        resourceBrowser
++        #endif
+     }
+ 
+     private var searchPlacement: SearchFieldPlacement {
+diff --git a/ios/NCLRGlassFrame.m b/ios/NCLRGlassFrame.m
+index 5955f20..3a6445b 100644
+--- a/ios/NCLRGlassFrame.m
++++ b/ios/NCLRGlassFrame.m
+@@ -55,7 +55,11 @@ static UIView *glassControl(NSDictionary *item, CGSize size) {
+ 
+     UIView *view;
+     if ([kind isEqualToString:@"glass"]) {
++#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000
+         UIGlassEffect *effect = [[UIGlassEffect alloc] initWithStyle:UIGlassEffectStyleRegular];
++#else
++        UIGlassEffect *effect = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
++#endif
+         view = [[UIVisualEffectView alloc] initWithEffect:effect];
+         view.layer.cornerCurve = kCACornerCurveContinuous;
+         view.layer.cornerRadius = MIN(26, MIN(rect.size.width, rect.size.height) / 2);
 diff --git a/ios/NCLRModCommunity.m b/ios/NCLRModCommunity.m
 index b42d1a9..efcb8fb 100644
 --- a/ios/NCLRModCommunity.m
@@ -49,6 +81,22 @@ index b42d1a9..efcb8fb 100644
  
  typedef void (^NCLRCommunityResult)(NSDictionary *, NSString *);
  typedef void (^NCLRCommunityTransferResult)(NSData *, NSString *);
+diff --git a/ios/NCLRModPanel.m b/ios/NCLRModPanel.m
+index 8a2ac0f..48f84fd 100644
+--- a/ios/NCLRModPanel.m
++++ b/ios/NCLRModPanel.m
+@@ -142,7 +142,11 @@ static UIVisualEffect *panelMaterial(void) {
+     if (UIAccessibilityIsReduceTransparencyEnabled()) return nil;
+ #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
+     if (@available(iOS 26.0, *)) {
++#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000
+         return [[UIGlassEffect alloc] initWithStyle:UIGlassEffectStyleRegular];
++#else
++        return [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
++#endif
+     }
+ #endif
+     return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
 diff --git a/ios/build.sh b/ios/build.sh
 index 9df4e2b..731f54b 100644
 --- a/ios/build.sh

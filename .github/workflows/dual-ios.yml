@@ -17,6 +17,7 @@ jobs:
       - run: python3 horizon-26.4.1/test-switch.py
       - run: bash scripts/check-launcher-source.sh --compile ios/main_l1.m
   engine:
+    if: "!contains(github.event.head_commit.message, '[selector]')"
     runs-on: macos-26
     timeout-minutes: 300
     strategy:
