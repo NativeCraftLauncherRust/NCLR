@@ -233,3 +233,13 @@ python3 engine-admin.py publish --source "$STAGE" --expect 1
 plan 输出新增、变更及移除项。publish 在文件锁下再次验签、检查目标 ABI 和基线、拒绝过期的 expect，先落盘内容与历史，最后原子替换目录。历史对象保留供旧客户端访问。发布后从公网下载 catalog.json，用 node version-packs.mjs --summary catalog.json 核对签名和序号，完整导出目录用 --verify 检查。
 
 例如当前为 5，要恢复第 3 版，执行 `python3 engine-admin.py restore --from-revision 3 --expect 5`。工具以第 6 版重新签发，移除旧自动升级路径和差分依赖，不删除已有实例或旧文件。发布或恢复空目录必须显式指定 --allow-empty。首发空目录使用 `python3 engine-admin.py empty --expect 0 --allow-empty`。隔离演练用 `python3 test-engine-admin.py`，需要 openssl，使用临时密钥和测试包，不改线上目录。
+
+## 第十六阶段 · 官网引擎管理后台
+
+在 [官网社区](https://nclauncher.top/mods/) 登录 superadmin 后打开 [引擎管理](https://nclauncher.top/admin/engines/)。页面框架公开，管理 API 每次向本机社区服务查询网页会话和角色，写入还校验 Origin 和会话 CSRF。普通管理员与应用令牌无发布权限。网页和 SSH 沿用同一把目录锁与同一套历史记录。管理员共用暂存区，最多 12 个包。
+
+1. 上传审核过的 .hmod，核对 SHA-256 和运行时 ABI。最大 64 MiB，解压总量最多 256 MiB，最多 8192 项。校验不执行游戏逻辑，不能替代设备回归。
+2. 输入版本号。选择基线可尝试生成增量包，也可单独授权自动预下载。跨版本自动升级会把原基线的升级来源转到新目标。相同哈希不能重复上架。确认前核对是否覆盖同名版本。
+3. 发布后刷新目录，查看增量体积和升级路径数量。下架只移除目录条目，历史对象保留。恢复旧目录将重新签发更高序号，移除自动更新路径和补丁依赖。发布空目录需额外确认。并发冲突时先刷新再操作。
+4. 服务由 systemd 的 nclr-engines.service 管理，使用独立账号和 LoadCredential 读取签名密钥。查看发布日志用 `journalctl -u nclr-engines`。不记录令牌、Cookie 或私钥。管理后端仅监听 127.0.0.1:18716，社区会话接口使用 127.0.0.1:18081。将 console.nginx.conf 包含在主站 HTTPS server 内。撤销网页入口时先移除该 include，检查并平滑重载 Nginx，再停用管理服务，保留第十五阶段的下载入口。
+5. 部署目录为 /opt/nclr/engines/manager，保留仓库相对路径及第十五阶段的校验依赖。代码由 root 持有，服务账号只读。服务可写 console、history、public/download/engines/v1 与 .lock，历史目录需允许读取 CLI 新增的文件。升级时同步更新管理端及发布工具，先用独立目录执行 `python3 -B test-engine-console.py`。测试使用临时密钥、模拟会话及仓库测试包，不操作线上目录。

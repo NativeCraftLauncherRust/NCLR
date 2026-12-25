@@ -187,6 +187,50 @@ function exportSite(source, dest, pub, override) {
     return c;
 }
 
+// Web operations change a single release and preserve other signed entries.
+function manage(source, dest, key, pub, op, file) {
+    const old = audit(source,readFileSync(join(source,"catalog.json"),"utf8"),pub);
+    assert.equal(op.expect,old.revision);
+    let releases = old.releases.filter(r => r.version !== op.version);
+    mkdirSync(dest);
+    if (op.action === "remove") {
+        assert.equal(releases.length, old.releases.length - 1);
+    } else {
+        assert.equal(op.action,"publish");
+        const bytes = readFileSync(file);
+        const r = descriptor(op.version,bytes,inspect(bytes));
+        assert.equal(r.sha256,op.hash);
+        assert(!old.releases.some(x => x.sha256 === r.sha256),"Already published");
+        const base = old.releases.find(x => x.version === op.base);
+        if (op.base) assert(base);
+        if (base && op.delta) {
+            const name = base.sha256 + ".hmod";
+            writeFileSync(join(dest,name),readFileSync(join(source,name)),{flag:"wx"});
+            publishDelta(dest,base,r,bytes);
+            if (!r.delta) rmSync(join(dest,name));
+        }
+        if (op.auto) {
+            assert(base);
+            r.updates = [base.sha256,...(base.updates || [])].slice(0,16);
+            releases = releases.map(x => x.version === base.version ? {...x,updates:[]} : x);
+        }
+        writeFileSync(join(dest,r.sha256 + ".hmod"),bytes,{flag:"wx"});
+        releases.unshift(r);
+    }
+    for (const r of releases) {
+        const names = [r.sha256 + ".hmod"];
+        if (r.delta) names.push(r.delta.base + ".hmod",r.delta.sha256 + ".ncd");
+        for (const name of names) {
+            assert.match(name,/^[a-f0-9]{64}\.(hmod|ncd)$/);
+            if (!existsSync(join(dest,name)))
+                writeFileSync(join(dest,name),readFileSync(join(source,name)),{flag:"wx"});
+        }
+    }
+    const output = catalog(old.revision+1,releases,key);
+    audit(dest,output,pub);
+    writeFileSync(join(dest,"catalog.json"),output,{flag:"wx"});
+}
+
 const args = process.argv.slice(2);
 if (args[0] === "--self-test") {
     const {privateKey, publicKey} = generateKeyPairSync("ed25519");
@@ -273,6 +317,9 @@ if (args[0] === "--self-test") {
     assert.throws(() => applyDelta(Buffer.alloc(old.length),patch,meta));
     assert.throws(() => applyDelta(old,patch,{...meta,size:1}));
     console.log("PASS offline signature, integrity, revision, NCD1, compatibility, upgrades and site export");
+} else if (args[0] === "--manage") {
+    assert.equal(args.length,6);
+    manage(args[1],args[2],createPrivateKey(readFileSync(args[3])),trustedKey(),JSON.parse(args[4]),args[5]);
 } else if (args[0] === "--empty") {
     assert.equal(args.length,4,"--empty DEST REVISION SIGNING_PEM");
     const envelope = catalog(Number(args[2]), [], createPrivateKey(readFileSync(args[3])));

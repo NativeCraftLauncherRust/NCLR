@@ -1,0 +1,30 @@
+[Unit]
+Description=NCLR engine release console
+After=network.target nclr-community.service
+
+[Service]
+User=nclr-engines
+Group=nclr-engines
+WorkingDirectory=/opt/nclr/engines/manager/horizon-26.4.1
+ExecStart=/usr/bin/python3 -B engine-console.py
+LoadCredential=registry.pem:/opt/nclr/private/registry.pem
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+ReadWritePaths=/opt/nclr/engines/console /opt/nclr/engines/history /opt/nclr/engines/public/download/engines/v1 /opt/nclr/engines/.lock
+CapabilityBoundingSet=
+UMask=0077
+MemoryMax=1536M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

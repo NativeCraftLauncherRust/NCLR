@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>引擎发布管理 · NCLR</title><link rel="stylesheet" href="console.css">
+<header><a href="/">NCLR</a><span>官网管理</span><a href="/mods/">社区登录 ↗</a></header>
+<main><div class="row"><h1>引擎版本包</h1><button id="refresh">刷新目录</button></div>
+<p role="status" id="message">正在核对官网权限…</p>
+<div id="panel" hidden>
+<section><div class="row"><h2>线上版本 <small id="revision"></small></h2><a href="/download/engines/v1/catalog.json">签名目录 ↗</a></div>
+<div id="live"></div></section>
+<section><h2>上传与发布</h2><p>仅限经审核的 .hmod，最大 64 MiB。上传后先暂存，发布后玩家才能下载。</p>
+<form id="upload"><input required type="file" accept=".hmod" id="file"><button>上传并校验</button></form>
+<form id="publish"><label>暂存包<select id="hash" required></select></label>
+<button type="button" class="warn" id="discard">删除暂存</button>
+<div class="grid"><label>发布版本<input id="version" required maxlength="40" pattern="[0-9][0-9A-Za-z._\-]{0,39}" placeholder="例如 26.4.1"></label>
+<label>升级基线<select id="base"></select></label></div>
+<label><input type="checkbox" id="delta">尝试生成增量包，节省不足 10% 时使用完整包</label>
+<label><input type="checkbox" id="auto">允许基线用户自动预下载，仍需手动切换</label>
+<button class="primary">确认发布</button></form></section>
+<section><h2>恢复历史目录</h2><p>将历史版本重新签发为新目录，清除自动升级路线和增量依赖。不会更改玩家存档。</p>
+<form id="rollback"><select id="history" required></select><button class="warn">回滚目录</button></form></section>
+</div></main><script src="console.js"></script></html>
