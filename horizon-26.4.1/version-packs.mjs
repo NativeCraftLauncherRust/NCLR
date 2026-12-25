@@ -23,9 +23,10 @@ function descriptor(version, bytes, abi = 1) {
     if (typeof abi === "object") {
         assert(["26.3","26.4.1"].includes(abi.core));
         if (["26.3","26.4.1"].includes(version)) assert.equal(version,abi.core);
-        assert([12,13].includes(abi.abi));
+        assert([12,13,14].includes(abi.abi));
         const requires = ["engine-rules-v12","regeneration-wasm-v1"];
-        if (abi.abi===13) {
+        if (abi.abi>=13) {
+            if (abi.abi===14) requires.push("text-api-v1");
             requires.push("numeric-api-v1");
             const program = execFileSync(process.env.PYTHON || "python3",
                 ["-c","import sys,io,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read('api.wasm'))"],
@@ -33,7 +34,7 @@ function descriptor(version, bytes, abi = 1) {
             assert(WebAssembly.validate(program),"Invalid extension bytecode");
         }
         return {version,core:abi.core,wireProtocol:abi.core==="26.3"?777:779,modABI:1,runtimeABI:abi.abi,
-            requires,...(abi.abi===13 ? {apis:abi.apis.map(([name,major,minor,event]) =>
+            requires,...(abi.abi>=13 ? {apis:abi.apis.map(([name,major,minor,event]) =>
                 ({name,major,minor,event}))} : {}),size:bytes.length,sha256:digest(bytes)};
     }
     assert(version !== "26.3", "26.3 requires its own core");
@@ -271,17 +272,20 @@ if (args[0] === "--self-test") {
     if (args[1]) {
         const dir=mkdtempSync(join(tmpdir(),"nclr-api-test-"));
         try {
-            const releases=["26.3","26.4.1"].map(core=>{
-                const bytes=readFileSync(join(args[1],core+"-api.hmod"));
-                const entry=descriptor(core+"-api",bytes,inspect(bytes));
-                assert(entry.core===core && entry.runtimeABI===13 && entry.apis.length===2);
+            const releases=["26.3","26.4.1"].flatMap(core=>["api","typed"].map(kind=>{
+                const bytes=readFileSync(join(args[1],core+"-"+kind+".nclr"));
+                const entry=descriptor(core+"-"+kind,bytes,inspect(bytes));
+                assert(entry.core===core && entry.runtimeABI===(kind==="typed"?14:13) && entry.apis.length===(kind==="typed"?7:2));
                 writeFileSync(join(dir,entry.sha256+".hmod"),bytes);
                 return entry;
-            });
+            }));
             const signed=catalog(1,releases,privateKey);
             assert.deepEqual(audit(dir,signed,publicKey).releases,releases);
             assert.throws(()=>audit(dir,catalog(1,[{...releases[0],apis:[]}],privateKey),publicKey));
-            console.log("PASS signed ABI 13 and automatic compatibility checks");
+            writeFileSync(join(dir,"catalog.json"),signed);
+            restore(dir,join(dir,"restored"),2,privateKey,publicKey);
+            assert.deepEqual(audit(join(dir,"restored"),readFileSync(join(dir,"restored","catalog.json"),"utf8"),publicKey).releases,releases);
+            console.log("PASS signed ABI 13/14 and automatic compatibility checks");
         } finally { rmSync(dir,{recursive:true,force:true}); }
     }
     assert.equal(descriptor("26.4.1-v11", bytes, 11).requires.length, 31);
@@ -394,7 +398,7 @@ if (args[0] === "--self-test") {
     console.log("Verified revision",c.revision,"packages",c.releases.length);
 } else {
     assert(args.length >= 5 && args.length % 2 === 1,
-        "Usage: node version-packs.mjs REVISION PRIVATE_KEY_PEM DEST VERSION FILE.hmod [VERSION FILE.hmod ...]");
+        "Usage: node version-packs.mjs REVISION PRIVATE_KEY_PEM DEST VERSION FILE.nclr [VERSION FILE.nclr ...]");
     const [revision, pem, dest, ...pairs] = args;
     const key = createPrivateKey(readFileSync(pem));
     const pub = createPublicKey(key);

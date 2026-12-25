@@ -27,10 +27,10 @@ def program():
             + b"\x0a"+vec(b"\2"+vec(cap)+vec(heal)))
 
 
-def package(core, rows, wasm):
+def package(core, rows, wasm, schema=13):
     with ZipFile(io.BytesIO(release["package"](core))) as old:
         doc = json.loads(old.read("nclr-engine.json"))
-        doc.update(schema=13,apis=rows)
+        doc.update(schema=schema,apis=rows)
         out=io.BytesIO()
         with ZipFile(out,"w") as z:
             for name, data in [("nclr-engine.json",json.dumps(doc,sort_keys=True).encode()),
@@ -48,7 +48,16 @@ if __name__=="__main__":
     for core in ("26.3","26.4.1"):
         raw=package(core,rows,program())
         assert inspect(raw)==13
-        (dest/(core+"-api.hmod")).write_bytes(raw)
+        (dest/(core+"-api.nclr")).write_bytes(raw)
+        typed = rows + [["ext_"+kind.replace(".","_"),1,0,kind] for kind in
+                        ("uppercase","json.pointer","item.use","block.break","entity.attack")]
+        raw = package(core,typed,program(),14)
+        assert inspect(raw)==14
+        (dest/(core+"-typed.nclr")).write_bytes(raw)
+        for invalid,abi in [(typed,13),(rows,14),(typed[:-1]+[["ext_invalid",1,0,"disk"]],14)]:
+            try: inspect(package(core,invalid,program(),abi))
+            except ValueError: pass
+            else: raise AssertionError("unexpected ABI acceptance")
         for bad in [[],rows[:1],rows*2,[["host",1,0,""]]+rows[1:],
                     [["ext_cap",0,1,""]]+rows[1:],[["ext_cap",True,0,""]]+rows[1:],
                     [["ext_cap",1,1,"disk"]]+rows[1:]]:

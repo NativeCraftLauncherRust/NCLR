@@ -1202,10 +1202,10 @@ index 8a2ac0f..6c3c5c6 100644
      return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
 diff --git a/ios/NCLRVersionPacks.swift b/ios/NCLRVersionPacks.swift
 new file mode 100644
-index 0000000..67d384d
+index 0000000..d1a3ea8
 --- /dev/null
 +++ b/ios/NCLRVersionPacks.swift
-@@ -0,0 +1,421 @@
+@@ -0,0 +1,432 @@
 +import Foundation
 +import CryptoKit
 +import UIKit
@@ -1231,7 +1231,7 @@ index 0000000..67d384d
 +        let size, modABI, runtimeABI, wireProtocol: Int
 +        let requires: [String]
 +
-+        var filename: String { runtimeABI >= 2 ? "runtime-v\(runtimeABI).hmod" : "runtime.hmod" }
++        var filename: String { runtimeABI == 14 ? "runtime-v14.nclr" : runtimeABI >= 2 ? "runtime-v\(runtimeABI).hmod" : "runtime.hmod" }
 +
 +        func canUpgrade(_ previous: Release) -> Bool {
 +            guard previous.core == core, previous.wireProtocol == wireProtocol,
@@ -1250,12 +1250,17 @@ index 0000000..67d384d
 +
 +        func incompatibility(_ hostABI: UInt32) -> String? {
 +            let legacy = (hostABI & 0x80000000) != 0
-+            if runtimeABI == 12 || runtimeABI == 13 {
++            if (12...14).contains(runtimeABI) {
 +                var required = Set(["engine-rules-v12", "regeneration-wasm-v1"])
-+                if runtimeABI == 13 {
-+                    guard let apis = apis, (1...6).contains(apis.count),
++                if runtimeABI >= 13 {
++                    var kinds = ["","heal","exhaustion"]
++                    if runtimeABI == 14 {
++                        kinds += ["uppercase","json.pointer","item.use","block.break","entity.attack"]
++                        required.insert("text-api-v1")
++                    }
++                    guard let apis = apis, (1...(runtimeABI == 14 ? 11 : 6)).contains(apis.count),
 +                          Set(apis.map(\.name)).count == apis.count,
-+                          apis.allSatisfy({ $0.major > 0 && ["","heal","exhaustion"].contains($0.event) &&
++                          apis.allSatisfy({ $0.major > 0 && kinds.contains($0.event) &&
 +                              $0.name.range(of: #"\Aext_[a-z0-9_]{1,44}\z"#, options: .regularExpression) != nil })
 +                    else { return "扩展 API 不兼容" }
 +                    required.insert("numeric-api-v1")
@@ -1441,7 +1446,13 @@ index 0000000..67d384d
 +        }
 +        let bytes: Data
 +        if let result = result { bytes = result }
-+        else { bytes = try await fetch(release.sha256 + ".hmod", maximum: release.size, automatic: automatic) }
++        else {
++            do { bytes = try await fetch(release.sha256 + ".nclr", maximum: release.size, automatic: automatic) }
++            catch {
++                guard release.runtimeABI < 14, !Task.isCancelled else { throw error }
++                bytes = try await fetch(release.sha256 + ".hmod", maximum: release.size, automatic: automatic)
++            }
++        }
 +        try Task.checkCancellation()
 +        try save(index, bytes, release)
 +        guard verifiedPath(release.sha256, hostABI: hostABI) != nil else { throw Failure.invalid }
@@ -1759,7 +1770,7 @@ index 0000000..86ba5e8
 +    return panel ? panel(id, count, bytes, len) : 0;
 +}
 diff --git a/ios/main_l1.m b/ios/main_l1.m
-index dc6516f..2e67835 100644
+index dc6516f..19b2c7f 100644
 --- a/ios/main_l1.m
 +++ b/ios/main_l1.m
 @@ -67,43 +67,226 @@ static void NCLRInviteAction(uint32_t number, bool share) {
@@ -3722,7 +3733,7 @@ index dc6516f..2e67835 100644
 +    int result;
 +    if (loading.runtimePath.length) {
 +        typedef int (*RunPack)(const char *, const char *, const char *);
-+        RunPack run = [@[@"runtime-v12.hmod", @"runtime-v13.hmod"] containsObject:loading.runtimePath.lastPathComponent]
++        RunPack run = [@[@"runtime-v12.hmod", @"runtime-v13.hmod", @"runtime-v14.nclr"] containsObject:loading.runtimePath.lastPathComponent]
 +            ? (RunPack)NCLREngineSymbol("nclr_run_baseline_264", (void *)&nclr_run_baseline_263)
 +            : (RunPack)NCLREngineSymbol("nclr_run_version_pack_v1", NULL);
 +        result = run ? run(resources.UTF8String, game.UTF8String, loading.runtimePath.fileSystemRepresentation) : 4;

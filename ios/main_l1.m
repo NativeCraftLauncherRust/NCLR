@@ -7993,7 +7993,7 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     int result;
     if (loading.runtimePath.length) {
         typedef int (*RunPack)(const char *, const char *, const char *);
-        RunPack run = [@[@"runtime-v12.hmod", @"runtime-v13.hmod"] containsObject:loading.runtimePath.lastPathComponent]
+        RunPack run = [@[@"runtime-v12.hmod", @"runtime-v13.hmod", @"runtime-v14.nclr"] containsObject:loading.runtimePath.lastPathComponent]
             ? (RunPack)NCLREngineSymbol("nclr_run_baseline_264", (void *)&nclr_run_baseline_263)
             : (RunPack)NCLREngineSymbol("nclr_run_version_pack_v1", NULL);
         result = run ? run(resources.UTF8String, game.UTF8String, loading.runtimePath.fileSystemRepresentation) : 4;

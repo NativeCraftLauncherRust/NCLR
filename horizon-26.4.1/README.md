@@ -47,10 +47,10 @@ v2 增加随包下发的游戏规则和客户端联机映射。使用一次包�
 
 v1 使用现有 26.4.1 资源、协议 779、存档格式和模组 ABI 1。版本包是包含行为和内容的 .hmod。版本标签仅用于展示，不能更改协议号、原生渲染或存档格式。新版本需要将变化逐项实现为模块，并验证行为、存档和旧模组后才能发布。
 
-官网目录为 https://nclauncher.top/download/engines/v1/ 。发布工具读取已有的 .hmod 和离线 Ed25519 PEM，检查与 Info-launcher.plist 的注册表公钥匹配，仅在本地生成文件。私钥不要放入仓库或站点目录。
+官网目录为 https://nclauncher.top/download/engines/v1/ 。发布工具读取已有的 .nclr 和离线 Ed25519 PEM，检查与 Info-launcher.plist 的注册表公钥匹配，仅在本地生成文件。私钥不要放入仓库或站点目录。
 
     node horizon-26.4.1/version-packs.mjs --self-test
-    node horizon-26.4.1/version-packs.mjs 1 /secure/release.pem /staging/v1 26.4.1-test /artifacts/runtime.hmod
+    node horizon-26.4.1/version-packs.mjs 1 /secure/release.pem /staging/v1 26.4.1-test /artifacts/runtime.nclr
 
 每次发布递增 revision，传入完整版本列表，每个版本由标签和包路径两个参数组成。先部署按 SHA-256 命名的 .hmod，最后部署 catalog.json。目录载荷按原始字节添加专用签名前缀，签名和载荷采用标准 Base64。客户端限制目录 128 KiB、64 个版本，每包最多 64 MiB。旧包保留在 Application Support 内，启动时重新验证已保存的签名、摘要和实例绑定。下载新摘要会创建独立实例，同一摘要选回已有实例。已加载的核心仍有单会话限制。切换同一核心的不同模块可能需要重开应用。
 
@@ -238,7 +238,7 @@ plan 输出新增、变更及移除项。publish 在文件锁下再次验签、�
 
 在 [官网社区](https://nclauncher.top/mods/) 登录 superadmin 后打开 [引擎管理](https://nclauncher.top/admin/engines/)。页面框架公开，管理 API 每次向本机社区服务查询网页会话和角色，写入还校验 Origin 和会话 CSRF。普通管理员与应用令牌无发布权限。网页和 SSH 沿用同一把目录锁与同一套历史记录。管理员共用暂存区，最多 12 个包。
 
-1. 上传审核过的 .hmod，核对 SHA-256 和运行时 ABI。最大 64 MiB，解压总量最多 256 MiB，最多 8192 项。校验不执行游戏逻辑，不能替代设备回归。
+1. 上传审核过的 .nclr，核对 SHA-256 和运行时 ABI。最大 64 MiB，解压总量最多 256 MiB，最多 8192 项。校验不执行游戏逻辑，不能替代设备回归。
 2. 输入版本号。选择基线可尝试生成增量包，也可单独授权自动预下载。跨版本自动升级会把原基线的升级来源转到新目标。相同哈希不能重复上架。确认前核对是否覆盖同名版本。
 3. 发布后刷新目录，查看增量体积和升级路径数量。下架只移除目录条目，历史对象保留。恢复旧目录将重新签发更高序号，移除自动更新路径和补丁依赖。发布空目录需额外确认。并发冲突时先刷新再操作。
 4. 服务由 systemd 的 nclr-engines.service 管理，使用独立账号和 LoadCredential 读取签名密钥。查看发布日志用 `journalctl -u nclr-engines`。不记录令牌、Cookie 或私钥。管理后端仅监听 127.0.0.1:18716，社区会话接口使用 127.0.0.1:18081。将 console.nginx.conf 包含在主站 HTTPS server 内。撤销网页入口时先移除该 include，检查并平滑重载 Nginx，再停用管理服务，保留第十五阶段的下载入口。
@@ -286,8 +286,21 @@ plan 输出新增、变更及移除项。publish 在文件锁下再次验签、�
 ```sh
 python3 horizon-26.4.1/test-dynamic-packs.py work/api13
 node horizon-26.4.1/version-packs.mjs --self-test work/api13
-rustc --edition 2024 --test horizon-26.4.1/test-dynamic-api.rs -o work/test-registry
-work/test-registry
+cargo test --manifest-path horizon-26.4.1/registry-tests/Cargo.toml --lib
 ```
 
 独立 Rust 测试替换了执行器，Node 测试使用真实 WASM 函数和示例来宾导入。尚需在 iOS 上验证 Wasmtime 链接、旧模组联动、跨核心切换与存档。
+
+## 第十九阶段 · 共享交互与 ABI 14
+
+对比 26.3 归档与 26.4.1 iOS 移植树（运行时补丁前）的 crates/**/*.rs，统一换行后，8611 个同路径文件中 5523 个一致。客户端为 2032/3635，协议为 62/153，WASM 模组为 151/190。另有 43 个路径仅在旧树、1159 个仅在新树。统计包含移植变化。协议 777 和 779 的报文、注册表和存档仍分别处理。两个原生目标共用 interactions.rs 的四个方法，准备脚本先核对上游方法摘要。摘要变化时须复核方法差异再更新。
+
+官网引擎包使用 .nclr。部署时先更新 engines.nginx.conf，将公开的 .nclr 地址内部映射到原有哈希对象，保留旧地址、签名、增量和回滚历史。旧运行时保留原缓存名，ABI 14 使用 runtime-v14.nclr。模组仍为 .hmod。仅更名无法通过目录签名及内容校验。此次没有新增离线文件导入。
+
+ABI 14 延用 ABI 13 的 apis 数组，保留 1–6 个数值导出，另加 1–5 个文本声明，如 ["ext_break",1,0,"block.break"]。文本操作由宿主提供，不在 api.wasm 中导出。示例生成命令见上方，输出 *-typed.nclr。对应 WASM 导入为 nclr_text 模块的 ext_break@1.0，前置 ? 表示可选。四个 i32 依次为 UTF-8 输入地址、字节数、输出地址、容量。返回需要的字节数，不含终止符，容量不足不写入。输入最多 4096 字节，输出最多 16384 字节。-1 表示绑定失效，-2 表示编码或 JSON 错误，-3 表示无数据，-4 表示越界或超限。
+
+- uppercase 返回 Unicode 大写字符串。json.pointer 接收 [文档,指针]，例如 [{"a":[42]},"/a/0"]，返回 JSON 编码的值。
+- item.use 对应客户端 item_used 通知，data 首项为主手 0 或副手 1。block.break 对应客户端成功破坏，data 为 [x,y,z]。entity.attack 对应成功攻击，data 为三个零，未提供目标 ID。
+- 空输入读取每种事件的最新 JSON 快照，包含 event、sequence、data、protocol。按事件独立计数，可重复读取，连续事件可能覆盖。仅供观察，无法取消动作。退出清空，不跨版本共享。
+
+依赖 ABI 14 的客户端需要首次更新宿主。包可增加已支持的操作绑定和数值 WASM 实现。新的原生回调、文本操作类型和协议布局仍需宿主支持。

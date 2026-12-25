@@ -23,7 +23,7 @@ final class NCLRVersionPacks: NSObject {
         let size, modABI, runtimeABI, wireProtocol: Int
         let requires: [String]
 
-        var filename: String { runtimeABI >= 2 ? "runtime-v\(runtimeABI).hmod" : "runtime.hmod" }
+        var filename: String { runtimeABI == 14 ? "runtime-v14.nclr" : runtimeABI >= 2 ? "runtime-v\(runtimeABI).hmod" : "runtime.hmod" }
 
         func canUpgrade(_ previous: Release) -> Bool {
             guard previous.core == core, previous.wireProtocol == wireProtocol,
@@ -42,12 +42,17 @@ final class NCLRVersionPacks: NSObject {
 
         func incompatibility(_ hostABI: UInt32) -> String? {
             let legacy = (hostABI & 0x80000000) != 0
-            if runtimeABI == 12 || runtimeABI == 13 {
+            if (12...14).contains(runtimeABI) {
                 var required = Set(["engine-rules-v12", "regeneration-wasm-v1"])
-                if runtimeABI == 13 {
-                    guard let apis = apis, (1...6).contains(apis.count),
+                if runtimeABI >= 13 {
+                    var kinds = ["","heal","exhaustion"]
+                    if runtimeABI == 14 {
+                        kinds += ["uppercase","json.pointer","item.use","block.break","entity.attack"]
+                        required.insert("text-api-v1")
+                    }
+                    guard let apis = apis, (1...(runtimeABI == 14 ? 11 : 6)).contains(apis.count),
                           Set(apis.map(\.name)).count == apis.count,
-                          apis.allSatisfy({ $0.major > 0 && ["","heal","exhaustion"].contains($0.event) &&
+                          apis.allSatisfy({ $0.major > 0 && kinds.contains($0.event) &&
                               $0.name.range(of: #"\Aext_[a-z0-9_]{1,44}\z"#, options: .regularExpression) != nil })
                     else { return "扩展 API 不兼容" }
                     required.insert("numeric-api-v1")
@@ -233,7 +238,13 @@ final class NCLRVersionPacks: NSObject {
         }
         let bytes: Data
         if let result = result { bytes = result }
-        else { bytes = try await fetch(release.sha256 + ".hmod", maximum: release.size, automatic: automatic) }
+        else {
+            do { bytes = try await fetch(release.sha256 + ".nclr", maximum: release.size, automatic: automatic) }
+            catch {
+                guard release.runtimeABI < 14, !Task.isCancelled else { throw error }
+                bytes = try await fetch(release.sha256 + ".hmod", maximum: release.size, automatic: automatic)
+            }
+        }
         try Task.checkCancellation()
         try save(index, bytes, release)
         guard verifiedPath(release.sha256, hostABI: hostABI) != nil else { throw Failure.invalid }

@@ -7,8 +7,8 @@
 <div id="panel" hidden>
 <section><div class="row"><h2>线上版本 <small id="revision"></small></h2><a href="/download/engines/v1/catalog.json">签名目录 ↗</a></div>
 <div id="live"></div></section>
-<section><h2>上传与发布</h2><p>仅限经审核的 .hmod，最大 64 MiB。上传后先暂存，发布后玩家才能下载。</p>
-<form id="upload"><input required type="file" accept=".hmod" id="file"><button>上传并校验</button></form>
+<section><h2>上传与发布</h2><p>仅限经审核的 .nclr，最大 64 MiB。上传后先暂存，发布后玩家才能下载。</p>
+<form id="upload"><input required type="file" accept=".nclr" id="file"><button>上传并校验</button></form>
 <form id="publish"><label>暂存包<select id="hash" required></select></label>
 <button type="button" class="warn" id="discard">删除暂存</button>
 <div class="grid"><label>发布版本<input id="version" required maxlength="40" pattern="[0-9][0-9A-Za-z._\-]{0,39}" placeholder="例如 26.4.1"></label>

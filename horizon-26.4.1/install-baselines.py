@@ -1,7 +1,11 @@
 """Install the shared pack runtime and mod import adapter in both prepared trees."""
 from pathlib import Path
+import hashlib
+import re
 import shutil
 import sys
+
+INTERACTIONS = {'start': '833249c570d6cb42a508ceae7e267603590f771160937732cf88658077c44eaf', 'continue_destroy': 'd559a195f82d1c3e06a316c3885d37b74dcdcdedda62b031687e6bef168ff4b2', 'start_attack': 'be88190bce1f9731c0656fb4cd5d5b8541ab1d89ec6dbe9495574858de28f86b', 'start_use_item': '6573ae67b0333eddca28e51fb1fe72cd5092ac89d5578fdd3d8d684525cde52a'}
 
 HERE = Path(__file__).resolve().parent
 
@@ -31,6 +35,13 @@ def install(root, core):
         if text.count(marker)!=1:
             raise ValueError("unexpected WASM import resolver")
         text=text.replace(marker,marker+"""
+                        ("nclr_text", symbol, ExternType::Func(_)) => {
+                            let call = crate::dynamic_api::bind_text(symbol).ok_or_else(unresolved)?;
+                            Extern::Func(wasmtime::Func::wrap(&mut store,
+                                move |mut caller: wasmtime::Caller<'_, T>, p:i32,n:i32,q:i32,cap:i32| {
+                                    crate::dynamic_api::transfer(memory.data_mut(&mut caller),p,n,q,cap,&call)
+                                }))
+                        }
                         ("nclr_api", symbol, ExternType::Func(_)) => {
                             let call = crate::dynamic_api::bind(symbol).ok_or_else(unresolved)?;
                             Extern::Func(wasmtime::Func::wrap(&mut store,call))
@@ -58,6 +69,17 @@ def install(root, core):
                     'self.health.food.food as i32, self.health.food.saturation);')
             src = src.replace(target, decl+hook+"\n                "+target, 1)
         path.write_bytes(src.encode())
+    actions = client/"first_person.rs"
+    source = actions.read_text(encoding="utf8")
+    if "mod nclr_interactions;" not in source:
+        for method, digest in INTERACTIONS.items():
+            match = re.search(r"(?ms)^    pub fn "+method+r"\(.*?^    }",source)
+            if not match or hashlib.sha256(match[0].encode()).hexdigest()!=digest:
+                raise ValueError("review changed interaction method: "+method)
+            prefix = re.sub(r"(?:    ///[^\n]*\n)+\Z",lambda m:m[0].replace("    ///","    //"),source[:match.start()])
+            source = prefix+"    nclr_interactions::shared_"+method+"!();"+source[match.end():]
+        actions.write_bytes((source+'\n#[path = "interactions.rs"]\nmod nclr_interactions;\n').encode())
+    shutil.copyfile(HERE/"interactions.rs",client/"interactions.rs")
     symbol = "nclr_run_baseline_264" if modern else "nclr_run_baseline_263"
     existing = ios.read_text(encoding="utf8")
     if symbol in existing and "dynamic_api::install" not in existing:
@@ -69,7 +91,7 @@ def install(root, core):
 
 BRIDGE = """
 #[unsafe(no_mangle)]
-pub extern "C" fn RUN_BASELINE_abi() -> u32 { 13 }
+pub extern "C" fn RUN_BASELINE_abi() -> u32 { 14 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn RUN_BASELINE(resources: *const c_char, home: *const c_char, pack: *const c_char) -> i32 {
@@ -77,7 +99,7 @@ pub extern "C" fn RUN_BASELINE(resources: *const c_char, home: *const c_char, pa
     if pack.is_null() { return 4; }
     let Ok(text) = unsafe { CStr::from_ptr(pack) }.to_str() else { return 4; };
     let path = std::path::Path::new(text);
-    if !path.is_absolute() || !(path.ends_with("runtime-v12.hmod") || path.ends_with("runtime-v13.hmod")) { return 4; }
+    if !path.is_absolute() || !(path.ends_with("runtime-v12.hmod") || path.ends_with("runtime-v13.hmod") || path.ends_with("runtime-v14.nclr")) { return 4; }
     let result = baseline_rules::install(path, |bytes| {
         let module = horizon_mod_wasm::pack_logic::Logic::load(bytes, &["regeneration".into()])?;
         Ok(move |args| module.call("regeneration", args, 3.0))

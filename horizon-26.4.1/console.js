@@ -28,7 +28,8 @@ async function refresh(selected) {
         option("base",r.version,r.version);
         const row = document.createElement("article"), info = document.createElement("div");
         const a = document.createElement("a");
-        a.href = "/download/engines/v1/"+r.sha256+".hmod";
+        a.href = "/download/engines/v1/"+r.sha256+".nclr";
+        a.download = r.version+".nclr";
         a.textContent = r.version+" ↗";
         const detail = document.createElement("small");
         detail.textContent = ["核心 "+r.core,"协议 "+r.wireProtocol,size(r.size),"运行时 v"+r.runtimeABI,"模组 ABI "+r.modABI,
@@ -73,7 +74,7 @@ function change(op, question, empty=false) {
 el("upload").onsubmit = e => {
     e.preventDefault();
     const file = el("file").files[0];
-    if (file.size>67108864 || !/\.hmod$/i.test(file.name)) return note("请选择不超过 64 MiB 的 .hmod 文件。",true);
+    if (file.size>67108864 || !/\.nclr$/i.test(file.name)) return note("请选择不超过 64 MiB 的 .nclr 文件。",true);
     run(async()=>{
         const result = await request("upload",file);
         await refresh(result.hash); el("file").value="";

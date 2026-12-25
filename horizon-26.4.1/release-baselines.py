@@ -56,7 +56,7 @@ if __name__ == "__main__":
             "26.4.1":"99a6a9559cf13bf11b549a439a3735743005b5eca1bc1ba34a4d37d9e8bbd7cc"
         }[version]
         subprocess.run([sys.executable,HERE/"inspect-pack.py"],input=raw,check=True)
-        (dest/(version+".hmod")).write_bytes(raw)
+        (dest/(version+".nclr")).write_bytes(raw)
         print(version,hashlib.sha256(raw).hexdigest())
     subprocess.run(["node","-e", """
 const fn = new WebAssembly.Instance(new WebAssembly.Module(require('node:fs').readFileSync(0))).exports.regeneration;

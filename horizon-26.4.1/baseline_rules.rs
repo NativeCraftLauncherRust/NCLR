@@ -31,7 +31,8 @@ where
 {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-    let extended = path.ends_with("runtime-v13.hmod");
+    let typed = path.ends_with("runtime-v14.nclr");
+    let extended = typed || path.ends_with("runtime-v13.hmod");
     if archive.len() != if extended { 3 } else { 2 } {
         return Err("unexpected engine files".into());
     }
@@ -61,8 +62,20 @@ where
         ),
         _ => return Err("unsupported engine".into()),
     };
-    if rules.schema != (if extended { 13 } else { 12 })
+    if rules.schema
+        != (if typed {
+            14
+        } else if extended {
+            13
+        } else {
+            12
+        })
         || extended == rules.apis.is_empty()
+        || typed
+            != rules
+                .apis
+                .iter()
+                .any(|row| !matches!(row.3.as_str(), "" | "heal" | "exhaustion"))
         || rules.core != expected.0
         || rules.profile_sha256 != expected.1
         || rules.protocol != horizon_protocol::PROTOCOL_VERSION
@@ -97,7 +110,7 @@ pub(super) fn event(name: &str, amount: f32, tick: i32, food: i32, saturation: f
     let Some((r, _, dispatch)) = slot.as_ref() else {
         return amount;
     };
-    if r.schema != 13 {
+    if r.schema < 13 {
         return amount;
     }
     dispatch(
@@ -110,6 +123,25 @@ pub(super) fn event(name: &str, amount: f32, tick: i32, food: i32, saturation: f
             r.protocol as f64,
         ],
     ) as f32
+}
+
+pub(crate) fn observe(name: &str, data: [i32; 3]) {
+    if let Ok(slot) = ACTIVE.read() {
+        if let Some((r, _, dispatch)) = slot.as_ref() {
+            if r.schema == 14 {
+                dispatch(
+                    name,
+                    [
+                        data[0] as f64,
+                        data[1] as f64,
+                        data[2] as f64,
+                        0.,
+                        r.protocol as f64,
+                    ],
+                );
+            }
+        }
+    }
 }
 
 pub(super) fn due(tick: i32, heal: i32, food: i32) -> u8 {
