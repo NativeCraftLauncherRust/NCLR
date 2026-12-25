@@ -1,0 +1,19 @@
+{
+  "schema": 3,
+  "core_protocol": 779,
+  "worldgen": {
+    "noises": {
+      "nclr_runtime:example": {"firstOctave": -6, "amplitudes": [1.0, 0.5]}
+    }
+  },
+  "render": {
+    "matrix": [[1, 0, 0], [0, 0.98, 0], [0, 0, 0.95]],
+    "distance": 0.95, "sky": 1, "cloud": 1
+  },
+  "protocols": [{
+    "wire": 800, "same_layout_as": 779, "label": "fixture",
+    "incoming_fields": [[2, [["expect_u8", 7], ["varint_to_i32", 0]]]],
+    "outgoing_fields": [[1, [["emit_u8", 7], ["i32_to_varint", 0]]]],
+    "registry_aliases": {"minecraft:worldgen/biome": {"minecraft:old_plains": "minecraft:plains"}}
+  }]
+}

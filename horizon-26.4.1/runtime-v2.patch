@@ -278,8 +278,8 @@
      /// knows no such packet.
      pub fn clientbound(&self, id: i32, payload: Vec<u8>) -> Result<Option<(i32, Vec<u8>)>> {
          let Some(bridge) = &self.bridge else {
-+            let id = super::pre_config::pack_layouts::modern(self.wire_protocol, self.reading())
-+                .map_or(id, |layout| layout.receive(id));
++            let (id, payload) = match super::pre_config::pack_layouts::modern(self.wire_protocol, self.reading()) {
++                Some(layout) => layout.decode(id, payload)?, None => (id, payload) };
              return self.clientbound_inner(id, payload);
          };
          let state = self.reading();

@@ -5,6 +5,49 @@ use horizon_world::living_air::ClimbMotion;
 use serde::Deserialize;
 use std::{collections::BTreeMap, io::Read, path::Path, sync::OnceLock};
 
+use horizon_protocol::adapter::pre_config::pack_layouts::Fields;
+use horizon_world::worldgen::version_overlays::{self, Bundles};
+
+fn valid_id(s: &str) -> bool {
+    s.len() <= 128
+        && s.split_once(':').is_some_and(|(ns, path)| {
+            !ns.is_empty()
+                && !ns.contains('/')
+                && !path.split('/').any(|p| matches!(p, "" | "." | ".."))
+                && !path.contains(':')
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-:/".contains(&b))
+        })
+}
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Render {
+    matrix: [[f32; 3]; 3],
+    pub distance: f32,
+    pub sky: f32,
+    pub cloud: f32,
+}
+impl Default for Render {
+    fn default() -> Self {
+        Self {
+            matrix: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+            distance: 1.,
+            sky: 1.,
+            cloud: 1.,
+        }
+    }
+}
+impl Render {
+    pub fn tint(&self, color: &mut [f32; 4]) {
+        let [r, g, b, _] = *color;
+        for (dst, m) in color.iter_mut().zip(self.matrix) {
+            *dst = (m[0] * r + m[1] * g + m[2] * b).clamp(0., 1.);
+        }
+    }
+}
+pub fn render() -> Option<&'static Render> {
+    ACTIVE.get()?.render.as_ref()
+}
 const ENTRY: &str = "assets/nclr_runtime/runtime-v2.json";
 const LIMIT: u64 = 256 * 1024;
 
@@ -12,6 +55,9 @@ const LIMIT: u64 = 256 * 1024;
 #[serde(deny_unknown_fields)]
 struct Document {
     schema: u32,
+    render: Option<Render>,
+    #[serde(default)]
+    worldgen: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     core_protocol: i32,
     #[serde(default)]
     gameplay: Gameplay,
@@ -103,6 +149,12 @@ impl Gameplay {
 #[serde(deny_unknown_fields)]
 pub struct Protocol {
     wire: i32,
+    #[serde(default)]
+    pub(crate) registry_aliases: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default)]
+    incoming_fields: Fields,
+    #[serde(default)]
+    outgoing_fields: Fields,
     same_layout_as: Option<i32>,
     pub label: Option<String>,
     pub chat_limit: Option<usize>,
@@ -120,10 +172,11 @@ pub struct Protocol {
 
 #[derive(Default)]
 struct Profile {
+    render: Option<Render>,
     gameplay: Gameplay,
     protocols: BTreeMap<i32, Protocol>,
 }
-pub struct Pending(Profile, Layouts);
+pub struct Pending(Profile, Layouts, Bundles, u32);
 static ACTIVE: OnceLock<Profile> = OnceLock::new();
 static DEFAULTS: std::sync::LazyLock<Gameplay> = std::sync::LazyLock::new(Gameplay::default);
 
@@ -138,16 +191,80 @@ impl Pending {
     fn parse(data: &[u8]) -> Result<Self, String> {
         let doc: Document =
             serde_json::from_slice(data).map_err(|e| format!("version profile: {e}"))?;
-        if doc.schema != 2
+        if !matches!(doc.schema, 2 | 3)
+            || (doc.schema == 2 && (doc.render.is_some() || !doc.worldgen.is_empty()))
             || doc.core_protocol != horizon_protocol::PROTOCOL_VERSION
             || doc.protocols.len() > 128
         {
             return Err("unsupported version profile".into());
         }
         doc.gameplay.validate()?;
+        if let Some(r) = &doc.render {
+            if ![r.distance, r.sky, r.cloud]
+                .iter()
+                .all(|n| (0.25..=2.).contains(n))
+                || !r.matrix.iter().flatten().all(|n| (-2.0..=2.).contains(n))
+            {
+                return Err("invalid render profile".into());
+            }
+        }
+        let mut bundles = Bundles::new();
+        for (name, rows) in doc.worldgen {
+            if !matches!(
+                name.as_str(),
+                "features"
+                    | "placed_features"
+                    | "noises"
+                    | "densities"
+                    | "carvers"
+                    | "structures"
+                    | "structure_sets"
+                    | "template_pools"
+                    | "processor_lists"
+                    | "biomes"
+                    | "biome_tags"
+                    | "block_tags"
+                    | "fluid_tags"
+                    | "feature_tags"
+                    | "settings"
+                    | "rules"
+            ) {
+                return Err("unknown worldgen registry".into());
+            }
+            for (id, value) in rows {
+                if !valid_id(&id)
+                    || !(id.starts_with("minecraft:")
+                        || (name != "biomes" && id.starts_with("nclr_runtime:")))
+                    || !value.is_object()
+                {
+                    return Err("invalid worldgen entry".into());
+                }
+                bundles
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(id, value.to_string());
+            }
+        }
+
         let mut layouts = Layouts::default();
         let mut protocols = BTreeMap::new();
         for p in doc.protocols {
+            let fields = !p.incoming_fields.is_empty() || !p.outgoing_fields.is_empty();
+            if (fields || !p.registry_aliases.is_empty())
+                && (doc.schema != 3 || p.wire < 764 || p.wire == 779)
+            {
+                return Err("unsupported v3 wire".into());
+            }
+            for (registry, aliases) in &p.registry_aliases {
+                let mut seen = std::collections::BTreeSet::new();
+                if !valid_id(registry)
+                    || aliases
+                        .iter()
+                        .any(|(a, b)| !valid_id(a) || !valid_id(b) || !seen.insert(b.clone()))
+                {
+                    return Err("invalid registry alias".into());
+                }
+            }
             let max_chat = if p.wire < 315 { 100 } else { 256 };
             if (p.same_layout_as.is_none() && !pre_config::supported(p.wire))
                 || protocols.contains_key(&p.wire)
@@ -172,17 +289,23 @@ impl Pending {
                     &p.incoming_swaps,
                     &p.outgoing_swaps,
                 )?;
-            } else if !p.incoming_swaps.is_empty() || !p.outgoing_swaps.is_empty() {
+            } else if fields || !p.incoming_swaps.is_empty() || !p.outgoing_swaps.is_empty() {
                 layouts.add_modern(p.wire, &p.incoming_swaps, &p.outgoing_swaps)?;
+            }
+            if fields {
+                layouts.fields(p.wire, &p.incoming_fields, &p.outgoing_fields)?;
             }
             protocols.insert(p.wire, p);
         }
         Ok(Self(
             Profile {
+                render: doc.render,
                 gameplay: doc.gameplay,
                 protocols,
             },
             layouts,
+            bundles,
+            doc.schema,
         ))
     }
 
@@ -196,10 +319,16 @@ impl Pending {
     pub fn read(path: &Path) -> Result<Option<Self>, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+        let v3 = path.ends_with("runtime-v3.hmod");
+        let entry = if v3 {
+            "assets/nclr_runtime/runtime-v3.json"
+        } else {
+            ENTRY
+        };
         let mut count = 0;
         for entry in archive.file_names() {
             let name = entry.map_err(|e| e.to_string())?;
-            if name.as_ref() == ENTRY {
+            if name.as_ref() == entry {
                 count += 1;
             } else if name
                 .to_ascii_lowercase()
@@ -211,12 +340,12 @@ impl Pending {
         if count == 0 && path.ends_with("runtime.hmod") {
             return Ok(None);
         }
-        if count != 1 || !path.ends_with("runtime-v2.hmod") {
+        if count != 1 || !v3 && !path.ends_with("runtime-v2.hmod") {
             return Err("version pack ABI does not match profile".into());
         }
         let mut bytes = Vec::new();
         archive
-            .by_name(ENTRY)
+            .by_name(entry)
             .map_err(|e| e.to_string())?
             .take(LIMIT + 1)
             .read_to_end(&mut bytes)
@@ -224,7 +353,11 @@ impl Pending {
         if bytes.len() as u64 > LIMIT {
             return Err("version profile too large".into());
         }
-        Self::parse(&bytes).map(Some)
+        let pack = Self::parse(&bytes)?;
+        if (pack.3 == 3) != v3 {
+            return Err("wrong runtime schema".into());
+        }
+        Ok(Some(pack))
     }
 
     pub fn activate(self) -> Result<(), String> {
@@ -232,6 +365,7 @@ impl Pending {
             return Err("version profile already installed".into());
         }
         self.1.activate()?;
+        version_overlays::install(self.2)?;
         ACTIVE
             .set(self.0)
             .map_err(|_| "version profile already installed".to_owned())

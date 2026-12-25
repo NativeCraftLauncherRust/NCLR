@@ -1,0 +1,64 @@
+--- a/crates/horizon-world/src/worldgen.rs
++++ b/crates/horizon-world/src/worldgen.rs
+@@ -1,6 +1,7 @@
+ //! Version-specific noise, density registry and terrain-router JSON decoding.
+ //! Complete terrain generation remains pending.
+ pub mod anchor;
++pub mod version_overlays;
+ pub mod aquifer;
+ pub mod bamboo;
+ pub mod biome;
+--- a/crates/horizon-world/src/worldgen/generator/data.rs
++++ b/crates/horizon-world/src/worldgen/generator/data.rs
+@@ -102,7 +102,9 @@
+     let path = dir.join(format!("{name}.json"));
+     let text =
+         fs::read_to_string(&path).map_err(|e| resource(format!("{}: {e}", path.display())))?;
+-    Ok(overrides.apply(name, serde_json::from_str(&text)?))
++    let mut bundle: Bundle = serde_json::from_str(&text)?;
++    crate::worldgen::version_overlays::apply(name, &mut bundle);
++    Ok(overrides.apply(name, bundle))
+ }
+ /// Leaves out the content mods' density functions that the data packs broke, by hiding or replacing
+ /// what they refer to. Every noise level decodes the whole registry, so one of them would stop a
+--- a/crates/horizon-client/src/net.rs
++++ b/crates/horizon-client/src/net.rs
+@@ -3036,6 +3036,20 @@
+                 let _ = send.send(Event::Features(p.features));
+             }
+             cfg::Clientbound::RegistryData(mut r) => {
++                let wire = writer.lock().unwrap().as_ref().map_or(PROTOCOL_VERSION, QueuedWriter::wire_protocol);
++                if let Some(names) = crate::version_rules::protocol(wire)
++                    .and_then(|p| p.registry_aliases.get(&r.registry))
++                {
++                    let mut seen = std::collections::BTreeSet::new();
++                    for entry in &mut r.entries {
++                        if let Some(target) = names.get(&entry.id) {
++                            entry.id.clone_from(target);
++                        }
++                        if !seen.insert(entry.id.as_str()) {
++                            return Err(Reason::plain("Duplicate registry alias".to_string()));
++                        }
++                    }
++                }
+                 fill_known_entries(&mut r, resources.root());
+                 type_attribute_values(&mut r);
+                 registries
+--- a/crates/horizon-client/src/game/interface/render_tick.rs
++++ b/crates/horizon-client/src/game/interface/render_tick.rs
+@@ -221,6 +221,15 @@
+             horizon_client::fog::clear_distance_fog(&mut fog, &input);
+         }
+         if self.title.is_none() {
++            if let Some(render) = horizon_client::version_rules::render() {
++                render.tint(&mut fog.color);
++                if self.settings.horizon.fog {
++                    fog.render_distance_start *= render.distance;
++                    fog.render_distance_end *= render.distance;
++                    fog.sky_end *= render.sky;
++                    fog.cloud_end *= render.cloud;
++                }
++            }
+             fog.color =
+                 self.native_fog_color_now(self.clock.fraction() as f32, at, fog_type, fog.color);
+             fog = self.native_fog_now(self.clock.fraction() as f32, at, fog_type, fog);

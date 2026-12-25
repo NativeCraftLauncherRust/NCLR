@@ -19,9 +19,10 @@ function descriptor(version, bytes, abi = 1) {
     assert.match(version, /^[0-9][0-9A-Za-z._-]{0,39}$/);
     assert(bytes.length <= max && bytes.subarray(0, 4).toString("hex") === "504b0304");
     assert(bytes.includes("horizon-mod.toml") && bytes.includes("mod.wasm"), "Expected a WASM hmod");
-    assert([1,2].includes(abi));
+    assert([1,2,3].includes(abi));
     const requires = ["wasm-hmod-v1", "content-v1"];
-    if (abi === 2) requires.push("gameplay-v2", "play-layout-v2");
+    if (abi === 3) requires.push("packet-fields-v3", "worldgen-v3", "registries-v3", "render-v3");
+    if (abi >= 2) requires.push("gameplay-v2", "play-layout-v2");
     return { version, core:"26.4.1", wireProtocol:779, runtimeABI:abi, modABI:1,
         requires, size:bytes.length, sha256:digest(bytes) };
 }
@@ -49,6 +50,9 @@ if (args[0] === "--self-test") {
     const bytes = readFileSync(new URL("../fixtures/compat/87f37a-wasm-smoke.hmod", import.meta.url));
     const r = descriptor("26.4.1-test", bytes, inspect(bytes));
     assert.equal(r.runtimeABI, 1);
+    const v3 = descriptor("26.4.1-v3", bytes, 3);
+    assert.equal(v3.requires.length, 8);
+    assert.equal(v3.runtimeABI, 3);
     const v2 = descriptor("26.4.1-v2", bytes, 2);
     assert.equal(v2.runtimeABI, 2);
     assert(v2.requires.includes("gameplay-v2") && v2.requires.includes("play-layout-v2"));

@@ -90,6 +90,8 @@ if __name__=='__main__':
         path=h/'crates/horizon-protocol/src/adapter/pre_config'/f'{name}.rs'
         path.write_bytes(path.read_bytes().replace(b'\r\n', b'\n'))
     run(h,'git','apply',str(HERE/'runtime-v2.patch'))
+    run(h,'git','apply',str(HERE/'runtime-v3.patch'))
+    shutil.copyfile(HERE/'version_overlays.rs',h/'crates/horizon-world/src/worldgen/version_overlays.rs')
     shutil.copyfile(HERE/'version_rules.rs',h/'crates/horizon-client/src/version_rules.rs')
     shutil.copyfile(HERE/'pack_layouts.rs',h/'crates/horizon-protocol/src/adapter/pre_config/pack_layouts.rs')
     verify(h)

@@ -28,7 +28,58 @@ use crate::{
     buf::{Reader, Writer},
 };
 
+pub type Fields = Vec<(i32, Vec<(String, i32)>)>;
+type Programs = BTreeMap<i32, Vec<(String, i32)>>;
+
+fn compile(rows: &Fields, known: impl Fn(i32) -> bool) -> Result<Programs, String> {
+    let mut programs = Programs::new();
+    for (id, ops) in rows {
+        if !known(*id)
+            || ops.is_empty()
+            || ops.len() > 32
+            || programs.insert(*id, ops.clone()).is_some()
+        {
+            return Err("invalid packet field layout".into());
+        }
+        for (op, n) in ops {
+            match op.as_str() {
+                "copy" if (1..=65536).contains(n) => (),
+                "expect_u8" | "emit_u8" if (0..=255).contains(n) => (),
+                "varint_to_i32" | "i32_to_varint" if *n == 0 => (),
+                "emit_varint" => (),
+                _ => return Err("invalid field operation".into()),
+            }
+        }
+    }
+    Ok(programs)
+}
+
+fn transform(data: &[u8], ops: &[(String, i32)]) -> crate::Result<Vec<u8>> {
+    let mut r = Reader::new(data);
+    let mut w = Writer::new();
+    for (op, n) in ops {
+        match op.as_str() {
+            "copy" => w.bytes(r.bytes(*n as usize)?),
+            "expect_u8" => {
+                if r.u8()? != *n as u8 {
+                    return Err(crate::Error::new("version field mismatch"));
+                }
+            }
+            "emit_u8" => w.u8(*n as u8),
+            "emit_varint" => w.varint(*n),
+            "varint_to_i32" => w.i32(r.varint()?),
+            "i32_to_varint" => w.varint(r.i32()?),
+            _ => return Err(crate::Error::new("invalid field operation")),
+        }
+    }
+    w.bytes(r.rest());
+    Ok(w.data)
+}
+
+#[derive(Default)]
 pub(crate) struct Modern {
+    inbound: Programs,
+    outbound: Programs,
     incoming: BTreeMap<i32, i32>,
     outgoing: BTreeMap<i32, i32>,
 }
@@ -59,16 +110,30 @@ impl Modern {
     pub(crate) fn receive(&self, id: i32) -> i32 {
         self.incoming.get(&id).copied().unwrap_or(id)
     }
+    pub(crate) fn decode(&self, id: i32, body: Vec<u8>) -> crate::Result<(i32, Vec<u8>)> {
+        let base = self.receive(id);
+        Ok((
+            base,
+            match self.inbound.get(&base) {
+                Some(ops) => transform(&body, ops)?,
+                None => body,
+            },
+        ))
+    }
     pub(crate) fn send(&self, body: &mut Vec<u8>) -> crate::Result<()> {
-        if self.outgoing.is_empty() {
+        if self.outgoing.is_empty() && self.outbound.is_empty() {
             return Ok(());
         }
         let mut reader = Reader::new(body);
         let old = reader.varint()?;
-        if let Some(&new) = self.outgoing.get(&old) {
+        if self.outgoing.contains_key(&old) || self.outbound.contains_key(&old) {
+            let new = self.outgoing.get(&old).copied().unwrap_or(old);
             let mut writer = Writer::new();
             writer.varint(new);
-            writer.bytes(reader.rest());
+            match self.outbound.get(&old) {
+                Some(ops) => writer.bytes(&transform(reader.rest(), ops)?),
+                None => writer.bytes(reader.rest()),
+            }
             *body = writer.data;
         }
         Ok(())
@@ -167,6 +232,8 @@ impl Layouts {
         }
         let valid = |dir, id| crate::ids::name(State::Play, dir, id).is_some();
         let layout = Modern {
+            inbound: Programs::new(),
+            outbound: Programs::new(),
             incoming: swaps(incoming, |id| valid(crate::Direction::Clientbound, id))?,
             outgoing: swaps(outgoing, |id| valid(crate::Direction::Serverbound, id))?,
         };
@@ -190,6 +257,8 @@ impl Layouts {
         self.1.insert(
             wire,
             Modern {
+                inbound: Programs::new(),
+                outbound: Programs::new(),
                 incoming: swaps(incoming, |id| v.clientbound_id(State::Play, id).is_some())?,
                 outgoing: swaps(outgoing, |id| {
                     v.serverbound_id_up(State::Play, id).is_some()
@@ -199,6 +268,26 @@ impl Layouts {
         Ok(())
     }
 
+    pub fn fields(&mut self, wire: i32, input: &Fields, output: &Fields) -> Result<(), String> {
+        let alias = self.2.contains_key(&wire);
+        let m = self.1.get_mut(&wire).ok_or("missing modern layout")?;
+        let v = ServerVersion::from_protocol(wire);
+        m.inbound = compile(input, |id| {
+            if alias {
+                crate::ids::name(State::Play, crate::Direction::Clientbound, id).is_some()
+            } else {
+                v.is_some_and(|v| v.clientbound_id(State::Play, id).is_some())
+            }
+        })?;
+        m.outbound = compile(output, |id| {
+            if alias {
+                crate::ids::name(State::Play, crate::Direction::Serverbound, id).is_some()
+            } else {
+                v.is_some_and(|v| v.serverbound_id_up(State::Play, id).is_some())
+            }
+        })?;
+        Ok(())
+    }
     pub fn activate(self) -> Result<(), String> {
         ACTIVE
             .set(self)
@@ -225,6 +314,18 @@ impl super::Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fields_roundtrip() {
+        let ops = vec![("expect_u8".into(), 7), ("varint_to_i32".into(), 0)];
+        assert!(transform(&[6], &ops).is_err());
+        assert!(transform(&[7, 128], &ops).is_err());
+        let b = transform(&[7, 172, 2, 19], &ops).unwrap();
+        assert_eq!(b, [0, 0, 1, 44, 19]);
+        assert_eq!(
+            transform(&b, &[("emit_u8".into(), 7), ("i32_to_varint".into(), 0)]).unwrap(),
+            [7, 172, 2, 19]
+        );
+    }
     #[test]
     fn modern_swaps_preserve_payloads() {
         let mut layouts = Layouts::default();

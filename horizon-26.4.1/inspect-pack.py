@@ -80,23 +80,81 @@ def layout(wire, direction, moves):
     return slots | pending
 
 
+
+BUNDLES = set("features placed_features noises densities carvers structures structure_sets template_pools processor_lists biomes biome_tags block_tags fluid_tags feature_tags settings rules".split())
+
+
+def ident(value):
+    return (type(value) is str and len(value) <= 128 and re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_./-]+", value)
+            and not set(value.split(":")[1].split("/")) & {"", ".", ".."})
+
+
+def overlays(doc):
+    world = doc.get("worldgen", {})
+    require(type(world) is dict and world.keys() <= BUNDLES, "worldgen")
+    for name, rows in world.items():
+        require(type(rows) is dict, name)
+        for key, value in rows.items():
+            require(ident(key) and (key.startswith("minecraft:") or
+                    (name != "biomes" and key.startswith("nclr_runtime:"))) and type(value) is dict, key)
+    json.dumps(world, allow_nan=False)
+    render = doc.get("render", {})
+    require(type(render) is dict and render.keys() <= {"matrix", "sky", "cloud", "distance"}, "render")
+    for name, value in render.items():
+        if name == "matrix":
+            require(type(value) is list and len(value) == 3 and all(
+                type(row) is list and len(row) == 3 and all(type(n) in (int, float) and -2 <= n <= 2
+                for n in row) for row in value), name)
+        else:
+            require(number(value, 2) and value >= .25, name)
+
+
+def fields(row, wire):
+    aliases = row.get("registry_aliases", {})
+    require(type(aliases) is dict, "aliases")
+    for registry, names in aliases.items():
+        require(ident(registry) and type(names) is dict and all(ident(k) and ident(v) for k, v in names.items())
+                and len(set(names.values())) == len(names), registry)
+    limits = {"copy": (1, 65536), "expect_u8": (0, 255), "emit_u8": (0, 255),
+              "emit_varint": (-2**31, 2**31-1), "varint_to_i32": (0, 0), "i32_to_varint": (0, 0)}
+    for i, name in enumerate(("incoming_fields", "outgoing_fields")):
+        rows = row.get(name, [])
+        require(type(rows) is list and (not (rows or aliases) or 764 <= wire != 779), name)
+        seen = set()
+        for pair in rows:
+            require(type(pair) is list and len(pair) == 2, name)
+            pid, ops = pair
+            require(type(pid) is int and pid in MODERN[str(min(wire, 779))][i] and pid not in seen, name)
+            seen.add(pid)
+            require(type(ops) is list and 1 <= len(ops) <= 32, name)
+            for op in ops:
+                require(type(op) is list and len(op) == 2 and type(op[0]) is str and op[0] in limits
+                        and integer(op[1], *limits[op[0]]), name)
+
+
 def validate(data):
     require(len(data) <= LIMIT, "oversize profile")
     doc = json.loads(data.decode("utf8"), object_pairs_hook=unique)
-    require(type(doc) is dict and doc.keys() <= {"schema", "core_protocol", "gameplay", "protocols"}, "schema")
-    require(integer(doc.get("schema"), 2, 2) and integer(doc.get("core_protocol"), 779, 779), "core")
+    require(type(doc) is dict, "profile")
+    v3 = doc.get("schema") == 3
+    extra = {"worldgen", "render"} if v3 else set()
+    network = {"incoming_fields", "outgoing_fields", "registry_aliases"} if v3 else set()
+    overlays(doc)
+    require(doc.keys() <= extra | {"schema", "core_protocol", "gameplay", "protocols"}, "schema")
+    require(integer(doc.get("schema"), 2, 3) and integer(doc.get("core_protocol"), 779, 779), "core")
     validate_rules(doc.get("gameplay", {}))
     rows = doc.get("protocols", [])
     require(type(rows) is list and len(rows) <= 128, "protocols")
     seen = set()
     for row in rows:
-        require(type(row) is dict and row.keys() <= {"wire", "label", "chat_limit", "allow_transfer", "same_layout_as",
+        require(type(row) is dict and row.keys() <= network | {"wire", "label", "chat_limit", "allow_transfer", "same_layout_as",
             "local_chunk_center", "incoming", "outgoing", "incoming_swaps", "outgoing_swaps"}, "protocol fields")
         p = row.get("wire")
         compatible = "same_layout_as" in row
         if compatible:
             require(integer(p, 780, 65535) and integer(row["same_layout_as"],779,779) and "label" in row, "wire alias")
         require(type(p) is int and (compatible or p in LEGACY or 764 <= p <= 779) and p not in seen, "wire")
+        fields(row, p)
         seen.add(p)
         label = row.get("label", "default")
         require(isinstance(label, str) and label.isprintable() and 0 < len(label.encode()) <= 64, "label")
@@ -118,7 +176,7 @@ def validate(data):
                     for n in pair:
                         require(type(n) is int and n in ids and n not in used, "invalid or repeated swap")
                         used.add(n)
-    return 2
+    return doc["schema"]
 
 
 def inspect(data):
@@ -129,8 +187,12 @@ def inspect(data):
         require({"horizon-mod.toml", "mod.wasm"} <= set(names), "expected WASM hmod")
         with z.open("mod.wasm") as wasm:
             require(wasm.read(8) == b"\x00asm\x01\x00\x00\x00", "invalid WASM header")
-        require(not any(n != ENTRY and n.lower().startswith("assets/nclr_runtime/runtime-") for n in names), "unknown ABI")
-        if ENTRY not in names:
+        entry = ENTRY.replace("v2", "v3")
+        abi = 3 if entry in names else 2
+        if abi == 2:
+            entry = ENTRY
+        require(not any(n != entry and n.lower().startswith("assets/nclr_runtime/runtime-") for n in names), "unknown ABI")
+        if entry not in names:
             return 1
         require(z.getinfo("horizon-mod.toml").file_size <= LIMIT, "oversize manifest")
         manifest = tomllib.loads(z.read("horizon-mod.toml").decode("utf8"))
@@ -139,8 +201,9 @@ def inspect(data):
                 namespaces.count("nclr_runtime") == 1),
                 "declare the nclr_runtime asset namespace")
         require("wasm" in manifest, "no WASM manifest")
-        require(z.getinfo(ENTRY).file_size <= LIMIT, "oversize profile")
-        return validate(z.read(ENTRY))
+        require(z.getinfo(entry).file_size <= LIMIT, "oversize profile")
+        require(validate(z.read(entry)) == abi, "ABI mismatch")
+        return abi
 
 
 if __name__ == "__main__":

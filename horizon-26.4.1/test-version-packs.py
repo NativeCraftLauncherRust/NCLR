@@ -17,7 +17,7 @@ example = (HERE / "runtime-v2.example.json").read_bytes()
 assert validate(example) == 2
 
 
-def sample(profile):
+def sample(profile, entry=entry):
     # An in-memory fixture, never exported or signed as a playable version.
     buf = io.BytesIO((fixtures / "87f37a-wasm-smoke.hmod").read_bytes())
     with ZipFile(buf, "r") as old:
@@ -70,10 +70,19 @@ for row in [
     {"wire": 47, "incoming_swaps": [[1,2]]}, {"wire": 9999}, {"wire": 6}, {"wire": 47, "login": []}
 ]:
     invalid.append(document(protocols=[row]))
-for data in invalid:
+v3 = entry.replace("v2", "v3")
+assert inspect(sample((HERE / "runtime-v3.example.json").read_bytes(), v3)) == 3
+bad_v3 = [example, document(schema=3, render={"matrix": [[1]]}), document(schema=3, render={"cloud": 3}),
+          document(schema=3, worldgen={"bad": {}}), document(schema=3, worldgen={"biomes": {"nclr_runtime:a": {}}}),
+          document(schema=3, worldgen={"features": {"minecraft:../bad": {}}})]
+for wire, ops in [(779, [["copy",1]]), (47, [["copy",1]]), (777, [["copy",0]]),
+                  (777, [["expect_u8",256]]), (777, [["copy",1]] * 33), (777, [["unknown",1]])]:
+    bad_v3.append(document(schema=3, protocols=[{"wire":wire,"incoming_fields":[[1,ops]]}]))
+bad_v3.append(document(schema=3, protocols=[{"wire":777,"registry_aliases":{"a:b":{"a:c":"a:d","a:e":"a:d"}}}]))
+for name, data in [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
     try:
-        inspect(sample(data))
+        inspect(sample(data,name))
     except ValueError:
         continue
     raise AssertionError(data[:128])
-print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)} refusals")
+print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)} refusals")

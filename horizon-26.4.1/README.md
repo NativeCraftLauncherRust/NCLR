@@ -92,3 +92,12 @@ Windows 下验证程序带 .exe 后缀。原版 prepare-horizon.sh 仅用于另�
 ## 26.4.1 移动端模组加载
 
 prepare.py 在复制旧版端口后应用 ios-runtime.patch 并放入 mobile_mods.rs，26.3 的 port 目录保持原样。26.4.1 先解析依赖、构建模组清单，再初始化和发布 Wasm 回调。初始化失败时排除被拒模组并重新解析，无法继续时返回启动错误码 4。报告写入游戏目录的 nclr-wasm-refusals.txt。Windows 检查不覆盖 iOS 条件编译代码、Apple 链接及设备运行。
+## 第三阶段版本包 ABI 3
+
+在声明 nclr_runtime 命名空间的官方 hmod 中放入 assets/nclr_runtime/runtime-v3.json，使用 version-packs.mjs 生成签名目录。v1、v2 包沿用原路径。单份配置最多 256 KiB。runtime-v3.example.json 的 800 是虚构协议号，仅演示格式，不能作为真实版本发布。
+
+- 对 764 至 778 或显式声明沿用 779 的新协议，incoming_fields 在还原报文 ID 后执行，outgoing_fields 在换成目标 ID 前执行。每条规则按基础报文 ID 匹配，最多顺序执行 32 步。copy 复制 1 至 65536 字节，expect_u8 读取并核对一个字节，emit_u8 和 emit_varint 写常量，varint_to_i32 和 i32_to_varint 的参数填 0。剩余内容原样传递。字段不足或标记错误会中止转换。登录、加密、分帧和原生 779 保持宿主实现。
+- registry_aliases 在客户端配置阶段按注册表名映射条目标识符。保持数字顺序与条目数据，遇到重名拒绝连接。不会自动改写嵌套 NBT 引用。
+- worldgen 按资源集合和完整 ID 提供 JSON 对象。允许集合见 inspect-pack.py 的 BUNDLES。只替换已有 minecraft 条目，新增使用 nclr_runtime 命名空间，禁止新增生物群系。缺失的可选集合不会创建。世界数据包最后应用。发布检查验证外层结构，各资源的游戏语义由宿主加载时解析。更改只作用于后续生成，不重写已有区块。
+- render.matrix 对游戏内雾色 RGB 做三行矩阵变换并限制结果到 0 至 1，保留透明度。distance、sky、cloud 分别调整视距雾、天空与云雾距离，范围 0.25 至 2。关闭距离雾时不调整距离。原有模组回调最后运行。
+- 版本包沿用内容哈希绑定的独立实例。首次使用 v3 需要支持该 ABI 的 IPA。新的底层编解码器、生成算法、原生着色器和新增宿主 API 仍需要升级核心。测试须覆盖旧包、独立存档、返回启动器切换、真实服务器和模组渲染。

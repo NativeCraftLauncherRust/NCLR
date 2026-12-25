@@ -12,14 +12,15 @@ final class NCLRVersionPacks: NSObject {
         let size, modABI, runtimeABI, wireProtocol: Int
         let requires: [String]
 
-        var filename: String { runtimeABI == 2 ? "runtime-v2.hmod" : "runtime.hmod" }
+        var filename: String { runtimeABI >= 2 ? "runtime-v\(runtimeABI).hmod" : "runtime.hmod" }
 
         func compatible(with hostABI: UInt32) -> Bool {
             guard core == "26.4.1", wireProtocol == 779, modABI == 1,
-                  (1...2).contains(runtimeABI), runtimeABI <= Int(hostABI) else { return false }
+                  (1...3).contains(runtimeABI), runtimeABI <= Int(hostABI) else { return false }
             let base = Set(["wasm-hmod-v1", "content-v1"])
-            let expected = runtimeABI == 2 ? base.union(["gameplay-v2", "play-layout-v2"]) : base
-            return runtimeABI == 2 ? Set(requires) == expected : Set(requires).isSubset(of: base)
+            var expected = runtimeABI >= 2 ? base.union(["gameplay-v2", "play-layout-v2"]) : base
+            if runtimeABI == 3 { expected.formUnion(["packet-fields-v3", "worldgen-v3", "registries-v3", "render-v3"]) }
+            return runtimeABI >= 2 ? Set(requires) == expected : Set(requires).isSubset(of: base)
         }
     }
     enum Failure: LocalizedError {
