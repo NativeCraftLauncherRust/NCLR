@@ -160,7 +160,7 @@ function audit(dest, envelope, pub) {
         return data;
     }
     for (const r of c.releases) {
-        const bytes = object(r.sha256,".hmod");
+        const bytes = object(r.sha256,".nclr");
         const {delta, updates, ...fields} = r;
         assert.deepEqual(fields,descriptor(r.version,bytes,inspect(bytes)));
         if (updates !== undefined) {
@@ -174,7 +174,7 @@ function audit(dest, envelope, pub) {
         if (delta) {
             const patch = object(delta.sha256,".ncd");
             assert(patch.length === delta.size && patch.length < bytes.length && delta.base !== r.sha256);
-            applyDelta(object(delta.base,".hmod"),patch,r);
+            applyDelta(object(delta.base,".nclr"),patch,r);
         }
     }
     return c;
