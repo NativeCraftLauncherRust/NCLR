@@ -1292,7 +1292,9 @@ fn inspect(folder: &Path, profile: JavaProfile, files: Vec<Stamp>, resources: Op
     };
     let mut behavior_slots = MAX_CHOICES / 2;
     let has_report = layouts.as_ref().is_ok_and(|l| l.has_report());
-    let changes_states = !has_report
+    let has_declaration = layouts.as_ref().is_ok_and(|l| l.has_declaration());
+    let has_state_override = has_report || has_declaration;
+    let changes_states = !has_state_override
         && inspected
             .values()
             .filter_map(|a| a.as_ref().ok())
@@ -1322,6 +1324,38 @@ fn inspect(folder: &Path, profile: JavaProfile, files: Vec<Stamp>, resources: Op
                         .as_ref()
                         .err()
                         .map_or("当前版本不使用此表", String::as_str),
+                    true,
+                ),
+            };
+            rows.push(Row {
+                id: id.clone(),
+                version: profile.version().into(),
+                sha256: String::new(),
+                features: vec![feature],
+            });
+            continue;
+        }
+        if m.content
+            .files
+            .iter()
+            .any(|path| path.ends_with(super::state_decl::FILE))
+        {
+            let feature = match &layouts {
+                Ok(l) if l.has_declaration() => Feature::new(
+                    "state_declaration",
+                    "运行时状态声明",
+                    "EXACT",
+                    "已核对声明格式并应用方块属性变更。启动时核对原版映射，进服时核对服务器方块集合与状态顺序。声明只覆盖已列出的方块与属性。",
+                    false,
+                ),
+                other => Feature::new(
+                    "state_declaration",
+                    "运行时状态声明",
+                    "CONFLICT",
+                    other
+                        .as_ref()
+                        .err()
+                        .map_or("当前版本不使用此声明", String::as_str),
                     true,
                 ),
             };
@@ -1415,8 +1449,10 @@ fn inspect(folder: &Path, profile: JavaProfile, files: Vec<Stamp>, resources: Op
                         .join("、");
                     let note = if has_report {
                         "已使用本地导出表，仍需核对服务器的方块集合。"
+                    } else if has_declaration {
+                        "已应用运行时状态声明，仍需核对服务器的方块集合与属性顺序。"
                     } else if changes_states {
-                        "存在可能改变状态顺序的注入。基础声明不能证明最终编号，可导入配置一致的客户端状态表。"
+                        "存在可能改变状态顺序的注入。基础声明不能证明最终编号，可导入配置一致的客户端状态表或编写运行时状态声明。"
                     } else {
                         "仍需核对服务端方块集合与属性顺序。"
                     };
@@ -1473,7 +1509,7 @@ fn inspect(folder: &Path, profile: JavaProfile, files: Vec<Stamp>, resources: Op
                     features.push(Feature::new("mixins","注入逻辑","UNSUPPORTED",
                     format!("检测到 {} 个 Mixin 类，通用客户端只读取能证明的声明，未执行任意注入逻辑。",a.mixins),false));
                 }
-                if !a.state_mixins.is_empty() && !has_report {
+                if !a.state_mixins.is_empty() && !has_state_override {
                     let examples = a
                         .state_mixins
                         .iter()
@@ -1482,7 +1518,7 @@ fn inspect(folder: &Path, profile: JavaProfile, files: Vec<Stamp>, resources: Op
                         .collect::<Vec<_>>()
                         .join("、");
                     let evidence = format!(
-                        "有 {} 处注入可能改变方块状态，包含 {examples}。若配置会改变属性，请从相同组合的可信 Java 客户端导出并导入 nclr-states.tsv。",
+                        "有 {} 处注入可能改变方块状态，包含 {examples}。若配置会改变属性，请从相同组合的可信 Java 客户端导出并导入 nclr-states.tsv，或导入描述这些变更的方块状态声明。",
                         a.state_mixins.len()
                     );
                     features.push(Feature::new(
@@ -1491,6 +1527,18 @@ fn inspect(folder: &Path, profile: JavaProfile, files: Vec<Stamp>, resources: Op
                         "AMBIGUOUS",
                         evidence,
                         true,
+                    ));
+                } else if !a.state_mixins.is_empty() && has_declaration {
+                    let evidence = format!(
+                        "有 {} 处注入可能改变方块状态；已启用运行时状态声明，进服时按声明核对服务器方块集合与状态顺序。若声明未覆盖全部注入，请补充声明或改用客户端导出状态表。",
+                        a.state_mixins.len()
+                    );
+                    features.push(Feature::new(
+                        "state_hooks",
+                        "运行时状态变更",
+                        "PARAMETRIC",
+                        evidence,
+                        false,
                     ));
                 }
                 for (key, reason) in &a.unresolved {

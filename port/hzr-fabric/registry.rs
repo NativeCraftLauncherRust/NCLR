@@ -260,6 +260,20 @@ fn resolve_tables(
             let start = FabricRegistry::Block.bases().1 as usize;
             catalog.layout.verify(&blocks.names[start..], &mut map.counts).map_err(invalid)?;
         }
+    } else {
+        catalog.layout.verify_prefix(&mut map.counts).map_err(invalid)?;
+        if let Some(blocks) = tables.get(BLOCKS) {
+            let names: Vec<String> = blocks
+                .names
+                .iter()
+                .filter(|name| !name.starts_with("minecraft:"))
+                .cloned()
+                .collect();
+            catalog.layout.verify_names(&names).map_err(invalid)?;
+        }
+        if let Some((first, states)) = catalog.layout.state_table() {
+            map.states = Some((first, states));
+        }
     }
     let mut seen_states = HashSet::new();
     for (key, table) in &tables {
@@ -1208,6 +1222,107 @@ mod tests {
                 assert!(resolve(&wire, &local, &catalog).is_err());
             }
         }
+    }
+
+    #[test]
+    fn non_direct_26_3_declaration_maps_vanilla_and_mod_states_from_zero() {
+        use super::super::{Layouts, StateOrders};
+        use horizon_mod_package::mod_list::JavaProfile;
+        let vanilla = super::super::layouts::VanillaStates::from_facts(
+            br#"{"states":[
+                ["minecraft:air",false,false,"",{"id":"minecraft:air"}],
+                ["minecraft:stone",false,false,"",{"properties":{"powered":"true"},"id":"minecraft:stone"}],
+                ["minecraft:stone",false,false,"",{"properties":{"powered":"false"},"id":"minecraft:stone"}]
+            ],"defaults":{}}"#,
+        )
+        .unwrap();
+        let input = br#"{"schema":1,"protocol":777,"blocks":{"minecraft:stone":{"add":{"wet":["true","false"]}}}}"#;
+        let (id, package) =
+            super::super::state_decl::package_declaration(input, JavaProfile::V26_3).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(format!("{id}.hmod"));
+        std::fs::write(&path, package).unwrap();
+        let manifest = horizon_mod_package::Package::read(&path).unwrap().manifest;
+        let decl_content = horizon_mod_package::Content::read(&path, &manifest).unwrap();
+        let mod_path = temp.path().join("demo.hmod");
+        {
+            use std::io::Write;
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&mod_path).unwrap());
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zip.start_file("horizon-mod.toml", opts).unwrap();
+            zip.write_all(
+                br#"id = "demo"
+name = "Demo (Fabric JAR)"
+version = "1.0.0"
+description = "Imported from a Fabric JAR for Java Native Server"
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
+"#,
+            )
+            .unwrap();
+            zip.start_file("assets/demo/blockstates/pipe.json", opts).unwrap();
+            zip.write_all(
+                br#"{"variants":{"mode=a":{"model":"demo:block/pipe"},"mode=b":{"model":"demo:block/pipe"}}}"#,
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+        let manifest = horizon_mod_package::Package::read(&mod_path).unwrap().manifest;
+        let mut content = horizon_mod_package::Content::read(&mod_path, &manifest).unwrap();
+        super::super::assets::prepare_assets(&mut content).unwrap();
+        assert_eq!(content.blocks.len(), 1);
+        let mods = [
+            crate::mod_content::ContentMod {
+                id: "demo".into(),
+                content,
+                jars: Vec::new(),
+            },
+            crate::mod_content::ContentMod {
+                id,
+                content: decl_content,
+                jars: Vec::new(),
+            },
+        ];
+        let layouts =
+            Layouts::read_for_with_vanilla(&mods, JavaProfile::V26_3, Some(&vanilla)).unwrap();
+        let mut catalog = Catalog {
+            namespaces: ["demo"].map(str::to_owned).into(),
+            blocks: [("demo:pipe".to_owned(), vec![5, 6])].into(),
+            vanilla_states: 3,
+            ..Catalog::default()
+        };
+        let mut orders = StateOrders::default();
+        layouts.apply(&mut catalog, &mut orders);
+
+        let mut w = Writer::new();
+        w.varint(1);
+        w.string("");
+        w.varint(3);
+        table(&mut w, "item", &[("", &[(0, "air")])]);
+        table(
+            &mut w,
+            "block",
+            &[
+                ("", &[(0, "air"), (1, "stone")]),
+                ("demo", &[(2, "pipe")]),
+            ],
+        );
+        table(&mut w, "data_component_type", &[("", &[(0, "test")])]);
+        let mut local = Builtin::default();
+        local
+            .registries
+            .insert(ITEMS.into(), Ids::from_names(vec!["minecraft:air".into()]));
+        local.registries.insert(
+            BLOCKS.into(),
+            Ids::from_names(vec!["minecraft:air".into(), "minecraft:stone".into()]),
+        );
+        local
+            .registries
+            .insert(COMPONENTS.into(), Ids::from_names(vec!["minecraft:test".into()]));
+        let mapping = resolve_tables(&w.data, &local, &catalog, false).unwrap();
+        assert_eq!(mapping.states, Some((0, vec![0, 1, 1, 2, 2, 5, 6])));
     }
 
     #[test]

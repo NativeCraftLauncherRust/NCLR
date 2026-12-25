@@ -182,6 +182,7 @@ sources = [
     root / "port/hzr-export-models/src/screens.rs",
     root / "patches/fabric-block-states.patch", root / "port/hzr-fabric/states.rs",
     root / "patches/fabric-state-layouts.patch", root / "port/hzr-fabric/layouts.rs",
+    root / "port/hzr-fabric/state_decl.rs",
     root / "port/hzr-fabric/vanilla-states-1.21.1.txt", root / "port/hzr-fabric/nested.rs",
     root / "port/hzr-export-models/src/block_states.rs", root / "tools/fabric/StateReport.java",
     root / "tools/fabric/state_report.py",
@@ -213,6 +214,7 @@ sources = [
     root / "ios/compile-app-icon.sh", root / "ios/icons/BrandIcon.png",
     root / "ios/icons/BrandIconDark.png", root / "ios/NCLRMint.wav",
     root / "ios/icons/NCLRDefaultSteve.png",
+    root / "patches/fabric-state-26-3.patch",
 ]
 with zipfile.ZipFile(ipa) as archive:
     names = [name for name in archive.namelist() if name.startswith("Payload/") and name.endswith(".app/nclr-build.json")]

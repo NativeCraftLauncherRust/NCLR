@@ -1,0 +1,69 @@
+diff --git a/crates/horizon-client/src/game/network/remote_chunks.rs b/crates/horizon-client/src/game/network/remote_chunks.rs
+index 224a2ef..ff738e0 100644
+--- a/crates/horizon-client/src/game/network/remote_chunks.rs
++++ b/crates/horizon-client/src/game/network/remote_chunks.rs
+@@ -47,0 +48,2 @@ struct FabricStates {
++    /// First raw state ID that needs mapping. Zero maps the whole table,
++    /// including vanilla states (26.3 declarations can change them).
+@@ -1358,0 +1361,26 @@ mod tests {
++    #[test]
++    fn fabric_maps_vanilla_states_when_the_table_starts_at_zero() {
++        let states: Vec<u32> = (0..300).map(|i| (i * 7 + 1) % 300).collect();
++        let mapping = FabricStates {
++            first: 0,
++            states: Arc::from(states.as_slice()),
++        };
++        for distinct in [1, 4, 300] {
++            let raw: Vec<i32> = (0..4096).map(|i| (i % distinct) as i32).collect();
++            let wire = Paletted::from_values(&raw, Wiring::Blocks, 16);
++            let mut buf = horizon_protocol::buf::Writer::new();
++            wire.write(&mut buf);
++            let mut reader = Reader::new(&buf.data);
++            let blocks = decode_block_container(&mapping, &mut reader, block_strategy(), true)
++                .unwrap()
++                .unwrap();
++            assert_eq!(reader.remaining(), 0);
++            for (i, &id) in raw.iter().enumerate() {
++                assert_eq!(blocks.get(i), states[id as usize]);
++            }
++        }
++        assert_eq!(mapping.local(0), 1);
++        assert_eq!(mapping.local(299), (299 * 7 + 1) % 300);
++        assert_eq!(mapping.local(300), 0);
++    }
++
+diff --git a/crates/horizon-protocol/src/adapter/ids.rs b/crates/horizon-protocol/src/adapter/ids.rs
+index 89de5d2..40e549a 100644
+--- a/crates/horizon-protocol/src/adapter/ids.rs
++++ b/crates/horizon-protocol/src/adapter/ids.rs
+@@ -115,2 +115,8 @@ impl FabricCounts {
+-        let mut down = vec![-1; FabricRegistry::State.bases().0 as usize];
+-        if up.len() > 1 << 20 {
++        self.state_prefix_for(up, FabricRegistry::State.bases().0 as usize)
++    }
++
++    /// Like [`Self::state_prefix`], with the number of pinned states the
++    /// mapping must cover. 26.3 maps its wire states directly to the pinned
++    /// 26.3 table, whose size differs from the 1.21.1 wire table.
++    pub fn state_prefix_for(&mut self, up: &[i32], pinned: usize) -> bool {
++        if pinned > 1 << 20 || up.len() > 1 << 20 {
+@@ -118,0 +125 @@ impl FabricCounts {
++        let mut down = vec![-1; pinned];
+@@ -397 +404,4 @@ impl Ids {
+-        if matches!(self.block_state, Remap::Fabric(_, FabricRegistry::State)) {
++        if matches!(
++            self.block_state,
++            Remap::Fabric(_, FabricRegistry::State) | Remap::Same
++        ) {
+@@ -1095,0 +1106,11 @@ fn fabric_state_prefix_and_global_palette_share_the_session() {
++
++#[test]
++fn fabric_state_prefix_covers_a_larger_pinned_table() {
++    let mut counts = FabricCounts::default();
++    let mut prefix: Vec<_> = (0..35723).collect();
++    prefix.insert(1, 0);
++    assert!(counts.state_prefix_for(&prefix, 35723));
++    assert!(!counts.state_prefix_for(&prefix[..35722], 35723));
++    assert!(!counts.state_prefix_for(&prefix, 35722));
++    assert!(!counts.state_prefix_for(&prefix, (1 << 20) + 1));
++}

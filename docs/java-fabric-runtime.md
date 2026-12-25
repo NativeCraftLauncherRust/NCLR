@@ -39,7 +39,7 @@ Reimport the original JARs once after updating a resource-only or protocol-only 
 
 ## Client block behavior and item light
 
-The 1.21.1 importer joins each registration site to its factory and constructor. The analyzer follows the intermediary method descriptors, captured constants, inherited implementations, state properties and shape operations. Different instances of one class can have different settings. A local state report can supply the Java state order. The shape and light pass still runs on local bytecode. The server owns registry IDs and world updates.
+The 1.21.1 importer joins each registration site to its factory and constructor. The analyzer follows the intermediary method descriptors, captured constants, inherited implementations, state properties and shape operations. Different instances of one class can have different settings. A local state report can supply the Java state order. When a Mixin, conditional registration or generated property changes block states, a bounded local [state declaration](fabric-state-declarations.md) (`nclr/state_declaration.json`) can patch the affected property domains instead of exporting the full report; only one report or one declaration may be enabled, and both are verified against the server at join time. On 26.3 the same declaration format (`protocol: 777`) patches both mod and vanilla block domains against the 26.3 `facts.json`, and the engine remaps the whole wire state table from zero onto the pinned 26.3 state IDs. The shape and light pass still runs on local bytecode. The server owns registry IDs and world updates.
 
 For each state, the analyzer keeps separate outline, collision, face occlusion, support, interaction and emission values. It also recognizes explicit downward skylight and dampening overrides. The engine selects these values by property tuples after local default-state rotation. A property absent from the model can be removed from the local layout only when all its states have the same confirmed behavior, with the original wire stride preserved. The source model limit is 16,384 states per JAR. Expansion of a declared Java domain allows up to 65,536 local states per JAR, 4,096 per block, and remains subject to the engine's total state limit.
 
@@ -80,7 +80,7 @@ The regression suite includes the following checks.
 
 ## Deliberate boundary
 
-The runtime connects to the live Horizon play session for a limited set of Fabric APIs. It does not load Mixin transformers, run arbitrary renderers or execute unrestricted Java. The screen bridge accepts validated draw commands and the resource bridge accepts validated models and textures. Server item and block state remain authoritative. Optional startup paths can still report unbound calls, including fluid transfer, recipe serializers and advancements. The tests above do not cover those features.
+The runtime connects to the live Horizon play session for a limited set of Fabric APIs. It does not load Mixin transformers, run arbitrary renderers or execute unrestricted Java. A state declaration is a local claim about injected state changes, not proof that every Mixin is covered. The screen bridge accepts validated draw commands and the resource bridge accepts validated models and textures. Server item and block state remain authoritative. Optional startup paths can still report unbound calls, including fluid transfer, recipe serializers and advancements. The tests above do not cover those features.
 
 ## Acceptance evidence
 

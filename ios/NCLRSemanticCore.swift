@@ -31,10 +31,10 @@ struct FabricAnalysis: Decodable {
             var evidence = [[String: String]]()
             for risk in risks {
                 switch risk.id {
-                case "states", "state_hooks", "state_report":
+                case "states", "state_hooks", "state_report", "state_declaration":
                     actions.insert(.compareVersions)
                     if profile == "1.21.1" { actions.insert(.stateReport) }
-                    if risk.id == "state_hooks" { actions.insert(.compareConfig) }
+                    if risk.id == "state_hooks" || risk.id == "state_declaration" { actions.insert(.compareConfig) }
                     if risk.status == "MISSING" { actions.insert(.reimport) }
                 case "dependencies":
                     actions.formUnion([.dependencies, .compareVersions])
@@ -45,7 +45,7 @@ struct FabricAnalysis: Decodable {
                 // Package and report errors can include local paths. Only
                 // forward bounded analyzer summaries for recognised issues.
                 var item = ["category": risk.id, "status": risk.status]
-                if ["states", "state_hooks", "dependencies"].contains(risk.id),
+                if ["states", "state_hooks", "state_declaration", "dependencies"].contains(risk.id),
                    risk.status != "CONFLICT" {
                     item["detail"] = String(risk.evidence.prefix(360))
                 }
@@ -101,7 +101,8 @@ struct FabricAnalysis: Decodable {
         var guidance: String? {
             guard affects_join else { return nil }
             switch id {
-            case "states", "state_report": return "核对客户端与服务器的模组版本。若方块错位，可导入同组合导出的 nclr-states.tsv。"
+            case "states", "state_report": return "核对客户端与服务器的模组版本。若方块错位，可导入描述运行时变更的状态声明（1.21.1 也可导出 nclr-states.tsv）。"
+            case "state_declaration": return "核对状态声明是否覆盖全部运行时注入；若方块错位，补充声明或核对模组版本。"
             case "dependencies": return "检查依赖是否已安装并启用，版本是否与服务器一致。"
             default: return "请核对服务器要求。AI 外观和界面选择无法解决连接问题。"
             }
@@ -167,8 +168,8 @@ struct FabricAnalysis: Decodable {
             switch self {
             case .compareVersions: return "先对照服务端核对游戏版本、模组版本和已启用的依赖，再重新分析。"
             case .dependencies: return "先处理下方列出的依赖版本冲突。导入兼容版本并启用，再重新检查握手要求。"
-            case .stateReport: return "用相同版本、模组和配置的 Java 客户端导出 nclr-states.tsv，在「模组」里导入并只启用这一份状态表。重启后再连接。"
-            case .compareConfig: return "检测到可能改变状态的注入。先对照服务器核对模组配置，再用一致的 Java 环境导出状态表。"
+            case .stateReport: return "在「模组」里导入描述运行时状态变更的 .json 声明（1.21.1 也可用相同环境的 Java 客户端导出 nclr-states.tsv），并只启用其中一份。重启后再连接。"
+            case .compareConfig: return "检测到可能改变状态的注入。先对照服务器核对模组配置，再编写运行时状态声明（.json）；1.21.1 也可用一致的 Java 环境导出状态表。"
             case .reimport: return "用对应游戏版本的原始 JAR 重新导入，检查资源和类文件是否完整，再重新分析。"
             }
         }
