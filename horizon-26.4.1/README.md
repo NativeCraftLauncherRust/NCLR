@@ -110,3 +110,12 @@ prepare.py 在复制旧版端口后应用 ios-runtime.patch 并放入 mobile_mod
 - density 按噪声设置 ID 包装已有 final_density，最多 32 组，每组按顺序叠加 1 至 12 个 add、mul、min 或 max 节点。右操作数可用绝对值不超过 64 的常量或密度函数 ID。可配合 worldgen.densities 引入函数。不存在的设置跳过，引用由宿主世界生成器解析。存档数据包仍最后应用。新地形可能与老区块交界不连续。
 - incoming_fields 与 outgoing_fields 增加 varlong_to_i64、i64_to_varlong、zigzag_decode、zigzag_encode，参数为 0。ZigZag 在两种 32 位 VarInt 表示间转换。bytes_varint_to_u16 和 bytes_u16_to_varint 在 VarInt 与大端无符号短整数长度前缀间转换，参数为 1 至 65535 字节的上限，负长度、超限和截断均拒绝。沿用 v3 的协议范围与报文 ID 顺序。
 - 规则无循环，不下载原生可执行库。GPU 管线、新的密度节点种类、网络分帧和登录流程仍由宿主提供。发布前须在设备上验证资源包优先级、相同种子的区块生成与高度查询、双向报文、旧模组回调及实例切换。
+
+## 第五阶段版本包 ABI 5
+
+官方 hmod 中使用 assets/nclr_runtime/runtime-v5.json。v1 至 v4 的文件名和能力检查保持不变。示例 runtime-v5.example.json 的协议 800 仅为格式测试，不能直接用于实际服务器。
+
+- gpu_post 依次声明最多 8 个 exposure、contrast、saturation 或 gamma 步骤，每步参数在 0.125 到 3 之间。宿主用固定 WGSL 模板生成片元处理，逐步限制 RGB 到 0 至 1，保留透明度。仅作用于现有世界 FXAA 与锐化输出，不强制启用抗锯齿。直出、普通复制与资源包专用 FXAA 不经过此处理。版本包不能提供任意着色器或 GPU 指令。
+- noise_layers 以噪声设置 ID 分组，最多 16 组，每组 1 至 8 层。每层按顺序填写合并方式、噪声 ID、水平缩放、垂直缩放和增益。水平范围 0.0001 至 16，垂直允许 0 至 16，增益为正负 4 以内。add、min、max 把当前最终密度与缩放后的噪声合并，ridge 加入增益乘以一减去噪声绝对值的结果。使用宿主种子与噪声注册表。先应用各层，再执行 v4 density 规则，最后由世界数据包覆盖设置。引用缺失仍需通过实际世界加载排查。
+- protocols 中可选 framing 仅供明确声明 same_layout_as 为 779 的新增协议。u24be 或 u24le 用三字节大端或小端无符号数表示帧内容长度，不计长度字段。从连接选定协议开始生效，要求对端使用相同格式。仍限制在 1 至 2097151 字节。默认沿用 VarInt21。压缩、加密和本地内存连接保持原处理。
+- 首次使用需支持 ABI 5 的 IPA。沿用签名目录、内容哈希和实例隔离。实际发布前需要验证 GPU 管线创建时序、资源包与旧模组叠加、固定种子生成、切换实例、网络分片和压缩加密连接。

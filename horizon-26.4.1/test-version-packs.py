@@ -92,10 +92,24 @@ for chain in [[["unknown",0]], [["constant",5]], [["add",0]], [["channel",0]]*2,
     bad_v4.append(document(schema=4, lightmap=chain))
 for op in [["zigzag_encode",1], ["bytes_varint_to_u16",65536], ["bytes_u16_to_varint",0]]:
     bad_v4.append(document(schema=4, protocols=[{"wire":777,"incoming_fields":[[1,[op]]]}]))
-for name, data in [(v4,b) for b in bad_v4] + [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
+v5 = entry.replace("v2", "v5")
+example5 = (HERE / "runtime-v5.example.json").read_bytes()
+assert inspect(sample(example5, v5)) == 5
+assert inspect(sample(example5.replace(b"u24be", b"u24le"), v5)) == 5
+bad_v4.extend([example5, document(schema=4, gpu_post=[["gamma",1]]),
+               document(schema=4, protocols=[{"wire":800,"same_layout_as":779,"label":"fixture","framing":"u24be"}])])
+bad_v5 = [example4, document(schema=5, protocols=[{"wire":779, "framing":"u24be"}]),
+          document(schema=5, protocols=[{"wire":777, "framing":"u24le"}]),
+          document(schema=5, protocols=[{"wire":800,"same_layout_as":779,"label":"fixture","framing":"raw"}])]
+for stages in [[["gamma",0]], [["exposure",4]], [["contrast",True]], [["shader",1]], [["gamma",1]]*9]:
+    bad_v5.append(document(schema=5, gpu_post=stages))
+for layer in [["add","n:x",1,0,5],["max","n:x",0,1,1],["min","n:x",1,-1,1],
+              ["ridge","../bad",1,1,1],["invalid","n:x",1,1,1]]:
+    bad_v5.append(document(schema=5, noise_layers={"minecraft:overworld":[layer]}))
+for name, data in [(v5,b) for b in bad_v5] + [(v4,b) for b in bad_v4] + [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
     try:
         inspect(sample(data,name))
     except ValueError:
         continue
     raise AssertionError(data[:128])
-print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)} refusals")
+print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)} refusals")

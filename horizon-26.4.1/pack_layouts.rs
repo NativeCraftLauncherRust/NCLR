@@ -1,5 +1,5 @@
 //! Per-release play packet numbering. Packet bodies still use the checked
-//! codec for the selected wire protocol. No login or framing overrides.
+//! codec for the selected wire protocol. Only new wire aliases may opt into fixed outer lengths.
 use super::{number, profile};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -9,8 +9,41 @@ pub struct Layouts(
     BTreeMap<i32, Layout>,
     BTreeMap<i32, Modern>,
     BTreeMap<i32, String>,
+    BTreeMap<i32, Prefix>,
 );
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Prefix {
+    Big,
+    Little,
+}
+impl Prefix {
+    pub(crate) fn encode(self, len: usize) -> [u8; 3] {
+        debug_assert!(len <= crate::frame::MAX_FRAME);
+        let [a, b, c, _] = (len as u32).to_le_bytes();
+        match self {
+            Self::Little => [a, b, c],
+            Self::Big => [c, b, a],
+        }
+    }
+    pub(crate) fn header(self, bytes: &[u8]) -> crate::Result<Option<(usize, usize)>> {
+        let [a, b, c, ..] = bytes else {
+            return Ok(None);
+        };
+        let size = match self {
+            Self::Little => [*a, *b, *c, 0],
+            Self::Big => [*c, *b, *a, 0],
+        };
+        let len = u32::from_le_bytes(size) as usize;
+        if len == 0 || len > crate::frame::MAX_FRAME {
+            return Err(crate::Error::new("invalid fixed frame length"));
+        }
+        Ok(Some((3, len)))
+    }
+}
+pub(crate) fn prefix(wire: i32) -> Option<Prefix> {
+    ACTIVE.get()?.3.get(&wire).copied()
+}
 pub fn compatible_wire(wire: i32) -> bool {
     ACTIVE.get().is_some_and(|l| l.2.contains_key(&wire))
 }
@@ -222,6 +255,18 @@ fn reorder(
 }
 
 impl Layouts {
+    pub fn framing(&mut self, wire: i32, name: &str) -> Result<(), String> {
+        if !self.2.contains_key(&wire) {
+            return Err("framing requires a new wire alias".into());
+        }
+        let mode = match name {
+            "u24be" => Prefix::Big,
+            "u24le" => Prefix::Little,
+            _ => return Err("unknown framing".into()),
+        };
+        self.3.insert(wire, mode);
+        Ok(())
+    }
     pub fn add(
         &mut self,
         p: i32,
@@ -356,6 +401,20 @@ impl super::Bridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fixed_headers() {
+        for prefix in [Prefix::Big, Prefix::Little] {
+            for n in [1, 127, 128, 65536, crate::frame::MAX_FRAME] {
+                let bytes = prefix.encode(n);
+                assert_eq!(prefix.header(&bytes[..2]).unwrap(), None);
+                assert_eq!(prefix.header(&bytes).unwrap(), Some((3, n)));
+            }
+            assert!(prefix.header(&[255; 3]).is_err());
+            assert!(prefix.header(&[0; 3]).is_err());
+        }
+        assert_eq!(Prefix::Big.encode(258), [0, 1, 2]);
+        assert_eq!(Prefix::Little.encode(258), [2, 1, 0]);
+    }
     #[test]
     fn codec_roundtrip() {
         let read = vec![

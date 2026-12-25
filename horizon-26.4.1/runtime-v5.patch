@@ -1,0 +1,81 @@
+--- a/crates/horizon-protocol/src/connection.rs
++++ b/crates/horizon-protocol/src/connection.rs
+@@ -544,6 +544,11 @@
+     fn header(&self) -> Result<Option<(usize, usize)>> {
+         let bytes = &self.buffer[self.start..self.end];
+         if !self.memory {
++            if let Some(prefix) = self.adapter.as_ref().and_then(|s|
++                crate::adapter::pre_config::pack_layouts::prefix(s.wire_protocol()))
++            {
++                return prefix.header(bytes);
++            }
+             return frame::header(bytes);
+         }
+         if bytes.len() < 8 {
+@@ -1161,6 +1166,9 @@
+     }
+     /// Send a frame whose contents [`Self::contents`] made for this transport.
+     pub fn send_contents(&mut self, contents: &[u8]) -> Result<()> {
++        if !self.memory && self.version_prefix().is_some() && !(1..=frame::MAX_FRAME).contains(&contents.len()) {
++            return Err(Error::new("invalid fixed frame contents"));
++        }
+         if self.encrypt.is_none() {
+             // No cipher needs the contiguous frame: the length header (on the
+             // stack) and the contents go out in one vectored write, with no
+@@ -1169,6 +1177,9 @@
+             let head_len = if self.memory {
+                 head.copy_from_slice(&(contents.len() as u64).to_le_bytes());
+                 8
++            } else if let Some(prefix) = self.version_prefix() {
++                head[..3].copy_from_slice(&prefix.encode(contents.len()));
++                3
+             } else {
+                 let mut v = contents.len() as u32;
+                 let mut n = 0;
+@@ -1277,6 +1288,15 @@
+         );
+         // The frame's length (the uncompressed-size zero and the body), a VarInt, and the
+         // zero: written from the stack, with one check of the buffer's room.
++        if let Some(prefix) = self.version_prefix() {
++            out.extend_from_slice(&prefix.encode(body.len() + 1));
++            out.push(0);
++            out.extend_from_slice(body);
++            if let Some(c) = &mut self.encrypt {
++                c.encrypt(&mut out[at..]);
++            }
++            return (out.len() - at) as i64;
++        }
+         let (mut head, mut n, mut v) = ([0u8; 6], 0, body.len() as u32 + 1);
+         while v > 0x7F {
+             head[n] = (v as u8 & 0x7F) | 0x80;
+@@ -1300,6 +1320,9 @@
+             self.counters.bytes_out.fetch_add(bytes, Ordering::Relaxed);
+         }
+     }
++    fn version_prefix(&self) -> Option<crate::adapter::pre_config::pack_layouts::Prefix> {
++        crate::adapter::pre_config::pack_layouts::prefix(self.adapter.as_ref()?.wire_protocol())
++    }
+     /// The bytes [`Self::send_contents`] writes, appended to `out` instead: a
+     /// detached writer's, written later, in the order framed (the cipher
+     /// runs on).
+@@ -1307,6 +1330,8 @@
+         let at = out.len();
+         if self.memory {
+             out.extend_from_slice(&(contents.len() as u64).to_le_bytes());
++        } else if let Some(prefix) = self.version_prefix() {
++            out.extend_from_slice(&prefix.encode(contents.len()));
+         } else {
+             crate::buf::write_varint(out, contents.len() as i32);
+         }
+--- a/crates/horizon-client-render/src/gfx/world_post.rs
++++ b/crates/horizon-client-render/src/gfx/world_post.rs
+@@ -298,7 +298,8 @@
+ 
+ /// world_post.wgsl with the world warp's functions, which TAA reprojects through.
+ fn shader() -> String {
+-    super::world_warp::with_warp(include_str!("../world_post.wgsl"))
++    let source = super::world_warp::with_warp(include_str!("../world_post.wgsl"));
++    horizon_world::worldgen::version_overlays::post_shader(source)
+ }
+ 
+ impl Post {
