@@ -12,6 +12,12 @@ fn load_mobile_mods(
 > {
     use mod_api::__private::game::Fields as _;
     use horizon_mod_package::{dependencies as deps, mod_list, selection};
+    horizon_client::version_rules::Pending::ensure_inactive()?;
+    let pending = match launch.context.dev_mods.as_slice() {
+        [] => None,
+        [path] => horizon_client::version_rules::Pending::read(path)?,
+        _ => return Err("Multiple iOS runtime packs".into()),
+    };
     let dir = &launch.context.game_dir;
     let settings = mod_list::ModList::load(dir);
     let side = launch.installation_side();
@@ -153,6 +159,9 @@ fn load_mobile_mods(
         ));
         level_mods::leave_out(wasm.refused.iter().map(|(id, _)| id.clone()));
         wasm.report(&[]);
+        if let Some(profile) = pending {
+            profile.activate()?;
+        }
         wasm.publish();
         mod_api::__private::install(mods.into());
         return Ok((packages, wasm));

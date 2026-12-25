@@ -5,8 +5,8 @@ NS_ASSUME_NONNULL_BEGIN
 @class NCLRAccountPalette;
 
 @interface NCLRVersionPacks : NSObject
-+ (nullable NSString *)verifiedPath:(NSString *)hash;
-+ (void)chooseFrom:(UIViewController *)owner completion:(void (^)(NSString *version, NSString *hash))completion;
++ (nullable NSString *)verifiedPath:(NSString *)hash hostABI:(uint32_t)hostABI;
++ (void)chooseFrom:(UIViewController *)owner hostABI:(uint32_t)hostABI completion:(void (^)(NSString *version, NSString *hash))completion;
 @end
 
 @interface NCLRDownloadCenterController : UIViewController

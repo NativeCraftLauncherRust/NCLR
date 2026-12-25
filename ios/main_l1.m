@@ -7162,6 +7162,13 @@ static void NCLRFetchProfile(UIViewController *owner, NSString *game) {
     }] resume];
 }
 
+static uint32_t NCLRPackABI(void) {
+    if (!NCLREngineSymbol("nclr_run_version_pack_v1", NULL)) return 0;
+    typedef uint32_t (*VersionFn)(void);
+    VersionFn version = (VersionFn)NCLREngineSymbol("nclr_version_pack_abi", NULL);
+    return version ? version() : 1;
+}
+
 static BOOL NCLRHasEngine(NSString *game) {
     return [game isEqual:@"26.3"] || ([game isEqual:@"26.4.1"] &&
         [NSFileManager.defaultManager fileExistsAtPath:NCLREngineBinary()]);
@@ -8253,7 +8260,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     }
     NSString *runtimePath = nil;
     if (selectedRuntime.runtimeHash.length) {
-        if (!NCLREngineSymbol("nclr_run_version_pack_v1", NULL) || !(runtimePath = [NCLRVersionPacks verifiedPath:selectedRuntime.runtimeHash])) {
+        if (!NCLREngineSymbol("nclr_run_version_pack_v1", NULL) || !(runtimePath = [NCLRVersionPacks verifiedPath:selectedRuntime.runtimeHash hostABI:NCLRPackABI()])) {
             [self showLaunchError:@"版本包缺失、损坏或与当前核心不兼容。请重新下载对应版本包。"];
             return;
         }
@@ -8386,6 +8393,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                                                      gameHome:game sessionPath:sessionPath loading:loading];
         if (result == 5) {
             [self showLaunchError:@"无法为游戏主线程预留足够的栈空间。请关闭其他应用后重试，或尝试独立安装 NCLR。"];
+        } else if (result == 4 && runtimePath.length) {
+            [self showLaunchError:@"版本包或模组未能加载，游戏已停止。请检查实例目录中的 nclr-wasm-refusals.txt。"];
         } else if (result != 0) {
             [self showLaunchError:@"引擎未接受启动请求，请重新登录或重新启动应用。"];
         }
@@ -8483,7 +8492,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     [menu addAction:[UIAlertAction actionWithTitle:@"从 NCLR 官网下载版本包" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *action) {
             NCLRStore *store = NCLRStore.shared;
-            [NCLRVersionPacks chooseFrom:self completion:^(NSString *label, NSString *hash) {
+            [NCLRVersionPacks chooseFrom:self hostABI:NCLRPackABI() completion:^(NSString *label, NSString *hash) {
                 if (!NCLRSlot || store != NCLRStore.shared || !self.viewIfLoaded.window) return;
                 if (NCLRResourcePreparer.shared.preparing || atomic_load(&NCLRGameRunning)) {
                     [self showInstanceError:@"请等待游戏或资源准备结束后重试。"];

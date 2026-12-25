@@ -85,6 +85,13 @@ if __name__=='__main__':
     run(h,'git','apply','--whitespace=nowarn',str(HERE/'ios-runtime.patch'))
     run(h,'git','apply',str(HERE/'version-pack.patch'))
     shutil.copyfile(HERE/'mobile_mods.rs',h/'crates/horizon-ios/src/mobile_mods.rs')
+    # The copied bridge may have Windows line endings even with an LF checkout.
+    for name in ('mod','play','menus','items','recipes'):
+        path=h/'crates/horizon-protocol/src/adapter/pre_config'/f'{name}.rs'
+        path.write_bytes(path.read_bytes().replace(b'\r\n', b'\n'))
+    run(h,'git','apply',str(HERE/'runtime-v2.patch'))
+    shutil.copyfile(HERE/'version_rules.rs',h/'crates/horizon-client/src/version_rules.rs')
+    shutil.copyfile(HERE/'pack_layouts.rs',h/'crates/horizon-protocol/src/adapter/pre_config/pack_layouts.rs')
     verify(h)
     for tool in ['check-media-abi.py','gen-frozen-imports.py']:
         run(n,sys.executable,'scripts/'+tool,*(['--engine-root'] if tool.startswith('gen') else []),str(h))

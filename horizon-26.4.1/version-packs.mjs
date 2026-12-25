@@ -2,18 +2,28 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 
 const domain = Buffer.from("NCLR/version-packs/v1\n");
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const message = payload => Buffer.concat([domain, payload]);
 const max = 64 * 1024 * 1024;
-function descriptor(version, bytes) {
+function inspect(bytes) {
+    const inspector = fileURLToPath(new URL("./inspect-pack.py", import.meta.url));
+    return Number(execFileSync(process.env.PYTHON || "python3", [inspector],
+        {input:bytes, encoding:"utf8"}).trim());
+}
+function descriptor(version, bytes, abi = 1) {
     assert.match(version, /^[0-9][0-9A-Za-z._-]{0,39}$/);
     assert(bytes.length <= max && bytes.subarray(0, 4).toString("hex") === "504b0304");
     assert(bytes.includes("horizon-mod.toml") && bytes.includes("mod.wasm"), "Expected a WASM hmod");
-    return { version, core:"26.4.1", wireProtocol:779, runtimeABI:1, modABI:1,
-        requires:["wasm-hmod-v1", "content-v1"], size:bytes.length, sha256:digest(bytes) };
+    assert([1,2].includes(abi));
+    const requires = ["wasm-hmod-v1", "content-v1"];
+    if (abi === 2) requires.push("gameplay-v2", "play-layout-v2");
+    return { version, core:"26.4.1", wireProtocol:779, runtimeABI:abi, modABI:1,
+        requires, size:bytes.length, sha256:digest(bytes) };
 }
 function catalog(revision, releases, key) {
     assert(Number.isSafeInteger(revision) && revision > 0);
@@ -37,7 +47,11 @@ const args = process.argv.slice(2);
 if (args[0] === "--self-test") {
     const {privateKey, publicKey} = generateKeyPairSync("ed25519");
     const bytes = readFileSync(new URL("../fixtures/compat/87f37a-wasm-smoke.hmod", import.meta.url));
-    const r = descriptor("26.4.1-test", bytes);
+    const r = descriptor("26.4.1-test", bytes, inspect(bytes));
+    assert.equal(r.runtimeABI, 1);
+    const v2 = descriptor("26.4.1-v2", bytes, 2);
+    assert.equal(v2.runtimeABI, 2);
+    assert(v2.requires.includes("gameplay-v2") && v2.requires.includes("play-layout-v2"));
     const envelope = catalog(1, [r], privateKey);
     assert.deepEqual(check(envelope, publicKey).releases, [r]);
     assert.throws(() => check(envelope, generateKeyPairSync("ed25519").publicKey));
@@ -63,7 +77,9 @@ if (args[0] === "--self-test") {
     const releases = [];
     for (let i = 0; i < pairs.length; i += 2) {
         const bytes = readFileSync(pairs[i+1]);
-        const r = descriptor(pairs[i], bytes);
+        // Inspect the exact bytes to be signed. No local WASM execution.
+        const abi = inspect(bytes);
+        const r = descriptor(pairs[i], bytes, abi);
         const path = join(dest, r.sha256 + ".hmod");
         if (existsSync(path)) assert.equal(digest(readFileSync(path)), r.sha256);
         else writeFileSync(path, bytes, {flag:"wx"});

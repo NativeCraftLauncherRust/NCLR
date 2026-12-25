@@ -1,0 +1,338 @@
+--- a/crates/horizon-client/src/client_lib.rs
++++ b/crates/horizon-client/src/client_lib.rs
+@@ -116,6 +116,7 @@
+ pub mod game_mode_switcher;
+ pub mod game_rules_screen;
+ pub mod gameplay_knobs;
++pub mod version_rules;
+ pub mod gizmos;
+ pub mod gossip;
+ pub mod gui_layers;
+--- a/crates/horizon-client/src/gameplay_knobs.rs
++++ b/crates/horizon-client/src/gameplay_knobs.rs
+@@ -14,13 +14,13 @@
+ /// Whether Peaceful's free regeneration runs on a world of this difficulty (`ServerPlayer.tickRegeneration`).
+ #[horizon_mod_api_macros::replaceable]
+ pub fn peaceful_regeneration_applies(world: Difficulty) -> bool {
+-    world == Difficulty::Peaceful
++    world == Difficulty::Peaceful && crate::version_rules::rules().peaceful_regeneration.unwrap_or(true)
+ }
+ 
+ /// How many bees a hive holds (`BeehiveBlockEntity.MAX_OCCUPANTS`): vanilla's 3. Saved hives with more bees keep them.
+ #[horizon_mod_api_macros::replaceable]
+ pub fn hive_occupant_limit(vanilla: usize) -> usize {
+-    vanilla
++    crate::version_rules::rules().hive_capacity.unwrap_or(vanilla)
+ }
+ 
+ /// The player's climbing numbers (`LivingEntity.handleOnClimbable`): vanilla's.
+@@ -59,23 +59,23 @@
+ /// widens it to every non-meat food.
+ #[horizon_mod_api_macros::replaceable]
+ pub fn villager_food_points(items: &Items, item: &str, vanilla: i32) -> i32 {
+-    let _ = (items, item);
+-    vanilla
++    let _ = items;
++    crate::version_rules::rules().villager_food.get(item).copied().unwrap_or(vanilla)
+ }
+ 
+ /// Whether villager `m` picks up and walks to the dropped `item` (`Villager.wantsToPickUp`); `vanilla` is the engine's answer
+ /// (food, the profession's requested items, `#minecraft:villager_picks_up`).
+ #[horizon_mod_api_macros::replaceable]
+ pub fn villager_wants_item(m: &Mob, items: &Items, item: &str, vanilla: bool) -> bool {
+-    let _ = (m, items, item);
+-    vanilla
++    let _ = (m, items);
++    crate::version_rules::rules().villager_pickup.get(item).copied().unwrap_or(vanilla)
+ }
+ 
+ /// Whether the sweet berry bush pricks mob `m` (`SweetBerryBushBlock.entityInside`); vanilla: always (the bush still slows it).
+ #[horizon_mod_api_macros::replaceable]
+ pub fn berry_bush_pricks(m: &Mob) -> bool {
+     let _ = m;
+-    true
++    crate::version_rules::rules().berry_pricks.unwrap_or(true)
+ }
+ 
+ #[cfg(test)]
+--- a/crates/horizon-client/src/motion/ladder.rs
++++ b/crates/horizon-client/src/motion/ladder.rs
+@@ -171,7 +171,7 @@
+             client_side: p.client_side,
+         };
+         Ok(crate::gameplay_knobs::climb_motion_in(
+-            ClimbMotion::VANILLA,
++            crate::version_rules::rules().climb(ClimbMotion::VANILLA),
+             &context,
+         ))
+     }
+--- a/crates/horizon-client/src/hunger.rs
++++ b/crates/horizon-client/src/hunger.rs
+@@ -58,11 +58,12 @@
+         {
+             return Ok(());
+         }
+-        if self.health.tick_count % 20 == 0 {
++        let pack = crate::version_rules::rules();
++        if self.health.tick_count % pack.heal_ticks.unwrap_or(20) == 0 {
+             let health = self.health.health();
+             let maximum = self.attribute("minecraft:max_health")? as f32;
+             if health < maximum {
+-                let mut amount = 1.0;
++                let mut amount = pack.heal_amount.unwrap_or(1.0);
+                 let mut cancel = false;
+                 let view = crate::health::LiveEntityView::player(self, None);
+                 native_living_heal(
+@@ -100,7 +101,7 @@
+                 self.health.food.saturation = saturation + 1.0;
+             }
+         }
+-        if self.health.tick_count % 10 == 0 && self.health.food.needs_food() {
++        if self.health.tick_count % pack.food_ticks.unwrap_or(10) == 0 && self.health.food.needs_food() {
+             self.health.food.food = self.health.food.food.wrapping_add(1);
+         }
+         Ok(())
+--- a/crates/horizon-client/src/legacy_combat.rs
++++ b/crates/horizon-client/src/legacy_combat.rs
+@@ -41,6 +41,15 @@
+ /// or None for an item 1.8.9 didn't have or ranks differently (a trident, a mace, a
+ /// spear), which keeps 26.3's value. Hoes and other items add nothing, as in 1.8.9.
+ pub fn weapon_damage(item: &str) -> Option<f64> {
++    let rules = crate::version_rules::rules();
++    if !rules.weapon_bonus.is_empty() {
++        let full;
++        let key = if item.contains(':') { item } else {
++            full = format!("minecraft:{item}");
++            &full
++        };
++        if let Some(damage) = rules.weapon_bonus.get(key) { return Some(*damage); }
++    }
+     let id = item.strip_prefix("minecraft:").unwrap_or(item);
+     let (name, kind) = id.rsplit_once('_')?;
+     let tool = match kind {
+@@ -58,9 +67,9 @@
+ /// Strength, never below 0. `strength` and `weakness` are the effects' amplifiers.
+ pub fn attack_damage(weapon: f64, strength: Option<i32>, weakness: Option<i32>) -> f32 {
+     let level = |amplifier: i32| f64::from(amplifier + 1);
+-    let mut value = 1.0 + weapon + weakness.map_or(0.0, |a| -0.5 * level(a));
++    let mut value = 1.0 + weapon + weakness.map_or(0.0, |a| -crate::version_rules::rules().weakness_penalty.unwrap_or(0.5) * level(a));
+     if let Some(a) = strength {
+-        value *= 1.0 + 1.3 * level(a);
++        value *= 1.0 + crate::version_rules::rules().strength_factor.unwrap_or(1.3) * level(a);
+     }
+     value.max(0.0) as f32
+ }
+--- a/crates/horizon-client/src/multiversion/mod.rs
++++ b/crates/horizon-client/src/multiversion/mod.rs
+@@ -112,13 +112,17 @@
+         report(address, ticket, p);
+         i32::try_from(p).ok()
+     })?;
+-    if transfer && protocol < 766 {
++    if transfer && (protocol < 766 || crate::version_rules::protocol(protocol)
++        .is_some_and(|p| p.allow_transfer == Some(false))) {
+         return Err("server does not support Transfer");
+     }
+     Ok(protocol)
+ }
+ 
+ pub(crate) fn version(protocol: i32) -> String {
++    if let Some(label) = crate::version_rules::protocol(protocol).and_then(|p| p.label.as_ref()) {
++        return label.clone();
++    }
+     let range = match protocol {
+         4 => "1.7.2–1.7.5",
+         5 => "1.7.6–1.7.10",
+@@ -319,10 +323,12 @@
+     pub(crate) fn for_protocol(protocol: i32) -> Self {
+         Self {
+             combat: CombatMode::for_protocol(protocol),
+-            local_chunk_center: protocol < 477,
++            local_chunk_center: crate::version_rules::protocol(protocol)
++                .and_then(|p| p.local_chunk_center).unwrap_or(protocol < 477),
+             configuration: protocol >= 764,
+             chat_sessions: protocol >= 761,
+-            chat_limit: if protocol < 315 { 100 } else { 256 },
++            chat_limit: crate::version_rules::protocol(protocol)
++                .and_then(|p| p.chat_limit).unwrap_or(if protocol < 315 { 100 } else { 256 }),
+         }
+     }
+ }
+--- a/crates/horizon-protocol/src/adapter/pre_config/mod.rs
++++ b/crates/horizon-protocol/src/adapter/pre_config/mod.rs
+@@ -27,6 +27,7 @@
+ mod variants;
+ #[rustfmt::skip]
+ mod tables;
++pub mod pack_layouts;
+ 
+ type Packet = (i32, Vec<u8>);
+ type Packets = Vec<Packet>;
+@@ -69,12 +70,13 @@
+ 
+ /// Versions a client can join. Does not expand the server-side protocol list.
+ pub fn supported(p: i32) -> bool {
+-    super::ServerVersion::from_protocol(p).is_some() || profile(p).is_some()
++    super::ServerVersion::from_protocol(p).is_some() || profile(p).is_some() || pack_layouts::compatible_wire(p)
+ }
+ pub fn versions() -> impl Iterator<Item = (i32, &'static str)> {
+     super::ServerVersion::ALL
+         .iter()
+         .map(|v| (v.protocol(), v.name()))
++        .chain(pack_layouts::extra_versions())
+         .chain(
+             tables::PROFILES
+                 .iter()
+@@ -187,7 +189,7 @@
+         std::mem::take(&mut self.replies)
+     }
+     fn reply(&mut self, name: &str, payload: &[u8]) -> Result<()> {
+-        let id = number(self.profile.outgoing, name).ok_or_else(|| fail("unsupported reply"))?;
++        let id = self.outgoing_id(name).ok_or_else(|| fail("unsupported reply"))?;
+         if self.replies.len() >= 128 || payload.len() > 2048 {
+             return Err(fail("reply queue full"));
+         }
+@@ -200,13 +202,13 @@
+             State::Login => return self.login_packet(id, payload),
+             State::Configuration | State::Play => {}
+         }
+-        let Some(name) = by_id(self.profile.incoming, id) else {
++        let Some(name) = self.incoming_name(id) else {
+             return Ok(vec![]);
+         };
+         if name == "login" {
+             let mut packets = self.join(&payload, state == State::Configuration)?;
+             while let Some((id, payload)) = self.pending.pop_front() {
+-                if let Some(name) = by_id(self.profile.incoming, id) {
++                if let Some(name) = self.incoming_name(id) {
+                     packets.extend(self.receive_play(name, payload)?);
+                 }
+             }
+--- a/crates/horizon-protocol/src/adapter/pre_config/menus.rs
++++ b/crates/horizon-protocol/src/adapter/pre_config/menus.rs
+@@ -91,7 +91,7 @@
+             w.i16(payload.len() as i16);
+         }
+         w.bytes(payload);
+-        Ok(number(self.profile.outgoing, "custom_payload").map(|id| body(id, &w.data)))
++        Ok(self.outgoing_id("custom_payload").map(|id| body(id, &w.data)))
+     }
+ 
+     pub(super) fn menu_action(&self, name: &str, r: &mut Reader<'_>) -> Result<Option<Vec<u8>>> {
+@@ -206,6 +206,6 @@
+             }
+             _ => w.bytes(r.rest()),
+         }
+-        Ok(number(self.profile.outgoing, name).map(|id| body(id, &w.data)))
++        Ok(self.outgoing_id(name).map(|id| body(id, &w.data)))
+     }
+ }
+--- a/crates/horizon-protocol/src/adapter/pre_config/recipes.rs
++++ b/crates/horizon-protocol/src/adapter/pre_config/recipes.rs
+@@ -144,7 +144,7 @@
+     }
+ 
+     pub(super) fn old_book(&mut self, name: &str, r: &mut Reader<'_>) -> Result<Option<Vec<u8>>> {
+-        let Some(id) = number(self.profile.outgoing, "crafting_book_data") else {
++        let Some(id) = self.outgoing_id("crafting_book_data") else {
+             return Ok(None);
+         };
+         let mut w = Writer::new();
+--- a/crates/horizon-protocol/src/adapter/pre_config/play.rs
++++ b/crates/horizon-protocol/src/adapter/pre_config/play.rs
+@@ -650,7 +650,7 @@
+             | "spectate" => w.bytes(payload),
+             _ => return Ok(None),
+         }
+-        Ok(number(self.profile.outgoing, name).map(|id| body(id, &w.data)))
++        Ok(self.outgoing_id(name).map(|id| body(id, &w.data)))
+     }
+ 
+     fn sequence(&mut self, r: &mut Reader<'_>, w: &mut Writer) -> Result<()> {
+--- a/crates/horizon-protocol/src/adapter/pre_config/items.rs
++++ b/crates/horizon-protocol/src/adapter/pre_config/items.rs
+@@ -450,7 +450,7 @@
+         name: &str,
+         r: &mut Reader<'_>,
+     ) -> Result<Option<Vec<u8>>> {
+-        let Some(id) = number(self.profile.outgoing, name) else {
++        let Some(id) = self.outgoing_id(name) else {
+             return Ok(None);
+         };
+         let mut w = Writer::new();
+--- a/crates/horizon-protocol/src/adapter/session.rs
++++ b/crates/horizon-protocol/src/adapter/session.rs
+@@ -148,6 +148,11 @@
+     pub fn for_protocol(protocol: i32) -> Result<Self> {
+         if let Some(version) = ServerVersion::from_protocol(protocol) {
+             return Ok(Self::new(version));
++        }
++        if super::pre_config::pack_layouts::compatible_wire(protocol) {
++            let mut session = Self::new(ServerVersion::Current);
++            session.wire_protocol = protocol;
++            return Ok(session);
+         }
+         let mut session = Self::new(ServerVersion::V1_20_2);
+         session.bridge = Some(Mutex::new(super::pre_config::Bridge::new(protocol)?));
+@@ -211,6 +216,8 @@
+     /// knows no such packet.
+     pub fn clientbound(&self, id: i32, payload: Vec<u8>) -> Result<Option<(i32, Vec<u8>)>> {
+         let Some(bridge) = &self.bridge else {
++            let id = super::pre_config::pack_layouts::modern(self.wire_protocol, self.reading())
++                .map_or(id, |layout| layout.receive(id));
+             return self.clientbound_inner(id, payload);
+         };
+         let state = self.reading();
+@@ -339,7 +346,19 @@
+     /// the server has no such packet, so nothing is sent.
+     pub fn serverbound(&self, body: &[u8]) -> Result<Option<Vec<u8>>> {
+         let Some(bridge) = &self.bridge else {
+-            return self.serverbound_inner(body);
++            // Snapshot the phase before a configuration acknowledgement changes it.
++            let Some(layout) = super::pre_config::pack_layouts::modern(self.wire_protocol, self.writing()) else {
++                return self.serverbound_inner(body);
++            };
++            let queue = self.outgoing.lock().unwrap();
++            let start = queue.len();
++            drop(queue);
++            let mut main = self.serverbound_inner(body)?;
++            if let Some(bytes) = &mut main { layout.send(bytes)?; }
++            for extra in self.outgoing.lock().unwrap().iter_mut().skip(start) {
++                layout.send(extra)?;
++            }
++            return Ok(main);
+         };
+         let state = self.writing();
+         let id = Reader::new(body).varint()?;
+--- a/crates/horizon-client/src/net/queued_writer.rs
++++ b/crates/horizon-client/src/net/queued_writer.rs
+@@ -134,7 +134,7 @@
+         }
+         // Legacy adapters are stateful. Their FIFO worker must translate only
+         // after root publication, with all preceding ACKs applied in order.
+-        let prepared = if self.version == ServerVersion::Current {
++        let prepared = if self.version == ServerVersion::Current && self.wire == horizon_protocol::PROTOCOL_VERSION {
+             self.prepare_contents(body)
+         } else {
+             self.prepare_job(WriteJob::Packet(body))
+@@ -376,7 +376,7 @@
+         id: &PayloadId,
+     ) -> std::result::Result<PreparedPayload, PayloadSendError> {
+         // Plugin payloads follow the same FIFO and phase as ordinary adapted packets.
+-        let prepared = if self.version == ServerVersion::Current {
++        let prepared = if self.version == ServerVersion::Current && self.wire == horizon_protocol::PROTOCOL_VERSION {
+             self.prepare_contents(body)
+         } else {
+             self.prepare_job(WriteJob::Packet(body))
+--- a/crates/horizon-client/src/beehive.rs
++++ b/crates/horizon-client/src/beehive.rs
+@@ -179,7 +179,8 @@
+ }
+ impl BeehiveExt for Beehive {
+     fn full(&self) -> bool {
+-        self.bees.len() == crate::gameplay_knobs::hive_occupant_limit(MAX_OCCUPANTS)
++        let limit = crate::gameplay_knobs::hive_occupant_limit(MAX_OCCUPANTS);
++        self.bees.len() == limit || (crate::version_rules::rules().hive_capacity.is_some() && self.bees.len() > limit)
+     }
+     fn from_nbt(tag: &Tag) -> Self {
+         let bees = match tag.get("bees") {

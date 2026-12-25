@@ -12,9 +12,14 @@ final class NCLRVersionPacks: NSObject {
         let size, modABI, runtimeABI, wireProtocol: Int
         let requires: [String]
 
-        var compatible: Bool {
-            core == "26.4.1" && wireProtocol == 779 && runtimeABI == 1 && modABI == 1 &&
-            requires.allSatisfy { ["wasm-hmod-v1", "content-v1"].contains($0) }
+        var filename: String { runtimeABI == 2 ? "runtime-v2.hmod" : "runtime.hmod" }
+
+        func compatible(with hostABI: UInt32) -> Bool {
+            guard core == "26.4.1", wireProtocol == 779, modABI == 1,
+                  (1...2).contains(runtimeABI), runtimeABI <= Int(hostABI) else { return false }
+            let base = Set(["wasm-hmod-v1", "content-v1"])
+            let expected = runtimeABI == 2 ? base.union(["gameplay-v2", "play-layout-v2"]) : base
+            return runtimeABI == 2 ? Set(requires) == expected : Set(requires).isSubset(of: base)
         }
     }
     enum Failure: LocalizedError {
@@ -78,7 +83,7 @@ final class NCLRVersionPacks: NSObject {
         let tmp = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: tmp, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: tmp) }
-        try pack.write(to: tmp.appendingPathComponent("runtime.hmod"))
+        try pack.write(to: tmp.appendingPathComponent(release.filename))
         try index.write(to: tmp.appendingPathComponent("catalog.json"))
         if fm.fileExists(atPath: dir.path) {
             _ = try fm.replaceItemAt(dir, withItemAt: tmp)
@@ -86,22 +91,23 @@ final class NCLRVersionPacks: NSObject {
             try fm.moveItem(at: tmp, to: dir)
         }
     }
-    @objc(verifiedPath:)
-    static func verifiedPath(_ hash: String) -> String? {
+    @objc(verifiedPath:hostABI:)
+    static func verifiedPath(_ hash: String, hostABI: UInt32) -> String? {
         guard validDigest(hash) else { return nil }
         let dir = root.appendingPathComponent(hash, isDirectory: true)
-        let path = dir.appendingPathComponent("runtime.hmod")
         guard let data = try? Data(contentsOf: dir.appendingPathComponent("catalog.json")),
               let catalog = try? verify(data),
-              let release = catalog.releases.first(where: { $0.sha256 == hash && $0.compatible }),
-              let bytes = try? Data(contentsOf: path, options: .mappedIfSafe),
+              let release = catalog.releases.first(where: { $0.sha256 == hash && $0.compatible(with: hostABI) })
+        else { return nil }
+        let path = dir.appendingPathComponent(release.filename)
+        guard let bytes = try? Data(contentsOf: path, options: .mappedIfSafe),
               bytes.count == release.size, digest(bytes) == hash else { return nil }
         return path.path
     }
 
     @MainActor private static var busy = false
-    @MainActor @objc(chooseFrom:completion:)
-    static func choose(from owner: UIViewController, completion: @escaping (String, String) -> Void) {
+    @MainActor @objc(chooseFrom:hostABI:completion:)
+    static func choose(from owner: UIViewController, hostABI: UInt32, completion: @escaping (String, String) -> Void) {
         guard !busy else { return }
         busy = true
         func alert(_ title: String, _ message: String) -> UIAlertController {
@@ -123,14 +129,14 @@ final class NCLRVersionPacks: NSObject {
                 let box = alert("官网版本包", list.releases.isEmpty ? "暂无可下载版本。" :
                     "使用 26.4.1 核心。新包创建独立实例，已安装的包将选回原实例。")
                 for release in list.releases {
-                    let title = release.version + (release.compatible ? "" : " · 需更新核心")
+                    let title = release.version + (release.compatible(with: hostABI) ? "" : " · 需更新核心")
                     let action = UIAlertAction(title: title, style: .default) { _ in
                         guard !busy else { return }
                         busy = true
                         Task { @MainActor in
                             defer { busy = false }
                             do {
-                                if verifiedPath(release.sha256) == nil {
+                                if verifiedPath(release.sha256, hostABI: hostABI) == nil {
                                     let bytes = try await fetch(release.sha256 + ".hmod", maximum: release.size)
                                     try save(data, bytes, release)
                                 }
@@ -138,7 +144,7 @@ final class NCLRVersionPacks: NSObject {
                             } catch { fail(error) }
                         }
                     }
-                    action.isEnabled = release.compatible
+                    action.isEnabled = release.compatible(with: hostABI)
                     box.addAction(action)
                 }
                 box.addAction(UIAlertAction(title: "取消", style: .cancel))

@@ -16,6 +16,31 @@
 
 website/download/engines/ 下两个 JSON 供网站维护者按原始字节部署到 https://nclauncher.top/download/engines/ 。文件已按 SHA-256 固定，必须禁用自动重排和换行转换。它们仅包含对应版本的 Mojang 元数据地址、摘要、协议号与模组 ABI。选择器可下载校验该配置，也可走内置的 Mojang 清单路径。游戏资源仍由原资源准备链下载。未实现运行从网站下载的原生二进制。只装过旧单引擎包的用户必须先安装一次双引擎版。
 
+## 官网版本包 v2（源码阶段）
+
+v2 增加随包下发的游戏规则和客户端联机映射。使用一次包含 v2 支持的 IPA 后，已有能力范围内的规则和编号调整可以仅更新官网包。旧版 IPA 不能加载 v2，现有 v1 包和普通实例仍使用原启动入口。没有发布新游戏版本或官网文件。
+
+将 runtime-v2.example.json 作为 assets/nclr_runtime/runtime-v2.json 放入已有 WASM 模块，确保 horizon-mod.toml 以 nclr_runtime 为模组 ID 或在顶层 namespaces 列表声明该命名空间。不要在两处重复声明。保留原有 WASM 校验、资源权限和模组 ABI 1。普通玩家模组不提供全局版本配置。签名发布工具使用 Python 3.11+，可通过 PYTHON 指定解释器。它会按归档内容自动选择 v1 或 v2。检查现有文件时可使用以下命令。
+
+    python3 horizon-26.4.1/test-version-packs.py
+    node horizon-26.4.1/version-packs.mjs --self-test
+
+规则文件最大 256 KiB。schema 为 2，core_protocol 为 779。字段省略时保留核心原行为，示例不改变原协议编号。版本包与账号、模组、启动参数一起参与恢复检查。修改包内容会产生新摘要，下载后创建独立实例。不同规则的包不能在同一个已初始化的 26.4.1 会话内互换，须重启应用。
+
+| 字段 | 作用 |
+| --- | --- |
+| hive_capacity、berry_pricks | 蜂巢上限和甜浆果丛伤害开关 |
+| peaceful_regeneration、heal_ticks、food_ticks、heal_amount | 和平难度自然恢复开关、生命和食物恢复间隔、治疗量。保留世界规则和治疗回调 |
+| climb_horizontal、climb_descent、climb_ascent、climb_collision | 攀爬时水平限速、下降限速、上升速度和碰撞攀爬 |
+| villager_food、villager_pickup | 按带命名空间的物品 ID 配置食物点数及拾取意愿 |
+| weapon_bonus、strength_factor、weakness_penalty | 仅在旧版战斗规则下使用的武器、力量和虚弱系数 |
+
+每条 protocols 记录指定 wire，可选 label、chat_limit、local_chunk_center、allow_transfer。聊天上限只能收紧，不能打开旧版不支持的转服。旧协议 4 至 763 中已有的 38 个适配器支持 incoming 和 outgoing，格式为包名与目标编号的二元数组。所有调整同时生效，禁止重复、占用未让出的编号或使用未知包名。764 至 778 支持 incoming_swaps 和 outgoing_swaps，按对应线上协议的原始编号成对交换，每个编号只能出现一次。以上仅用于游戏阶段。play-ids.json 来自固定上游的 adapter/v*.rs 与 ids.rs，发布前检查使用这份快照，运行时再按实际核心校验。
+
+新增协议号只允许 780 至 65535，必须提供 label 和 same_layout_as 等于 779。只有确认登录、配置、注册表、数据字段及存档语义都兼容时才可声明。该声明使客户端可选择并使用新协议号握手，允许交换游戏阶段已有包编号。工具无法验证远端实际报文是否兼容。新报文结构、新原生接口和渲染能力仍需单独移植。协议映射不修改 26.3 核心或服务端可接受版本。
+
+离线检查只验证文件格式和源码契约。发布前仍需实际测试原生和 v1、v2 实例，检查旧模组初始化、存档读写、断线重连、跨版本进服、返回启动器和重新打开应用。
+
 ## 官网版本包 v1（开发中）
 
 在 26.4.1 的实例管理中选择“新增”再选择“从 NCLR 官网下载版本包”。仅导出 nclr_run_version_pack_v1 的核心提供此入口。原生实例仍使用原有启动入口。版本包通过独立参数加入 Horizon 的 WASM 和内容加载流程，包内模组必须成功载入。拒绝加载或初始化失败时禁止进入游戏。此功能尚未通过设备验证。

@@ -23,7 +23,7 @@
 +    let mut launch =
          LaunchArguments::for_command(&command).map_err(|error| error.to_string())?;
 +    if let Some(path) = version_pack {
-+        if !path.is_absolute() || !path.ends_with("runtime.hmod") || !path.is_file() {
++        if !path.is_absolute() || !(path.ends_with("runtime.hmod") || path.ends_with("runtime-v2.hmod")) || !path.is_file() {
 +            return Err("NCLR version pack unavailable".into());
 +        }
 +        launch.context.dev_mods.push(path);
@@ -33,11 +33,16 @@
          .ok_or_else(|| "iOS startup cannot use --help".to_owned())?;
 --- a/crates/horizon-ios/src/lib.rs
 +++ b/crates/horizon-ios/src/lib.rs
-@@ -595,23 +595,42 @@
+@@ -595,23 +595,47 @@
  /// `game_dir` must be writable (the app's Documents directory).
  #[unsafe(no_mangle)]
  pub extern "C" fn horizon_ios_run(resources: *const c_char, game_dir: *const c_char) -> i32 {
 +    nclr_run_version_pack_v1(resources, game_dir, std::ptr::null())
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn nclr_version_pack_abi() -> u32 {
++    2
 +}
 +
 +/// Optional extension. The caller verifies the signed descriptor and payload
@@ -79,7 +84,7 @@
      let resources = match unsafe { CStr::from_ptr(resources) }.to_str() {
          Ok(path) => PathBuf::from(path),
          Err(_) => return 2,
-@@ -630,7 +649,7 @@
+@@ -630,7 +654,7 @@
          eprintln!("Horizon: cannot enter game directory: {error}");
          return 4;
      }

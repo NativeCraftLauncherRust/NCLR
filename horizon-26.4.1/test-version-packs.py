@@ -1,0 +1,79 @@
+"""Offline package contract checks. No native code, WASM or game is started."""
+from pathlib import Path
+import io
+import json
+import runpy
+from zipfile import ZipFile
+
+HERE = Path(__file__).resolve().parent
+api = runpy.run_path(str(HERE / "inspect-pack.py"))
+validate = api["validate"]
+inspect = api["inspect"]
+entry = api["ENTRY"]
+fixtures = HERE.parent / "fixtures/compat"
+samples = list(fixtures.glob("*.hmod"))
+assert samples and all(inspect(f.read_bytes()) == 1 for f in samples)
+example = (HERE / "runtime-v2.example.json").read_bytes()
+assert validate(example) == 2
+
+
+def sample(profile):
+    # An in-memory fixture, never exported or signed as a playable version.
+    buf = io.BytesIO((fixtures / "87f37a-wasm-smoke.hmod").read_bytes())
+    with ZipFile(buf, "r") as old:
+        wasm = old.read("mod.wasm")
+        manifest = old.read("horizon-mod.toml").replace(b'wasm_smoke', b'nclr_runtime')
+    out = io.BytesIO()
+    with ZipFile(out, "w") as z:
+        z.writestr("mod.wasm", wasm)
+        z.writestr("horizon-mod.toml", manifest)
+        z.writestr(entry, profile)
+    return out.getvalue()
+
+
+def document(**changes):
+    return json.dumps({"schema": 2, "core_protocol": 779, **changes}).encode()
+
+
+assert inspect(sample(example)) == 2
+assert len(api["LEGACY"]) == 38 and len(api["MODERN"]) == 16
+for wire in api["LEGACY"]:
+    for direction, key in enumerate(("incoming", "outgoing")):
+        slots = api["layout"](wire, direction, [])
+        first = next(name for name in slots.values() if list(slots.values()).count(name) == 1)
+        moved = api["layout"](wire, direction, [[first, 500]])
+        assert moved[500] == first and len(moved) == len(slots)
+        assert validate(document(protocols=[{"wire": wire, key: [[first, 500]]}])) == 2
+for wire, ids in api["MODERN"].items():
+    if wire == "779":
+        assert validate(document(protocols=[{"wire": 800, "same_layout_as": 779, "label": "fixture",
+            "incoming_swaps": [[2,3]], "outgoing_swaps": [[1,2]]}])) == 2
+        continue
+    assert validate(document(protocols=[{"wire": int(wire), "incoming_swaps": [ids[0][:2]],
+                                        "outgoing_swaps": [ids[1][:2]]}])) == 2
+invalid = [
+    document(schema=3), document(core_protocol=780), document(extra=True),
+    document(gameplay={"heal_ticks": 0}), document(gameplay={"climb_ascent": float("inf")}),
+    document(gameplay={"hive_capacity": True}), document(gameplay={"villager_food": {"bad": 2}}),
+    document(gameplay={"weapon_bonus": {"minecraft:stone_sword": -3}}),
+    b'{"schema":2,"schema":2,"core_protocol":779}', b' ' * (api["LIMIT"] + 1),
+    document(protocols=[{"wire": 47}, {"wire": 47}])
+]
+for row in [
+    {"wire": 47, "incoming": [["chat", 0]]}, {"wire": 47, "outgoing": [["missing", 2]]},
+    {"wire": 47, "chat_limit": 101}, {"wire": 47, "allow_transfer": True},
+    {"wire": 777, "incoming_swaps": [[0, 1], [1, 2]]}, {"wire": 777, "outgoing_swaps": [[0, 511]]},
+    {"wire": 777, "outgoing": [["chat", 1]]}, {"wire": 779, "incoming_swaps": [[1,2]]},
+    {"wire": 800, "same_layout_as": 778, "label":"bad"},
+    {"wire": 800, "same_layout_as": 779}, {"wire": 777, "same_layout_as": 779, "label":"bad"},
+    {"wire": 800, "same_layout_as": 779, "label":"bad", "outgoing_swaps":[[1,500]]},
+    {"wire": 47, "incoming_swaps": [[1,2]]}, {"wire": 9999}, {"wire": 6}, {"wire": 47, "login": []}
+]:
+    invalid.append(document(protocols=[row]))
+for data in invalid:
+    try:
+        inspect(sample(data))
+    except ValueError:
+        continue
+    raise AssertionError(data[:128])
+print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)} refusals")
