@@ -88,6 +88,12 @@ bad_v3.extend([
     document(schema=3, protocols=[{"wire":779,"registry_aliases":{"a:b":{"a:c":"a:d"}}}]),
 ])
 assert validate(document(schema=3, protocols=[{"wire":777,"registry_aliases":{"minecraft:block":{"nclr:old":"minecraft:new"}}}])) == 3
+wire_scoped_aliases = {
+    "wire": 800, "same_layout_as": 779, "label": "fixture",
+    "registry_aliases": {"minecraft:block": {"nclr:old": "minecraft:new"}},
+}
+assert validate(document(schema=3, protocols=[wire_scoped_aliases])) == 3
+assert validate(document(schema=3, protocols=[wire_scoped_aliases, {"wire": 801, "same_layout_as": 779, "label": "other"}])) == 3
 v4 = entry.replace("v2", "v4")
 example4 = (HERE / "runtime-v4.example.json").read_bytes()
 assert inspect(sample(example4, v4)) == 4

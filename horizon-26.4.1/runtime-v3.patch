@@ -23,21 +23,17 @@
  /// what they refer to. Every noise level decodes the whole registry, so one of them would stop a
 --- a/crates/horizon-client/src/net.rs
 +++ b/crates/horizon-client/src/net.rs
-@@ -3036,6 +3036,20 @@
+@@ -3036,6 +3036,16 @@
                  let _ = send.send(Event::Features(p.features));
              }
              cfg::Clientbound::RegistryData(mut r) => {
 +                let wire = writer.lock().unwrap().as_ref().map_or(PROTOCOL_VERSION, QueuedWriter::wire_protocol);
-+                if let Some(names) = crate::version_rules::protocol(wire)
-+                    .and_then(|p| p.registry_aliases.get(&r.registry))
-+                {
-+                    let mut seen = std::collections::BTreeSet::new();
++                let aliases = crate::version_rules::protocol(wire)
++                    .and_then(|p| p.registry_aliases.get(&r.registry));
++                if let Some(names) = aliases {
 +                    for entry in &mut r.entries {
 +                        if let Some(target) = names.get(&entry.id) {
 +                            entry.id.clone_from(target);
-+                        }
-+                        if !seen.insert(entry.id.as_str()) {
-+                            return Err(Reason::plain("Duplicate registry alias".to_string()));
 +                        }
 +                    }
 +                }
