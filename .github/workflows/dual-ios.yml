@@ -8,6 +8,7 @@ env:
   CARGO_INCREMENTAL: "0"
 jobs:
   selector:
+    if: "!contains(github.event.head_commit.message, '[engine-only]')"
     runs-on: macos-26
     timeout-minutes: 15
     steps:
@@ -18,12 +19,12 @@ jobs:
       - run: bash scripts/check-launcher-source.sh --compile ios/main_l1.m
   engine:
     if: "!contains(github.event.head_commit.message, '[selector]')"
-    runs-on: macos-26
+    runs-on: ${{ contains(github.event.head_commit.message, '[engine-only]') && 'xcode-27' || 'macos-26' }}
     timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        version: ["26.3", "26.4.1"]
+        version: ${{ fromJSON(contains(github.event.head_commit.message, '[engine-only]') && '["26.4.1"]' || '["26.3","26.4.1"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
