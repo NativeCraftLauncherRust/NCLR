@@ -6,6 +6,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface NCLRVersionPacks : NSObject
 + (nullable NSString *)verifiedPath:(NSString *)hash hostABI:(uint32_t)hostABI;
++ (void)installedFrom:(UIViewController *)owner hostABI:(uint32_t)hostABI completion:(void (^)(NSString *version, NSString *hash))completion;
 + (void)chooseFrom:(UIViewController *)owner hostABI:(uint32_t)hostABI completion:(void (^)(NSString *version, NSString *hash))completion;
 @end
 

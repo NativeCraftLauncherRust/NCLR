@@ -7,7 +7,12 @@ import UIKit
 final class NCLRVersionPacks: NSObject {
     struct Envelope: Codable { let payload, signature: String }
     struct Catalog: Codable { let schema, revision: Int; let releases: [Release] }
+    struct Delta: Codable {
+        let base, sha256: String
+        let size: Int
+    }
     struct Release: Codable {
+        let delta: Delta?
         let version, core, sha256: String
         let size, modABI, runtimeABI, wireProtocol: Int
         let requires: [String]
@@ -69,6 +74,12 @@ final class NCLRVersionPacks: NSObject {
               catalog.releases.allSatisfy({ validDigest($0.sha256) && (1...limit).contains($0.size) &&
                 $0.version.range(of: #"\A[0-9][0-9A-Za-z._-]{0,39}\z"#, options: .regularExpression) != nil })
         else { throw Failure.invalid }
+        for release in catalog.releases {
+            if let patch = release.delta {
+                guard validDigest(patch.base), validDigest(patch.sha256), patch.base != release.sha256,
+                      patch.size >= 9, patch.size < release.size else { throw Failure.invalid }
+            }
+        }
         return catalog
     }
     private static func fetch(_ file: String, maximum: Int) async throws -> Data {
@@ -79,6 +90,7 @@ final class NCLRVersionPacks: NSObject {
               response.expectedContentLength <= Int64(maximum) else { throw Failure.network }
         var data = Data()
         for try await byte in stream {
+            if data.count % 65536 == 0 { try Task.checkCancellation() }
             guard data.count < maximum else { throw Failure.invalid }
             data.append(byte)
         }
@@ -114,51 +126,170 @@ final class NCLRVersionPacks: NSObject {
         return path.path
     }
 
+
+    private static func applyDelta(_ patch: Data, base: Data, release: Release) throws -> Data {
+        guard let descriptor = release.delta, patch.count == descriptor.size,
+              digest(patch) == descriptor.sha256, digest(base) == descriptor.base,
+              patch.starts(with: "NCD1".utf8) else { throw Failure.invalid }
+        let block = 65536
+        var result = Data()
+        result.reserveCapacity(release.size)
+        var i = 4
+        while i < patch.count {
+            try Task.checkCancellation()
+            guard patch.count - i >= 5, result.count < release.size else { throw Failure.invalid }
+            let op = patch[i]
+            let n = patch[(i+1)..<(i+5)].reduce(0) { ($0 << 8) | Int($1) }
+            i += 5
+            let length = min(block, release.size - result.count)
+            if op == 1 {
+                guard length == block, n < base.count / block else { throw Failure.invalid }
+                result.append(base[(n*block)..<((n+1)*block)])
+            } else {
+                guard op == 0, n == length, n <= patch.count - i else { throw Failure.invalid }
+                result.append(patch[i..<(i+n)])
+                i += n
+            }
+        }
+        guard result.count == release.size, digest(result) == release.sha256 else { throw Failure.invalid }
+        return result
+    }
+
+    private static func install(_ release: Release, index: Data, hostABI: UInt32) async throws {
+        if verifiedPath(release.sha256, hostABI: hostABI) != nil { return }
+        var result: Data?
+        if let patch = release.delta,
+           let path = verifiedPath(patch.base, hostABI: hostABI),
+           let base = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
+            do {
+                let bytes = try await fetch(patch.sha256 + ".ncd", maximum: patch.size)
+                result = try applyDelta(bytes, base: base, release: release)
+            } catch {
+                try Task.checkCancellation()
+                // Retry the original signed release once using the full object.
+            }
+        }
+        let bytes: Data
+        if let result = result { bytes = result }
+        else { bytes = try await fetch(release.sha256 + ".hmod", maximum: release.size) }
+        try Task.checkCancellation()
+        try save(index, bytes, release)
+        guard verifiedPath(release.sha256, hostABI: hostABI) != nil else { throw Failure.invalid }
+    }
+
+    private static func localReleases(hostABI: UInt32) -> [Release] {
+        let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return dirs.compactMap { dir -> Release? in
+            let hash = dir.lastPathComponent
+            guard validDigest(hash), let data = try? Data(contentsOf: dir.appendingPathComponent("catalog.json")),
+                  let list = try? verify(data),
+                  let item = list.releases.first(where: { $0.sha256 == hash && $0.compatible(with: hostABI) }),
+                  FileManager.default.fileExists(atPath: dir.appendingPathComponent(item.filename).path)
+            else { return nil }
+            return item
+        }.sorted { $0.version.localizedStandardCompare($1.version) == .orderedDescending }
+    }
+
+    private static func remoteCatalog() async throws -> (Data, Catalog) {
+        let data = try await fetch("catalog.json", maximum: 131072)
+        let list = try verify(data)
+        let key = "NCLR.VersionPacks.revision.v1"
+        let defaults = UserDefaults.standard
+        let current = defaults.integer(forKey: key)
+        let payload = try JSONDecoder().decode(Envelope.self, from: data).payload
+        let fingerprint = digest(Data(payload.utf8))
+        if list.revision < current { throw Failure.invalid }
+        if list.revision == current, let old = defaults.string(forKey: key + ".\(current)"), old != fingerprint {
+            throw Failure.invalid
+        }
+        defaults.set(fingerprint, forKey: key + ".\(list.revision)")
+        defaults.set(list.revision, forKey: key)
+        if current != list.revision { defaults.removeObject(forKey: key + ".\(current)") }
+        return (data, list)
+    }
+
     @MainActor private static var busy = false
     @MainActor @objc(chooseFrom:hostABI:completion:)
     static func choose(from owner: UIViewController, hostABI: UInt32, completion: @escaping (String, String) -> Void) {
+        show(owner, hostABI, false, completion)
+    }
+    @MainActor @objc(installedFrom:hostABI:completion:)
+    static func installed(from owner: UIViewController, hostABI: UInt32, completion: @escaping (String, String) -> Void) {
+        show(owner, hostABI, true, completion)
+    }
+
+    @MainActor private static func show(_ owner: UIViewController, _ hostABI: UInt32, _ local: Bool,
+                                         _ completion: @escaping (String, String) -> Void) {
         guard !busy else { return }
         busy = true
         func alert(_ title: String, _ message: String) -> UIAlertController {
             UIAlertController(title: title, message: message, preferredStyle: .alert)
         }
-        func fail(_ error: Error) {
-            let box = alert("版本包不可用", error.localizedDescription)
-            box.addAction(UIAlertAction(title: "好", style: .cancel))
+        func present(_ box: UIAlertController) {
             if owner.viewIfLoaded?.window != nil { owner.present(box, animated: true) }
         }
         Task {
-            defer { busy = false }
-            do {
-                let data = try await fetch("catalog.json", maximum: 131072)
-                let list = try verify(data)
-                let key = "NCLR.VersionPacks.revision.v1"
-                guard list.revision >= UserDefaults.standard.integer(forKey: key) else { throw Failure.invalid }
-                UserDefaults.standard.set(list.revision, forKey: key)
-                let box = alert("官网版本包", list.releases.isEmpty ? "暂无可下载版本。" :
-                    "使用 26.4.1 核心。新包创建独立实例，已安装的包将选回原实例。")
-                for release in list.releases {
-                    let title = release.version + (release.compatible(with: hostABI) ? "" : " · 需更新核心")
-                    let action = UIAlertAction(title: title, style: .default) { _ in
-                        guard !busy else { return }
-                        busy = true
-                        Task { @MainActor in
-                            defer { busy = false }
-                            do {
-                                if verifiedPath(release.sha256, hostABI: hostABI) == nil {
-                                    let bytes = try await fetch(release.sha256 + ".hmod", maximum: release.size)
-                                    try save(data, bytes, release)
-                                }
-                                if owner.viewIfLoaded?.window != nil { completion(release.version, release.sha256) }
-                            } catch { fail(error) }
-                        }
-                    }
-                    action.isEnabled = release.compatible(with: hostABI)
-                    box.addAction(action)
+            let installed = await Task.detached(priority: .utility) { localReleases(hostABI: hostABI) }.value
+            let hashes = Set(installed.map(\.sha256))
+            var index: Data?
+            var items = installed
+            var note = "可离线选回已安装的版本。切换不会迁移或覆盖存档。"
+            if !local {
+                do {
+                    let (data, list) = try await remoteCatalog()
+                    index = data
+                    items = list.releases
+                    note = "目录 #\(list.revision) · 新包使用独立实例。增量失败会自动下载完整包。"
+                } catch {
+                    note = "官网目录不可用或校验失败，当前仅显示本地版本。"
                 }
-                box.addAction(UIAlertAction(title: "取消", style: .cancel))
-                if owner.viewIfLoaded?.window != nil { owner.present(box, animated: true) }
-            } catch { fail(error) }
+            }
+            busy = false
+            let box = alert(index == nil ? "本地版本包" : "官网版本包", note + (items.isEmpty ? "\n暂无可用版本。" : ""))
+            let signedIndex = index
+            for release in items {
+                let cached = hashes.contains(release.sha256)
+                let patch = release.delta.flatMap { hashes.contains($0.base) ? $0 : nil }
+                let size = ByteCountFormatter.string(fromByteCount: Int64(patch?.size ?? release.size), countStyle: .file)
+                let state = cached ? "本地" : (patch != nil ? "增量 " : "完整 ") + size
+                let kind = release.compatible(with: hostABI) ? state : "需更新核心"
+                let title = "\(release.version) · \(kind) · \(release.sha256.prefix(8))"
+                let action = UIAlertAction(title: title, style: .default) { _ in
+                    guard !busy else { return }
+                    busy = true
+                    Task { @MainActor in
+                        defer { busy = false }
+                        let progress = alert("正在核验版本包", "请稍候，原实例将保留。")
+                        let work = Task.detached(priority: .userInitiated) {
+                            if let data = signedIndex {
+                                try await install(release, index: data, hostABI: hostABI)
+                            } else if verifiedPath(release.sha256, hostABI: hostABI) == nil {
+                                throw Failure.invalid
+                            }
+                        }
+                        progress.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in work.cancel() })
+                        owner.present(progress, animated: false)
+                        let outcome = await work.result
+                        if work.isCancelled { return }
+                        let finish = {
+                            guard owner.viewIfLoaded?.window != nil else { return }
+                            switch outcome {
+                            case .success: completion(release.version, release.sha256)
+                            case .failure(let error):
+                                let message = alert("未切换版本", error.localizedDescription + "\n原实例已保留。")
+                                message.addAction(UIAlertAction(title: "好", style: .cancel))
+                                present(message)
+                            }
+                        }
+                        if progress.presentingViewController != nil { progress.dismiss(animated: true, completion: finish) }
+                        else { finish() }
+                    }
+                }
+                action.isEnabled = release.compatible(with: hostABI)
+                box.addAction(action)
+            }
+            box.addAction(UIAlertAction(title: "取消", style: .cancel))
+            present(box)
         }
     }
 }

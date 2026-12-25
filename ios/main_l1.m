@@ -1457,11 +1457,16 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link);
 @property(nonatomic, copy) NSData *gameIdentity;
 @property(nonatomic, copy) dispatch_block_t didReturn;
 @property(nonatomic, strong) NCLRGameLoading *loading;
+@property(nonatomic, copy) dispatch_block_t packReady;
 - (void)displayTick:(CADisplayLink *)link;
 @end
 
 @implementation NCLRDisplayCadence
 - (void)displayTick:(CADisplayLink *)link {
+    if (self.packReady && horizon_ios_boot_stage(0) >= 11 && (horizon_ios_menu_tasks(0) & (1u << 9))) {
+        self.packReady();
+        self.packReady = nil;
+    }
     if (self.loading) {
         [self.loading refresh];
         if (!self.loading.overlay) self.loading = nil;
@@ -5352,7 +5357,14 @@ static BOOL NCLRRealDirectory(NSString *path) {
     return [[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil][NSFileType] isEqual:NSFileTypeDirectory];
 }
 
+static uint32_t NCLRPackABI(void);
 @interface NCLRStore : NSObject
+@property(nonatomic, copy) NSString *packPreviousID;
+@property(nonatomic, copy) NSString *packTrialID;
+@property(nonatomic, copy) NSString *packReadyID;
+- (BOOL)rollbackPack;
+- (void)confirmPack:(NSString *)storageID;
+- (BOOL)persistInstances;
 @property (nonatomic, strong) NSMutableSet<NSString *> *importedProfiles;
 @property (nonatomic, strong) NSMutableArray<NCLRVersion *> *versions;
 @property (nonatomic, strong) NSMutableArray<NCLRMod *> *mods;
@@ -5364,7 +5376,7 @@ static BOOL NCLRRealDirectory(NSString *path) {
 - (NSString *)javaNativeProfile;
 - (BOOL)javaNativeServer;
 - (void)installBuiltInVersions;
-- (void)selectVersion:(NCLRVersion *)version;
+- (BOOL)selectVersion:(NCLRVersion *)version;
 - (NCLRVersion *)addVersionNamed:(NSString *)name profile:(NSString *)profile
             sharedResources:(BOOL)sharedResources sharedKeymap:(BOOL)sharedKeymap sharedGameSettings:(BOOL)sharedGameSettings icon:(UIImage *)icon;
 - (BOOL)updateVersion:(NCLRVersion *)version name:(NSString *)name profile:(NSString *)profile
@@ -5503,6 +5515,13 @@ static BOOL NCLRRealDirectory(NSString *path) {
         [self migrateLegacyMods];
     }
     self.selectedVersion = self.selected.identifier;
+    self.packPreviousID = NCLRString(json[@"packPreviousID"]);
+    self.packReadyID = NCLRString(json[@"packReadyID"]);
+    self.packTrialID = NCLRString(json[@"packTrialID"]);
+    if (NCLRSlot && self.packTrialID.length && [self.packTrialID isEqual:self.selected.storageID]) {
+        [self rollbackPack];
+    }
+    self.packTrialID = nil;
     [self syncActiveInstanceHome];
     [self captureSharedSettings];
     [self save];
@@ -5523,17 +5542,23 @@ static BOOL NCLRRealDirectory(NSString *path) {
     [self syncActiveInstanceHome];
 }
 
-- (void)save {
+- (void)save { [self persistInstances]; }
+
+- (BOOL)persistInstances {
     NSMutableArray *items = [NSMutableArray array];
     for (NCLRVersion *version in self.versions) [items addObject:[version dictionary]];
     NSDictionary *json = @{
         @"instanceSchema": @1, @"importedProfiles": self.importedProfiles.allObjects ?: @[],
         @"versions" : items,
         @"selectedVersion" : self.selectedVersion ?: @"",
+        @"packPreviousID": self.packPreviousID ?: @"",
+        @"packTrialID": self.packTrialID ?: @"",
+        @"packReadyID": self.packReadyID ?: @"",
     };
     NSData *data = [NSJSONSerialization dataWithJSONObject:json options:NSJSONWritingPrettyPrinted error:nil];
-    [data writeToFile:self.configPath atomically:YES];
+    BOOL written = [data writeToFile:self.configPath atomically:YES];
     [[NSUserDefaults standardUserDefaults] setObject:self.clientId ?: @"" forKey:kNCLRClientKey];
+    return written;
 }
 
 - (NCLRVersion *)selected {
@@ -5823,12 +5848,64 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
     return YES;
 }
 
-- (void)selectVersion:(NCLRVersion *)version {
-    if (![self.versions containsObject:version]) return;
+- (BOOL)selectVersion:(NCLRVersion *)version {
+    if (![self.versions containsObject:version]) return NO;
+    NSString *oldSelection = self.selectedVersion, *oldPrevious = self.packPreviousID, *oldTrial = self.packTrialID;
+    NCLRVersion *previous = self.selected;
+    if (NCLRSlot && previous != version) {
+        self.packTrialID = nil;
+        if (version.runtimeHash.length && previous && [self.versions containsObject:previous] &&
+            (!previous.runtimeHash.length || [previous.storageID isEqual:self.packReadyID] || !self.packPreviousID.length)) {
+            self.packPreviousID = previous.storageID;
+        }
+    }
     self.selectedVersion = version.identifier;
+    if (![self persistInstances]) {
+        self.selectedVersion = oldSelection;
+        self.packPreviousID = oldPrevious;
+        self.packTrialID = oldTrial;
+        return NO;
+    }
     [self syncActiveInstanceHome];
     [self reloadMods];
+    return YES;
+}
+
+- (void)confirmPack:(NSString *)storageID {
+    if (!storageID.length || ![storageID isEqual:self.packTrialID] ||
+        ![self.selected.storageID isEqual:storageID]) return;
+    self.packReadyID = storageID;
+    self.packTrialID = nil;
     [self save];
+}
+
+- (BOOL)rollbackPack {
+    if (!NCLRSlot || !self.selected.runtimeHash.length || !self.packPreviousID.length) return NO;
+    for (NCLRVersion *candidate in self.versions) {
+        if (candidate == self.selected || ![candidate.storageID isEqual:self.packPreviousID] ||
+            ![self ownsInstanceDirectory:candidate]) continue;
+        NSString *path = [[self.versionsDirectory stringByAppendingPathComponent:candidate.identifier]
+                          stringByAppendingPathComponent:@".nclr-version-pack"];
+        if ([NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:path error:nil]) continue;
+        if (candidate.runtimeHash.length) {
+            if (![[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] isEqual:candidate.runtimeHash] ||
+                ![NCLRVersionPacks verifiedPath:candidate.runtimeHash hostABI:NCLRPackABI()]) continue;
+        } else if ([NSFileManager.defaultManager fileExistsAtPath:path]) continue;
+        NSString *selected = self.selectedVersion, *trial = self.packTrialID;
+        self.selectedVersion = candidate.identifier;
+        self.packTrialID = nil;
+        self.packPreviousID = nil;
+        if (![self persistInstances]) {
+            self.selectedVersion = selected;
+            self.packPreviousID = candidate.storageID;
+            self.packTrialID = trial;
+            return NO;
+        }
+        [self syncActiveInstanceHome];
+        [self reloadMods];
+        return YES;
+    }
+    return NO;
 }
 
 - (NSString *)safeInstanceIdentifier:(NSString *)name {
@@ -7670,6 +7747,7 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link) {
     [launcher makeKeyAndVisible];
     game.hidden = YES;
     [NCLRStore.shared captureSharedSettings];
+    if (cadence.packReady) { cadence.packReady(); cadence.packReady = nil; }
     if (cadence.didReturn) cadence.didReturn();
     NCLRLog(@"game session dropped: footprint=%.1fMB", NCLRLaunchMemoryNow().footprint_mb);
 }
@@ -7737,6 +7815,11 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     NCLRInputPreferences *input = NCLRInputPreferences.shared;
     NCLRActiveGame = cadence;
     NCLRRunningInstanceID = NCLRStore.shared.selected.storageID;
+    if (loading.runtimePath.length) {
+        NCLRStore *library = NCLRStore.shared;
+        NSString *started = NCLRRunningInstanceID;
+        cadence.packReady = ^{ [library confirmPack:started]; };
+    }
     horizon_ios_attach_launcher();
     NCLRStartGameGyro(launcherWindow.windowScene);
     // The engine reports load failures on stderr; on a phone that goes to the
@@ -8261,7 +8344,9 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     NSString *runtimePath = nil;
     if (selectedRuntime.runtimeHash.length) {
         if (!NCLREngineSymbol("nclr_run_version_pack_v1", NULL) || !(runtimePath = [NCLRVersionPacks verifiedPath:selectedRuntime.runtimeHash hostABI:NCLRPackABI()])) {
-            [self showLaunchError:@"版本包缺失、损坏或与当前核心不兼容。请重新下载对应版本包。"];
+            BOOL restored = [NCLRStore.shared rollbackPack];
+            [self refreshCounts];
+            [self showLaunchError:restored ? @"版本包校验失败，已选回原实例。" : @"版本包缺失、损坏或与当前核心不兼容。请重新下载对应版本包。"];
             return;
         }
     }
@@ -8389,8 +8474,32 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
             [self updateLaunchControlsAnimated:NO];
             return;
         }
+        NCLRStore *library = NCLRStore.shared;
+        if (runtimePath.length && ![selectedRuntime.storageID isEqual:library.packReadyID]) {
+            library.packTrialID = selectedRuntime.storageID;
+            if (![library persistInstances]) {
+                library.packTrialID = nil;
+                [loading dismissLoading];
+                [library captureSharedSettings];
+                unsetenv("HORIZON_SESSION_FILE");
+                [files removeItemAtPath:sessionPath error:nil];
+                [self showLaunchError:@"无法保存启动记录，已取消启动。"];
+                return;
+            }
+        }
         int result = [NCLRGameLaunchCoordinator runFromWindow:window resources:resources
                                                      gameHome:game sessionPath:sessionPath loading:loading];
+        if (runtimePath.length && library == NCLRStore.shared && library.selected == selectedRuntime &&
+            [library.packTrialID isEqual:selectedRuntime.storageID]) {
+            library.packTrialID = nil;
+            if (result != 0 && result != 5 && [library rollbackPack]) {
+                [self refreshCounts];
+                [self updateLaunchControlsAnimated:NO];
+                [self showLaunchError:@"新版本启动失败，已选回原实例。新版本及存档已保留。请检查 nclr-wasm-refusals.txt。"];
+                return;
+            }
+            [library save];
+        }
         if (result == 5) {
             [self showLaunchError:@"无法为游戏主线程预留足够的栈空间。请关闭其他应用后重试，或尝试独立安装 NCLR。"];
         } else if (result == 4 && runtimePath.length) {
@@ -8489,10 +8598,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         preferredStyle:UIAlertControllerStyleAlert];
     [menu addAction:[UIAlertAction actionWithTitle:@"普通实例" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *action) { [self presentInstanceEditor:nil]; }]];
-    [menu addAction:[UIAlertAction actionWithTitle:@"从 NCLR 官网下载版本包" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *action) {
-            NCLRStore *store = NCLRStore.shared;
-            [NCLRVersionPacks chooseFrom:self hostABI:NCLRPackABI() completion:^(NSString *label, NSString *hash) {
+    NCLRStore *store = NCLRStore.shared;
+    void (^selectPack)(NSString *, NSString *) = ^(NSString *label, NSString *hash) {
                 if (!NCLRSlot || store != NCLRStore.shared || !self.viewIfLoaded.window) return;
                 if (NCLRResourcePreparer.shared.preparing || atomic_load(&NCLRGameRunning)) {
                     [self showInstanceError:@"请等待游戏或资源准备结束后重试。"];
@@ -8515,15 +8622,38 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                 NSString *home = [store.versionsDirectory stringByAppendingPathComponent:item.identifier];
                 NSString *binding = [home stringByAppendingPathComponent:@".nclr-version-pack"];
                 NSString *prior = [NSString stringWithContentsOfFile:binding encoding:NSUTF8StringEncoding error:nil];
-                if (![store ownsInstanceDirectory:item] || (prior && ![prior isEqual:hash]) ||
-                    ![hash writeToFile:binding atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
+                if (![store ownsInstanceDirectory:item] || [NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:binding error:nil] ||
+                    (creating ? ([NSFileManager.defaultManager fileExistsAtPath:binding] ||
+                       ![hash writeToFile:binding atomically:YES encoding:NSUTF8StringEncoding error:nil]) : ![prior isEqual:hash])) {
                     [self showInstanceError:@"无法核对版本包与实例，请检查实例目录和可用空间。"]; return;
                 }
                 if (creating) [store.versions addObject:item];
-                [store selectVersion:item];
+                if (![store selectVersion:item]) {
+                    if (creating) [store.versions removeObject:item];
+                    [self showInstanceError:@"无法保存选择，原实例已保留。请检查可用空间。"]; return;
+                }
                 [self.pageContent updateValues:@{@"rows":NCLRLauncherVersionRows(NO)}];
-            }];
+    };
+    [menu addAction:[UIAlertAction actionWithTitle:@"从 NCLR 官网下载或更新" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) {
+            [NCLRVersionPacks chooseFrom:self hostABI:NCLRPackABI() completion:selectPack];
         }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"已安装版本 · 离线切换" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) {
+            [NCLRVersionPacks installedFrom:self hostABI:NCLRPackABI() completion:selectPack];
+        }]];
+    if (store.selected.runtimeHash.length && store.packPreviousID.length &&
+        ![store.packPreviousID isEqual:store.selected.storageID]) {
+        [menu addAction:[UIAlertAction actionWithTitle:@"回滚到原实例" style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *action) {
+                if (store != NCLRStore.shared || NCLRResourcePreparer.shared.preparing ||
+                    atomic_load(&NCLRGameRunning) || ![store rollbackPack]) {
+                    [self showInstanceError:@"无法回滚，请检查原实例及版本包，或等待当前任务结束。"];
+                    return;
+                }
+                [self.pageContent updateValues:@{@"rows":NCLRLauncherVersionRows(NO)}];
+            }]];
+    }
     [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:menu animated:YES completion:nil];
 }
