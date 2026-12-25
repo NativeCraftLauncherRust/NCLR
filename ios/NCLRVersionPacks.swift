@@ -11,7 +11,12 @@ final class NCLRVersionPacks: NSObject {
         let base, sha256: String
         let size: Int
     }
+    struct ExtensionAPI: Codable {
+        let name, event: String
+        let major, minor: UInt16
+    }
     struct Release: Codable {
+        let apis: [ExtensionAPI]?
         let delta: Delta?
         let updates: [String]?
         let version, core, sha256: String
@@ -20,17 +25,37 @@ final class NCLRVersionPacks: NSObject {
 
         var filename: String { runtimeABI >= 2 ? "runtime-v\(runtimeABI).hmod" : "runtime.hmod" }
 
+        func canUpgrade(_ previous: Release) -> Bool {
+            guard previous.core == core, previous.wireProtocol == wireProtocol,
+                  previous.modABI == modABI else { return false }
+            return (previous.apis ?? []).allSatisfy { old in
+                (apis ?? []).contains { next in
+                    next.name == old.name && next.major == old.major &&
+                    next.minor >= old.minor && next.event == old.event
+                }
+            }
+        }
+
         func compatible(with hostABI: UInt32) -> Bool {
             incompatibility(hostABI) == nil
         }
 
         func incompatibility(_ hostABI: UInt32) -> String? {
             let legacy = (hostABI & 0x80000000) != 0
-            if runtimeABI == 12 {
-                guard (hostABI & 0x7fffffff) >= 12, core == (legacy ? "26.3" : "26.4.1"),
+            if runtimeABI == 12 || runtimeABI == 13 {
+                var required = Set(["engine-rules-v12", "regeneration-wasm-v1"])
+                if runtimeABI == 13 {
+                    guard let apis = apis, (1...6).contains(apis.count),
+                          Set(apis.map(\.name)).count == apis.count,
+                          apis.allSatisfy({ $0.major > 0 && ["","heal","exhaustion"].contains($0.event) &&
+                              $0.name.range(of: #"\Aext_[a-z0-9_]{1,44}\z"#, options: .regularExpression) != nil })
+                    else { return "扩展 API 不兼容" }
+                    required.insert("numeric-api-v1")
+                }
+                guard (hostABI & 0x7fffffff) >= UInt32(runtimeABI), core == (legacy ? "26.3" : "26.4.1"),
                       wireProtocol == (legacy ? 777 : 779), modABI == 1,
-                      Set(requires) == Set(["engine-rules-v12", "regeneration-wasm-v1"]) else {
-                    return "需要 \(core) 核心及运行时 v12"
+                      Set(requires) == required, requires.count == required.count else {
+                    return "需要 \(core) 核心及运行时 v\(runtimeABI)"
                 }
                 return nil
             }
@@ -276,7 +301,9 @@ final class NCLRVersionPacks: NSObject {
                 }
                 let worker = Task.detached(priority: .utility) {
                     try Task.checkCancellation()
-                    guard verifiedPath(hash, hostABI: hostABI) != nil else { throw Failure.invalid }
+                    guard verifiedPath(hash, hostABI: hostABI) != nil,
+                          let previous = localReleases(hostABI: hostABI).first(where: { $0.sha256 == hash }),
+                          target.canUpgrade(previous) else { throw Failure.invalid }
                     try await install(target, index: data, hostABI: hostABI, automatic: true)
                 }
                 try await withTaskCancellationHandler(operation: { try await worker.value },
@@ -331,7 +358,7 @@ final class NCLRVersionPacks: NSObject {
                 do {
                     let (data, list) = try await remoteCatalog()
                     index = data
-                    items = list.releases
+                    items = list.releases.sorted { $0.compatible(with: hostABI) && !$1.compatible(with: hostABI) }
                     note = "目录 #\(list.revision) · 版本包依赖对应的内置核心。新包使用独立实例。增量失败会自动下载完整包。"
                 } catch {
                     note = "官网目录不可用或校验失败，当前仅显示本地版本。"
@@ -339,6 +366,11 @@ final class NCLRVersionPacks: NSObject {
             }
             busy = false
             guard owner.viewIfLoaded?.window != nil, owner.presentedViewController == nil else { return }
+            let extensions = items.compactMap { item -> String? in
+                guard item.compatible(with: hostABI), let apis = item.apis else { return nil }
+                return item.version + " · " + apis.map { "\($0.name) v\($0.major).\($0.minor)" }.joined(separator: "、")
+            }
+            if !extensions.isEmpty { note += "\n" + extensions.prefix(3).joined(separator: "\n") }
             let box = alert(index == nil ? "本地版本包" : "官网版本包", note + (items.isEmpty ? "\n暂无可用版本。" : ""))
             let signedIndex = index
             for release in items {
@@ -347,7 +379,7 @@ final class NCLRVersionPacks: NSObject {
                 let size = ByteCountFormatter.string(fromByteCount: Int64(patch?.size ?? release.size), countStyle: .file)
                 let state = cached ? "本地" : (patch != nil ? "增量 " : "完整 ") + size
                 let kind = release.incompatibility(hostABI) ?? state
-                let title = "\(release.version) · \(kind) · \(release.sha256.prefix(8))"
+                let title = "\(release.version) · v\(release.runtimeABI) · \(kind) · \(release.sha256.prefix(8))"
                 let action = UIAlertAction(title: title, style: .default) { _ in
                     guard !busy else { return }
                     busy = true

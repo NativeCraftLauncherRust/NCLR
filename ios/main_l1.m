@@ -7260,10 +7260,16 @@ static void NCLRFetchProfile(UIViewController *owner, NSString *game) {
 }
 
 extern int nclr_run_baseline_263(const char *, const char *, const char *) __attribute__((weak_import));
+extern uint32_t nclr_run_baseline_263_abi(void) __attribute__((weak_import));
 static uint32_t NCLRPackABI(void) {
-    // Bit 31 flags the legacy static core. Its only downloadable ABI is 12.
-    if (!NCLRSlot) return nclr_run_baseline_263 ? 0x8000000cu : 0;
-    if (NCLREngineSymbol("nclr_run_baseline_264", NULL)) return 12;
+    // Carry the core identity with the ABI across asynchronous downloads.
+    BOOL legacy = !NCLRSlot;
+    if (NCLREngineSymbol("nclr_run_baseline_264", (void *)&nclr_run_baseline_263)) {
+        typedef uint32_t (*BaselineABI)(void);
+        BaselineABI abi = (BaselineABI)NCLREngineSymbol("nclr_run_baseline_264_abi", (void *)&nclr_run_baseline_263_abi);
+        return (legacy ? 0x80000000u : 0) | (abi ? abi() : 12);
+    }
+    if (legacy) return 0;
     if (!NCLREngineSymbol("nclr_run_version_pack_v1", NULL)) return 0;
     typedef uint32_t (*VersionFn)(void);
     VersionFn version = (VersionFn)NCLREngineSymbol("nclr_version_pack_abi", NULL);
@@ -7322,7 +7328,8 @@ static NSArray<NSDictionary *> *NCLRLauncherVersionRows(BOOL home) {
         BOOL current = [version.identifier isEqualToString:store.selectedVersion];
         NSString *detail = version.javaProfile
             ? [NSString stringWithFormat:@"Fabric%@ · 仅多人游戏", version.gameVersion] : ([@"Native" stringByAppendingString:NCLRLinkedGame]);
-        if (version.runtimeHash.length) detail = [detail stringByAppendingString:@" · 官网版本包"];
+        if (version.runtimeHash.length) detail = [detail stringByAppendingFormat:@" · 官网包 %@",
+            [version.runtimeHash substringToIndex:MIN((NSUInteger)8, version.runtimeHash.length)]];
         if (!home) detail = [detail stringByAppendingFormat:@"\n%@ · %@ · %@",
             version.useSharedResources ? @"共享资源" : @"独立资源",
             version.useSharedKeymap ? @"共享按键" : @"独立按键",
@@ -7986,7 +7993,7 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     int result;
     if (loading.runtimePath.length) {
         typedef int (*RunPack)(const char *, const char *, const char *);
-        RunPack run = [loading.runtimePath.lastPathComponent isEqual:@"runtime-v12.hmod"]
+        RunPack run = [@[@"runtime-v12.hmod", @"runtime-v13.hmod"] containsObject:loading.runtimePath.lastPathComponent]
             ? (RunPack)NCLREngineSymbol("nclr_run_baseline_264", (void *)&nclr_run_baseline_263)
             : (RunPack)NCLREngineSymbol("nclr_run_version_pack_v1", NULL);
         result = run ? run(resources.UTF8String, game.UTF8String, loading.runtimePath.fileSystemRepresentation) : 4;

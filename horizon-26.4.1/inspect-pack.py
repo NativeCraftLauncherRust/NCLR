@@ -459,9 +459,23 @@ def validate(data):
 
 
 def baseline(z):
-    require(sorted(z.namelist()) == ["logic.wasm", "nclr-engine.json"], "unexpected engine files")
+    extended = "api.wasm" in z.namelist()
+    expected = ["logic.wasm","nclr-engine.json"] + (["api.wasm"] if extended else [])
+    require(sorted(z.namelist()) == sorted(expected), "unexpected engine files")
     require(all(i.file_size <= 65536 and i.compress_type == 0 for i in z.infolist()), "engine size")
     doc = json.loads(z.read("nclr-engine.json"), object_pairs_hook=unique)
+    if extended:
+        rows = doc.pop("apis", None)
+        require(type(rows) is list and 1 <= len(rows) <= 6, "API count")
+        names = set()
+        for row in rows:
+            require(type(row) is list and len(row)==4, "API row")
+            name, major, minor, event = row
+            require(type(name) is str and re.fullmatch(r"ext_[a-z0-9_]{1,44}",name)
+                    and name not in names and integer(major,1,65535) and integer(minor,0,65535)
+                    and event in ("","heal","exhaustion"), "API binding")
+            names.add(name)
+        logic_abi(z.read("api.wasm"),names)
     require(set(doc) == {"schema","core","protocol","mod_abi","profile_sha256","heal_ticks","food_ticks"}, "engine schema")
     profiles = {
         "26.3": (777,"e40ca94eb0d16d2bc2aaf7ea8220b68eebc84ef87aa7255dbff8b7a371b9168f"),
@@ -469,7 +483,7 @@ def baseline(z):
     }
     require(doc["core"] in profiles and (doc["protocol"],doc["profile_sha256"]) == profiles[doc["core"]], "wrong core")
     require(all(type(doc[k]) is int for k in ("schema","mod_abi","protocol","heal_ticks","food_ticks"))
-            and doc["schema"] == 12 and doc["mod_abi"] == 1 and
+            and doc["schema"] == (13 if extended else 12) and doc["mod_abi"] == 1 and
             all(1 <= doc[k] <= 12000 for k in ("heal_ticks","food_ticks")), "engine rules")
     logic = z.read("logic.wasm")
     logic_abi(logic, ["regeneration"])
@@ -486,7 +500,7 @@ def inspect(data):
         names = z.namelist()
         if "nclr-engine.json" in names:
             baseline(z)
-            return 12
+            return 13 if "api.wasm" in names else 12
         require(len(set(n.casefold() for n in names)) == len(names), "duplicate archive entry")
         require({"horizon-mod.toml", "mod.wasm"} <= set(names), "expected WASM hmod")
         with z.open("mod.wasm") as wasm:
@@ -517,8 +531,11 @@ def inspect(data):
 if __name__ == "__main__":
     raw = sys.stdin.buffer.read(64 * 1024 * 1024 + 1)
     abi = inspect(raw)
-    if abi == 12 and "--identity" in sys.argv:
+    if abi in (12,13) and "--identity" in sys.argv:
         with ZipFile(io.BytesIO(raw)) as z:
-            print(json.dumps({"core":baseline(z)}))
+            info = {"core":baseline(z),"abi":abi}
+            if abi==13:
+                info["apis"]=json.loads(z.read("nclr-engine.json"))["apis"]
+            print(json.dumps(info))
     else:
         print(abi)

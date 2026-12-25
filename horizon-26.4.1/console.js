@@ -33,6 +33,7 @@ async function refresh(selected) {
         const detail = document.createElement("small");
         detail.textContent = ["核心 "+r.core,"协议 "+r.wireProtocol,size(r.size),"运行时 v"+r.runtimeABI,"模组 ABI "+r.modABI,
             r.delta ? "增量 "+size(r.delta.size) : "完整包", (r.updates||[]).length+" 条升级路径",r.sha256.slice(0,12)].join(" · ");
+        if (r.apis?.length) detail.textContent += " · "+r.apis.map(a=>a.name+" v"+a.major+"."+a.minor).join("、");
         detail.title = r.sha256;
         info.append(a,document.createElement("br"),detail);
         const button = document.createElement("button");

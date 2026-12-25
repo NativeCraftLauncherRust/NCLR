@@ -23,8 +23,18 @@ function descriptor(version, bytes, abi = 1) {
     if (typeof abi === "object") {
         assert(["26.3","26.4.1"].includes(abi.core));
         if (["26.3","26.4.1"].includes(version)) assert.equal(version,abi.core);
-        return {version,core:abi.core,wireProtocol:abi.core==="26.3"?777:779,modABI:1,runtimeABI:12,
-            requires:["engine-rules-v12","regeneration-wasm-v1"],size:bytes.length,sha256:digest(bytes)};
+        assert([12,13].includes(abi.abi));
+        const requires = ["engine-rules-v12","regeneration-wasm-v1"];
+        if (abi.abi===13) {
+            requires.push("numeric-api-v1");
+            const program = execFileSync(process.env.PYTHON || "python3",
+                ["-c","import sys,io,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read('api.wasm'))"],
+                {input:bytes});
+            assert(WebAssembly.validate(program),"Invalid extension bytecode");
+        }
+        return {version,core:abi.core,wireProtocol:abi.core==="26.3"?777:779,modABI:1,runtimeABI:abi.abi,
+            requires,...(abi.abi===13 ? {apis:abi.apis.map(([name,major,minor,event]) =>
+                ({name,major,minor,event}))} : {}),size:bytes.length,sha256:digest(bytes)};
     }
     assert(version !== "26.3", "26.3 requires its own core");
     assert(bytes.includes("horizon-mod.toml") && bytes.includes("mod.wasm"), "Expected a WASM hmod");
@@ -194,6 +204,14 @@ function exportSite(source, dest, pub, override) {
     return c;
 }
 
+// An automatic upgrade must still satisfy every required import of its predecessor.
+function compatibleUpgrade(base, next) {
+    return base.core===next.core && base.modABI===next.modABI &&
+        base.wireProtocol===next.wireProtocol &&
+        (base.apis||[]).every(a => next.apis?.some(b => a.name===b.name &&
+            a.major===b.major && b.minor>=a.minor && a.event===b.event));
+}
+
 // Web operations change a single release and preserve other signed entries.
 function manage(source, dest, key, pub, op, file) {
     const old = audit(source,readFileSync(join(source,"catalog.json"),"utf8"),pub);
@@ -218,7 +236,7 @@ function manage(source, dest, key, pub, op, file) {
             if (!r.delta) rmSync(join(dest,name));
         }
         if (op.auto) {
-            assert(base);
+            assert(base && compatibleUpgrade(base,r),"Breaking API upgrade");
             r.updates = [base.sha256,...(base.updates || [])].slice(0,16);
             releases = releases.map(x => x.version === base.version ? {...x,updates:[]} : x);
         }
@@ -245,6 +263,27 @@ if (args[0] === "--self-test") {
     const bytes = readFileSync(new URL("../fixtures/compat/87f37a-wasm-smoke.hmod", import.meta.url));
     const r = descriptor("26.4.1-test", bytes, inspect(bytes));
     assert.equal(r.runtimeABI, 1);
+    const extension = {name:"ext_cap",major:1,minor:1,event:""};
+    const withAPI = changes => ({...r,apis:[{...extension,...changes}]});
+    assert(compatibleUpgrade(withAPI({}),withAPI({minor:2})));
+    for (const bad of [r,withAPI({minor:0}),withAPI({major:2}),withAPI({event:"heal"}),{...withAPI({}),core:"26.3"}])
+        assert(!compatibleUpgrade(withAPI({}),bad));
+    if (args[1]) {
+        const dir=mkdtempSync(join(tmpdir(),"nclr-api-test-"));
+        try {
+            const releases=["26.3","26.4.1"].map(core=>{
+                const bytes=readFileSync(join(args[1],core+"-api.hmod"));
+                const entry=descriptor(core+"-api",bytes,inspect(bytes));
+                assert(entry.core===core && entry.runtimeABI===13 && entry.apis.length===2);
+                writeFileSync(join(dir,entry.sha256+".hmod"),bytes);
+                return entry;
+            });
+            const signed=catalog(1,releases,privateKey);
+            assert.deepEqual(audit(dir,signed,publicKey).releases,releases);
+            assert.throws(()=>audit(dir,catalog(1,[{...releases[0],apis:[]}],privateKey),publicKey));
+            console.log("PASS signed ABI 13 and automatic compatibility checks");
+        } finally { rmSync(dir,{recursive:true,force:true}); }
+    }
     assert.equal(descriptor("26.4.1-v11", bytes, 11).requires.length, 31);
     assert.equal(descriptor("26.4.1-v10", bytes, 10).requires.length, 29);
     assert.equal(descriptor("26.4.1-v9", bytes, 9).requires.length, 26);
@@ -392,7 +431,7 @@ if (args[0] === "--self-test") {
         else publishDelta(dest, previous, r, bytes);
         const source = prior?.releases.find(p => p.version === upgrades[label]);
         if (source) {
-            assert.equal(source.core,r.core);
+            assert(compatibleUpgrade(source,r),"Breaking API upgrade");
             r.updates = [...new Set([source.sha256,...(source.updates || [])])]
                 .filter(hash => hash !== r.sha256).slice(0,16);
         }
