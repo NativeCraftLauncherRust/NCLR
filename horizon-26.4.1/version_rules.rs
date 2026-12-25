@@ -93,16 +93,40 @@ fn apply_nbt_ops(root: &mut Tag, ops: &[NbtOp]) -> Result<(), String> {
     Ok(())
 }
 
-fn apply_nbt_transform(name: &str, data: Tag, write: bool) -> Tag {
+fn apply_nbt_transform(scope: &str, name: &str, data: Tag, write: bool) -> Tag {
     let Some(profile) = ACTIVE.get() else { return data };
-    let Some(spec) = profile.nbt_transforms.iter().find(|t| t.scope == "world_saved_data" && t.name == name) else { return data };
+    let Some(spec) = profile.nbt_transforms.iter().find(|t| t.scope == scope && t.name == name) else { return data };
     let mut candidate = data.clone();
     let ops = if write { &spec.write } else { &spec.read };
     if apply_nbt_ops(&mut candidate, ops).is_ok() { candidate } else { data }
 }
 
-pub fn transform_saved_data_read(name: &str, data: Tag) -> Tag { apply_nbt_transform(name, data, false) }
-pub fn transform_saved_data_write(name: &str, data: Tag) -> Tag { apply_nbt_transform(name, data, true) }
+pub fn validate_nbt_transforms(transforms: &[NbtTransform]) -> Result<(), String> {
+    use std::collections::BTreeSet;
+    if transforms.len() > 128 { return Err("too many NBT transforms".into()); }
+    let mut seen = BTreeSet::new();
+    for spec in transforms {
+        if !matches!(spec.scope.as_str(), "world_saved_data" | "chunk")
+            || spec.name.is_empty() || spec.name.len() > 128
+            || (spec.scope == "chunk" && spec.name != "root")
+            || !seen.insert((spec.scope.as_str(), spec.name.as_str()))
+        { return Err("invalid or duplicate NBT transform profile".into()); }
+        for ops in [&spec.read, &spec.write] {
+            if ops.len() > 64 { return Err("too many NBT transform operations".into()); }
+            for op in ops {
+                if !valid_nbt_path(&op.from) || !valid_nbt_path(&op.to)
+                    || !matches!(op.kind.as_str(), "rename" | "int_to_long" | "long_to_int_checked" | "string_to_string")
+                { return Err("invalid NBT transform operation".into()); }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn transform_saved_data_read(name: &str, data: Tag) -> Tag { apply_nbt_transform("world_saved_data", name, data, false) }
+pub fn transform_saved_data_write(name: &str, data: Tag) -> Tag { apply_nbt_transform("world_saved_data", name, data, true) }
+pub fn transform_chunk_read(data: Tag) -> Tag { apply_nbt_transform("chunk", "root", data, false) }
+pub fn transform_chunk_write(data: Tag) -> Tag { apply_nbt_transform("chunk", "root", data, true) }
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Render {
@@ -379,16 +403,10 @@ impl Pending {
                 return Err("invalid saved tick aliases".into());
             }
         }
-        if doc.nbt_transforms.len() > 128 || doc.nbt_transforms.iter().any(|t| {
-            t.scope != "world_saved_data" || t.name.is_empty() || t.name.len() > 128
-                || t.read.len() > 64 || t.write.len() > 64
-                || t.read.iter().chain(t.write.iter()).any(|op| {
-                    !valid_nbt_path(&op.from) || !valid_nbt_path(&op.to)
-                        || !matches!(op.kind.as_str(), "rename" | "int_to_long" | "long_to_int_checked" | "string_to_string")
-                })
-        }) {
-            return Err("invalid NBT transforms".into());
+        if doc.schema < 3 && !doc.nbt_transforms.is_empty() {
+            return Err("NBT transforms require schema 3".into());
         }
+        validate_nbt_transforms(&doc.nbt_transforms)?;
         for (key, chain) in &doc.density {
             if !valid_id(key)
                 || !(key.starts_with("minecraft:") || key.starts_with("nclr_runtime:"))

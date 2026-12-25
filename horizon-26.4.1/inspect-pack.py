@@ -389,11 +389,16 @@ def validate(data):
                 for a, b in aliases.items()), "saved tick alias")
     transforms = doc.get("nbt_transforms", [])
     require(type(transforms) is list and len(transforms) <= 128, "NBT transforms")
+    seen_transforms = set()
     for transform in transforms:
         require(type(transform) is dict and transform.keys() <= {"scope", "name", "read", "write"}
-                and transform.get("scope") == "world_saved_data"
+                and transform.get("scope") in ("world_saved_data", "chunk")
                 and type(transform.get("name")) is str and 0 < len(transform["name"]) <= 128,
                 "NBT transform profile")
+        key = (transform["scope"], transform["name"])
+        require((key[0] != "chunk" or key[1] == "root") and key not in seen_transforms,
+                "duplicate or invalid NBT transform scope")
+        seen_transforms.add(key)
         for side in ("read", "write"):
             rows = transform.get(side, [])
             require(type(rows) is list and len(rows) <= 64, "NBT transform operations")

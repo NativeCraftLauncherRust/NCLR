@@ -1,15 +1,81 @@
 --- a/crates/horizon-client/src/save/saved_data.rs
 +++ b/crates/horizon-client/src/save/saved_data.rs
-@@ -45,7 +45,7 @@ pub(super) fn read_saved_data(world: &Path, name: &str) -> Option<Tag> {
+@@ -45,7 +45,7 @@
          Tag::Compound(map) => map.remove(&JavaString::from("data")),
          _ => None,
      };
 -    data.or_else(|| {
 +    data.map(|data| crate::version_rules::transform_saved_data_read(name, data)).or_else(|| {
-         // `readSavedData` logs the file it cannot use; a missing one is quiet.
+         // `readSavedData` logs a file it cannot use; a missing one is quiet.
          log::warn!("Horizon: saved data {name} has no data tag");
          None
-@@ -64,6 +64,7 @@ pub(super) fn write_saved_data_checked(world: &Path, name: &str, data: Tag) -> crate::Result<()> {
+@@ -68,6 +68,7 @@
+ /// The fallible form of [`write_saved_data`], for callers that must not report
+ /// success when the file was not written.
  pub(super) fn write_saved_data_checked(world: &Path, name: &str, data: Tag) -> crate::Result<()> {
 +    let data = crate::version_rules::transform_saved_data_write(name, data);
      write_dat(
+         &saved_data_path(world, name),
+         Tag::compound([
+--- a/crates/horizon-client/src/save.rs
++++ b/crates/horizon-client/src/save.rs
+@@ -1662,6 +1662,7 @@
+     if let Some(data) = blending {
+         put_calculated_blending(&mut root, data);
+     }
++    root.tag = crate::version_rules::transform_chunk_write(root.tag);
+     root
+ }
+ fn put_calculated_blending(root: &mut NamedTag, data: &BlendingData) {
+@@ -1968,6 +1969,7 @@
+     if let Some(data) = blending {
+         put_calculated_blending(&mut root, data);
+     }
++    root.tag = crate::version_rules::transform_chunk_write(root.tag);
+     root
+ }
+
+@@ -2642,6 +2644,7 @@
+     if let Some(retrogen) = &proto.retrogen {
+         put(&mut root.tag, "retrogen", retrogen.to_nbt());
+     }
++    root.tag = crate::version_rules::transform_chunk_write(root.tag);
+     root
+ }
+ /// A proto chunk generation can resume: `terrain` (written to by a
+@@ -3723,6 +3726,9 @@
+     context: impl FnOnce() -> Option<&'a DatafixContext>,
+ ) -> Result<()> {
+     use horizon_world::datafix::{self, schema::Ty};
++    if folder == Folder::Region {
++        record.tag = crate::version_rules::transform_chunk_read(record.tag.clone());
++    }
+     let default = if folder == Folder::Poi { 1945 } else { -1 };
+     if number(record.tag.get("DataVersion")).unwrap_or(default) >= i64::from(WORLD_DATA_VERSION) {
+         return Ok(());
+@@ -4778,7 +4784,11 @@
+             .get(&(Folder::Region, x, z))
+             .map(|(_, record)| record.clone());
+         if let Some(record) = pending {
+-            return Ok(record.tag().map(|tag| BackendChunk::Tag((*tag).clone())));
++            return record.tag().map(|tag| {
++                let mut root = (*tag).clone();
++                self.upgrade_record(Folder::Region, &mut root)?;
++                Ok(BackendChunk::Tag(root))
++            }).transpose();
+         }
+         let context = BackendContext {
+             registry,
+--- a/crates/horizon-client/src/save/far_regions.rs
++++ b/crates/horizon-client/src/save/far_regions.rs
+@@ -123,7 +123,9 @@
+             .get(&(Folder::Region, x, z))
+             .map(|(_, record)| record.clone());
+         if let Some(record) = pending {
+-            return record.tag().map(|tag| (*tag).clone());
++            let mut root = record.tag().map(|tag| (*tag).clone())?;
++            self.upgrade_record(Folder::Region, &mut root).ok()?;
++            return Some(root);
+         }
+         let mut root = self.far_region_record(x, z)?;
+         self.upgrade_record(Folder::Region, &mut root).ok()?;
