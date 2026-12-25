@@ -72,6 +72,13 @@ fn nbt_parent<'a>(root: &'a mut Tag, path: &str) -> Option<(&'a mut Compound, Ja
 }
 
 fn apply_nbt_ops(root: &mut Tag, ops: &[NbtOp]) -> Result<(), String> {
+    let mut candidate = root.clone();
+    apply_nbt_ops_in_place(&mut candidate, ops)?;
+    *root = candidate;
+    Ok(())
+}
+
+fn apply_nbt_ops_in_place(root: &mut Tag, ops: &[NbtOp]) -> Result<(), String> {
     if ops.len() > 64 { return Err("too many NBT transform operations".into()); }
     for op in ops {
         if !valid_nbt_path(&op.from) || !valid_nbt_path(&op.to) { return Err("invalid NBT transform path".into()); }
@@ -764,6 +771,18 @@ mod tests {
         assert!(apply_nbt_ops(&mut data, &[op]).is_ok());
         assert_eq!(data.get("moved"), Some(&Tag::Long(7)));
         assert_eq!(data.get("new"), Some(&Tag::Int(9)));
+    }
+
+    #[test]
+    fn nbt_multi_step_failure_is_atomic() {
+        let mut data = Tag::compound([("old", Tag::Int(7)), ("keep", Tag::String(JavaString::from("x"))) ]);
+        let original = data.clone();
+        let ops = [
+            NbtOp { from: "old".into(), to: "moved".into(), kind: "int_to_long".into() },
+            NbtOp { from: "keep".into(), to: "bad.child".into(), kind: "rename".into() },
+        ];
+        assert!(apply_nbt_ops(&mut data, &ops).is_err());
+        assert_eq!(data, original);
     }
 
     #[test]
