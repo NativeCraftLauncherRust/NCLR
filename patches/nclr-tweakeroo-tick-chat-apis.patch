@@ -1,0 +1,717 @@
+diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+index 4758f9d..5c0a841 100644
+--- a/abi/nclr-wire-contract.json
++++ b/abi/nclr-wire-contract.json
+@@ -690,7 +690,7 @@
+     "crates/horizon-mod-vocab/src/hooks/client_level_unload.rs": "f0df776f0b74a51fd6d4cad4e6ac94cb961e9632fb9f2a74f910ef38e13a264a",
+     "crates/horizon-mod-vocab/src/hooks/client_mining_predict.rs": "5d8cc6940868ad1d65b7cdc38bd4e317fc3e5466aec4fa773ecb2522857f3dbd",
+     "crates/horizon-mod-vocab/src/hooks/client_options.rs": "d20ae626ec2689e624af1c4bc9b374b75b3d521861928feef7c0492c02d75c5a",
+-    "crates/horizon-mod-vocab/src/hooks/client_packet.rs": "064444b1f60fbc4b35047e1a10cf20c9f94973eade79c6065d40b26b3a0d020f",
++    "crates/horizon-mod-vocab/src/hooks/client_packet.rs": "31da01527fab5a156164c072b89cc402ab92a101101933a8e784edd5e68e7e6c",
+     "crates/horizon-mod-vocab/src/hooks/client_packet_body.rs": "1b7ea604c88d094da9b902f8d348f5e32cb1fe28b4602746216937d8f7f88ec3",
+     "crates/horizon-mod-vocab/src/hooks/client_packet_send.rs": "e311403b51fd13ee62fec511ef2364f4321809cd4d55f402d3e7ed38f45b91c2",
+     "crates/horizon-mod-vocab/src/hooks/client_packet_send_body.rs": "a73c230c9451e0ae8d3017f531cea2e0d7e0762e7cd100021f86c1552d9131ae",
+@@ -1754,7 +1754,7 @@
+     "crates/horizon-mod-vocab/src/hooks/placement_input.rs": "064f21b385718ab146b588cec7354832302c08dd57c15c7979bfa3a77098b977",
+     "crates/horizon-mod-vocab/src/hooks/placement_target_input.rs": "7cc28ecabd237eba52fbabbdfeccabda9f8b0abb15755f9c599106215a5c60bb"
+   },
+-  "generated_host_sha256": "f74f275f2e6d7b8a09dea14464dd2a628dc13d7e592dd99e37cf6ceec50a90d3",
++  "generated_host_sha256": "931eccbc75d09bb10d1bcd8ceb2172377d1bb94bf37f4e3f9f33296fdd7981ad",
+   "imports": [
+     {
+       "id": 0,
+@@ -17462,6 +17462,31 @@
+       "id": 255089467,
+       "owner": "Hooks",
+       "method": "screen_render_transform"
++    },
++    {
++      "id": 338673609,
++      "owner": "Hooks",
++      "method": "client_entity_tick_filter"
++    },
++    {
++      "id": 278668031,
++      "owner": "Hooks",
++      "method": "client_block_entity_tick_filter"
++    },
++    {
++      "id": 160514183,
++      "owner": "Hooks",
++      "method": "chunk_save_filter"
++    },
++    {
++      "id": 187698186,
++      "owner": "Hooks",
++      "method": "chat_background_color"
++    },
++    {
++      "id": 840819630,
++      "owner": "Hooks",
++      "method": "chat_history_persistence"
+     }
+   ],
+   "legacy_payload_projection": {
+diff --git a/crates/horizon-client-render/src/chat.rs b/crates/horizon-client-render/src/chat.rs
+index 29a28ca..c0a8110 100644
+--- a/crates/horizon-client-render/src/chat.rs
++++ b/crates/horizon-client-render/src/chat.rs
+@@ -187,6 +187,8 @@ pub struct ChatOptions {
+     /// Chat Colors (`chatColors`): legacy `§` codes format the text, or are
+     /// left out.
+     pub colors: bool,
++    /// A mod's RGB `0xRRGGBB` chat line background; `None` is vanilla black.
++    pub background_color: Option<u32>,
+ }
+ impl Default for ChatOptions {
+     fn default() -> Self {
+@@ -199,10 +201,19 @@ impl Default for ChatOptions {
+             height_focused: 1.0,
+             height_unfocused: 70.0 / 160.0,
+             line_spacing: 0.0,
++            background_color: None,
+         }
+     }
+ }
+ impl ChatOptions {
++    /// A line background at `opacity` with the custom RGB colour, when set.
++    pub fn background(&self, opacity: f32) -> u32 {
++        let alpha = hud_layout::as8(opacity) << 24;
++        match self.background_color {
++            Some(rgb) => alpha | (rgb & 0xFF_FFFF),
++            None => alpha,
++        }
++    }
+     /// ChatComponent.getWidth/getHeight.
+     pub fn width_px(&self) -> i32 {
+         (self.width * 280.0 + 40.0).floor() as i32
+@@ -340,6 +351,10 @@ pub struct Chat {
+     /// in the game folder once `load_history` has set it.
+     commands: Vec<String>,
+     history_file: Option<std::path::PathBuf>,
++    /// The game folder `load_history` saw and the mod-enabled chat log.
++    game_folder: Option<std::path::PathBuf>,
++    chat_history_file: Option<std::path::PathBuf>,
++    chat_history_loaded: bool,
+     scroll: usize,
+     new_since_scroll: bool,
+     /// `ChatComponent`'s delayed queue size (`ChatListener.queueSize`): the
+@@ -708,6 +723,7 @@ impl Chat {
+                 self.scroll_by(last.wrapped as i32 - shown as i32, focused);
+             }
+             self.messages.push_front(last);
++            self.persist_chat_history();
+             return;
+         }
+         message.wrapped = self.add_lines(font, &message, focused);
+@@ -715,6 +731,7 @@ impl Chat {
+             self.messages.pop_back();
+         }
+         self.messages.push_front(message);
++        self.persist_chat_history();
+     }
+     fn now(&self) -> (u8, u8) {
+         #[cfg(test)]
+@@ -953,6 +970,66 @@ impl Chat {
+             self.recent.extend(self.commands.iter().cloned());
+         }
+         self.history_file = Some(file);
++        self.game_folder = Some(game_folder.to_path_buf());
++    }
++    /// Turns on (or off) the mod's cross-session chat log; on first enable it
++    /// loads the earlier lines into the history.
++    pub fn set_chat_history_persistence(
++        &mut self,
++        persist: bool,
++        font: &crate::font::Font,
++    ) {
++        if !persist {
++            self.chat_history_file = None;
++            return;
++        }
++        let Some(dir) = &self.game_folder else {
++            return;
++        };
++        let file = dir.join("chat_history.txt");
++        if !self.chat_history_loaded {
++            self.chat_history_loaded = true;
++            if let Ok(text) = std::fs::read_to_string(&file) {
++                let lines: Vec<String> = text
++                    .lines()
++                    .filter(|line| !line.trim().is_empty())
++                    .map(str::to_owned)
++                    .collect();
++                for line in lines.into_iter().rev() {
++                    if self.messages.len() == self.history_capacity() {
++                        self.messages.pop_front();
++                    }
++                    self.messages.push_back(Message {
++                        added: 0,
++                        time: (0, 0),
++                        repeats: 1,
++                        wrapped: 0,
++                        content: Text::literal(line),
++                        tag: None,
++                        source: ChatSource::Server,
++                        signature: None,
++                        key: None,
++                    });
++                }
++                self.rewrap(font);
++            }
++        }
++        self.chat_history_file = Some(file);
++    }
++    /// Rewrites the whole persisted chat log, oldest first.
++    fn persist_chat_history(&self) {
++        let Some(file) = &self.chat_history_file else {
++            return;
++        };
++        let mut text = String::new();
++        for message in self.messages.iter().rev() {
++            let line = message.content.plain().replace(['\r', '\n'], " ");
++            text.push_str(&line);
++            text.push('\n');
++        }
++        if let Err(e) = std::fs::write(file, text) {
++            log::error!("Failed to write chat_history.txt: {e}");
++        }
+     }
+     /// `ChatComponent.addRecentChat`: a command also goes to the saved history.
+     #[horizon_mod_api_macros::replaceable]
+@@ -1059,7 +1136,7 @@ impl Chat {
+                 bottom - entry_height,
+                 max_width + 4 + 4,
+                 bottom,
+-                hud_layout::as8(alpha * background_opacity) << 24,
++                o.background(alpha * background_opacity),
+             ));
+             if slide != 0.0 {
+                 out.push(GuiDraw::Pop);
+@@ -1133,7 +1210,7 @@ impl Chat {
+                 chat_bottom,
+                 max_width + 4,
+                 chat_bottom + 9,
+-                hud_layout::as8(background_opacity) << 24,
++                o.background(background_opacity),
+             ));
+             out.push(GuiDraw::Text {
+                 text: queue_line(self.queue),
+@@ -1291,7 +1368,7 @@ impl Chat {
+                 top,
+                 max_width + 4 + 4,
+                 top + entry_height,
+-                hud_layout::as8(o.background_opacity as f32) << 24,
++                o.background(o.background_opacity as f32),
+             ),
+             GuiDraw::Text {
+                 text: prompt,
+diff --git a/crates/horizon-client-render/src/settings.rs b/crates/horizon-client-render/src/settings.rs
+index a2afd16..a1f9711 100644
+--- a/crates/horizon-client-render/src/settings.rs
++++ b/crates/horizon-client-render/src/settings.rs
+@@ -952,6 +952,7 @@ impl Settings {
+             height_unfocused: f64::from(self.chat_height_unfocused),
+             line_spacing: f64::from(self.chat_line_spacing),
+             colors: self.chat_colors,
++            background_color: None,
+         }
+     }
+ }
+diff --git a/crates/horizon-client/examples/probe/hud_fixture/kinds.rs b/crates/horizon-client/examples/probe/hud_fixture/kinds.rs
+index 35257c6..0ad13aa 100644
+--- a/crates/horizon-client/examples/probe/hud_fixture/kinds.rs
++++ b/crates/horizon-client/examples/probe/hud_fixture/kinds.rs
+@@ -313,6 +313,7 @@ fn chat(c: &Value, h: i32, atlas: &HudAtlas) -> Vec<GuiDraw> {
+         height_unfocused: option("chatHeightUnfocused"),
+         line_spacing: option("chatLineSpacing"),
+         colors: c["chatColors"].as_bool().unwrap_or(true),
++        background_color: None,
+     };
+     for m in c["messages"].as_array().into_iter().flatten() {
+         // GuiMessageTag indicator colours: systemSinglePlayer and chatError.
+diff --git a/crates/horizon-client/src/game/blocks/block_entity_anims.rs b/crates/horizon-client/src/game/blocks/block_entity_anims.rs
+index 91ca266..8770c6f 100644
+--- a/crates/horizon-client/src/game/blocks/block_entity_anims.rs
++++ b/crates/horizon-client/src/game/blocks/block_entity_anims.rs
+@@ -443,6 +443,15 @@ impl Game<'_> {
+         // this client moves itself.
+         let mut shulker_pushes = Vec::new();
+         for &(pos, ticker) in &positions {
++            let state = self.world.block(pos[0], pos[1], pos[2]);
++            let kind = self.res.facts().get(state).name.clone();
++            let mut canceled = false;
++            self.native_client_block_entity_tick_filter(
++                &kind, pos[0], pos[1], pos[2], &mut canceled,
++            );
++            if canceled {
++                continue;
++            }
+             match ticker {
+                 Ticker::Lid => self.tick_chest_lid(pos),
+                 Ticker::Book => {
+diff --git a/crates/horizon-client/src/game/interface/chat.rs b/crates/horizon-client/src/game/interface/chat.rs
+index e3392f0..ca9d7d1 100644
+--- a/crates/horizon-client/src/game/interface/chat.rs
++++ b/crates/horizon-client/src/game/interface/chat.rs
+@@ -192,6 +192,11 @@ impl Game<'_> {
+         if let Some(capacity) = capacity {
+             self.ui.chat.configure_history_capacity(capacity);
+         }
++        let mut persist = false;
++        self.native_chat_history_persistence(&mut persist);
++        self.ui
++            .chat
++            .set_chat_history_persistence(persist, &self.gui.atlas.font);
+     }
+ 
+     /// The tree the chat box colours, completes and parses with for the
+@@ -1859,6 +1864,19 @@ impl Game<'_> {
+         // The fractional tick makes the smooth chat extra's slide move every
+         // frame; vanilla's fade reads it too.
+         let now = self.visual_ticks() as f32 + self.clock.fraction() as f32;
++        let mut background_opacity = self.ui.chat.options.background_opacity;
++        let mut background_color = 0u32;
++        let mut custom_color = false;
++        self.native_chat_background_color(
++            &mut background_opacity,
++            &mut background_color,
++            &mut custom_color,
++        );
++        if background_opacity.is_finite() {
++            self.ui.chat.options.background_opacity = background_opacity.clamp(0.0, 1.0);
++        }
++        self.ui.chat.options.background_color =
++            custom_color.then_some(background_color & 0xFF_FFFF);
+         // NeoForge's `CustomizeGuiOverlayEvent.Chat`: a mod may move the chat's bottom-left
+         // corner, and the chat is drawn shifted by as much (`Gui.renderChat`'s translate).
+         let (width, height) = (batch.width as i32, batch.height as i32);
+diff --git a/crates/horizon-client/src/game/native_hooks/block_entity_client_tick.rs b/crates/horizon-client/src/game/native_hooks/block_entity_client_tick.rs
+index c72accb..5753e6d 100644
+--- a/crates/horizon-client/src/game/native_hooks/block_entity_client_tick.rs
++++ b/crates/horizon-client/src/game/native_hooks/block_entity_client_tick.rs
+@@ -106,6 +106,12 @@ impl Game<'_> {
+                 continue;
+             };
+             let state = self.world.block(x, y, z);
++            let kind = self.res.facts().get(state).name.clone();
++            let mut canceled = false;
++            self.native_client_block_entity_tick_filter(&kind, x, y, z, &mut canceled);
++            if canceled {
++                continue;
++            }
+             let handle = mod_api::__private::game::block_entity_ref(level, [x, y, z], generation);
+             self.native_block_entity_client_tick([x, y, z], handle, state, entity);
+         }
+diff --git a/crates/horizon-client/src/game/native_hooks/client_packet.rs b/crates/horizon-client/src/game/native_hooks/client_packet.rs
+index 5ca18cc..946979e 100644
+--- a/crates/horizon-client/src/game/native_hooks/client_packet.rs
++++ b/crates/horizon-client/src/game/native_hooks/client_packet.rs
+@@ -10,11 +10,15 @@ impl Game<'_> {
+     /// delimiters, resource pack pushes and pops, cookies, server links,
+     /// transfers, disconnects, the configuration switch, `minecraft:brand`
+     /// and far terrain tiles; neither is the configuration phase.
+-    /// Read-only: the game handles the packet as it would without the mod.
++    /// Cancel to drop the packet and every handling it would have caused.
+     /// Client-side, on any server, single player's own included.
+     /// Every packet exposes its protocol type id. Custom payloads also expose
+     /// their channel and raw bytes; no other decoded fields cross the API.
+-    pub(in crate::game) fn native_client_packet(&mut self, packet: &ClientPacket) {
+-        self.fire_client_packet(packet);
++    pub(in crate::game) fn native_client_packet(
++        &mut self,
++        packet: &ClientPacket,
++        canceled: &mut bool,
++    ) {
++        self.fire_client_packet(packet, canceled);
+     }
+ }
+diff --git a/crates/horizon-client/src/game/native_hooks/shared.rs b/crates/horizon-client/src/game/native_hooks/shared.rs
+index 1b009ae..f3c6eab 100644
+--- a/crates/horizon-client/src/game/native_hooks/shared.rs
++++ b/crates/horizon-client/src/game/native_hooks/shared.rs
+@@ -1442,20 +1442,22 @@ impl Game<'_> {
+     pub(super) fn observe_client_packet(
+         &mut self,
+         packet: &horizon_protocol::packets::play::Clientbound,
+-    ) {
++    ) -> bool {
+         let heard = mod_api::__private::listened(mod_api::HookId::ClientPacket);
+         let body = mod_api::__private::listened(mod_api::HookId::ClientPacketBody);
+         if !heard && !body {
+-            return;
++            return false;
+         }
+         let view = client_packet_view(packet);
++        let mut canceled = false;
+         if heard {
+-            self.native_client_packet(&view);
++            self.native_client_packet(&view, &mut canceled);
+         }
+-        if body {
++        if body && !canceled {
+             let mut bytes = body_after_id(&packet.encode());
+             self.native_client_packet_body(&view, &mut bytes);
+         }
++        canceled
+     }
+     /// Whether a mod cancelled `packet` on its way to the server (`client_packet_send`).
+     /// Builds the packet's view only when a mod listens.
+@@ -7198,4 +7200,68 @@ impl Game<'_> {
+             self.fire_world_border_render(canceled);
+         }
+     }
++
++    /// Whether one client-side entity tick is skipped.
++    pub(in crate::game) fn native_client_entity_tick_filter(
++        &self,
++        entity_id: i32,
++        kind: &str,
++        canceled: &mut bool,
++    ) {
++        if !self.is_logical_server()
++            && mod_api::__private::listened(mod_api::HookId::ClientEntityTickFilter)
++        {
++            self.fire_client_entity_tick_filter(entity_id, kind, canceled);
++        }
++    }
++
++    /// Whether one client-side block entity tick is skipped.
++    pub(in crate::game) fn native_client_block_entity_tick_filter(
++        &self,
++        kind: &str,
++        x: i32,
++        y: i32,
++        z: i32,
++        canceled: &mut bool,
++    ) {
++        if !self.is_logical_server()
++            && mod_api::__private::listened(mod_api::HookId::ClientBlockEntityTickFilter)
++        {
++            self.fire_client_block_entity_tick_filter(kind, x, y, z, canceled);
++        }
++    }
++
++    /// Whether one modified chunk's write is skipped.
++    pub(in crate::game) fn native_chunk_save_filter(
++        &self,
++        dimension: &str,
++        chunk_x: i32,
++        chunk_z: i32,
++        canceled: &mut bool,
++    ) {
++        if mod_api::__private::listened(mod_api::HookId::ChunkSaveFilter) {
++            self.fire_chunk_save_filter(dimension, chunk_x, chunk_z, canceled);
++        }
++    }
++
++    /// The chat line background colour and opacity for this frame.
++    pub(in crate::game) fn native_chat_background_color(
++        &self,
++        opacity: &mut f64,
++        color: &mut u32,
++        custom_color: &mut bool,
++    ) {
++        if mod_api::__private::listened(mod_api::HookId::ChatBackgroundColor)
++            && !self.is_logical_server()
++        {
++            self.fire_chat_background_color(opacity, color, custom_color);
++        }
++    }
++
++    /// Whether chat history persistence is enabled for this client run.
++    pub(in crate::game) fn native_chat_history_persistence(&self, persist: &mut bool) {
++        if !self.is_logical_server() {
++            self.fire_chat_history_persistence(persist);
++        }
++    }
+ }
+diff --git a/crates/horizon-client/src/game/network/remote/apply_packet.rs b/crates/horizon-client/src/game/network/remote/apply_packet.rs
+index 8561571..b90b40f 100644
+--- a/crates/horizon-client/src/game/network/remote/apply_packet.rs
++++ b/crates/horizon-client/src/game/network/remote/apply_packet.rs
+@@ -5,7 +5,9 @@ use mod_api::DimensionTransitionCause;
+ 
+ impl Game<'_> {
+     pub(super) fn apply_packet_body(&mut self, packet: C) -> Result<()> {
+-        self.observe_client_packet(&packet);
++        if self.observe_client_packet(&packet) {
++            return Ok(());
++        }
+         if let Some(r) = self.remote.as_mut() {
+             r.entity_mirror.apply(&packet);
+         }
+diff --git a/crates/horizon-client/src/game/network/remote/raw_ingress.rs b/crates/horizon-client/src/game/network/remote/raw_ingress.rs
+index 2ebcfaf..58e4c87 100644
+--- a/crates/horizon-client/src/game/network/remote/raw_ingress.rs
++++ b/crates/horizon-client/src/game/network/remote/raw_ingress.rs
+@@ -200,9 +200,10 @@ impl Game<'_> {
+             if let Received::Event(Event::Packet(packet), _) = &item
+                 && let C::ForgetLevelChunk(p) = &**packet
+             {
+-                self.observe_client_packet(packet);
+-                forgotten.insert((p.pos[0], p.pos[1]));
+-                forgotten_credits.push(item.into_event_credit());
++                if !self.observe_client_packet(packet) {
++                    forgotten.insert((p.pos[0], p.pos[1]));
++                    forgotten_credits.push(item.into_event_credit());
++                }
+                 continue;
+             }
+             horizon_client::spans::time("pr_forget", || {
+@@ -252,8 +253,9 @@ impl Game<'_> {
+                             continue;
+                         }
+                     };
+-                    self.observe_client_packet(&packet);
+-                    if let C::LevelChunkWithLight(p) = *packet {
++                    if !self.observe_client_packet(&packet)
++                        && let C::LevelChunkWithLight(p) = *packet
++                    {
+                         horizon_client::spans::time("pr_chunk", || {
+                             self.remote_chunk(&p, Some((&format, column)))
+                         });
+diff --git a/crates/horizon-client/src/game/network/remote/tick_entities.rs b/crates/horizon-client/src/game/network/remote/tick_entities.rs
+index 819f4b9..b0a847c 100644
+--- a/crates/horizon-client/src/game/network/remote/tick_entities.rs
++++ b/crates/horizon-client/src/game/network/remote/tick_entities.rs
+@@ -443,6 +443,14 @@ impl Game<'_> {
+             || mod_api::__private::listened(mod_api::HookId::PlayerTickPost);
+         for (i, rain) in rain.iter().copied().enumerate() {
+             let id = self.mobs[i].id;
++            if id != self.own_entity_id() as u32 {
++                let kind = self.mobs[i].kind.id.clone();
++                let mut canceled = false;
++                self.native_client_entity_tick_filter(id as i32, &kind, &mut canceled);
++                if canceled {
++                    continue;
++                }
++            }
+             let player = self
+                 .remote
+                 .as_ref()
+diff --git a/crates/horizon-client/src/game/world/saving.rs b/crates/horizon-client/src/game/world/saving.rs
+index a4170af..5710c20 100644
+--- a/crates/horizon-client/src/game/world/saving.rs
++++ b/crates/horizon-client/src/game/world/saving.rs
+@@ -558,6 +558,17 @@ impl Game<'_> {
+                     let started = Instant::now();
+                     for _ in 0..SNAPSHOTS_PER_FRAME {
+                         let Some(&key) = keys.front() else { break };
++                        let mut canceled = false;
++                        self.native_chunk_save_filter(
++                            self.dim.id(),
++                            key.0,
++                            key.1,
++                            &mut canceled,
++                        );
++                        if canceled {
++                            keys.pop_front();
++                            continue;
++                        }
+                         let chunks = self.with_entities(self.world.chunks.get(&key));
+                         self.native_full_chunk_snapshots(&chunks);
+                         self.save.save_later_with_poi_claims(
+@@ -919,7 +930,14 @@ impl Game<'_> {
+             }
+         }
+         self.sync_dirty_tick_chunks();
+-        let keys: Vec<_> = self.world.modified.iter().copied().collect();
++        let mut keys: Vec<_> = Vec::new();
++        for &key in self.world.modified.iter() {
++            let mut canceled = false;
++            self.native_chunk_save_filter(self.dim.id(), key.0, key.1, &mut canceled);
++            if !canceled {
++                keys.push(key);
++            }
++        }
+         let census = self.collect_chunk_provenance(keys.iter().copied());
+         // The level's attachments stay with the server's game (`World::lend` leaves them).
+         if !region {
+diff --git a/crates/horizon-client/src/game/world/world_update.rs b/crates/horizon-client/src/game/world/world_update.rs
+index 626c81f..bc74f62 100644
+--- a/crates/horizon-client/src/game/world/world_update.rs
++++ b/crates/horizon-client/src/game/world/world_update.rs
+@@ -493,11 +493,17 @@ impl Game<'_> {
+     ) {
+         self.sync_dirty_tick_chunks_with(unloaded);
+         let census = self.collect_unloaded_chunk_provenance(unloaded);
+-        let dirty: Vec<_> = unloaded
+-            .iter()
+-            .filter(|c| self.world.modified.remove(&(c.x, c.z)))
+-            .cloned()
+-            .collect();
++        let mut dirty = Vec::new();
++        for chunk in unloaded.iter() {
++            if !self.world.modified.remove(&(chunk.x, chunk.z)) {
++                continue;
++            }
++            let mut canceled = false;
++            self.native_chunk_save_filter(self.dim.id(), chunk.x, chunk.z, &mut canceled);
++            if !canceled {
++                dirty.push(Arc::clone(chunk));
++            }
++        }
+         let timing = Instant::now();
+         let modified = horizon_client::spans::time("with_entities", || self.with_entities(&dirty));
+         self.regions
+diff --git a/crates/horizon-mod-vocab/src/hooks/chat_background_color.rs b/crates/horizon-mod-vocab/src/hooks/chat_background_color.rs
+new file mode 100644
+index 0000000..b420b46
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/chat_background_color.rs
+@@ -0,0 +1,15 @@
++
++//! The `chat_background_color` hook and helpers: declarations the mod API generator reads (see `hooks/mod.rs`).
++
++pub trait Hooks {
++    /// The in-game chat's line backgrounds are about to be drawn: change their colour or opacity.
++    /// `opacity` starts at the Options text background opacity (0..=1) and multiplies each line's
++    /// fade too; `color` is an RGB `0xRRGGBB` used only when `custom_color` is set true (the
++    /// default background is black). Asked once a frame the chat draws. Client-side.
++    #[hook(
++        side = "client",
++        contract = "listen",
++        cancellable = false
++    )]
++    fn chat_background_color();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/chat_history_persistence.rs b/crates/horizon-mod-vocab/src/hooks/chat_history_persistence.rs
+new file mode 100644
+index 0000000..f226b9d
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/chat_history_persistence.rs
+@@ -0,0 +1,15 @@
++//! The `chat_history_persistence` hook: persistent chat history enablement.
++
++pub trait Hooks {
++    /// Asked once at client startup, before joining a world or server. Set `persist` to
++    /// `true` to persist the local chat history across restarts in the game folder and load
++    /// the previous session's messages when the client starts. Persistence keeps the text of
++    /// each chat line (capped to the configured chat history capacity); command history is
++    /// already persisted separately.
++    #[hook(
++        side = "client",
++        contract = "listen",
++        neoforge = "none (vanilla ChatComponent history)"
++    )]
++    fn chat_history_persistence();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/chunk_save_filter.rs b/crates/horizon-mod-vocab/src/hooks/chunk_save_filter.rs
+new file mode 100644
+index 0000000..d5a320a
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/chunk_save_filter.rs
+@@ -0,0 +1,18 @@
++//! The `chunk_save_filter` hook: per-chunk save cancellation.
++
++pub trait Hooks {
++    /// Before a modified chunk is written to disk, whether by an autosave, an unload, an
++    /// explicit save or the save-on-exit path. `dimension` is the level's dimension id and
++    /// `chunk_x`/`chunk_z` identify the chunk. Cancel to skip writing that chunk this time:
++    /// its dirty mark stays in memory so it can still be saved later (or not at all while
++    /// every save is cancelled).
++    #[hook(
++        side = "both",
++        contract = "cancel",
++        out = "canceled",
++        host = "read",
++        neoforge = "none (vanilla ChunkMap.save)",
++        cancellable = true
++    )]
++    fn chunk_save_filter();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/client_block_entity_tick_filter.rs b/crates/horizon-mod-vocab/src/hooks/client_block_entity_tick_filter.rs
+new file mode 100644
+index 0000000..e24a7ce
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/client_block_entity_tick_filter.rs
+@@ -0,0 +1,17 @@
++//! The `client_block_entity_tick_filter` hook: client-side block entity update cancellation.
++
++pub trait Hooks {
++    /// Before one block entity runs its client-side ticker or client animation tick.
++    /// `kind` is the block's id (`minecraft:chest`, `minecraft:bell`, ...), and `x`, `y`,
++    /// `z` are the block's position. Cancel to skip that block entity's client update for
++    /// the tick; server-side block entity ticks and mod `block_entity_client_tick` hooks are
++    /// left out for a cancelled ticker.
++    #[hook(
++        side = "client",
++        contract = "cancel",
++        out = "canceled",
++        neoforge = "none (vanilla ClientLevel.tickBlockEntities)",
++        cancellable = true
++    )]
++    fn client_block_entity_tick_filter();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/client_entity_tick_filter.rs b/crates/horizon-mod-vocab/src/hooks/client_entity_tick_filter.rs
+new file mode 100644
+index 0000000..64bda7d
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/client_entity_tick_filter.rs
+@@ -0,0 +1,17 @@
++//! The `client_entity_tick_filter` hook: client-side entity update cancellation.
++
++pub trait Hooks {
++    /// Before one client-side entity or player copy ticks its client animation and update
++    /// logic. `entity_id` is the entity's network id, `kind` its namespaced entity type id
++    /// (`minecraft:player` for players). Cancel to skip this entity's client tick for the
++    /// tick, freezing its client-side animation/state; server simulation and the local
++    /// player's own entity are unaffected.
++    #[hook(
++        side = "client",
++        contract = "cancel",
++        out = "canceled",
++        neoforge = "none (vanilla ClientLevel.tickEntities)",
++        cancellable = true
++    )]
++    fn client_entity_tick_filter();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/client_packet.rs b/crates/horizon-mod-vocab/src/hooks/client_packet.rs
+index f6560d9..0a08b27 100644
+--- a/crates/horizon-mod-vocab/src/hooks/client_packet.rs
++++ b/crates/horizon-mod-vocab/src/hooks/client_packet.rs
+@@ -9,23 +9,27 @@ pub trait Hooks {
+     /// delimiters, resource pack pushes and pops, cookies, server links,
+     /// transfers, disconnects, the configuration switch, `minecraft:brand`
+     /// and far terrain tiles; neither is the configuration phase.
+-    /// Read-only: the game handles the packet as it would without the mod.
++    /// Return `Flow::Cancel` (or set `canceled` in a native listener) to drop the
++    /// packet: the game handles the packet as if it had never arrived, and
++    /// `client_packet_body` is not fired for a cancelled packet.
+     /// Client-side, on any server, single player's own included.
+     /// Every packet exposes its protocol type id. Custom payloads also expose
+     /// their channel and raw bytes; no other decoded fields cross the API.
+     /// `client_packet_body` offers each packet's bytes after its id.
+     #[notes = r#"## Decoded client packets
+ 
+-`Hooks::client_packet` receives `&mut dyn ClientHost` and a read-only
++`Hooks::client_packet` receives `&mut dyn ClientHost` and a
+ `ClientPacketEvent` before the window handles a decoded server play packet.
+-The read-only `event.packet` is a `mod_api::ClientPacket`: `id` identifies the
++Set `canceled` (or return `Flow::Cancel`) to drop the packet entirely; the
++game then behaves as if it had never arrived. `event.packet` is a
++`mod_api::ClientPacket`: `id` identifies the
+ packet type (for example, `minecraft:custom_payload`); `custom_payload` contains
+ the channel and raw bytes for a custom payload, or `None` otherwise. An id
+ outside the protocol's packet table is reported as `horizon:unknown`.
+ Other decoded fields are not exposed. This one plain-data contract works
+ for native and wasm mods, with a generated codec.
+ 
+-The hook cannot cancel or replace a packet. It also observes chunk packets
++The hook cancels or observes a packet; it cannot rewrite its contents. It also observes chunk packets
+ handled by the batching path, once each. Configuration packets and the network
+ thread's own handling (including keep-alives and resource pack messages) do not fire it.
+ 
+@@ -38,8 +42,9 @@ a dialog's custom click action) and far terrain requests do not fire it. With no
+ send path checks one flag and builds nothing."#]
+     #[hook(
+         side = "client",
+-        contract = "listen",
+-        cancellable = false,
++        contract = "cancel",
++        out = "canceled",
++        cancellable = true,
+         neoforge = "none (NeoForge has no raw play-packet receive event)"
+     )]
+     fn client_packet();

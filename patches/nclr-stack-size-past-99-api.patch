@@ -1,0 +1,295 @@
+diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+index b3b4704e..f484c237 100644
+--- a/abi/nclr-wire-contract.json
++++ b/abi/nclr-wire-contract.json
+@@ -938,7 +938,7 @@
+     "crates/horizon-mod-vocab/src/hooks/item_picked_up_post.rs": "62e2081803cfb1a2fa00c9e06b1f2b535df488ee1795ced7a0cf52787189c927",
+     "crates/horizon-mod-vocab/src/hooks/item_smelted.rs": "d6fb957a52033ce4a19bda60d38c2759ac87493d80cb5da2c012c99d36619b7a",
+     "crates/horizon-mod-vocab/src/hooks/item_spawn.rs": "e528a9ef298fe919fba79289bc6258fae34602d761286fab775ca724b5296a78",
+-    "crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs": "1cb343861add7aa352efb779b022988b3aca0b7bae1c9a449647b374a9d03303",
++    "crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs": "6800d8b1d1fbb25a580757c49fcbff0ac515d878a584f71e4236a783ba51e031",
+     "crates/horizon-mod-vocab/src/hooks/item_stacked_on_other.rs": "b2efbd8e8de78afb356d35f37a3b4099ba502104f93f339bc2dccd1d21e0b9e5",
+     "crates/horizon-mod-vocab/src/hooks/item_tint_source.rs": "4ba57a0b261a3f946d27609c001287338c0efe451578c39ac3350dfbb1b5f903",
+     "crates/horizon-mod-vocab/src/hooks/item_tooltip.rs": "14bfd072922e3dced67225139dd513dd3377475de3bc44ecb576a7dafcd1d91b",
+@@ -1013,7 +1013,7 @@
+     "crates/horizon-mod-vocab/src/hooks/menu_screen_tooltip.rs": "6e494df0642cfc81730bf11892d2f9856ed7be6e71b3222fe43b3a131720cc7b",
+     "crates/horizon-mod-vocab/src/hooks/menu_slot_changed.rs": "386edcdf5ccf6fd9feeffff990390603311fd76ae3fb63d9ca166d7323f730eb",
+     "crates/horizon-mod-vocab/src/hooks/menu_slot_pickup.rs": "f11a9d841b0c01a4b98eb24dfc715479b8bf834d9e837bc22377c535114985c6",
+-    "crates/horizon-mod-vocab/src/hooks/menu_slot_rules.rs": "10a8d369e45d71966a30aab2e0cd6291512068a3900a7d02263d58991afa9969",
++    "crates/horizon-mod-vocab/src/hooks/menu_slot_rules.rs": "530fe05b3f2744df7f1cc95de7b1c7505c47f0fee3849475c12433cdae5464a1",
+     "crates/horizon-mod-vocab/src/hooks/menu_slot_take.rs": "a612c7f70c548742501c5a705bf7fa123073fa3674b33a3b4c9b59b6db64f1b0",
+     "crates/horizon-mod-vocab/src/hooks/menu_still_valid.rs": "7af2e97ff5472f753e46f74084c05ecf7a700a82bfe3f2d5aa7f1c7b6d889ad3",
+     "crates/horizon-mod-vocab/src/hooks/menu_transfer.rs": "410a5d88c2bf0cfada1ec73aa514bfa907d0e2feb9e2f29b73c22b6034ba3052",
+diff --git a/crates/horizon-client/src/creative.rs b/crates/horizon-client/src/creative.rs
+index ed890513..943cb9d2 100644
+--- a/crates/horizon-client/src/creative.rs
++++ b/crates/horizon-client/src/creative.rs
+@@ -1523,14 +1523,16 @@ pub fn slot_locked(stack: &ItemStack) -> bool {
+ }
+ 
+ /// `ItemStack.getMaxStackSize` for a copy taken from the creative screen: the
+-/// stack's `minecraft:max_stack_size` component, clamped to the codec's
+-/// 1..=99, otherwise the item's own size.
++/// stack's `minecraft:max_stack_size` component, clamped to 1..=`MAX_STACK_COUNT`
++/// (a mod may raise it past vanilla's 99), otherwise the item's own size.
+ pub fn creative_stack_limit(stack: &ItemStack, item_max: u32) -> u32 {
+     match stack
+         .data()
+         .and_then(|data| data.other("minecraft:max_stack_size"))
+     {
+-        Some(horizon_core::nbt::Tag::Int(n)) => (*n).clamp(1, 99) as u32,
++        Some(horizon_core::nbt::Tag::Int(n)) => {
++            (*n).clamp(1, horizon_client_core::MAX_STACK_COUNT) as u32
++        }
+         _ => item_max,
+     }
+ }
+@@ -1693,6 +1695,17 @@ mod tests {
+         let mut carried = None;
+         click_display(&mut carried, Some(&shown), limit, 0, Input::Clone);
+         assert_eq!(carried.unwrap().count, 16);
++
++        shown.data_mut().set_other(
++            "minecraft:max_stack_size",
++            Some(Tag::Int(horizon_client_core::MAX_STACK_COUNT - 1)),
++        );
++        let mut carried = None;
++        click_display(&mut carried, Some(&shown), limit, 0, Input::Clone);
++        assert_eq!(
++            carried.unwrap().count,
++            horizon_client_core::MAX_STACK_COUNT as u32 - 1
++        );
+     }
+ 
+     /// One click on a display slot showing one stone (max 64; pearls 16).
+diff --git a/crates/horizon-client/src/game/modding/native_give_stack.rs b/crates/horizon-client/src/game/modding/native_give_stack.rs
+index fe6ca2b6..11c0f95d 100644
+--- a/crates/horizon-client/src/game/modding/native_give_stack.rs
++++ b/crates/horizon-client/src/game/modding/native_give_stack.rs
+@@ -70,12 +70,13 @@ impl Game<'_> {
+     /// `ItemStack.CODEC` writing `stack` as a saved item, as SNBT (`Tag.toString`), the
+     /// inverse of `item_from_snbt`: the compound `{id, count, components}` (with defaults
+     /// from the item's prototype normalized out). None for what the codec does not write or
+-    /// this world cannot read back: air, an item this world lacks, a count outside 1 to 99,
+-    /// and components SNBT text cannot carry (a string that is not valid UTF-16, a number
+-    /// SNBT has no literal for such as NaN, infinity, or negative zero, nesting deeper than
+-    /// 512, text over 2 MiB, or any tag that does not read back identically).
++    /// this world cannot read back: air, an item this world lacks, a count outside
++    /// 1 to `MAX_STACK_COUNT`, and components SNBT text cannot carry (a string that
++    /// is not valid UTF-16, a number SNBT has no literal for such as NaN, infinity,
++    /// or negative zero, nesting deeper than 512, text over 2 MiB, or any tag that
++    /// does not read back identically).
+     pub(super) fn item_to_snbt(&self, stack: &ItemStack) -> Option<String> {
+-        if !(1..=99).contains(&stack.count)
++        if !(1..=horizon_client_core::MAX_STACK_COUNT as u32).contains(&stack.count)
+             || &*stack.item == "minecraft:air"
+             || self.items().get(&stack.item).is_none()
+         {
+diff --git a/crates/horizon-client/src/game/modding/native_give_stack_tests.rs b/crates/horizon-client/src/game/modding/native_give_stack_tests.rs
+index e08c6948..7821357f 100644
+--- a/crates/horizon-client/src/game/modding/native_give_stack_tests.rs
++++ b/crates/horizon-client/src/game/modding/native_give_stack_tests.rs
+@@ -136,7 +136,7 @@ fn item_to_snbt_reads_back_to_the_same_stack() {
+ }
+ 
+ /// `item_to_snbt` writes nothing for a stack the codec does not write or this world cannot
+-/// read back: air, an item the world lacks, and a count outside 1 to 99.
++/// read back: air, an item the world lacks, and a count outside 1 to `MAX_STACK_COUNT`.
+ #[test]
+ #[ignore = "daily"]
+ fn item_to_snbt_refuses_what_cannot_be_read_back() {
+@@ -150,8 +150,10 @@ fn item_to_snbt_refuses_what_cannot_be_read_back() {
+         };
+         assert!(with("minecraft:stone", 1).is_some());
+         assert!(with("minecraft:stone", 99).is_some());
++        assert!(with("minecraft:stone", 100).is_some());
++        assert!(with("minecraft:stone", 10_000_000).is_some());
++        assert_eq!(with("minecraft:stone", 10_000_001), None);
+         assert_eq!(with("minecraft:stone", 0), None);
+-        assert_eq!(with("minecraft:stone", 100), None);
+         assert_eq!(with("minecraft:air", 1), None);
+         assert_eq!(with("nomod:thing", 1), None);
+     });
+diff --git a/crates/horizon-client/src/lan/guest.rs b/crates/horizon-client/src/lan/guest.rs
+index 19d37ddd..5da33ea2 100644
+--- a/crates/horizon-client/src/lan/guest.rs
++++ b/crates/horizon-client/src/lan/guest.rs
+@@ -2964,8 +2964,8 @@ pub(super) fn network_stack(
+             .removed
+             .push(horizon_protocol::item::component::RARITY);
+     }
+-    // `DataComponents.MAX_STACK_SIZE`: an int in 1..=99 on this stack, not the
+-    // item's default. A removed component falls back to that default.
++    // `DataComponents.MAX_STACK_SIZE`: an int in 1..=MAX_STACK_COUNT on this
++    // stack, not the item's default. A removed component falls back to that default.
+     if s.data()
+         .is_some_and(|d| d.other("!minecraft:max_stack_size").is_some())
+     {
+@@ -2974,7 +2974,7 @@ pub(super) fn network_stack(
+             .push(horizon_protocol::item::component::MAX_STACK_SIZE);
+     } else if let Some(horizon_core::nbt::Tag::Int(n)) =
+         s.data().and_then(|d| d.other("minecraft:max_stack_size"))
+-        && (1..=99).contains(n)
++        && (1..=horizon_client_core::MAX_STACK_COUNT).contains(n)
+     {
+         stack.added.push((
+             horizon_protocol::item::component::MAX_STACK_SIZE,
+diff --git a/crates/horizon-client/src/lan/menu.rs b/crates/horizon-client/src/lan/menu.rs
+index 67b84782..a5fd2a84 100644
+--- a/crates/horizon-client/src/lan/menu.rs
++++ b/crates/horizon-client/src/lan/menu.rs
+@@ -3514,4 +3514,31 @@ pub(crate) mod tests {
+         assert_eq!(drops.iter().fold(0, |n, s| n + s.count), 4);
+         assert!(view.get(9).is_none());
+     }
++
++    /// A mod may raise the stack size past vanilla's 99: a modded item default
++    /// and the `item_stack_max_stack_size` hook both reach `MAX_STACK_COUNT`.
++    #[test]
++    fn item_max_stack_accepts_a_modded_size_past_99() {
++        use crate::native_client_hooks::test_hooks;
++        test_hooks::install();
++        let mut items = Items::for_tests(Default::default());
++        std::sync::Arc::make_mut(&mut items.items).insert(
++            "minecraft:stone".into(),
++            crate::items::ItemInfo {
++                max_stack: 5000,
++                ..Default::default()
++            },
++        );
++        let stone = ItemStack::new("minecraft:stone", 1);
++        let plain = test_hooks::answering("other", "");
++        assert_eq!(crate::menu::item_max_stack(Some(&plain), &items, &stone), 5000);
++
++        let raised = test_hooks::answering("max_stack_size", "6000");
++        assert_eq!(crate::menu::item_max_stack(Some(&raised), &items, &stone), 6000);
++        let clamped = test_hooks::answering("max_stack_size", "20000000");
++        assert_eq!(
++            crate::menu::item_max_stack(Some(&clamped), &items, &stone),
++            horizon_client_core::MAX_STACK_COUNT as u32
++        );
++    }
+ }
+diff --git a/crates/horizon-client/src/menu.rs b/crates/horizon-client/src/menu.rs
+index 821f80ca..412b13b5 100644
+--- a/crates/horizon-client/src/menu.rs
++++ b/crates/horizon-client/src/menu.rs
+@@ -2454,7 +2454,8 @@ impl Menu {
+ /// `context` is the loop context a native mod's `item_stack_max_stack_size` hook
+ /// runs with; `None` (the server side, or a caller with no menu) keeps vanilla's
+ /// answer. Every path that merges or fits stacks asks here, so one hook call covers
+-/// them all.
++/// them all. A modded stack size may reach `MAX_STACK_COUNT` (10,000,000), past
++/// vanilla's 99.
+ pub fn item_max_stack(context: Option<&LoopContext>, items: &Items, stack: &ItemStack) -> u32 {
+     let patched = stack.data().and_then(|d| {
+         if d.other("!minecraft:max_stack_size").is_some() {
+@@ -2472,7 +2473,7 @@ pub fn item_max_stack(context: Option<&LoopContext>, items: &Items, stack: &Item
+     let mut max = patched.unwrap_or_else(|| items.get(&stack.item).map_or(64, |i| i.max_stack));
+     if let Some(context) = context {
+         crate::native_client_hooks::max_stack_size(context, stack, &mut max);
+-        max = max.clamp(1, 99);
++        max = max.clamp(1, horizon_client_core::MAX_STACK_COUNT as u32);
+     }
+     max
+ }
+diff --git a/crates/horizon-client/src/save.rs b/crates/horizon-client/src/save.rs
+index b322cf99..adbe3eaa 100644
+--- a/crates/horizon-client/src/save.rs
++++ b/crates/horizon-client/src/save.rs
+@@ -1793,7 +1793,7 @@ fn saved_block_entity(
+ /// Whether a fresh chest/furnace encode (with `name` inserted as `CustomName`) is
+ /// already the tag `block_entity_nbt::canonical` would rebuild: their canonical
+ /// arms re-derive only the fields the encoder writes, with the same values, when
+-/// every stack passes `stack()` unchanged (a non-air id, a count in 1..=99, a
++/// every stack passes `stack()` unchanged (a non-air id, a count in 1..=`MAX_STACK_COUNT`, a
+ /// non-empty components patch) in a slot the container has, the entry holds no key
+ /// canonical would drop, and the name is a component canonical keeps as loaded.
+ /// Anything else returns false and takes the canonical pass.
+@@ -1873,7 +1873,8 @@ fn fresh_encode_is_canonical(
+             _ => return false,
+         }
+         match present[2] {
+-            Some(Tag::Int(count)) if (1..=99).contains(count) => {}
++            Some(Tag::Int(count))
++                if (1..=horizon_client_core::MAX_STACK_COUNT).contains(count) => {}
+             _ => return false,
+         }
+         match present[3] {
+diff --git a/crates/horizon-items/src/item_data.rs b/crates/horizon-items/src/item_data.rs
+index 1686fe75..7fa3b7a2 100644
+--- a/crates/horizon-items/src/item_data.rs
++++ b/crates/horizon-items/src/item_data.rs
+@@ -890,7 +890,8 @@ impl ItemStack {
+     }
+     /// The stack's own `max_stack_size` component: `Some(1)` when the stack
+     /// removes it (`!minecraft:max_stack_size`, vanilla's `getOrDefault`
+-    /// default of 1), `None` when it leaves the item's.
++    /// default of 1), `None` when it leaves the item's. A mod may raise it past
++    /// vanilla's 99 up to `MAX_STACK_COUNT`.
+     pub fn own_max_stack_size(&self) -> Option<u32> {
+         let data = self.data();
+         if data.is_some_and(|d| d.other("!minecraft:max_stack_size").is_some()) {
+@@ -898,7 +899,7 @@ impl ItemStack {
+         }
+         data.and_then(|d| d.other("minecraft:max_stack_size"))
+             .and_then(crate::properties::component_int)
+-            .map(|size| size.clamp(1, 99) as u32)
++            .map(|size| size.clamp(1, horizon_client_core::MAX_STACK_COUNT) as u32)
+     }
+     /// `ItemInstance.getMaxStackSize`: the stack's own `max_stack_size`, else
+     /// the item's. A removed component is vanilla's `getOrDefault` default of
+@@ -2891,6 +2892,23 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn a_stacks_own_max_stack_size_keeps_a_mods_size_past_99() {
++        let mut stack = ItemStack::new("minecraft:stone", 1);
++        stack
++            .data_mut()
++            .set_other("minecraft:max_stack_size", Some(Tag::Int(5000)));
++        assert_eq!(stack.own_max_stack_size(), Some(5000));
++        stack.data_mut().set_other(
++            "minecraft:max_stack_size",
++            Some(Tag::Int(horizon_client_core::MAX_STACK_COUNT + 1)),
++        );
++        assert_eq!(
++            stack.own_max_stack_size(),
++            Some(horizon_client_core::MAX_STACK_COUNT as u32)
++        );
++    }
++
+     #[test]
+     fn set_components_keeps_overstacked_grandchild_templates() {
+         let items = crate::items::Items::empty();
+diff --git a/crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs b/crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs
+index 3dd6f012..cd85aec6 100644
+--- a/crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs
++++ b/crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs
+@@ -5,8 +5,10 @@ pub trait Hooks {
+     /// hook (`side = "both"`): it affects client menus and the integrated/LAN server's
+     /// authoritative menu operations alike, so both sides agree on merge and fit limits.
+     /// `stack` is the item stack being queried. `max_stack` arrives with
+-    /// the vanilla maximum (1-99). A listener may change `max_stack` to
+-    /// override the limit for this stack; the result is clamped to 1..=99.
++    /// the stack's or item's maximum (vanilla 1-99; a modded item may carry more).
++    /// A listener may change `max_stack` to override the limit for this stack,
++    /// including raising it past vanilla's 99 up to 10,000,000; the result is
++    /// clamped to 1..=10,000,000.
+     /// It is asked wherever menu stacks merge or fit, possibly many times per
+     /// click, so answer fast. Unlike `can_fit_inside_container_items`, this is a
+     /// global hook, not an item-part hook: every listener sees every queried stack.
+diff --git a/crates/horizon-mod-vocab/src/hooks/menu_slot_rules.rs b/crates/horizon-mod-vocab/src/hooks/menu_slot_rules.rs
+index 22d04678..c0e8866a 100644
+--- a/crates/horizon-mod-vocab/src/hooks/menu_slot_rules.rs
++++ b/crates/horizon-mod-vocab/src/hooks/menu_slot_rules.rs
+@@ -6,7 +6,7 @@ pub trait Hooks {
+     /// mounts use `horizon:mount_inventory`, while player inventory and the
+     /// creative picker have no registered type. `slot` is the backing index,
+     /// including player inventory slots. The slot's own answers arrive first;
+-    /// the maximum is bounded to 1–99 and the item limit. Refusal also prevents
++    /// the maximum is bounded to 1–10,000,000 and the item limit. Refusal also prevents
+     /// quick-move top-ups. Runs on server and client prediction with the read
+     /// `Host`: it is a query, so it can neither write nor cancel. A click asks
+     /// once for each slot and stack it consults while it plans, and never again

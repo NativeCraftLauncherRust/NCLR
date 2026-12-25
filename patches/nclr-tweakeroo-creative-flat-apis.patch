@@ -1,0 +1,661 @@
+diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+index 5c0a841..b3b4704 100644
+--- a/abi/nclr-wire-contract.json
++++ b/abi/nclr-wire-contract.json
+@@ -324,7 +324,7 @@
+     "crates/horizon-mod-vocab/src/exports/dependency_kind.rs": "5a73746a5702c1b2620500b085aa162e079b49f1e2517303c7a8ab27bcee4fc1",
+     "crates/horizon-mod-vocab/src/exports/dependency_order.rs": "588f255c0b46e7e2e2571e4c0c0b39fdc9e173d71e5ccf0c538004bb7e2ca8c0",
+     "crates/horizon-mod-vocab/src/exports/diagnostics.rs": "d29190fb07ab4483a8250f2eb4484afd07f6f179b2058385f48eeb9b21f7e0e5",
+-    "crates/horizon-mod-vocab/src/exports/dimension.rs": "ad2865a6b9b9b5c40c53a6a2d5f6eea64ad3c78c93e14feef5cc932aa3ed8734",
++    "crates/horizon-mod-vocab/src/exports/dimension.rs": "d0b7add31e374945e9bd9cb5100b70b13ad591d4f26e07ebc2aadeaf0168283e",
+     "crates/horizon-mod-vocab/src/exports/dimension_transition.rs": "dc6f756689143b7116baab9e2332d531fa4292a901768117250f288c77060277",
+     "crates/horizon-mod-vocab/src/exports/dispatch_scope.rs": "80c268addc79aa6c15265e659af2cc16c9612e88450f56dd3065ccdde40bc248",
+     "crates/horizon-mod-vocab/src/exports/domains.rs": "6767acf7840fc25faee8ac68cbce5a94ad07373f455d0b04e167f35984ee7ff5",
+@@ -634,7 +634,7 @@
+     "crates/horizon-mod-vocab/src/hooks/brewing_start.rs": "abfae8b2f0eff4ccaa90fb3a08316e7f1b226dffdd350d50be198d38de658a78",
+     "crates/horizon-mod-vocab/src/hooks/broadcast_message.rs": "bdd6a77f95c632334a13282b350b7a642d9498dc3d62786e18b03f75dd38fdcf",
+     "crates/horizon-mod-vocab/src/hooks/bucket_empty.rs": "4738dca3935a5c18c233d11cf9b086f17005b7c1c6faa035170312e874fdbbff",
+-    "crates/horizon-mod-vocab/src/hooks/build_creative_mode_tab_contents.rs": "871f6828aa1651c56f3e015d23d3f344a1ae604d726775ed57d2341f8c042eaa",
++    "crates/horizon-mod-vocab/src/hooks/build_creative_mode_tab_contents.rs": "10e5df6518bef7941f54b48f5ca5db0990cd1d8969bad79870ad11048070bf12",
+     "crates/horizon-mod-vocab/src/hooks/build_stars.rs": "996bc448bc22c0fe5f75af2c6dd88b5e4ecd60bdfd021bef653390d90d192cbc",
+     "crates/horizon-mod-vocab/src/hooks/calculate_player_turn.rs": "9fa3162ea29a34f95730325c2dd3586fa95fe95bea679a567190e47f0e1aba8f",
+     "crates/horizon-mod-vocab/src/hooks/camera_detached.rs": "4b415fc81f54ad0e60d7e6722afeab8d1e4ae4736edde6e46171a35f9562e21c",
+@@ -938,7 +938,7 @@
+     "crates/horizon-mod-vocab/src/hooks/item_picked_up_post.rs": "62e2081803cfb1a2fa00c9e06b1f2b535df488ee1795ced7a0cf52787189c927",
+     "crates/horizon-mod-vocab/src/hooks/item_smelted.rs": "d6fb957a52033ce4a19bda60d38c2759ac87493d80cb5da2c012c99d36619b7a",
+     "crates/horizon-mod-vocab/src/hooks/item_spawn.rs": "e528a9ef298fe919fba79289bc6258fae34602d761286fab775ca724b5296a78",
+-    "crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs": "a6235cc84606db5e92d8f19134b1e878e9c885fb850f7f2d18940d56b6fb2899",
++    "crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs": "1cb343861add7aa352efb779b022988b3aca0b7bae1c9a449647b374a9d03303",
+     "crates/horizon-mod-vocab/src/hooks/item_stacked_on_other.rs": "b2efbd8e8de78afb356d35f37a3b4099ba502104f93f339bc2dccd1d21e0b9e5",
+     "crates/horizon-mod-vocab/src/hooks/item_tint_source.rs": "4ba57a0b261a3f946d27609c001287338c0efe451578c39ac3350dfbb1b5f903",
+     "crates/horizon-mod-vocab/src/hooks/item_tooltip.rs": "14bfd072922e3dced67225139dd513dd3377475de3bc44ecb576a7dafcd1d91b",
+@@ -1699,7 +1699,7 @@
+     "crates/horizon-mod-vocab/src/world/datapack_snapshot.rs": "6703df8990040a4d746ee44f825cb47492ae985e58daf06ad98b01f213ba6990",
+     "crates/horizon-mod-vocab/src/world/density_function.rs": "b3642bdc06d43eb9e40b39b7390a34aa3e7cbf57ac4e5c2ad40101e6712ee88e",
+     "crates/horizon-mod-vocab/src/world/diagnostics.rs": "bccbcc132b37ad6c3d3e530160d39a423b25f9503467dbc4710862be8606ac18",
+-    "crates/horizon-mod-vocab/src/world/dimension.rs": "51cdf362c4beac8ce13a483a7b131b4fc77dbfa078728f7a7c14ea41a5050ab3",
++    "crates/horizon-mod-vocab/src/world/dimension.rs": "bed5bcb2d7c849b0fee32453f75833b860f67c2f3e5b107248b211970334b21b",
+     "crates/horizon-mod-vocab/src/world/dimension_transition.rs": "5b9fe1ce4c1d2b8ef21f836ab329093c973282079175767d48f1a08fb34bd46c",
+     "crates/horizon-mod-vocab/src/world/explosion_settings.rs": "032473bef36c2d32a3d0df88c768fabf372e1427260808d4baecc407435ad5e9",
+     "crates/horizon-mod-vocab/src/world/feature_refusal.rs": "1b711518ea719146b4326f53e476085d19e0e23e96b5093296f4df5cd31e234a",
+@@ -1754,7 +1754,7 @@
+     "crates/horizon-mod-vocab/src/hooks/placement_input.rs": "064f21b385718ab146b588cec7354832302c08dd57c15c7979bfa3a77098b977",
+     "crates/horizon-mod-vocab/src/hooks/placement_target_input.rs": "7cc28ecabd237eba52fbabbdfeccabda9f8b0abb15755f9c599106215a5c60bb"
+   },
+-  "generated_host_sha256": "931eccbc75d09bb10d1bcd8ceb2172377d1bb94bf37f4e3f9f33296fdd7981ad",
++  "generated_host_sha256": "b8fb9c6a1a782e90414b7c8266d10f795f2617aedf5854cd2fde7077320fb628",
+   "imports": [
+     {
+       "id": 0,
+@@ -17487,6 +17487,16 @@
+       "id": 840819630,
+       "owner": "Hooks",
+       "method": "chat_history_persistence"
++    },
++    {
++      "id": 752970083,
++      "owner": "Hooks",
++      "method": "register_flat_presets"
++    },
++    {
++      "id": 105772252,
++      "owner": "Hooks",
++      "method": "tab_list_visibility"
+     }
+   ],
+   "legacy_payload_projection": {
+diff --git a/crates/horizon-client/src/creative.rs b/crates/horizon-client/src/creative.rs
+index 099d19e..ed89051 100644
+--- a/crates/horizon-client/src/creative.rs
++++ b/crates/horizon-client/src/creative.rs
+@@ -195,6 +195,9 @@ pub struct Creative {
+     /// The stacks mods added to item tabs in the last build
+     /// (`BuildCreativeModeTabContentsEvent`), by tab id, in the order asked.
+     added: Vec<(String, Vec<ItemStack>)>,
++    /// The stacks mods removed from item tabs in the last build, by tab id. A stack matching
++    /// one of these (same item and components) is left out of the tab and the search tab.
++    removed: Vec<(String, Vec<ItemStack>)>,
+     /// ItemPickerMenu.items: what the grid shows, filled when the tab or the
+     /// search changes (selectTab, refreshSearchResults), not on every frame.
+     shown: Mutex<Option<Shown>>,
+@@ -575,6 +578,7 @@ impl Creative {
+             permissions: false,
+             built: false,
+             added: Vec::new(),
++            removed: Vec::new(),
+             shown: Mutex::new(None),
+             lines_cache: Mutex::new(None),
+             pack: Vec::new(),
+@@ -595,6 +599,7 @@ impl Creative {
+         let keep = |operator: bool| permissions || !operator;
+         let usable = |s: &&ItemStack| s.count > 0 && s.item.as_ref() != "minecraft:air";
+         let added = &self.added;
++        let removed = &self.removed;
+         let regenerated_stews = self
+             .stew_holders
+             .as_ref()
+@@ -622,6 +627,11 @@ impl Creative {
+                     .flat_map(|(_, stacks)| stacks)
+                     .filter(usable);
+                 append_unique_stacks(&mut items, stacks, |_| {});
++                if let Some(rem) = removed.iter().find(|(tab, _)| *tab == e.tab.id) {
++                    items.retain(|stack| {
++                        !rem.1.iter().any(|r| stack.same_item_same_components(r))
++                    });
++                }
+                 let mut tab = Tab {
+                     items,
+                     ..e.tab.header()
+@@ -714,6 +724,39 @@ impl Creative {
+             let (namespace, path) = split_id(&java_lower(&id));
+             self.search_index.push(SearchEntry { namespace, path, ..Default::default() });
+         });
++        if let Some(flat_removed) = removed
++            .iter()
++            .flat_map(|(_, stacks)| stacks.iter())
++            .next()
++        {
++            let dropped: Vec<usize> = self
++                .search_items
++                .iter()
++                .enumerate()
++                .filter(|(_, stack)| {
++                    removed
++                        .iter()
++                        .flat_map(|(_, stacks)| stacks.iter())
++                        .any(|r| stack.same_item_same_components(r))
++                })
++                .map(|(i, _)| i)
++                .collect();
++            let _ = flat_removed;
++            if !dropped.is_empty() {
++                let mut i = 0;
++                self.search_items.retain(|_| {
++                    let keep = !dropped.contains(&i);
++                    i += 1;
++                    keep
++                });
++                let mut i = 0;
++                self.search_index.retain(|_| {
++                    let keep = !dropped.contains(&i);
++                    i += 1;
++                    keep
++                });
++            }
++        }
+         self.forget_items();
+     }
+     /// The packs' Polytone creative tab modifiers (wiki "Creative Tab Modifiers"): the tabs are
+@@ -849,12 +892,25 @@ impl Creative {
+         permissions: bool,
+         added: Vec<(String, Vec<ItemStack>)>,
+         names: &Names,
++    ) {
++        self.build_with_removals(permissions, added, Vec::new(), names);
++    }
++    /// [`CreativeInventory::build`] with per-tab removals from the same
++    /// `BuildCreativeModeTabContentsEvent` call: each `(tab, stacks)` names stacks to remove
++    /// from that tab's contents and the search tab after vanilla items and additions are merged.
++    pub fn build_with_removals(
++        &mut self,
++        permissions: bool,
++        added: Vec<(String, Vec<ItemStack>)>,
++        removed: Vec<(String, Vec<ItemStack>)>,
++        names: &Names,
+     ) {
+         let selected = self.tab().id.clone();
+         let row = self.first_row(names);
+         self.permissions = permissions;
+         self.built = true;
+         self.added = added;
++        self.removed = removed;
+         self.rebuild();
+         self.page = self.page.min(self.pages() - 1);
+         match self.tabs.iter().position(|t| t.id == selected) {
+diff --git a/crates/horizon-client/src/game/interface/creative_screen.rs b/crates/horizon-client/src/game/interface/creative_screen.rs
+index be4ba6b..06a43da 100644
+--- a/crates/horizon-client/src/game/interface/creative_screen.rs
++++ b/crates/horizon-client/src/game/interface/creative_screen.rs
+@@ -15,16 +15,24 @@ impl Game<'_> {
+         let Some(tabs) = self.creative_screen.tabs_to_build(permissions) else {
+             return;
+         };
+-        let added = tabs
+-            .into_iter()
+-            .map(|tab| {
+-                let mut items = Vec::new();
+-                self.native_build_creative_mode_tab_contents(&tab, permissions, &mut items);
+-                (tab, items)
+-            })
+-            .collect();
++        let mut added = Vec::with_capacity(tabs.len());
++        let mut removed = Vec::with_capacity(tabs.len());
++        for tab in tabs {
++            let mut items = Vec::new();
++            let mut remove = Vec::new();
++            self.native_build_creative_mode_tab_contents(
++                &tab,
++                permissions,
++                &mut items,
++                &mut remove,
++            );
++            added.push((tab.clone(), items));
++            if !remove.is_empty() {
++                removed.push((tab, remove));
++            }
++        }
+         self.creative_screen
+-            .build(permissions, added, &self.pack.names);
++            .build_with_removals(permissions, added, removed, &self.pack.names);
+     }
+     pub(super) fn creative_inventory_open(&self) -> bool {
+         self.screen == Screen::Creative && self.creative_screen.tab().inventory
+diff --git a/crates/horizon-client/src/game/interface/scoreboard/mod.rs b/crates/horizon-client/src/game/interface/scoreboard/mod.rs
+index c409240..1debe6d 100644
+--- a/crates/horizon-client/src/game/interface/scoreboard/mod.rs
++++ b/crates/horizon-client/src/game/interface/scoreboard/mod.rs
+@@ -1167,14 +1167,29 @@ impl Game<'_> {
+             |r| r.listed_player_count(),
+         );
+         let has_objective = self.score.board.display_objective(sb::SLOT_LIST).is_some();
+-        let shown = tab_list::visible(
++        let hud_shown = !self.ui.hide_gui;
++        let singleplayer = self.has_singleplayer_server();
++        let mut shown = tab_list::visible(
+             // `Hud.extractRenderState` draws the list inside `if (!isHidden)`.
+-            !self.ui.hide_gui,
++            hud_shown,
+             key,
+-            self.has_singleplayer_server(),
++            singleplayer,
+             count,
+             has_objective,
+         );
++        let mut mod_visible = shown;
++        self.native_tab_list_visibility(
++            hud_shown,
++            key,
++            singleplayer,
++            count.min(u32::MAX as usize) as u32,
++            has_objective,
++            &mut mod_visible,
++        );
++        if mod_visible && !shown {
++            self.skins_frame_without_tab_list();
++        }
++        let shown = mod_visible;
+         let changed = self.tab_list.set_visible(shown);
+         if !tab_players_needed(shown, changed) {
+             // World skins still need download polling and atlas residency checks.
+@@ -1299,7 +1314,7 @@ fn hidden_tab_skips_players_except_for_visibility_narration() {
+ }
+ 
+ /// The host and guests that have entered the world, rebuilt from live state.
+-pub(super) fn local_tab_players(me: TabPlayer, guests: &[Guest]) -> Vec<TabPlayer> {
++pub(in crate::game) fn local_tab_players(me: TabPlayer, guests: &[Guest]) -> Vec<TabPlayer> {
+     let mut players = vec![me];
+     players.extend(guests.iter().filter(|g| g.placed).map(|g| {
+         let mut player = TabPlayer::new(g.uuid, &g.name);
+diff --git a/crates/horizon-client/src/game/modding/mods/mod.rs b/crates/horizon-client/src/game/modding/mods/mod.rs
+index bddc5a6..19e462b 100644
+--- a/crates/horizon-client/src/game/modding/mods/mod.rs
++++ b/crates/horizon-client/src/game/modding/mods/mod.rs
+@@ -640,6 +640,7 @@ fn register_special_model_renderers() {
+ /// renderers.
+ pub(super) fn register_client_presentations(role: ExecutionRole) {
+     register_preset_editors(role);
++    register_flat_presets(role);
+     register_dimension_transition_screens(role);
+     register_entity_spectator_shaders(role);
+     register_render_pipelines(role);
+@@ -683,6 +684,15 @@ pub(super) fn register_entity_spectator_shaders(role: ExecutionRole) {
+     horizon_client_render::spectator_shaders::register(shaders);
+ }
+ 
++fn register_flat_presets(role: ExecutionRole) {
++    if !role.is_client() {
++        return;
++    }
++    let mut presets = Vec::new();
++    Game::native_register_flat_presets(&RegistrationContext::new(), &mut presets);
++    horizon_client::title::register_presets(presets);
++}
++
+ pub(super) fn register_preset_editors(role: ExecutionRole) {
+     if !role.is_client() {
+         return;
+diff --git a/crates/horizon-client/src/game/modding/native_client_session.rs b/crates/horizon-client/src/game/modding/native_client_session.rs
+index debaa99..1e988e3 100644
+--- a/crates/horizon-client/src/game/modding/native_client_session.rs
++++ b/crates/horizon-client/src/game/modding/native_client_session.rs
+@@ -60,9 +60,31 @@ impl Game<'_> {
+     /// The player list as the Tab overlay draws it ([`tab_list`]); None outside a logged-in
+     /// client world.
+     pub(super) fn native_client_tab_list(&self) -> Option<mod_api::ClientTabList> {
+-        let remote = self.native_session()?;
++        if let Some(remote) = self.native_session() {
++            return Some(tab_list(
++                &remote.listed_tab_players(),
++                &self.score.board,
++                self.tab_list.header.as_ref(),
++                self.tab_list.footer.as_ref(),
++            ));
++        }
++        // A local world (integrated singleplayer or a LAN host): the local
++        // player and the joined LAN guests, as the overlay draws them.
++        self.native_window().then_some(())?;
++        if self.title.is_some() || self.player.is_none() {
++            return None;
++        }
++        let uuid = self.level.player_uuid.map_or(0, |u| {
++            u.iter()
++                .fold(0u128, |a, &w| (a << 32) | u128::from(w as u32))
++        });
++        let mut me = horizon_client::tab_list::TabPlayer::new(uuid, "Player");
++        me.game_mode = self.mode_id();
++        me.skin = "entity/player/wide/steve".into();
++        let guests = self.lan.as_ref().map_or(&[][..], |h| &h.hub.guests);
++        let players = crate::game::scoreboard::local_tab_players(me, guests);
+         Some(tab_list(
+-            &remote.listed_tab_players(),
++            &players,
+             &self.score.board,
+             self.tab_list.header.as_ref(),
+             self.tab_list.footer.as_ref(),
+diff --git a/crates/horizon-client/src/game/native_hooks/build_creative_mode_tab_contents.rs b/crates/horizon-client/src/game/native_hooks/build_creative_mode_tab_contents.rs
+index 7fd3eb8..4438ebe 100644
+--- a/crates/horizon-client/src/game/native_hooks/build_creative_mode_tab_contents.rs
++++ b/crates/horizon-client/src/game/native_hooks/build_creative_mode_tab_contents.rs
+@@ -12,7 +12,8 @@ impl Game<'_> {
+         tab: &str,
+         has_permissions: bool,
+         items: &mut Vec<ItemStack>,
++        remove: &mut Vec<ItemStack>,
+     ) {
+-        self.fire_build_creative_mode_tab_contents(tab, has_permissions, items);
++        self.fire_build_creative_mode_tab_contents(tab, has_permissions, items, remove);
+     }
+ }
+diff --git a/crates/horizon-client/src/game/native_hooks/register_flat_presets.rs b/crates/horizon-client/src/game/native_hooks/register_flat_presets.rs
+new file mode 100644
+index 0000000..c8f8e0b
+--- /dev/null
++++ b/crates/horizon-client/src/game/native_hooks/register_flat_presets.rs
+@@ -0,0 +1,11 @@
++use super::*;
++
++impl Game<'_> {
++    /// Collect flat-level preset registrations once at client startup.
++    pub(in crate::game) fn native_register_flat_presets(
++        context: &mod_api::RegistrationContext,
++        presets: &mut Vec<mod_api::FlatWorldPreset>,
++    ) {
++        Self::fire_register_flat_presets(context, presets);
++    }
++}
+diff --git a/crates/horizon-client/src/game/native_hooks/shared.rs b/crates/horizon-client/src/game/native_hooks/shared.rs
+index f3c6eab..ea712a9 100644
+--- a/crates/horizon-client/src/game/native_hooks/shared.rs
++++ b/crates/horizon-client/src/game/native_hooks/shared.rs
+@@ -7264,4 +7264,26 @@ impl Game<'_> {
+             self.fire_chat_history_persistence(persist);
+         }
+     }
++
++    /// The player list's visibility for this frame.
++    pub(in crate::game) fn native_tab_list_visibility(
++        &self,
++        hud_shown: bool,
++        key_down: bool,
++        singleplayer: bool,
++        listed: u32,
++        objective: bool,
++        visible: &mut bool,
++    ) {
++        if !self.is_logical_server() {
++            self.fire_tab_list_visibility(
++                hud_shown,
++                key_down,
++                singleplayer,
++                listed,
++                objective,
++                visible,
++            );
++        }
++    }
+ }
+diff --git a/crates/horizon-client/src/game/network/lan_actions/hub_click.rs b/crates/horizon-client/src/game/network/lan_actions/hub_click.rs
+index 2a787b3..3e8b458 100644
+--- a/crates/horizon-client/src/game/network/lan_actions/hub_click.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/hub_click.rs
+@@ -535,6 +535,7 @@ impl Game<'_> {
+                 world_items!(game),
+                 &world_stations!(game).enchantments,
+                 Some(&*game),
++                &game.loop_context,
+             );
+             let Some(mut prepared) = host.hub.prepare_click(conn, p, &game.world) else {
+                 return (Vec::new(), None, None);
+diff --git a/crates/horizon-client/src/game/network/lan_actions/shared.rs b/crates/horizon-client/src/game/network/lan_actions/shared.rs
+index 4ca4e8d..a488156 100644
+--- a/crates/horizon-client/src/game/network/lan_actions/shared.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/shared.rs
+@@ -330,6 +330,7 @@ struct ItemRules<'a>(
+     &'a horizon_client::items::Items,
+     &'a horizon_client::enchant::Enchantments,
+     Option<&'a dyn horizon_client::menu::SlotRules>,
++    &'a horizon_world::native_load_context::LoopContext,
+ );
+ impl Rules for ItemRules<'_> {
+     fn items(&self) -> &horizon_client::items::Items {
+@@ -341,6 +342,9 @@ impl Rules for ItemRules<'_> {
+     fn max_stack(&self, item: &str) -> u32 {
+         self.0.get(item).map_or(64, |i| i.max_stack)
+     }
++    fn max_stack_of(&self, stack: &horizon_client::items::ItemStack) -> u32 {
++        crate::menu::item_max_stack(Some(self.3), self.0, stack)
++    }
+     fn slot_rules(&self) -> Option<&dyn horizon_client::menu::SlotRules> {
+         self.2
+     }
+diff --git a/crates/horizon-client/src/title.rs b/crates/horizon-client/src/title.rs
+index f8bbef7..bdcb654 100644
+--- a/crates/horizon-client/src/title.rs
++++ b/crates/horizon-client/src/title.rs
+@@ -27,6 +27,7 @@ mod draw;
+ mod edit_world;
+ mod experiments;
+ mod flat;
++pub use flat::register_presets;
+ mod missing_biome_regions;
+ mod missing_mods;
+ mod onboarding;
+diff --git a/crates/horizon-client/src/title/flat.rs b/crates/horizon-client/src/title/flat.rs
+index 4e802e4..8d03d9a 100644
+--- a/crates/horizon-client/src/title/flat.rs
++++ b/crates/horizon-client/src/title/flat.rs
+@@ -17,6 +17,39 @@ use std::{collections::BTreeSet, path::Path};
+ /// DimensionType.Y_SIZE: the most blocks a flat generator takes.
+ const Y_SIZE: i32 = 4064;
+ /// The list's row width (ObjectSelectionList.getRowWidth).
++static MOD_PRESETS: std::sync::LazyLock<std::sync::RwLock<Vec<mod_api::FlatWorldPreset>>> =
++    std::sync::LazyLock::new(Default::default);
++
++/// Install the custom flat-level presets registered at client startup.
++pub fn register_presets(presets: Vec<mod_api::FlatWorldPreset>) {
++    let mut table = Vec::new();
++    for preset in presets {
++        let valid = horizon_core::level_id::valid_level_id(&preset.id)
++            && !preset.id.starts_with("minecraft:")
++            && !preset.layers.is_empty()
++            && preset
++                .layers
++                .iter()
++                .all(|layer| (0..=4064).contains(&layer.height))
++            && preset
++                .layers
++                .iter()
++                .map(|layer| layer.height)
++                .sum::<i32>()
++                <= 4064;
++        if !valid {
++            log::warn!("Invalid flat world preset: {}", preset.id);
++            continue;
++        }
++        if table.iter().any(|p: &mod_api::FlatWorldPreset| p.id == preset.id) {
++            log::warn!("Duplicate flat world preset: {}", preset.id);
++            continue;
++        }
++        table.push(preset);
++    }
++    *MOD_PRESETS.write().unwrap() = table;
++}
++
+ const ROW_WIDTH: f32 = 220.0;
+ /// The header row above the layers.
+ const HEADER: f32 = 14.0;
+@@ -280,7 +313,34 @@ impl State {
+     }
+     pub(super) fn new(root: &Path, current: Option<FlatSettings>) -> Self {
+         let settings = current.unwrap_or_default();
+-        let (presets, blocks, biomes) = load(root);
++        let (mut presets, blocks, biomes) = load(root);
++        for preset in MOD_PRESETS.read().unwrap().iter() {
++            if presets.iter().any(|p| p.id == preset.id) {
++                continue;
++            }
++            presets.push(Preset {
++                id: preset.id.clone(),
++                display: if preset.display.is_empty() {
++                    "minecraft:grass_block".into()
++                } else {
++                    preset.display.clone()
++                },
++                settings: FlatSettings {
++                    biome: preset.biome.clone(),
++                    features: preset.features,
++                    lakes: preset.lakes,
++                    layers: preset
++                        .layers
++                        .iter()
++                        .map(|layer| FlatLayer {
++                            block: layer.block.clone(),
++                            height: layer.height,
++                        })
++                        .collect(),
++                    structure_overrides: Some(preset.structure_sets.clone()),
++                },
++            });
++        }
+         Self {
+             page: Page::Layers,
+             share: settings.to_share(),
+diff --git a/crates/horizon-mod-vocab/src/exports/dimension.rs b/crates/horizon-mod-vocab/src/exports/dimension.rs
+index c589f3c..fc42624 100644
+--- a/crates/horizon-mod-vocab/src/exports/dimension.rs
++++ b/crates/horizon-mod-vocab/src/exports/dimension.rs
+@@ -1,5 +1,5 @@
+ pub use world::dimension::{
+-    BiomePoint, BiomeSourceKind, DimensionSettings, DimensionSettingsV1, FLAT_GENERATOR, FlatGenerator, FlatLayer,
++    BiomePoint, BiomeSourceKind, DimensionSettings, DimensionSettingsV1, FLAT_GENERATOR, FlatGenerator, FlatLayer, FlatWorldPreset,
+     LevelDimensionType, LevelDimensionTypeV1,
+ };
+ mod __private {
+diff --git a/crates/horizon-mod-vocab/src/hooks/build_creative_mode_tab_contents.rs b/crates/horizon-mod-vocab/src/hooks/build_creative_mode_tab_contents.rs
+index 8acadaa..abe059f 100644
+--- a/crates/horizon-mod-vocab/src/hooks/build_creative_mode_tab_contents.rs
++++ b/crates/horizon-mod-vocab/src/hooks/build_creative_mode_tab_contents.rs
+@@ -12,7 +12,10 @@ pub trait Hooks {
+     /// option is on). Asked for every item tab, the operator items tab and the mods' tabs among
+     /// them, not for the search, saved toolbars or survival inventory tabs. Asked when the tabs
+     /// are built: the first time the creative inventory opens after the game's resources load,
+-    /// and again whenever `has_permissions` changes. Client-side.
++    /// and again whenever `has_permissions` changes. To remove the tab's own or previously
++    /// added stacks, push one matching stack (same item and components) per entry to remove;
++    /// matching stacks are dropped from the tab and the search tab after additions are merged.
++    /// Client-side.
+     #[hook(
+         side = "client",
+         contract = "collect",
+diff --git a/crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs b/crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs
+index cb509a7..3dd6f01 100644
+--- a/crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs
++++ b/crates/horizon-mod-vocab/src/hooks/item_stack_max_stack_size.rs
+@@ -1,9 +1,9 @@
+ //! The `item_stack_max_stack_size` hook: declarations the mod API generator reads (see `hooks/mod.rs`).
+ 
+ pub trait Hooks {
+-    /// The maximum stack size for a specific item stack in a menu. Global client-side
+-    /// hook (`side = "client"`): it only affects client menus; server-side/LAN paths
+-    /// keep the vanilla limit unless the hook is extended to `both`.
++    /// The maximum stack size for a specific item stack in a menu. Global two-sided
++    /// hook (`side = "both"`): it affects client menus and the integrated/LAN server's
++    /// authoritative menu operations alike, so both sides agree on merge and fit limits.
+     /// `stack` is the item stack being queried. `max_stack` arrives with
+     /// the vanilla maximum (1-99). A listener may change `max_stack` to
+     /// override the limit for this stack; the result is clamped to 1..=99.
+@@ -12,7 +12,7 @@ pub trait Hooks {
+     /// global hook, not an item-part hook: every listener sees every queried stack.
+     /// Diverges from upstream: new hook.
+     #[hook(
+-        side = "client",
++        side = "both",
+         contract = "listen",
+         context = "loop",
+         cancellable = false,
+diff --git a/crates/horizon-mod-vocab/src/hooks/register_flat_presets.rs b/crates/horizon-mod-vocab/src/hooks/register_flat_presets.rs
+new file mode 100644
+index 0000000..27d8d16
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/register_flat_presets.rs
+@@ -0,0 +1,34 @@
++
++//! Custom flat-level preset registration.
++
++pub trait Hooks {
++    /// Register flat-level presets once at client startup. Each valid preset
++    /// (`example:my_flat`, id namespaced outside `minecraft`, layers within the
++    /// flat bounds) is appended to the Create Flat World preset list in
++    /// registration order; an id already in the list is refused.
++    ///
++    /// ```rust,ignore
++    /// fn register_flat_presets(
++    ///     &self,
++    ///     _: &RegistrationContext,
++    ///     event: &mut RegisterFlatPresetsEvent<'_>,
++    /// ) {
++    ///     event.presets.push(FlatWorldPreset {
++    ///         id: "example:stone_flat".into(),
++    ///         display: "minecraft:stone".into(),
++    ///         biome: "minecraft:plains".into(),
++    ///         features: false,
++    ///         lakes: false,
++    ///         layers: vec![FlatLayer::new("minecraft:stone", 4)],
++    ///         structure_sets: Vec::new(),
++    ///     });
++    /// }
++    /// ```
++    #[hook(
++        side = "client",
++        contract = "collect",
++        out = "presets",
++        context = "registration"
++    )]
++    fn register_flat_presets();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/tab_list_visibility.rs b/crates/horizon-mod-vocab/src/hooks/tab_list_visibility.rs
+new file mode 100644
+index 0000000..12d2b82
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/tab_list_visibility.rs
+@@ -0,0 +1,17 @@
++//! The `tab_list_visibility` hook: player list visibility override.
++
++pub trait Hooks {
++    /// Before the player list (tab list) is drawn, once per frame while a world is shown.
++    /// `hud_shown` is whether the HUD is visible, `key_down` whether the player is holding
++    /// the Player List key, `singleplayer` whether the current world is local, `listed` the
++    /// number of listed players, `objective` whether a scoreboard objective is present, and
++    /// `visible` starts at vanilla's visibility decision. Set `visible` to `true` to keep
++    /// the player list always shown (for example while `hud_shown` is true and the key is
++    /// not held), or `false` to hide it. Called only while playing (not on title screens).
++    #[hook(
++        side = "client",
++        contract = "listen",
++        neoforge = "none (vanilla Gui.renderTabList)"
++    )]
++    fn tab_list_visibility();
++}
+diff --git a/crates/horizon-mod-vocab/src/world/dimension.rs b/crates/horizon-mod-vocab/src/world/dimension.rs
+index ffa1ec6..a5df1cc 100644
+--- a/crates/horizon-mod-vocab/src/world/dimension.rs
++++ b/crates/horizon-mod-vocab/src/world/dimension.rs
+@@ -130,6 +130,28 @@ pub struct FlatGenerator {
+     pub structure_sets: Vec<String>,
+ }
+ 
++/// A custom flat-level preset a mod offers in the Create Flat World preset list
++/// (`flat_level_generator_preset`): its id, icon item, biome, layers and decorations.
++#[derive(Clone, Debug, PartialEq)]
++// exhaustive: mods build it themselves as register_flat_presets entries
++#[derive(horizon_mod_api_macros::Wire)]
++pub struct FlatWorldPreset {
++    /// Namespaced preset id (`example:my_flat`), outside `minecraft`.
++    pub id: String,
++    /// The item id shown as the preset's icon (`minecraft:grass_block`).
++    pub display: String,
++    /// The biome id of the level (`minecraft:plains`).
++    pub biome: String,
++    /// `features`: the biome's own placed features decorate the level.
++    pub features: bool,
++    /// `lakes`: the biome's lakes step runs.
++    pub lakes: bool,
++    /// The layers from the lowest block up, together at most 4064 blocks.
++    pub layers: Vec<FlatLayer>,
++    /// The structure sets (`minecraft:villages`) that may generate; empty generates none.
++    pub structure_sets: Vec<String>,
++}
++
+ /// What a mod's dimension is made of. The default is the Overworld's shape
+ /// and terrain over plains; the parts of a dimension type not named here are
+ /// the Overworld's.
