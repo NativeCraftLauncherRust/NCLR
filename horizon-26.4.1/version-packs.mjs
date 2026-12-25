@@ -152,7 +152,11 @@ function audit(dest, envelope, pub) {
         assert.equal(new Set(c.releases.map(r => r[prop])).size,c.releases.length);
     function object(hash, ext) {
         assert.match(hash,/^[a-f0-9]{64}$/);
-        const candidates = ext === ".hmod" ? [".nclr", ".hmod"] : [ext];
+        // Catalogs are content-addressed. Accept the historical .hmod suffix
+        // for existing signed releases while requiring new delta objects to
+        // retain their explicit .ncd suffix.
+        const candidates = ext === ".nclr" || ext === ".hmod"
+            ? [".nclr", ".hmod"] : [ext];
         const name = candidates.map(suffix => join(dest,hash + suffix)).find(existsSync);
         assert(name, "Missing release object");
         const data = readFileSync(name);
@@ -352,6 +356,34 @@ if (args[0] === "--self-test") {
     assert.deepEqual(audit(".",catalog(1, [], privateKey),publicKey).releases, []);
     const envelope = catalog(1, [r], privateKey);
     assert.deepEqual(check(envelope, publicKey).releases, [r]);
+    // Existing signed catalogs used .hmod object names. Their content hashes
+    // and signatures remain valid after the public package suffix migration.
+    const legacyDir = join(tmpdir(), `nclr-legacy-${process.pid}-${Date.now()}`);
+    mkdirSync(legacyDir);
+    try {
+        writeFileSync(join(legacyDir,r.sha256 + ".hmod"),bytes);
+        const legacyCatalog = catalog(7,[r],privateKey);
+        writeFileSync(join(legacyDir,"catalog.json"),legacyCatalog);
+        assert.deepEqual(audit(legacyDir,legacyCatalog,publicKey).releases,[r]);
+        const legacySite = join(legacyDir,"export");
+        exportSite(legacyDir,legacySite,publicKey);
+        assert(existsSync(join(legacySite,r.sha256 + ".hmod")));
+        const legacyRollback = join(legacyDir,"rollback");
+        restore(legacySite,legacyRollback,8,privateKey,publicKey);
+        assert.deepEqual(audit(legacyRollback,readFileSync(join(legacyRollback,"catalog.json"),"utf8"),publicKey).releases,[r]);
+        // New packages remain .nclr while export preserves old content objects.
+        const mixed = join(legacyDir,"mixed");
+        const newBytes = Buffer.concat([bytes,Buffer.from([0])]);
+        const next = descriptor("26.4.1-new",newBytes,inspect(bytes));
+        writeFileSync(join(legacyDir,next.sha256 + ".nclr"),newBytes);
+        const mixedCatalog = catalog(9,[next,r],privateKey);
+        const mixedSite = join(legacyDir,"mixed-export");
+        exportSite(legacyDir,mixedSite,publicKey,mixedCatalog);
+        assert(existsSync(join(mixedSite,next.sha256 + ".nclr")));
+        assert(existsSync(join(mixedSite,r.sha256 + ".hmod")));
+        assert.deepEqual(audit(mixedSite,readFileSync(join(mixedSite,"catalog.json"),"utf8"),publicKey).releases,[next,r]);
+    } finally { rmSync(legacyDir,{recursive:true,force:true}); }
+    console.log("PASS legacy .hmod audit, export, rollback and mixed .nclr/.hmod catalog compatibility");
     assert.throws(() => check(envelope, generateKeyPairSync("ed25519").publicKey));
     assert.throws(() => check(JSON.stringify({...JSON.parse(envelope), payload:"e30="}), publicKey));
     assert.throws(() => descriptor("../bad", bytes));
