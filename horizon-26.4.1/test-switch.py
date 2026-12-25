@@ -151,3 +151,36 @@ with tempfile.TemporaryDirectory() as tmp:
         run('clang','-dynamiclib','-I',repo/'ios','fixture.c','-o',lib)
         check('26.4.1','26.4.1' if mode=='valid' else '26.3')
     check('26.3','26.3')
+
+    # Run the production download scope calculation without UIKit or network access.
+    swift = (repo/'ios/NCLRDownloadCenter.swift').read_text()
+    scope = swift[swift.index('    static func installScope('):swift.index('    static func all() -> [NCLRInstalledAssociation]')]
+    fixture = '''
+import Foundation
+enum NCLRResourceSource { case community, modrinth }
+enum Catalog {
+''' + scope + '''
+}
+let docs = CommandLine.arguments[1]
+let id = UUID().uuidString
+for modern in [false, true] {
+    let root = modern ? docs + "/NCLR-26.4.1" : docs
+    let other = modern ? docs : docs + "/NCLR-26.4.1"
+    let home = root + "/version/download-test"
+    try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+    func check(_ source: NCLRResourceSource, _ target: String, _ expected: String) {
+        precondition(Catalog.installScope(source: source, gameHome: home, resourceHome: target, documents: docs) == expected)
+    }
+    check(.community, root, "missing")
+    try id.write(toFile: home + "/.nclr-instance-id", atomically: true, encoding: .utf8)
+    let prefix = modern ? "26.4.1:" : ""
+    check(.community, root, prefix + id)
+    check(.modrinth, home, prefix + id)
+    check(.modrinth, root, prefix + "shared")
+    check(.modrinth, other, "missing")
+    check(.modrinth, other + "/version/download-test", "missing")
+}
+print("PASS isolated download destinations")
+'''
+    (root/'downloads.swift').write_text(fixture)
+    run('xcrun','swift','downloads.swift',tmp)

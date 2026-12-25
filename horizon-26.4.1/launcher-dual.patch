@@ -16,7 +16,7 @@ index 3e8ef4b..bb9f796 100644
                      completionHandler:(dispatch_block_t)completionHandler;
  @end
 diff --git a/ios/NCLRDownloadCenter.swift b/ios/NCLRDownloadCenter.swift
-index efac20f..78fe5a5 100644
+index efac20f..3da4dfd 100644
 --- a/ios/NCLRDownloadCenter.swift
 +++ b/ios/NCLRDownloadCenter.swift
 @@ -368,7 +368,7 @@ private final class NCLRCommunityProvider: NCLRResourceProvider {
@@ -45,22 +45,41 @@ index efac20f..78fe5a5 100644
  }
  
  private enum NCLRInstalledCatalog {
-@@ -626,6 +627,14 @@ private enum NCLRInstalledCatalog {
+@@ -626,6 +627,33 @@ private enum NCLRInstalledCatalog {
              ?? FileManager.default.temporaryDirectory
      }
  
 +    static func scope(source: NCLRResourceSource, gameHome: String, resourceHome: String?) -> String {
-+        let home = source == .community ? gameHome : (resourceHome ?? gameHome)
-+        if let identifier = try? String(contentsOfFile: home + "/.nclr-instance-id", encoding: .utf8),
-+           UUID(uuidString: identifier) != nil { return identifier }
-+        return home == FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path
-+            ? "shared" : "missing"
++        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
++            return "missing"
++        }
++        return installScope(source: source, gameHome: gameHome, resourceHome: resourceHome,
++                            documents: documents.path)
++    }
++
++    // Background jobs must use their original engine and instance, even after a switch.
++    static func installScope(source: NCLRResourceSource, gameHome: String, resourceHome: String?,
++                             documents: String) -> String {
++        let docs = documents
++        let game = gameHome
++        let versions = (game as NSString).deletingLastPathComponent
++        let root = (versions as NSString).deletingLastPathComponent
++        let modern = root == docs + "/NCLR-26.4.1"
++        guard (modern || root == docs), (versions as NSString).lastPathComponent == "version",
++              !(game as NSString).lastPathComponent.hasPrefix("."),
++              let identifier = try? String(contentsOfFile: game + "/.nclr-instance-id", encoding: .utf8),
++              UUID(uuidString: identifier) != nil else { return "missing" }
++        if source != .community, let resourceHome, resourceHome != game {
++            guard resourceHome == root else { return "missing" }
++            return modern ? "26.4.1:shared" : "shared"
++        }
++        return modern ? "26.4.1:" + identifier : identifier
 +    }
 +
      static func all() -> [NCLRInstalledAssociation] {
          lock.lock(); defer { lock.unlock() }
          guard let data = try? Data(contentsOf: path),
-@@ -633,17 +642,21 @@ private enum NCLRInstalledCatalog {
+@@ -633,17 +661,21 @@ private enum NCLRInstalledCatalog {
          return values
      }
  
@@ -86,7 +105,7 @@ index efac20f..78fe5a5 100644
          } else {
              return nil
          }
-@@ -651,8 +664,9 @@ private enum NCLRInstalledCatalog {
+@@ -651,8 +683,9 @@ private enum NCLRInstalledCatalog {
          return directory.appendingPathComponent(association.fileName)
      }
  
@@ -98,7 +117,7 @@ index efac20f..78fe5a5 100644
                let attributes = try? FileManager.default.attributesOfItem(atPath: file.path) else { return false }
          return attributes[.type] as? FileAttributeType == .typeRegular
      }
-@@ -661,7 +675,7 @@ private enum NCLRInstalledCatalog {
+@@ -661,7 +694,7 @@ private enum NCLRInstalledCatalog {
          lock.lock(); defer { lock.unlock() }
          var values = (try? Data(contentsOf: path))
              .flatMap { try? JSONDecoder().decode([NCLRInstalledAssociation].self, from: $0) } ?? []
@@ -107,7 +126,7 @@ index efac20f..78fe5a5 100644
          values.append(association)
          try FileManager.default.createDirectory(at: path.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
-@@ -669,11 +683,11 @@ private enum NCLRInstalledCatalog {
+@@ -669,11 +702,11 @@ private enum NCLRInstalledCatalog {
          try data.write(to: path, options: .atomic)
      }
  
@@ -121,7 +140,7 @@ index efac20f..78fe5a5 100644
          try JSONEncoder().encode(values).write(to: path, options: .atomic)
      }
  }
-@@ -694,6 +708,7 @@ private struct NCLRDownloadJob: Codable, Identifiable, Hashable {
+@@ -694,6 +727,7 @@ private struct NCLRDownloadJob: Codable, Identifiable, Hashable {
      let downloadURL: URL
      let stagePath: String
      let gameHome: String
@@ -129,7 +148,7 @@ index efac20f..78fe5a5 100644
      let targetDirectory: String?
      let communitySelection: NCLRCommunitySelection?
      let communityInternalID: String?
-@@ -707,6 +722,7 @@ private struct NCLRDownloadJob: Codable, Identifiable, Hashable {
+@@ -707,6 +741,7 @@ private struct NCLRDownloadJob: Codable, Identifiable, Hashable {
      var automaticRetries: Int? = nil
      var taskNumber: Int? = nil
      var retryStaged: Bool? = nil
@@ -137,7 +156,7 @@ index efac20f..78fe5a5 100644
      let createdAt: Date
  
      var progress: Double? {
-@@ -820,15 +836,20 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
+@@ -820,15 +855,20 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
          return Array(jobs.values)
      }
  
@@ -161,7 +180,7 @@ index efac20f..78fe5a5 100644
                  && $0.versionID == job.versionID && !$0.state.isTerminal
          }) {
              lock.unlock()
-@@ -1237,12 +1258,14 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
+@@ -1237,12 +1277,14 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
      }
  
      private func installedOutputMatches(_ job: NCLRDownloadJob) -> Bool {
@@ -179,20 +198,20 @@ index efac20f..78fe5a5 100644
                let digest = try? NCLRFileHash.digest(file: file, algorithm: association.hashAlgorithm) else {
              return false
          }
-@@ -1254,6 +1277,12 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
+@@ -1254,6 +1296,12 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
          let stage = URL(fileURLWithPath: job.stagePath)
          mutate(id) { $0.retryStaged = nil }
          do {
 +            let target = NCLRInstalledCatalog.scope(source: job.source, gameHome: job.gameHome,
 +                                                    resourceHome: job.resourceHome)
 +            guard target != "missing", target == (job.installScope ?? "shared"),
-+                  job.source != .community || target != "shared" else {
++                  job.source != .community || (target != "shared" && target != "26.4.1:shared") else {
 +                throw NCLRAPIError.http(409, "目标实例已更改，请从当前实例重新下载。")
 +            }
              let attributes = try fileManager.attributesOfItem(atPath: stage.path)
              let actualSize = (attributes[.size] as? NSNumber)?.int64Value ?? -1
              guard actualSize > 0, actualSize <= (1 << 30),
-@@ -1317,7 +1346,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
+@@ -1317,7 +1365,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
              source: .community, projectID: selection.projectID, projectSlug: job.projectSlug,
              kind: .mods, versionID: job.versionID, version: job.version,
              fileName: "\(internalID).hmod", directoryName: nil,
@@ -201,7 +220,7 @@ index efac20f..78fe5a5 100644
          try NCLRInstalledCatalog.put(association)
      }
  
-@@ -1329,7 +1358,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
+@@ -1329,7 +1377,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
                safeFileName(job.fileName) else {
              throw NCLRAPIError.invalidURL
          }
@@ -210,7 +229,7 @@ index efac20f..78fe5a5 100644
          let directory = home.appendingPathComponent(directoryName, isDirectory: true)
          try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
          if let type = try? fileManager.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType,
-@@ -1337,7 +1366,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
+@@ -1337,7 +1385,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
              throw NCLRAPIError.http(409, "资源安装目录不是普通文件夹。")
          }
  
@@ -219,7 +238,7 @@ index efac20f..78fe5a5 100644
          var targetName: String
          var previousURL: URL?
          if let existing,
-@@ -1353,7 +1382,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
+@@ -1353,7 +1401,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
                  targetName = existing.fileName
                  previousURL = candidate
              } else {
@@ -228,7 +247,7 @@ index efac20f..78fe5a5 100644
                  targetName = uniqueName(job.fileName, slug: job.projectSlug, projectID: job.projectID,
                                          in: directory)
              }
-@@ -1390,7 +1419,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
+@@ -1390,7 +1438,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
                  kind: job.kind, versionID: job.versionID, version: job.version,
                  fileName: targetName, directoryName: directoryName,
                  hashAlgorithm: job.hashAlgorithm, hash: job.expectedHash,
@@ -237,7 +256,7 @@ index efac20f..78fe5a5 100644
              try NCLRInstalledCatalog.put(association)
              if oldMoved { try? fileManager.removeItem(at: backup) }
          } catch {
-@@ -1546,7 +1575,9 @@ private struct NCLRSearchCache {
+@@ -1546,7 +1594,9 @@ private struct NCLRSearchCache {
  
  @MainActor
  private final class NCLRDownloadCenterModel: ObservableObject {
@@ -248,7 +267,7 @@ index efac20f..78fe5a5 100644
  
      @Published private(set) var kind: NCLRResourceKind = .mods
      @Published private(set) var items: [NCLRResource] = []
-@@ -1572,6 +1603,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
+@@ -1572,6 +1622,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
      var gameVersionFilter: String?
      var sort: NCLRResourceSort = .downloads
      var gameHome = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path ?? ""
@@ -256,7 +275,7 @@ index efac20f..78fe5a5 100644
      var gameVersion = "26.3"
  
      private let community = NCLRCommunityProvider()
-@@ -1584,7 +1616,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
+@@ -1584,7 +1635,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
      private var preferredVersions: [String: String] = [:]
      private var lastUpdateCheck: Date?
  
@@ -265,7 +284,7 @@ index efac20f..78fe5a5 100644
          var loadedPreferences: [NCLRResourceKind: NCLRCategoryPreferences] = [:]
          if let data = UserDefaults.standard.data(forKey: "NCLRDownloadCenterFilters"),
             let stored = try? JSONDecoder().decode([String: NCLRCategoryPreferences].self, from: data) {
-@@ -1601,9 +1633,10 @@ private final class NCLRDownloadCenterModel: ObservableObject {
+@@ -1601,9 +1652,10 @@ private final class NCLRDownloadCenterModel: ObservableObject {
          loadPreferences(for: kind)
      }
  
@@ -277,7 +296,22 @@ index efac20f..78fe5a5 100644
          self.gameVersion = gameVersion.isEmpty ? "26.3" : gameVersion
          if let initialKind = NCLRResourceKind(rawValue: initialCategory) {
              kind = initialKind
-@@ -1836,13 +1869,14 @@ private final class NCLRDownloadCenterModel: ObservableObject {
+@@ -1631,9 +1683,13 @@ private final class NCLRDownloadCenterModel: ObservableObject {
+         if shouldCheckUpdates { Task { await checkUpdates() } }
+     }
+ 
++    private var updateCheckKey: String {
++        "NCLRDownloadCenterLastUpdateCheck." + scope(for: .community) + "." + scope(for: .modrinth)
++    }
++
+     private var shouldCheckUpdates: Bool {
+         guard !NCLRInstalledCatalog.all().isEmpty else { return false }
+-        let stored = UserDefaults.standard.object(forKey: "NCLRDownloadCenterLastUpdateCheck") as? Date
++        let stored = UserDefaults.standard.object(forKey: updateCheckKey) as? Date
+         return stored == nil || Date().timeIntervalSince(stored!) > 6 * 60 * 60
+     }
+ 
+@@ -1836,13 +1892,14 @@ private final class NCLRDownloadCenterModel: ObservableObject {
  
      func preferredVersionID(for resource: NCLRResource) -> String? {
          preferredVersions[resource.id] ?? NCLRInstalledCatalog.get(source: resource.kind.source,
@@ -295,7 +329,7 @@ index efac20f..78fe5a5 100644
          return association
      }
  
-@@ -1890,8 +1924,9 @@ private final class NCLRDownloadCenterModel: ObservableObject {
+@@ -1890,8 +1947,9 @@ private final class NCLRDownloadCenterModel: ObservableObject {
              guard safeRemoteFileName(version.fileName) else {
                  throw NCLRAPIError.invalidURL
              }
@@ -306,7 +340,7 @@ index efac20f..78fe5a5 100644
                      && $0.versionID == version.id && !$0.state.isTerminal
              }) {
                  return
-@@ -1901,8 +1936,12 @@ private final class NCLRDownloadCenterModel: ObservableObject {
+@@ -1901,8 +1959,12 @@ private final class NCLRDownloadCenterModel: ObservableObject {
                  return
              }
  
@@ -320,7 +354,7 @@ index efac20f..78fe5a5 100644
              NCLRBackgroundDownloader.shared.enqueue(job)
              refreshAssociations()
          } catch {
-@@ -1954,8 +1993,8 @@ private final class NCLRDownloadCenterModel: ObservableObject {
+@@ -1954,8 +2016,8 @@ private final class NCLRDownloadCenterModel: ObservableObject {
                  projectSlug: resource.slug, title: resource.name, versionID: version.id,
                  version: version.version, fileName: "\(safeID).hmod", fileSize: version.fileSize,
                  hashAlgorithm: algorithm, expectedHash: hash, downloadURL: url,
@@ -331,7 +365,7 @@ index efac20f..78fe5a5 100644
                  communityInternalID: internalID, state: .queued, bytesReceived: 0,
                  totalBytes: version.fileSize, bytesPerSecond: 0, error: nil,
                  resumeDataPath: nil, createdAt: Date())
-@@ -1970,8 +2009,8 @@ private final class NCLRDownloadCenterModel: ObservableObject {
+@@ -1970,8 +2032,8 @@ private final class NCLRDownloadCenterModel: ObservableObject {
              projectSlug: resource.slug, title: resource.name, versionID: version.id,
              version: version.version, fileName: version.fileName, fileSize: version.fileSize,
              hashAlgorithm: algorithm, expectedHash: hash, downloadURL: url,
@@ -342,8 +376,12 @@ index efac20f..78fe5a5 100644
              communityInternalID: nil, state: .queued, bytesReceived: 0,
              totalBytes: version.fileSize, bytesPerSecond: 0, error: nil,
              resumeDataPath: nil, createdAt: Date())
-@@ -1992,7 +2031,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
-             UserDefaults.standard.set(Date(), forKey: "NCLRDownloadCenterLastUpdateCheck")
+@@ -1989,10 +2051,10 @@ private final class NCLRDownloadCenterModel: ObservableObject {
+         updateVersions.removeAll()
+         defer {
+             isCheckingUpdates = false
+-            UserDefaults.standard.set(Date(), forKey: "NCLRDownloadCenterLastUpdateCheck")
++            UserDefaults.standard.set(Date(), forKey: updateCheckKey)
          }
          let associations = NCLRInstalledCatalog.all().filter {
 -            NCLRInstalledCatalog.fileExists($0, gameHome: gameHome)
@@ -351,7 +389,7 @@ index efac20f..78fe5a5 100644
          }
          let communityItems = associations.filter { $0.source == .community }
          if !communityItems.isEmpty {
-@@ -2081,15 +2120,20 @@ private final class NCLRDownloadCenterModel: ObservableObject {
+@@ -2081,15 +2143,20 @@ private final class NCLRDownloadCenterModel: ObservableObject {
  @MainActor
  @objc(NCLRDownloadCenterController)
  final class NCLRDownloadCenterController: UIViewController {
@@ -376,7 +414,7 @@ index efac20f..78fe5a5 100644
                          initialCategory: initialCategory, route: route as? [String: Any])
      }
  
-@@ -2176,11 +2220,15 @@ private struct NCLRDownloadCenterView: View {
+@@ -2176,11 +2243,15 @@ private struct NCLRDownloadCenterView: View {
      }
  
      @ViewBuilder private var browser: some View {
@@ -392,7 +430,7 @@ index efac20f..78fe5a5 100644
      }
  
      private var searchPlacement: SearchFieldPlacement {
-@@ -2188,7 +2236,7 @@ private struct NCLRDownloadCenterView: View {
+@@ -2188,7 +2259,7 @@ private struct NCLRDownloadCenterView: View {
          return .navigationBarDrawer(displayMode: .automatic)
      }
  
@@ -401,7 +439,7 @@ index efac20f..78fe5a5 100644
          resourceList
          .background { palette.canvas.ignoresSafeArea() }
          .navigationTitle("下载")
-@@ -2196,17 +2244,27 @@ private struct NCLRDownloadCenterView: View {
+@@ -2196,17 +2267,27 @@ private struct NCLRDownloadCenterView: View {
          .searchable(text: Binding(get: { model.searchText }, set: model.searchTextChanged),
                      placement: searchPlacement,
                      prompt: "搜索名称、作者或标签")
@@ -439,7 +477,7 @@ index efac20f..78fe5a5 100644
              ToolbarItem(placement: .principal) {
                  Picker("资源类型", selection: Binding(get: { model.kind }, set: model.selectKind)) {
                      ForEach(NCLRResourceKind.allCases) { kind in
-@@ -2223,15 +2281,12 @@ private struct NCLRDownloadCenterView: View {
+@@ -2223,15 +2304,12 @@ private struct NCLRDownloadCenterView: View {
                  .accessibilityLabel("下载任务")
                  .tint(palette.foreground)
                  .overlay(alignment: .topTrailing) {
@@ -456,7 +494,7 @@ index efac20f..78fe5a5 100644
          }
      }
  
-@@ -2475,7 +2530,7 @@ private struct NCLRDownloadTasksView: View {
+@@ -2475,7 +2553,7 @@ private struct NCLRDownloadTasksView: View {
                  }
              }
  
@@ -465,7 +503,7 @@ index efac20f..78fe5a5 100644
                  Text("没有下载任务。")
                      .foregroundStyle(.secondary)
                      .frame(maxWidth: .infinity, alignment: .center)
-@@ -2484,7 +2539,7 @@ private struct NCLRDownloadTasksView: View {
+@@ -2484,7 +2562,7 @@ private struct NCLRDownloadTasksView: View {
                      .listRowBackground(palette.canvas)
              }
  

@@ -628,11 +628,30 @@ private enum NCLRInstalledCatalog {
     }
 
     static func scope(source: NCLRResourceSource, gameHome: String, resourceHome: String?) -> String {
-        let home = source == .community ? gameHome : (resourceHome ?? gameHome)
-        if let identifier = try? String(contentsOfFile: home + "/.nclr-instance-id", encoding: .utf8),
-           UUID(uuidString: identifier) != nil { return identifier }
-        return home == FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path
-            ? "shared" : "missing"
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return "missing"
+        }
+        return installScope(source: source, gameHome: gameHome, resourceHome: resourceHome,
+                            documents: documents.path)
+    }
+
+    // Background jobs must use their original engine and instance, even after a switch.
+    static func installScope(source: NCLRResourceSource, gameHome: String, resourceHome: String?,
+                             documents: String) -> String {
+        let docs = documents
+        let game = gameHome
+        let versions = (game as NSString).deletingLastPathComponent
+        let root = (versions as NSString).deletingLastPathComponent
+        let modern = root == docs + "/NCLR-26.4.1"
+        guard (modern || root == docs), (versions as NSString).lastPathComponent == "version",
+              !(game as NSString).lastPathComponent.hasPrefix("."),
+              let identifier = try? String(contentsOfFile: game + "/.nclr-instance-id", encoding: .utf8),
+              UUID(uuidString: identifier) != nil else { return "missing" }
+        if source != .community, let resourceHome, resourceHome != game {
+            guard resourceHome == root else { return "missing" }
+            return modern ? "26.4.1:shared" : "shared"
+        }
+        return modern ? "26.4.1:" + identifier : identifier
     }
 
     static func all() -> [NCLRInstalledAssociation] {
@@ -1280,7 +1299,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
             let target = NCLRInstalledCatalog.scope(source: job.source, gameHome: job.gameHome,
                                                     resourceHome: job.resourceHome)
             guard target != "missing", target == (job.installScope ?? "shared"),
-                  job.source != .community || target != "shared" else {
+                  job.source != .community || (target != "shared" && target != "26.4.1:shared") else {
                 throw NCLRAPIError.http(409, "目标实例已更改，请从当前实例重新下载。")
             }
             let attributes = try fileManager.attributesOfItem(atPath: stage.path)
@@ -1664,9 +1683,13 @@ private final class NCLRDownloadCenterModel: ObservableObject {
         if shouldCheckUpdates { Task { await checkUpdates() } }
     }
 
+    private var updateCheckKey: String {
+        "NCLRDownloadCenterLastUpdateCheck." + scope(for: .community) + "." + scope(for: .modrinth)
+    }
+
     private var shouldCheckUpdates: Bool {
         guard !NCLRInstalledCatalog.all().isEmpty else { return false }
-        let stored = UserDefaults.standard.object(forKey: "NCLRDownloadCenterLastUpdateCheck") as? Date
+        let stored = UserDefaults.standard.object(forKey: updateCheckKey) as? Date
         return stored == nil || Date().timeIntervalSince(stored!) > 6 * 60 * 60
     }
 
@@ -2028,7 +2051,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
         updateVersions.removeAll()
         defer {
             isCheckingUpdates = false
-            UserDefaults.standard.set(Date(), forKey: "NCLRDownloadCenterLastUpdateCheck")
+            UserDefaults.standard.set(Date(), forKey: updateCheckKey)
         }
         let associations = NCLRInstalledCatalog.all().filter {
             NCLRInstalledCatalog.fileExists($0, gameHome: gameHome, resourceHome: resourceHome)
