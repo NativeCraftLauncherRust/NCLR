@@ -97,6 +97,7 @@ final class NCLRVersionPacks: NSObject {
     }
     private static let endpoint = "https://nclauncher.top/download/engines/v1/"
     private static let limit = 64 * 1024 * 1024
+    private static let saveLock = NSLock()
     private static var root: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("NCLRVersionPacks/v1", isDirectory: true)
@@ -160,6 +161,8 @@ final class NCLRVersionPacks: NSObject {
     }
     private static func save(_ index: Data, _ pack: Data, _ release: Release) throws {
         guard pack.count == release.size, digest(pack) == release.sha256 else { throw Failure.invalid }
+        saveLock.lock()
+        defer { saveLock.unlock() }
         let fm = FileManager.default
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         let dir = root.appendingPathComponent(release.sha256, isDirectory: true)

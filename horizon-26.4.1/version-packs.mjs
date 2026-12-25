@@ -280,6 +280,7 @@ if (args[0] === "--self-test") {
         'patch.sha256 + ".ncd"', 'release.sha256 + ".nclr"',
         "try save(index, bytes, release)", "replaceItemAt(dir, withItemAt: tmp)",
         "UUID().uuidString", "defer { try? fm.removeItem(at: tmp) }",
+        "private static let saveLock = NSLock()", "saveLock.lock()", "saveLock.unlock()",
         "digest(pack) == release.sha256"
     ]) assert(swift.includes(source), "Missing iOS pack invariant: " + source);
     const bytes = readFileSync(new URL("../fixtures/compat/87f37a-wasm-smoke.hmod", import.meta.url));
