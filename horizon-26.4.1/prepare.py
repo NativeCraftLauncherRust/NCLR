@@ -108,5 +108,6 @@ if __name__=='__main__':
     shutil.copyfile(HERE/'pack_layouts.rs',h/'crates/horizon-protocol/src/adapter/pre_config/pack_layouts.rs')
     run(n,sys.executable,str(HERE/"install-baselines.py"),str(h),"26.4.1")
     verify(h)
+    run(n,sys.executable,str(HERE/"check-core-migration.py"),str(h))
     for tool in ['check-media-abi.py','gen-frozen-imports.py']:
         run(n,sys.executable,'scripts/'+tool,*(['--engine-root'] if tool.startswith('gen') else []),str(h))
