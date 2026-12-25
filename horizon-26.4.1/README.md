@@ -213,3 +213,23 @@ releases 是已有签名发布目录，public-v1 必须尚不存在。导出仅�
 在新增实例菜单开启自动预下载，默认关闭。首页刷新时按当前实例哈希检查签名升级路线，进程内成功检查间隔 6 小时，失败后 15 分钟可重试。自动请求排除蜂窝、昂贵和受限网络。手动下载优先。预下载完成后在新增实例菜单查看提示，从已安装版本选择新包。不会自动启动、切换、迁移世界或启用模组。旧客户端可忽略 updates 字段。
 
 发布前重新检查包内格式和能力声明，客户端检查核心、协议、模组 ABI、运行时及能力集合。兼容性检查不能证明每个模组的运行行为，正式发布前仍需设备回归。
+
+## 第十五阶段 · 官网版本包管理
+
+管理入口是 Linux 服务器上的 SSH 命令行，不提供公开写入接口。需要 Node 22+、Python 3.11 或 Python 3.10 加 tomli、flock 和已配置的 Ed25519 发布密钥。SSH 登录密钥只用于传输。发布密钥留在服务器私有目录，公钥必须与启动器 plist 一致。工具使用仓库相对路径读取 plist、协议表和检查脚本。管理脚本仅对受信任的管理员开放。
+
+Nginx 在主域名 HTTPS server 内包含 engines.nginx.conf，依赖既有下载限流区。公开目录仅提供两个固定配置、签名目录以及按哈希命名的完整包和差分包。后台、历史和工作目录放在公开目录外。重建站点配置时需保留 include。固定配置更新涉及 IPA 内置哈希，应单独协调。
+
+在服务器工具的 horizon-26.4.1 目录运行以下命令。示例假设当前 revision 为 1，RELEASE_KEY 指向服务器签名密钥，STAGE 为私有发布工作目录，PACK 是已审核的正式包。每次列出本次需要保留的全部版本。复用上一次工作目录以生成增量包，切勿把工作目录设为线上公开目录。
+
+```sh
+python3 engine-admin.py status
+python3 engine-admin.py history
+node version-packs.mjs 2 "$RELEASE_KEY" "$STAGE" 26.4.1 "$PACK"
+python3 engine-admin.py plan --source "$STAGE" --expect 1
+python3 engine-admin.py publish --source "$STAGE" --expect 1
+```
+
+plan 输出新增、变更及移除项。publish 在文件锁下再次验签、检查目标 ABI 和基线、拒绝过期的 expect，先落盘内容与历史，最后原子替换目录。历史对象保留供旧客户端访问。发布后从公网下载 catalog.json，用 node version-packs.mjs --summary catalog.json 核对签名和序号，完整导出目录用 --verify 检查。
+
+例如当前为 5，要恢复第 3 版，执行 `python3 engine-admin.py restore --from-revision 3 --expect 5`。工具以第 6 版重新签发，移除旧自动升级路径和差分依赖，不删除已有实例或旧文件。发布或恢复空目录必须显式指定 --allow-empty。首发空目录使用 `python3 engine-admin.py empty --expect 0 --allow-empty`。隔离演练用 `python3 test-engine-admin.py`，需要 openssl，使用临时密钥和测试包，不改线上目录。

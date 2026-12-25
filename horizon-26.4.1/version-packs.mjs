@@ -38,7 +38,7 @@ function descriptor(version, bytes, abi = 1) {
 }
 function catalog(revision, releases, key) {
     assert(Number.isSafeInteger(revision) && revision > 0);
-    assert(releases.length > 0 && releases.length <= 64);
+    assert(releases.length <= 64);
     for (const prop of ["version", "sha256"]) {
         assert.equal(new Set(releases.map(r => r[prop])).size, releases.length);
     }
@@ -123,7 +123,7 @@ function audit(dest, envelope, pub) {
     assert(Buffer.byteLength(envelope) <= 131072);
     const c = check(envelope, pub);
     assert(c.schema === 1 && Number.isSafeInteger(c.revision) && c.revision > 0);
-    assert(Array.isArray(c.releases) && c.releases.length && c.releases.length <= 64);
+    assert(Array.isArray(c.releases) && c.releases.length <= 64);
     const sources = new Set();
     for (const prop of ["version","sha256"])
         assert.equal(new Set(c.releases.map(r => r[prop])).size,c.releases.length);
@@ -154,8 +154,20 @@ function audit(dest, envelope, pub) {
     return c;
 }
 
-function exportSite(source, dest, pub) {
+// Roll back by issuing a higher revision. Never replay a stale catalog or
+// silently put clients back onto an old automatic upgrade path.
+function restore(source, dest, revision, key, pub) {
     const envelope = readFileSync(join(source,"catalog.json"),"utf8");
+    const old = audit(source,envelope,pub);
+    assert(revision > old.revision);
+    const releases = old.releases.map(({updates,delta,...full}) => full);
+    const output = catalog(revision,releases,key);
+    audit(source,output,pub);
+    exportSite(source,dest,pub,output);
+}
+
+function exportSite(source, dest, pub, override) {
+    const envelope = override ?? readFileSync(join(source,"catalog.json"),"utf8");
     const c = audit(source,envelope,pub);
     const files = new Set();
     for (const r of c.releases) {
@@ -195,6 +207,7 @@ if (args[0] === "--self-test") {
     const v2 = descriptor("26.4.1-v2", bytes, 2);
     assert.equal(v2.runtimeABI, 2);
     assert(v2.requires.includes("gameplay-v2") && v2.requires.includes("play-layout-v2"));
+    assert.deepEqual(audit(".",catalog(1, [], privateKey),publicKey).releases, []);
     const envelope = catalog(1, [r], privateKey);
     assert.deepEqual(check(envelope, publicKey).releases, [r]);
     assert.throws(() => check(envelope, generateKeyPairSync("ed25519").publicKey));
@@ -240,6 +253,13 @@ if (args[0] === "--self-test") {
         assert(!existsSync(join(site,"private.pem")));
         assert.equal(audit(site,readFileSync(join(site,"catalog.json"),"utf8"),publicKey).revision,1);
         assert.throws(() => exportSite(dir,site,publicKey));
+        const restored = join(dir,"restored");
+        writeFileSync(join(dir,"catalog.json"),signedRelease({updates:[base.sha256]}));
+        assert.throws(() => restore(dir,restored,3,privateKey,publicKey));
+        restore(dir,restored,4,privateKey,publicKey);
+        const back = audit(restored,readFileSync(join(restored,"catalog.json"),"utf8"),publicKey);
+        assert.equal(back.revision,4);
+        assert.deepEqual(back.releases,[r]);
         writeFileSync(file,old);
         assert.throws(() => audit(dir,envelope,publicKey));
     } finally { rmSync(dir,{recursive:true,force:true}); }
@@ -253,6 +273,23 @@ if (args[0] === "--self-test") {
     assert.throws(() => applyDelta(Buffer.alloc(old.length),patch,meta));
     assert.throws(() => applyDelta(old,patch,{...meta,size:1}));
     console.log("PASS offline signature, integrity, revision, NCD1, compatibility, upgrades and site export");
+} else if (args[0] === "--empty") {
+    assert.equal(args.length,4,"--empty DEST REVISION SIGNING_PEM");
+    const envelope = catalog(Number(args[2]), [], createPrivateKey(readFileSync(args[3])));
+    audit(args[1],envelope,trustedKey());
+    mkdirSync(args[1]);
+    writeFileSync(join(args[1],"catalog.json"),envelope,{flag:"wx"});
+} else if (args[0] === "--restore") {
+    assert.equal(args.length,5,"--restore OLD_EXPORT NEW_EXPORT REVISION SIGNING_PEM");
+    restore(args[1],args[2],Number(args[3]),createPrivateKey(readFileSync(args[4])),trustedKey());
+} else if (args[0] === "--summary") {
+    assert.equal(args.length,2);
+    const data = readFileSync(args[1]);
+    assert(data.length <= 131072);
+    const c = check(data.toString("utf8"),trustedKey());
+    assert(c.schema === 1 && Number.isSafeInteger(c.revision) && c.revision > 0);
+    assert(Array.isArray(c.releases) && c.releases.length <= 64);
+    console.log(JSON.stringify(c));
 } else if (args[0] === "--export-site") {
     assert.equal(args.length,3);
     const c = exportSite(args[1],args[2],trustedKey());
