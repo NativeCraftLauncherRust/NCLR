@@ -14031,6 +14031,62 @@ static void NCLRTextInputEndHook(void) {
 // One file may hold the mod's whole bulk-data allowance (128 MiB).
 static const unsigned long long NCLRDataFileMaxBytes = 128ULL << 20;
 
+// Opt in with pick_data_files(mod_id, &["nclrimagepng".into()]).
+// Read nclr-image.png only after Done { copied: 1 }. Existing extension
+// lists keep their original byte-for-byte copy semantics.
+static BOOL NCLRImportImagePNG(NSURL *url, NSString *directory) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSDictionary *attrs = [fm attributesOfItemAtPath:url.path error:nil];
+    if (!url.isFileURL || ![attrs.fileType isEqualToString:NSFileTypeRegular] ||
+        !attrs.fileSize || attrs.fileSize > NCLRDataFileMaxBytes) return NO;
+
+    NSDictionary *options = @{(__bridge NSString *)kCGImageSourceShouldCache: @NO};
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url,
+                                                         (__bridge CFDictionaryRef)options);
+    if (!source) return NO;
+    NSDictionary *props = CGImageSourceGetCount(source) ?
+        CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL)) : nil;
+    uint64_t w = [props[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedLongLongValue];
+    uint64_t h = [props[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedLongLongValue];
+    if (!w || !h || w > 32768 || h > 32768 || w * h > 100000000ULL) {
+        CFRelease(source);
+        return NO;
+    }
+    // Decode the first frame at display size, applying EXIF rotation before export.
+    NSDictionary *thumb = @{
+        (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+        (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @2048,
+        (__bridge NSString *)kCGImageSourceShouldCacheImmediately: @YES
+    };
+    CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)thumb);
+    BOOL complete = CGImageSourceGetStatusAtIndex(source, 0) == kCGImageStatusComplete;
+    CFRelease(source);
+    if (!image) return NO;
+    if (!complete || CGImageGetWidth(image) > 2048 || CGImageGetHeight(image) > 2048 ||
+        ![fm createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil]) {
+        CGImageRelease(image);
+        return NO;
+    }
+    NSString *path = [directory stringByAppendingPathComponent:@"nclr-image.png"];
+    NSString *tmp = [directory stringByAppendingPathComponent:
+        [@".nclr-image-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    CGImageDestinationRef sink = CGImageDestinationCreateWithURL(
+        (__bridge CFURLRef)[NSURL fileURLWithPath:tmp], (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
+    BOOL ok = NO;
+    if (sink) {
+        CGImageDestinationAddImage(sink, image, NULL);
+        ok = CGImageDestinationFinalize(sink);
+        CFRelease(sink);
+    }
+    CGImageRelease(image);
+    unsigned long long size = [fm attributesOfItemAtPath:tmp error:nil].fileSize;
+    if (ok && size && size <= (24ULL << 20) &&
+        rename(tmp.fileSystemRepresentation, path.fileSystemRepresentation) == 0) return YES;
+    [fm removeItemAtPath:tmp error:nil];
+    return NO;
+}
+
 /// Presents the system file picker for a client mod's `ClientHost::pick_data_files` request
 /// and copies the chosen files into the mod's `data_files()` directory.
 // A folder import publishes one complete package, never a partially copied tree.
@@ -14143,9 +14199,11 @@ static BOOL NCLRImportModelFolder(NSURL *url, NSString *destination) {
     }
     NSMutableArray<UTType *> *types = [NSMutableArray array];
     BOOL folder = [extensions isEqualToArray:@[@"ysmfolder"]];
+    BOOL imagePNG = [extensions isEqualToArray:@[@"nclrimagepng"]];
+    if (imagePNG) [types addObject:UTTypeImage];
     if (folder) [types addObject:UTTypeFolder];
     for (NSString *extension in extensions) {
-        if (folder) break;
+        if (folder || imagePNG) break;
         UTType *type = [UTType typeWithFilenameExtension:extension];
         if (type) [types addObject:type];
     }
@@ -14156,7 +14214,7 @@ static BOOL NCLRImportModelFolder(NSURL *url, NSString *destination) {
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
         initForOpeningContentTypes:types asCopy:!folder];
     picker.delegate = self;
-    picker.allowsMultipleSelection = !folder;
+    picker.allowsMultipleSelection = !folder && !imagePNG;
     // The touch overlay sits above the game window and would take the picker's taps.
     [NCLRHardwareInput.shared setTouchOverlayEnabled:NO];
     NCLRLog(@"file picker: request %llu types=%lu destination=%@",
@@ -14168,6 +14226,25 @@ static BOOL NCLRImportModelFolder(NSURL *url, NSString *destination) {
     uint64_t request = self.request;
     NSString *destination = self.destination;
     NSArray<NSString *> *extensions = self.extensions ?: @[];
+    if ([extensions isEqualToArray:@[@"nclrimagepng"]] && urls.count && destination.length) {
+        NSURL *url = urls.firstObject;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            @autoreleasepool {
+                BOOL scope = [url startAccessingSecurityScopedResource];
+                __block BOOL ok = NO;
+                NSFileCoordinator *reader = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+                [reader coordinateReadingItemAtURL:url options:0 error:nil byAccessor:^(NSURL *local) {
+                    ok = NCLRImportImagePNG(local, destination);
+                }];
+                if (scope) [url stopAccessingSecurityScopedResource];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [NCLRHardwareInput.shared setTouchOverlayEnabled:YES];
+                    horizon_ios_file_picker_done(request, ok ? 1 : -1);
+                });
+            }
+        });
+        return;
+    }
     if ([extensions isEqualToArray:@[@"ysmfolder"]] && urls.count && destination.length) {
         NSURL *folder = urls.firstObject;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
