@@ -92,6 +92,11 @@ function delta(base, target) {
     return Buffer.concat(parts);
 }
 function applyDelta(base, patch, release) {
+    if (release.delta) {
+        assert.equal(patch.length, release.delta.size);
+        assert.equal(digest(patch), release.delta.sha256);
+        assert.equal(digest(base), release.delta.base);
+    }
     assert.equal(patch.subarray(0,4).toString(), "NCD1");
     const parts = [];
     let size = 0;
@@ -293,6 +298,31 @@ if (args[0] === "--self-test") {
             writeFileSync(join(dir,"catalog.json"),signed);
             restore(dir,join(dir,"restored"),2,privateKey,publicKey);
             assert.deepEqual(audit(join(dir,"restored"),readFileSync(join(dir,"restored","catalog.json"),"utf8"),publicKey).releases,releases);
+            // Keep both cores available while upgrading only the selected core.
+            const previous = releases.filter(r => r.runtimeABI === 13);
+            const next = releases.filter(r => r.runtimeABI === 14);
+            for (const source of previous) {
+                const target = next.find(r => r.core === source.core);
+                assert(compatibleUpgrade(source,target));
+                assert(!compatibleUpgrade(source,next.find(r => r.core !== source.core)));
+            }
+            const snapshot = join(dir,"snapshot");
+            exportSite(dir,snapshot,publicKey,catalog(10,previous,privateKey));
+            const upgraded = next.map(target => ({...target,updates:[previous.find(r => r.core === target.core).sha256]}));
+            assert.deepEqual(audit(dir,catalog(11,upgraded,privateKey),publicKey).releases,upgraded);
+            const rollback = join(dir,"rollback");
+            restore(snapshot,rollback,12,privateKey,publicKey);
+            const restored = audit(rollback,readFileSync(join(rollback,"catalog.json"),"utf8"),publicKey);
+            assert.equal(restored.revision,12);
+            assert.deepEqual(restored.releases,previous);
+            assert.throws(() => restore(snapshot,join(dir,"stale"),10,privateKey,publicKey));
+            const target = next[0];
+            const path = join(dir,target.sha256+".nclr");
+            const good = readFileSync(path);
+            writeFileSync(path,good.subarray(0,-1));
+            assert.throws(() => audit(dir,catalog(13,upgraded,privateKey),publicKey));
+            writeFileSync(path,good);
+            console.log("PASS cross-core isolation, API upgrades, two-core rollback and damaged full object refusal");
             console.log("PASS signed ABI 13/14 and automatic compatibility checks");
         } finally { rmSync(dir,{recursive:true,force:true}); }
     }
@@ -339,6 +369,25 @@ if (args[0] === "--self-test") {
         assert.equal(digest(artifact),signed.delta.sha256);
         assert.equal(artifact.length,signed.delta.size);
         assert(applyDelta(old,artifact,signed).equals(updated));
+        // Offline transport model of the Swift installer fallback contract.
+        const download = (baseBytes, patchBytes, fullBytes) => {
+            const requests = [".ncd"];
+            let result;
+            try { result = applyDelta(baseBytes,patchBytes,signed); }
+            catch { requests.push(".nclr"); result = fullBytes; }
+            assert.equal(result.length,signed.size);
+            assert.equal(digest(result),signed.sha256);
+            return requests;
+        };
+        assert.deepEqual(download(old,artifact,Buffer.alloc(0)),[".ncd"]);
+        const corrupt = Buffer.from(artifact); corrupt[corrupt.length-1] ^= 1;
+        for (const invalid of [corrupt,artifact.subarray(0,-1),Buffer.alloc(0)]) {
+            assert.deepEqual(download(old,invalid,updated),[".ncd",".nclr"]);
+            assert.throws(() => download(old,invalid,unrelated));
+        }
+        assert.deepEqual(download(unrelated,artifact,updated),[".ncd",".nclr"]);
+        assert.throws(() => applyDelta(old,artifact,{...signed,delta:{...signed.delta,size:artifact.length+1}}));
+        console.log("PASS offline delta transport model, corrupt or missing patch fallback and full integrity refusal");
         const full = {size:unrelated.length,sha256:digest(unrelated)};
         publishDelta(dir,base,full,unrelated);
         assert(!full.delta);
