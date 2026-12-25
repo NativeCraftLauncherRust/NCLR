@@ -10,6 +10,7 @@ pub struct Layouts(
     BTreeMap<i32, Modern>,
     BTreeMap<i32, String>,
     BTreeMap<i32, Prefix>,
+    BTreeMap<i32, crate::frame::PackCompression>,
 );
 
 #[derive(Clone, Copy, Debug)]
@@ -254,7 +255,26 @@ fn reorder(
     Ok(slots)
 }
 
+pub(crate) fn compression(wire: i32) -> Option<crate::frame::PackCompression> {
+    ACTIVE.get()?.4.get(&wire).copied()
+}
 impl Layouts {
+    pub fn set_compression(&mut self, wire: i32, codec: &str, level: u8) -> Result<(), String> {
+        if !self.2.contains_key(&wire)
+            || !(1..=9).contains(&level)
+            || !matches!(codec, "zlib" | "deflate")
+        {
+            return Err("unsupported compression profile".into());
+        }
+        self.4.insert(
+            wire,
+            crate::frame::PackCompression {
+                wrapped: codec == "zlib",
+                level,
+            },
+        );
+        Ok(())
+    }
     pub fn framing(&mut self, wire: i32, name: &str) -> Result<(), String> {
         if !self.2.contains_key(&wire) {
             return Err("framing requires a new wire alias".into());

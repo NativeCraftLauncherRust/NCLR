@@ -12,7 +12,66 @@
              return frame::header(bytes);
          }
          if bytes.len() < 8 {
-@@ -1161,6 +1166,9 @@
+@@ -721,7 +726,9 @@
+         match if self.memory {
+             frame::Body::Plain(0)
+         } else {
+-            frame::body(frame, self.threshold, &mut self.inflater)?
++            let mode = self.adapter.as_ref().and_then(|a|
++                crate::adapter::pre_config::pack_layouts::compression(a.wire_protocol()));
++            frame::pack_body(frame, self.threshold, &mut self.inflater, mode)?
+         } {
+             frame::Body::Plain(at) => {
+                 let body = &frame[at..];
+@@ -889,7 +896,18 @@
+     /// Encode frame contents for this transport. Memory packets bypass network
+     /// compression and its size limits; use this before `frame_into` when detached.
+     pub fn contents(&self, body: &[u8]) -> Result<Vec<u8>> {
+-        self.framing().contents(body)
++        let mut out = Vec::new();
++        self.version_contents(body, &mut out)?;
++        Ok(out)
++    }
++
++    fn version_contents(&self, body: &[u8], out: &mut Vec<u8>) -> Result<()> {
++        if !self.memory && let Some(mode) = self.adapter.as_ref().and_then(|a|
++            crate::adapter::pre_config::pack_layouts::compression(a.wire_protocol()))
++        {
++            return frame::pack_contents(body, self.threshold, out, Some(mode));
++        }
++        self.framing().contents_into(body, out)
+     }
+     /// Capture the connection's immutable framing mode after login.
+     pub fn framing(&self) -> Framing {
+@@ -1130,23 +1148,23 @@
+     ) -> Result<()> {
+         if !self.for_client_is_plain() {
+             for body in self.for_client(body)? {
+-                self.framing().contents_into(&body, scratch)?;
++                self.version_contents(&body, scratch)?;
+                 self.frame_into(scratch, out);
+             }
+             return Ok(());
+         }
+         if let Some(a) = self.adapter.clone() {
+             if let Some(body) = a.serverbound(body)? {
+-                self.framing().contents_into(&body, scratch)?;
++                self.version_contents(&body, scratch)?;
+                 self.frame_into(scratch, out);
+             }
+             for body in a.take_outgoing() {
+-                self.framing().contents_into(&body, scratch)?;
++                self.version_contents(&body, scratch)?;
+                 self.frame_into(scratch, out);
+             }
+             return Ok(());
+         }
+-        self.framing().contents_into(body, scratch)?;
++        self.version_contents(body, scratch)?;
+         self.frame_into(scratch, out);
+         Ok(())
+     }
+@@ -1161,6 +1179,9 @@
      }
      /// Send a frame whose contents [`Self::contents`] made for this transport.
      pub fn send_contents(&mut self, contents: &[u8]) -> Result<()> {
@@ -22,7 +81,7 @@
          if self.encrypt.is_none() {
              // No cipher needs the contiguous frame: the length header (on the
              // stack) and the contents go out in one vectored write, with no
-@@ -1169,6 +1177,9 @@
+@@ -1169,6 +1190,9 @@
              let head_len = if self.memory {
                  head.copy_from_slice(&(contents.len() as u64).to_le_bytes());
                  8
@@ -32,7 +91,7 @@
              } else {
                  let mut v = contents.len() as u32;
                  let mut n = 0;
-@@ -1277,6 +1288,15 @@
+@@ -1277,6 +1301,15 @@
          );
          // The frame's length (the uncompressed-size zero and the body), a VarInt, and the
          // zero: written from the stack, with one check of the buffer's room.
@@ -48,7 +107,7 @@
          let (mut head, mut n, mut v) = ([0u8; 6], 0, body.len() as u32 + 1);
          while v > 0x7F {
              head[n] = (v as u8 & 0x7F) | 0x80;
-@@ -1300,6 +1320,9 @@
+@@ -1300,6 +1333,9 @@
              self.counters.bytes_out.fetch_add(bytes, Ordering::Relaxed);
          }
      }
@@ -58,7 +117,7 @@
      /// The bytes [`Self::send_contents`] writes, appended to `out` instead: a
      /// detached writer's, written later, in the order framed (the cipher
      /// runs on).
-@@ -1307,6 +1330,8 @@
+@@ -1307,6 +1343,8 @@
          let at = out.len();
          if self.memory {
              out.extend_from_slice(&(contents.len() as u64).to_le_bytes());

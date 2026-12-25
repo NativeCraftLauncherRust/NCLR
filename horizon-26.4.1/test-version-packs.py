@@ -106,10 +106,26 @@ for stages in [[["gamma",0]], [["exposure",4]], [["contrast",True]], [["shader",
 for layer in [["add","n:x",1,0,5],["max","n:x",0,1,1],["min","n:x",1,-1,1],
               ["ridge","../bad",1,1,1],["invalid","n:x",1,1,1]]:
     bad_v5.append(document(schema=5, noise_layers={"minecraft:overworld":[layer]}))
-for name, data in [(v5,b) for b in bad_v5] + [(v4,b) for b in bad_v4] + [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
+v6 = entry.replace("v2", "v6")
+example6 = (HERE / "runtime-v6.example.json").read_bytes()
+assert inspect(sample(example6, v6)) == 6
+assert inspect(sample(example6.replace(b'"zlib", 3', b'"deflate", 9'), v6)) == 6
+alias = {"wire":800, "same_layout_as":779, "label":"fixture"}
+bad_v5.extend([example6, document(schema=5, gpu_kernel=[1]+[0]*8),
+               document(schema=5, protocols=[dict(alias, compression=["deflate",1])])])
+bad_v6 = [example5, document(schema=6, protocols=[{"wire":779, "compression":["zlib",2]}])]
+for k in [[0]*9, [1]*9, [False]*9, [5]+[0]*8, [1]*8]:
+    bad_v6.append(document(schema=6, gpu_kernel=k))
+for i, bad in enumerate(["bad","a:../x","a:",0,65,-3,5,1.1]):
+    args = ["a:b","a:x","a:z",.2,1,.1,3,.5]
+    args[i] = bad
+    bad_v6.append(document(schema=6, warped_noise={"minecraft:overworld":args}))
+for mode in [["zlib",0],["deflate",10],["unknown",1],["zlib",True],["deflate"]]:
+    bad_v6.append(document(schema=6, protocols=[dict(alias, compression=mode)]))
+for name, data in [(v6,b) for b in bad_v6] + [(v5,b) for b in bad_v5] + [(v4,b) for b in bad_v4] + [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
     try:
         inspect(sample(data,name))
     except ValueError:
         continue
     raise AssertionError(data[:128])
-print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)} refusals")
+print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)+len(bad_v6)} refusals")

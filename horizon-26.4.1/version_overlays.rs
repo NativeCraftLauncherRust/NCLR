@@ -2,12 +2,16 @@ use std::{collections::BTreeMap, sync::OnceLock};
 pub type Bundles = BTreeMap<String, BTreeMap<String, String>>;
 use serde_json::{Value, json};
 pub type Density = BTreeMap<String, Vec<(String, Value)>>;
+// source, horizontal warp sources, frequency, displacement, gain, octaves, persistence
+pub type Warps = BTreeMap<String, (String, String, String, f64, f64, f64, u8, f64)>;
 pub type Layers = BTreeMap<String, Vec<(String, String, f64, f64, f64)>>;
 pub type Light = Vec<(String, f32)>;
 #[derive(Default)]
 pub struct Algorithms {
     density: Density,
     light: Light,
+    kernel: Option<[f32; 9]>,
+    warps: Warps,
     layers: Layers,
     gpu: Light,
 }
@@ -81,9 +85,39 @@ impl Algorithms {
         self.gpu = gpu;
         Ok(self)
     }
+    pub fn filters(mut self, kernel: Option<[f32; 9]>, warps: Warps) -> Result<Self, String> {
+        if let Some(k) = kernel {
+            if !k.iter().all(|n| n.is_finite() && n.abs() <= 4.)
+                || k.iter().map(|n| n.abs()).sum::<f32>() > 8.
+                || k.iter().all(|n| *n == 0.)
+            {
+                return Err("invalid GPU kernel".into());
+            }
+        }
+        if warps.len() > 8 {
+            return Err("too many warped settings".into());
+        }
+        for (_, _, _, freq, shift, gain, count, falloff) in warps.values() {
+            if !(0.001..=2.).contains(freq)
+                || !(0.0..=64.).contains(shift)
+                || !(0.0..=2.).contains(&gain.abs())
+                || !(1..=4).contains(count)
+                || !(0.0..=1.).contains(falloff)
+            {
+                return Err("invalid warped noise".into());
+            }
+        }
+        self.kernel = kernel;
+        self.warps = warps;
+        Ok(self)
+    }
     fn terrain(&self, bundle: &mut BTreeMap<String, String>) {
-        let ids: std::collections::BTreeSet<_> =
-            self.density.keys().chain(self.layers.keys()).collect();
+        let ids: std::collections::BTreeSet<_> = self
+            .density
+            .keys()
+            .chain(self.layers.keys())
+            .chain(self.warps.keys())
+            .collect();
         for id in ids {
             let Some(raw) = bundle.get_mut(id) else {
                 continue;
@@ -94,6 +128,18 @@ impl Algorithms {
             let Some(base) = settings.pointer_mut("/noise_router/final_density") else {
                 continue;
             };
+            if let Some((src, x, z, freq, shift, gain, count, falloff)) = self.warps.get(id) {
+                let mut scale = *freq;
+                let mut amplitude = *gain;
+                for _ in 0..*count {
+                    let offset = |name: &str| json!({"type":"minecraft:mul","left":shift,"right":{"type":"minecraft:noise","noise":name,"xz_scale":scale*0.5,"y_scale":0.0}});
+                    let field = json!({"type":"minecraft:noise","noise":src,"xz_scale":scale,"y_scale":scale,"shift_x":offset(x),"shift_z":offset(z)});
+                    let left = base.take();
+                    *base = json!({"type":"minecraft:add","left":left,"right":{"type":"minecraft:mul","left":amplitude,"right":field}});
+                    scale *= 2.;
+                    amplitude *= *falloff;
+                }
+            }
             for (op, noise, xz, y, gain) in self.layers.get(id).into_iter().flatten() {
                 let mut signal =
                     json!({"type":"minecraft:noise","noise":noise,"xz_scale":xz,"y_scale":y});
@@ -198,9 +244,36 @@ var rgb = p.rgb;
     );
     source
 }
+// Generate only finite numeric weights and fixed texture accesses. No pack WGSL.
+fn convolution(mut source: String, kernel: Option<[f32; 9]>) -> String {
+    let Some(weights) = kernel else { return source };
+    let copy = "return textureSampleLevel(world, world_sampler, in.uv, 0.0);";
+    let fx = "filter_edges(in.uv, 1.0)";
+    if !source.contains(copy) || !source.contains(fx) {
+        return source;
+    }
+    source = source
+        .replace(
+            copy,
+            "return nclr_kernel(in.uv, textureSampleLevel(world, world_sampler, in.uv, 0.0));",
+        )
+        .replace(fx, "nclr_kernel(in.uv, filter_edges(in.uv, 1.0))");
+    source.push_str("\nfn nclr_kernel(uv: vec2<f32>, base: vec4<f32>) -> vec4<f32> {\nlet step_uv = 1.0 / vec2<f32>(textureDimensions(world));\n");
+    source.push_str(&format!("var acc = base.rgb * ({:.9});\n", weights[4]));
+    for (i, w) in weights.iter().enumerate() {
+        if i == 4 || *w == 0. {
+            continue;
+        }
+        let x = i as i32 % 3 - 1;
+        let y = i as i32 / 3 - 1;
+        source.push_str(&format!("acc += textureSampleLevel(world, world_sampler, uv + vec2<f32>({x}.0, {y}.0) * step_uv, 0.0).rgb * ({w:.9});\n"));
+    }
+    source.push_str("return vec4<f32>(clamp(acc, vec3<f32>(0.0), vec3<f32>(1.0)), base.a);\n}\n");
+    source
+}
 pub fn post_shader(source: String) -> String {
     match ACTIVE.get() {
-        Some((_, a)) => stages(source, &a.gpu),
+        Some((_, a)) => convolution(stages(source, &a.gpu), a.kernel),
         None => source,
     }
 }
@@ -239,6 +312,44 @@ pub(super) fn apply(name: &str, bundle: &mut BTreeMap<String, String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn kernel_and_warp() {
+        assert!(
+            Algorithms::default()
+                .filters(Some([0.; 9]), Warps::new())
+                .is_err()
+        );
+        let a = Algorithms::default()
+            .filters(
+                Some([0., -0.1, 0., -0.1, 1.4, -0.1, 0., -0.1, 0.]),
+                BTreeMap::from([(
+                    "minecraft:overworld".into(),
+                    (
+                        "a:b".into(),
+                        "a:x".into(),
+                        "a:z".into(),
+                        0.25,
+                        2.,
+                        0.1,
+                        2,
+                        0.5,
+                    ),
+                )]),
+            )
+            .unwrap();
+        let mut b = BTreeMap::from([(
+            "minecraft:overworld".into(),
+            r#"{"noise_router":{"final_density":1}}"#.into(),
+        )]);
+        a.terrain(&mut b);
+        assert_eq!(b["minecraft:overworld"].matches("shift_z").count(), 2);
+        let src = convolution(
+            "return textureSampleLevel(world, world_sampler, in.uv, 0.0); filter_edges(in.uv, 1.0)"
+                .into(),
+            a.kernel,
+        );
+        assert_eq!(src.matches("acc +=").count(), 4);
+    }
     #[test]
     fn post_and_noise() {
         let a = Algorithms::default()

@@ -109,6 +109,23 @@ def overlays(doc):
             require(number(value, 2) and value >= .25, name)
 
 
+def filters(doc):
+    if "gpu_kernel" in doc:
+        k = doc["gpu_kernel"]
+        require(type(k) is list and len(k) == 9 and
+                all(type(n) in (int, float) and abs(n) <= 4 for n in k)
+                and 0 < sum(map(abs, k)) <= 8, "gpu kernel")
+    warps = doc.get("warped_noise", {})
+    require(type(warps) is dict and len(warps) <= 8, "warped settings")
+    for name, args in warps.items():
+        require(ident(name) and name.startswith(("minecraft:", "nclr_runtime:")) and
+                type(args) is list and len(args) == 8 and all(ident(s) for s in args[:3]), name)
+        freq, shift, gain, octaves, persistence = args[3:]
+        require(number(freq, 2) and freq >= .001 and number(shift, 64) and
+                type(gain) in (int, float) and abs(gain) <= 2 and integer(octaves, 1, 4) and
+                number(persistence, 1), "warp parameters")
+
+
 def pipeline(doc):
     gpu = doc.get("gpu_post", [])
     require(type(gpu) is list and len(gpu) <= 8, "gpu stages")
@@ -185,9 +202,10 @@ def validate(data):
     require(len(data) <= LIMIT, "oversize profile")
     doc = json.loads(data.decode("utf8"), object_pairs_hook=unique)
     require(type(doc) is dict, "profile")
-    v3 = doc.get("schema") in (3, 4, 5)
-    v4 = doc.get("schema") in (4, 5)
-    v5 = doc.get("schema") == 5
+    v3 = doc.get("schema") in (3, 4, 5, 6)
+    v4 = doc.get("schema") in (4, 5, 6)
+    v5 = doc.get("schema") in (5, 6)
+    v6 = doc.get("schema") == 6
     extra = {"worldgen", "render"} if v3 else set()
     network = {"incoming_fields", "outgoing_fields", "registry_aliases"} if v3 else set()
     if v4:
@@ -197,9 +215,13 @@ def validate(data):
         extra.update(("gpu_post", "noise_layers"))
         network.add("framing")
         pipeline(doc)
+    if v6:
+        extra.update(("gpu_kernel", "warped_noise"))
+        network.add("compression")
+        filters(doc)
     overlays(doc)
     require(doc.keys() <= extra | {"schema", "core_protocol", "gameplay", "protocols"}, "schema")
-    require(integer(doc.get("schema"), 2, 5) and integer(doc.get("core_protocol"), 779, 779), "core")
+    require(integer(doc.get("schema"), 2, 6) and integer(doc.get("core_protocol"), 779, 779), "core")
     validate_rules(doc.get("gameplay", {}))
     rows = doc.get("protocols", [])
     require(type(rows) is list and len(rows) <= 128, "protocols")
@@ -209,6 +231,10 @@ def validate(data):
             "local_chunk_center", "incoming", "outgoing", "incoming_swaps", "outgoing_swaps"}, "protocol fields")
         p = row.get("wire")
         compatible = "same_layout_as" in row
+        if "compression" in row:
+            mode = row["compression"]
+            require(compatible and type(mode) is list and len(mode) == 2 and
+                    mode[0] in ("zlib", "deflate") and integer(mode[1], 1, 9), "compression")
         if "framing" in row:
             require(compatible and row["framing"] in ("u24be", "u24le"), "framing")
         if compatible:
@@ -255,6 +281,9 @@ def inspect(data):
         if ENTRY.replace("v2", "v5") in names:
             entry = ENTRY.replace("v2", "v5")
             abi = 5
+        if ENTRY.replace("v2", "v6") in names:
+            entry = ENTRY.replace("v2", "v6")
+            abi = 6
         if abi == 2:
             entry = ENTRY
         require(not any(n != entry and n.lower().startswith("assets/nclr_runtime/runtime-") for n in names), "unknown ABI")

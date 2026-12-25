@@ -54,6 +54,9 @@ const LIMIT: u64 = 256 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
+    gpu_kernel: Option<[f32; 9]>,
+    #[serde(default)]
+    warped_noise: version_overlays::Warps,
     #[serde(default)]
     gpu_post: version_overlays::Light,
     #[serde(default)]
@@ -158,6 +161,7 @@ impl Gameplay {
 pub struct Protocol {
     wire: i32,
     framing: Option<String>,
+    compression: Option<(String, u8)>,
     #[serde(default)]
     pub(crate) registry_aliases: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default)]
@@ -200,7 +204,8 @@ impl Pending {
     fn parse(data: &[u8]) -> Result<Self, String> {
         let doc: Document =
             serde_json::from_slice(data).map_err(|e| format!("version profile: {e}"))?;
-        if !matches!(doc.schema, 2 | 3 | 4 | 5)
+        if !matches!(doc.schema, 2 | 3 | 4 | 5 | 6)
+            || (doc.schema < 6 && (doc.gpu_kernel.is_some() || !doc.warped_noise.is_empty()))
             || (doc.schema < 5 && (!doc.noise_layers.is_empty() || !doc.gpu_post.is_empty()))
             || (doc.schema < 4 && (!doc.density.is_empty() || !doc.lightmap.is_empty()))
             || (doc.schema == 2 && (doc.render.is_some() || !doc.worldgen.is_empty()))
@@ -220,6 +225,13 @@ impl Pending {
                 return Err("invalid density id".into());
             }
         }
+        for (key, (src, x, z, ..)) in &doc.warped_noise {
+            if !(key.starts_with("minecraft:") || key.starts_with("nclr_runtime:"))
+                || ![key, src, x, z].into_iter().all(|id| valid_id(id))
+            {
+                return Err("invalid warp identifier".into());
+            }
+        }
         for (key, rows) in &doc.noise_layers {
             if !valid_id(key)
                 || !(key.starts_with("minecraft:") || key.starts_with("nclr_runtime:"))
@@ -229,7 +241,8 @@ impl Pending {
             }
         }
         let algorithms = version_overlays::Algorithms::checked(doc.density, doc.lightmap)?
-            .extend(doc.noise_layers, doc.gpu_post)?;
+            .extend(doc.noise_layers, doc.gpu_post)?
+            .filters(doc.gpu_kernel, doc.warped_noise)?;
         if let Some(r) = &doc.render {
             if ![r.distance, r.sky, r.cloud]
                 .iter()
@@ -324,10 +337,16 @@ impl Pending {
                 layouts.add_modern(p.wire, &p.incoming_swaps, &p.outgoing_swaps)?;
             }
             if let Some(mode) = &p.framing {
-                if doc.schema != 5 {
+                if doc.schema < 5 {
                     return Err("framing requires ABI 5".into());
                 }
                 layouts.framing(p.wire, mode)?;
+            }
+            if let Some((codec, level)) = &p.compression {
+                if doc.schema != 6 {
+                    return Err("compression requires ABI 6".into());
+                }
+                layouts.set_compression(p.wire, codec, *level)?;
             }
             if fields {
                 layouts.fields(
@@ -362,7 +381,9 @@ impl Pending {
     pub fn read(path: &Path) -> Result<Option<Self>, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-        let abi = if path.ends_with("runtime-v5.hmod") {
+        let abi = if path.ends_with("runtime-v6.hmod") {
+            6
+        } else if path.ends_with("runtime-v5.hmod") {
             5
         } else if path.ends_with("runtime-v4.hmod") {
             4
@@ -373,7 +394,9 @@ impl Pending {
         } else {
             1
         };
-        let entry = if abi == 5 {
+        let entry = if abi == 6 {
+            "assets/nclr_runtime/runtime-v6.json"
+        } else if abi == 5 {
             "assets/nclr_runtime/runtime-v5.json"
         } else if abi == 4 {
             "assets/nclr_runtime/runtime-v4.json"

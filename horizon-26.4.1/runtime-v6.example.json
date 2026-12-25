@@ -1,0 +1,16 @@
+{
+  "schema": 6,
+  "core_protocol": 779,
+  "gpu_kernel": [0, -0.1, 0, -0.1, 1.4, -0.1, 0, -0.1, 0],
+  "worldgen": {
+    "noises": {
+      "nclr_runtime:base": {"firstOctave": -5, "amplitudes": [1, 0.5]},
+      "nclr_runtime:dx": {"firstOctave": -7, "amplitudes": [1]},
+      "nclr_runtime:dz": {"firstOctave": -6, "amplitudes": [1]}
+    }
+  },
+  "warped_noise": {
+    "minecraft:overworld": ["nclr_runtime:base", "nclr_runtime:dx", "nclr_runtime:dz", 0.25, 4, 0.02, 3, 0.5]
+  },
+  "protocols": [{"wire": 800, "same_layout_as": 779, "label": "fixture", "compression": ["zlib", 3]}]
+}
