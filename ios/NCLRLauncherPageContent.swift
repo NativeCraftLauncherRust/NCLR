@@ -38,6 +38,15 @@ final class NCLRLauncherPageContent: NSObject {
         let style = UserDefaults.standard.string(forKey: VirtualCursor.styleKey)
         return VirtualCursor.url(style == "dot" ? "dot" : "arrow")
     }
+    @objc(makeInstanceEditorWithValues:colors:action:)
+    static func makeInstanceEditor(values: [String: Any], colors: [String: UIColor],
+                                   action: @escaping (String, [String: Any]) -> Void) -> UIViewController {
+        let model = LauncherPageModel(values: values, colors: colors, action: action)
+        let host = UIHostingController(rootView: InstanceEditor(model: model))
+        host.view.backgroundColor = colors["canvas"] ?? .systemBackground
+        return host
+    }
+
     @objc static func virtualCursorPoints() -> Int { VirtualCursor.points }
 
     @objc static func resetHomeAppearance() {
@@ -199,6 +208,148 @@ private struct HomePhotoPicker: UIViewControllerRepresentable {
     }
 }
 
+private let gameSettingsSharingDescription = "同步画面、音量、游戏键位、语言、资源包和光影选择、多人游戏选项及服务器列表。资源文件和触控布局仍由各自的开关控制。"
+
+private struct InstanceEditor: View {
+    @ObservedObject var model: LauncherPageModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var profile: String
+    @State private var sharedResources: Bool
+    @State private var sharedKeymap: Bool
+    @State private var sharedGameSettings: Bool
+    @State private var icon: UIImage?
+    @State private var photos = false
+    @State private var warning = false
+    @State private var loadingIcon = false
+    @State private var iconFailed = false
+
+    init(model: LauncherPageModel) {
+        self.model = model
+        _name = State(initialValue: model.text("name"))
+        _profile = State(initialValue: model.text("profile").isEmpty ? "native26.3" : model.text("profile"))
+        _sharedResources = State(initialValue: model.flag("useSharedResources"))
+        _sharedKeymap = State(initialValue: model.flag("useSharedKeymap"))
+        _sharedGameSettings = State(initialValue: model.flag("useSharedGameSettings"))
+        _icon = State(initialValue: model.values["icon"] as? UIImage)
+    }
+
+    private var editing: Bool { model.flag("editing") }
+    private var isFabric: Bool { profile.hasPrefix("fabric") }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section {
+                    HStack(spacing: 14) {
+                        Group {
+                            if let icon {
+                                Image(uiImage: icon).resizable().scaledToFill()
+                            } else {
+                                Image(systemName: "cube.fill")
+                                    .resizable().scaledToFit().padding(16)
+                                    .foregroundStyle(model.color("accent"))
+                            }
+                        }
+                        .frame(width: 68, height: 68)
+                        .background(model.color("raised"), in: RoundedRectangle(cornerRadius: 16))
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                        if loadingIcon {
+                            ProgressView()
+                        } else {
+                            Button(icon == nil ? "从图库选择图标" : "更换图标") { photos = true }
+                        }
+                    }
+                    if iconFailed {
+                        Text("无法读取图片，请重新选择。").font(.footnote).foregroundStyle(.red)
+                    }
+                    TextField("实例名称", text: $name)
+                        .textInputAutocapitalization(.sentences)
+                } header: {
+                    Text("实例")
+                }
+
+                Section("版本") {
+                    Picker("运行版本", selection: $profile) {
+                        Text(verbatim: model.text("nativeTitle")).tag("native26.3")
+                    }
+                    .pickerStyle(.menu)
+                    if isFabric {
+                        Label("仅支持多人游戏，JAR 转换效果无法预测，请谨慎使用。", systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                }
+
+                Section {
+                    Toggle("使用共享资源包/光影配置", isOn: $sharedResources)
+                    Toggle("使用共享按键配置", isOn: $sharedKeymap)
+                    Toggle("使用共享游戏设置", isOn: $sharedGameSettings)
+                        .accessibilityIdentifier("nclr.instance.sharedGameSettings")
+                } header: {
+                    Text("共享设置")
+                } footer: {
+                    Text(gameSettingsSharingDescription)
+                }
+            }
+            .navigationTitle(editing ? "编辑实例" : "添加实例")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(editing ? "保存" : "创建") {
+                        if isFabric && (!editing || profile != model.text("profile")) { warning = true }
+                        else { save() }
+                    }
+                    .disabled(loadingIcon || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .sheet(isPresented: $photos) {
+                HomePhotoPicker { provider in
+                    photos = false
+                    guard let provider else { return }
+                    loadingIcon = true
+                    iconFailed = false
+                    provider.loadObject(ofClass: UIImage.self) { value, _ in
+                        DispatchQueue.main.async {
+                            loadingIcon = false
+                            guard let image = value as? UIImage, min(image.size.width, image.size.height) > 0
+                            else { iconFailed = true; return }
+                            let scale = 256 / min(image.size.width, image.size.height)
+                            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+                            let format = UIGraphicsImageRendererFormat()
+                            format.scale = 1
+                            icon = UIGraphicsImageRenderer(size: CGSize(width: 256, height: 256), format: format)
+                                .image { _ in image.draw(in: CGRect(x: (256 - size.width) / 2,
+                                    y: (256 - size.height) / 2, width: size.width, height: size.height)) }
+                        }
+                    }
+                }
+            }
+            .alert("Fabric 实例提示", isPresented: $warning) {
+                Button("取消", role: .cancel) {}
+                Button(editing ? "继续保存" : "继续创建") { save() }
+            } message: {
+                Text("Fabric 实例仅支持多人游戏。Fabric JAR 转换效果无法预测，请谨慎使用。")
+            }
+        }
+        .navigationViewStyle(.stack)
+    }
+
+    private func save() {
+        model.action("saveInstance", [
+            "name": name.trimmingCharacters(in: .whitespacesAndNewlines),
+            "profile": profile,
+            "useSharedResources": sharedResources,
+            "useSharedKeymap": sharedKeymap,
+            "useSharedGameSettings": sharedGameSettings,
+            "icon": icon as Any,
+        ])
+    }
+}
+
 private struct HomeEditor: View {
     @ObservedObject var model: LauncherPageModel
     @State private var photos = false
@@ -339,6 +490,9 @@ private struct LauncherRow: Identifiable {
     let current: Bool
     let enabled: Bool
     let warning: Bool
+    let icon: UIImage?
+    let canEdit: Bool
+    let canDelete: Bool
 
     init?(_ record: [String: Any]) {
         guard let id = record["id"] as? String, let title = record["title"] as? String,
@@ -351,6 +505,25 @@ private struct LauncherRow: Identifiable {
         current = record["current"] as? Bool ?? false
         enabled = record["enabled"] as? Bool ?? false
         warning = record["warning"] as? Bool ?? false
+        icon = record["icon"] as? UIImage
+        canEdit = record["canEdit"] as? Bool ?? false
+        canDelete = record["canDelete"] as? Bool ?? false
+    }
+}
+
+private struct InstanceDropDelegate: DropDelegate {
+    let row: LauncherRow
+    @Binding var dragging: String?
+    let rows: [LauncherRow]
+    let action: (String, [String: Any]) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool { dragging != nil }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func performDrop(info: DropInfo) -> Bool {
+        defer { dragging = nil }
+        guard let from = rows.firstIndex(where: { $0.id == dragging }), from != row.index else { return false }
+        withAnimation { action("move", ["from": from, "to": row.index]) }
+        return true
     }
 }
 
@@ -936,6 +1109,8 @@ private struct VirtualCursorOptions: View {
 private struct LauncherPage: View {
     let page: String
     @ObservedObject var model: LauncherPageModel
+    @State private var selectingMods = false
+    @State private var selectedModIDs: Set<String> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -950,7 +1125,7 @@ private struct LauncherPage: View {
 
     private var toolbarTitle: String? {
         switch page {
-        case "versions": return "版本"
+        case "versions": return "实例"
         case "mods", "pack": return model.text("title")
         case "touch": return "触控"
         default: return nil
@@ -959,22 +1134,55 @@ private struct LauncherPage: View {
 
     private func toolbarPage(title: String) -> some View {
         content
-            .navigationTitle(title)
+            .navigationTitle(selectingMods ? "已选 \(selectedModIDs.count) 项" : title)
             .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: model.rows.map(\.id)) { _ in
+                if selectingMods { endModSelection() }
+            }
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if selectingMods {
+                        Button("取消", action: endModSelection)
+                            .tint(model.color("toolbarForeground"))
+                    }
+                }
                 ToolbarItemGroup(placement: .primaryAction) {
                     switch page {
                     case "versions":
-                        toolbarButton("添加版本", symbol: "plus", action: "add")
+                        toolbarButton("添加实例", symbol: "plus", action: "add")
                     case "touch":
                         toolbarButton("编辑布局", symbol: "slider.horizontal.3", action: "edit")
+                    case "mods" where selectingMods:
+                        let allSelected = selectedModIDs.count == model.rows.count
+                        Button(allSelected ? "取消全选" : "全选") {
+                            selectedModIDs = allSelected ? [] : Set(model.rows.map(\.id))
+                        }
+                        .tint(model.color("toolbarForeground"))
+                        Button(role: .destructive) {
+                            model.action("deleteSelectedMods", ["ids": Array(selectedModIDs)])
+                        } label: {
+                            Label("删除所选模组", systemImage: "trash")
+                        }
+                        .tint(.red)
+                        .disabled(selectedModIDs.isEmpty)
+                        .accessibilityIdentifier("nclr.mods.deleteSelected")
                     default:
+                        if page == "mods" && !model.rows.isEmpty {
+                            Button("选择") { selectingMods = true }
+                                .tint(model.color("toolbarForeground"))
+                                .accessibilityIdentifier("nclr.mods.select")
+                        }
                         toolbarButton(page == "mods" ? "导入模组" : "导入",
                                       symbol: "square.and.arrow.down", action: "import")
                         toolbarButton("下载", symbol: "arrow.down.circle", action: "download")
                     }
                 }
             }
+    }
+
+    private func endModSelection() {
+        selectedModIDs.removeAll()
+        selectingMods = false
     }
 
     private func toolbarButton(_ title: String, symbol: String, action: String) -> some View {
@@ -1105,11 +1313,15 @@ private struct LauncherPage: View {
             }
             Divider()
             Button { model.action("open", ["page": 1]) } label: {
-                Label("管理版本", systemImage: "square.stack.3d.up")
+                Label("管理实例", systemImage: "square.stack.3d.up")
             }
         } label: {
             HStack(spacing: 9) {
-                if let icon = model.values["block"] as? UIImage {
+                if let custom = model.rows.first(where: { $0.current })?.icon {
+                    Image(uiImage: custom).resizable().scaledToFill()
+                        .frame(width: height * 0.65, height: height * 0.65)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                } else if let icon = model.values["block"] as? UIImage {
                     Image(uiImage: icon).resizable().interpolation(.none)
                         .frame(width: height * 0.65, height: height * 0.65)
                 } else {
@@ -1170,18 +1382,64 @@ private struct LauncherPage: View {
         .homeGlass(radius: 16, interactive: false)
     }
 
+    @State private var draggingInstance: String?
+
     private var versions: some View {
         Group {
             ForEach(model.rows) { row in
                 card {
                     HStack(spacing: 12) {
+                        Group {
+                            if let icon = row.icon {
+                                Image(uiImage: icon).resizable().scaledToFill()
+                            } else {
+                                Image(systemName: "cube.fill")
+                                    .resizable().scaledToFit().padding(9)
+                                    .foregroundStyle(model.color("accent"))
+                            }
+                        }
+                        .frame(width: 42, height: 42)
+                        .background(model.color("raised"), in: RoundedRectangle(cornerRadius: 11))
+                        .clipShape(RoundedRectangle(cornerRadius: 11))
                         rowTitle(row).padding(.vertical, 14)
                         button(row.current ? "当前" : "选择", width: 80) {
                             model.action("select", ["index": row.index])
                         }
+                        Menu {
+                            if row.canEdit {
+                                Button { model.action("edit", ["index": row.index]) } label: {
+                                    Label("编辑", systemImage: "pencil")
+                                }
+                            }
+                            if row.canDelete {
+                                Button(role: .destructive) { model.action("delete", ["index": row.index]) } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                            Button { model.action("move", ["from": row.index, "to": max(0, row.index - 1)]) } label: {
+                                Label("上移", systemImage: "arrow.up")
+                            }
+                            .disabled(row.index == 0)
+                            Button { model.action("move", ["from": row.index, "to": min(model.rows.count - 1, row.index + 1)]) } label: {
+                                Label("下移", systemImage: "arrow.down")
+                            }
+                            .disabled(row.index == model.rows.count - 1)
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.title3)
+                                .foregroundStyle(model.color("toolbarForeground"))
+                                .frame(width: 38, height: 44)
+                        }
                     }
                     .padding(.leading, 16)
                     .padding(.trailing, 14)
+                    .contentShape(Rectangle())
+                    .onDrag {
+                        draggingInstance = row.id
+                        return NSItemProvider(object: row.id as NSString)
+                    }
+                    .onDrop(of: [.text], delegate: InstanceDropDelegate(row: row, dragging: $draggingInstance,
+                                                                         rows: model.rows, action: model.action))
                 }
             }
             if model.flag("progressVisible") {
@@ -1203,8 +1461,64 @@ private struct LauncherPage: View {
         }
     }
 
+    private func resourceLabel(_ row: LauncherRow) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            text(row.title, 14, .semibold, "rowTitle")
+            text(row.detail, 10, .regular, "detail")
+            if row.warning {
+                text("版本不一致，可能不兼容", 11, .medium, "orange")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func selectableMod(_ row: LauncherRow) -> some View {
+        let selected = selectedModIDs.contains(row.id)
+        return Button {
+            if selected { selectedModIDs.remove(row.id) }
+            else { selectedModIDs.insert(row.id) }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundColor(model.color(selected ? "accent" : "detail"))
+                    .accessibilityHidden(true)
+                resourceLabel(row)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(minHeight: 68)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private var resources: some View {
         Group {
+            if page == "mods", !selectingMods, !model.text("javaProfile").isEmpty {
+                card {
+                    Button {
+                        model.action("semantic", [:])
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "doc.text.magnifyingglass")
+                                .font(.title2)
+                                .foregroundColor(model.color("accent"))
+                            VStack(alignment: .leading, spacing: 4) {
+                                text("模组转换报告", 15, .semibold, "title")
+                                text("Fabric " + model.text("javaProfile") + " · 本机分析与可选 AI 辅助", 12, .regular, "detail")
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundColor(model.color("detail"))
+                        }
+                        .contentShape(Rectangle())
+                        .padding(16)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("fabric.semantic.report")
+                }
+            }
             if !model.text("refusals").isEmpty {
                 card {
                     VStack(alignment: .leading, spacing: 5) {
@@ -1226,48 +1540,49 @@ private struct LauncherPage: View {
             }
             ForEach(model.rows) { row in
                 card {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            text(row.title, 14, .semibold, "rowTitle")
-                            text(row.detail, 10, .regular, "detail")
-                            if row.warning {
-                                text("版本不一致，可能不兼容", 11, .medium, "orange")
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        if page == "mods" || page == "pack" {
-                            if page == "mods" {
-                                Toggle(row.title, isOn: Binding(get: { row.enabled }, set: { enabled in
-                                    model.action("toggle", ["index": row.index, "enabled": enabled])
-                                }))
-                                .labelsHidden()
-                                .fixedSize()
-                            }
-                            Menu {
-                                if page == "mods" {
-                                    Button {
-                                        model.action("details", ["index": row.index])
-                                    } label: {
-                                        Label("详情", systemImage: "info.circle")
-                                    }
-                                }
-                                Button(role: .destructive) {
-                                    model.action("delete", ["index": row.index, "id": row.id])
-                                } label: {
-                                    Label("删除", systemImage: "trash")
-                                }
-                            } label: {
-                                Image(systemName: "ellipsis")
-                                    .frame(width: 44, height: 44)
-                            }
-                            .accessibilityLabel("管理 " + row.title)
-                        }
+                    if selectingMods {
+                        selectableMod(row)
+                    } else {
+                        resourceControls(row)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
                 }
             }
         }
+    }
+
+    private func resourceControls(_ row: LauncherRow) -> some View {
+        HStack(spacing: 12) {
+            resourceLabel(row)
+            if page == "mods" || page == "pack" {
+                if page == "mods" {
+                    Toggle(row.title, isOn: Binding(get: { row.enabled }, set: { enabled in
+                        model.action("toggle", ["index": row.index, "enabled": enabled])
+                    }))
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                Menu {
+                    if page == "mods" {
+                        Button {
+                            model.action("details", ["index": row.index])
+                        } label: {
+                            Label("详情", systemImage: "info.circle")
+                        }
+                    }
+                    Button(role: .destructive) {
+                        model.action("delete", ["index": row.index, "id": row.id])
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("管理 " + row.title)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
     private func touch(width: CGFloat) -> some View {
@@ -1416,10 +1731,17 @@ private struct LauncherPage: View {
                 text("同时下载 1–64 个资源文件，默认 64 路。修改后于下一次资源下载生效。", 11, .regular, "subdued")
             }
             settingsCard(spacing: 7) {
+                eyebrow("当前实例 · " + model.text("instanceName"))
+                inputHeader("使用共享游戏设置", icon: "slider.horizontal.3") {
+                    control("sharedGameSettings", intrinsic: true)
+                }
+                text(gameSettingsSharingDescription + "下次启动游戏时生效。", 12, .regular, "body")
+            }
+            settingsCard(spacing: 7) {
                 inputHeader("更多版本联机", icon: "network") {
                     control("moreServerVersions", intrinsic: true)
                 }
-                text("自动识别 Java 版服务器协议，也可以在多人游戏中手动指定。旧版本兼容仍在测试中。关闭后只使用 26.3 协议，保留每个服务器的设置。", 12, .regular, "body")
+                text("Native26.3 可自动识别或手动指定服务器协议。关闭后使用 26.3 并保留每个服务器的设置。Fabric 实例始终使用所选版本的协议。", 12, .regular, "body")
             }
             settingsCard(spacing: 7) {
                 settingValue("WASM 模组内存", "wasmValue")

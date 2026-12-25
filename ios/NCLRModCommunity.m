@@ -202,7 +202,7 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
 
 - (NSDictionary *)invoke:(NSDictionary *)request {
     void *engine = NCLRFrameworkForHome(self.home);
-    if (!engine && [self.home.lastPathComponent isEqual:@"NCLR-26.4.1"])
+    if (!engine && [self.home.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent.lastPathComponent isEqual:@"NCLR-26.4.1"])
         return @{@"error": @"对应的游戏引擎不可用"};
     serviceEngine = engine;
     servicePinned = YES;
