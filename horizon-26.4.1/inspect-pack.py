@@ -91,6 +91,11 @@ def ident(value):
     return (type(value) is str and len(value) <= 128 and re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_./-]+", value)
             and not set(value.split(":")[1].split("/")) & {"", ".", ".."})
 
+def path(value):
+    return (type(value) is str and 0 < len(value) <= 512
+            and len(value.split(".")) <= 8
+            and all(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", part) for part in value.split(".")))
+
 
 def noise(value):
     count = value.get("octave_count", 1)
@@ -375,13 +380,28 @@ def validate(data):
     v4 = doc.get("schema") in (4, 5, 6, 7, 8, 9, 10, 11)
     v5 = doc.get("schema") in (5, 6, 7, 8, 9, 10, 11)
     v6 = doc.get("schema") in (6, 7, 8, 9, 10, 11)
-    extra = {"worldgen", "render", "saved_tick_aliases"} if v3 else set()
+    extra = {"worldgen", "render", "saved_tick_aliases", "nbt_transforms"} if v3 else set()
     saved = doc.get("saved_tick_aliases", {})
     require(type(saved) is dict and len(saved) <= 2, "saved tick aliases")
     for registry, aliases in saved.items():
         require(registry in ("minecraft:block", "minecraft:fluid") and type(aliases) is dict
                 and len(aliases) <= 4096 and all(ident(a) and ident(b) and a != b
                 for a, b in aliases.items()), "saved tick alias")
+    transforms = doc.get("nbt_transforms", [])
+    require(type(transforms) is list and len(transforms) <= 128, "NBT transforms")
+    for transform in transforms:
+        require(type(transform) is dict and transform.keys() <= {"scope", "name", "read", "write"}
+                and transform.get("scope") == "world_saved_data"
+                and type(transform.get("name")) is str and 0 < len(transform["name"]) <= 128,
+                "NBT transform profile")
+        for side in ("read", "write"):
+            rows = transform.get(side, [])
+            require(type(rows) is list and len(rows) <= 64, "NBT transform operations")
+            for op in rows:
+                require(type(op) is dict and op.keys() == {"from", "to", "type"}
+                        and path(op["from"]) and path(op["to"])
+                        and op["type"] in ("rename", "int_to_long", "long_to_int_checked", "string_to_string"),
+                        "NBT transform operation")
     network = {"incoming_fields", "outgoing_fields", "registry_aliases"} if v3 else set()
     if v4:
         extra.update(("density", "lightmap"))

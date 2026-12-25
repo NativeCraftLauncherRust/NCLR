@@ -7,6 +7,7 @@ use std::{collections::BTreeMap, io::Read, path::Path, sync::OnceLock};
 
 use horizon_protocol::adapter::pre_config::pack_layouts::Fields;
 use horizon_world::worldgen::version_overlays::{self, Bundles};
+use horizon_core::nbt::{Compound, JavaString, Tag};
 
 #[path = "registry_snapshot.rs"]
 mod registry_aliases;
@@ -29,6 +30,79 @@ pub fn saved_tick_id(registry: &str, name: &str, lookup: impl Fn(&str) -> Option
         ACTIVE.get().and_then(|p| p.saved_tick_aliases.get(registry)), name, lookup,
     )
 }
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NbtTransform {
+    pub scope: String,
+    pub name: String,
+    #[serde(default)]
+    pub read: Vec<NbtOp>,
+    #[serde(default)]
+    pub write: Vec<NbtOp>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NbtOp {
+    pub from: String,
+    pub to: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
+fn valid_nbt_path(path: &str) -> bool {
+    let parts: Vec<_> = path.split('.').collect();
+    !path.is_empty() && parts.len() <= 8 && parts.iter().all(|p| {
+        !p.is_empty() && p.len() <= 64 && p.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+    })
+}
+
+fn nbt_parent<'a>(root: &'a mut Tag, path: &str) -> Option<(&'a mut Compound, JavaString)> {
+    let mut parts = path.split('.').peekable();
+    let leaf = JavaString::from(parts.next_back()?);
+    let mut node = root;
+    for part in parts {
+        node = match node {
+            Tag::Compound(map) => map.get_mut(part)?,
+            _ => return None,
+        };
+    }
+    match node { Tag::Compound(map) => Some((map, leaf)), _ => None }
+}
+
+fn apply_nbt_ops(root: &mut Tag, ops: &[NbtOp]) -> Result<(), String> {
+    if ops.len() > 64 { return Err("too many NBT transform operations".into()); }
+    for op in ops {
+        if !valid_nbt_path(&op.from) || !valid_nbt_path(&op.to) { return Err("invalid NBT transform path".into()); }
+        if !matches!(op.kind.as_str(), "rename" | "int_to_long" | "long_to_int_checked" | "string_to_string") {
+            return Err("unsupported NBT transform type".into());
+        }
+        let value = nbt_parent(root, &op.from).and_then(|(map, key)| map.remove(&key));
+        let Some(value) = value else { continue };
+        let value = match op.kind.as_str() {
+            "rename" => value,
+            "int_to_long" => match value { Tag::Int(v) => Tag::Long(i64::from(v)), _ => return Err("NBT int_to_long type mismatch".into()) },
+            "long_to_int_checked" => match value { Tag::Long(v) if i32::try_from(v).is_ok() => Tag::Int(v as i32), _ => return Err("NBT long_to_int_checked overflow or type mismatch".into()) },
+            "string_to_string" => match value { Tag::String(v) => Tag::String(v), _ => return Err("NBT string type mismatch".into()) },
+            _ => unreachable!(),
+        };
+        let Some((map, key)) = nbt_parent(root, &op.to) else { return Err("NBT transform destination missing".into()) };
+        map.insert(key, value);
+    }
+    Ok(())
+}
+
+fn apply_nbt_transform(name: &str, data: Tag, write: bool) -> Tag {
+    let Some(profile) = ACTIVE.get() else { return data };
+    let Some(spec) = profile.nbt_transforms.iter().find(|t| t.scope == "world_saved_data" && t.name == name) else { return data };
+    let mut candidate = data.clone();
+    let ops = if write { &spec.write } else { &spec.read };
+    if apply_nbt_ops(&mut candidate, ops).is_ok() { candidate } else { data }
+}
+
+pub fn transform_saved_data_read(name: &str, data: Tag) -> Tag { apply_nbt_transform(name, data, false) }
+pub fn transform_saved_data_write(name: &str, data: Tag) -> Tag { apply_nbt_transform(name, data, true) }
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Render {
@@ -97,6 +171,8 @@ struct Document {
     core_protocol: i32,
     #[serde(default)]
     saved_tick_aliases: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default)]
+    nbt_transforms: Vec<NbtTransform>,
     #[serde(default)]
     gameplay: Gameplay,
     #[serde(default)]
@@ -221,6 +297,7 @@ pub fn evaluate(name: &str, base: f64, args: [f64; 4], limit: f64) -> f64 {
 #[derive(Default)]
 struct Profile {
     saved_tick_aliases: BTreeMap<String, BTreeMap<String, String>>,
+    nbt_transforms: Vec<NbtTransform>,
     names: Vec<String>,
     dispatch: Option<Dispatch>,
     render: Option<Render>,
@@ -301,6 +378,16 @@ impl Pending {
             {
                 return Err("invalid saved tick aliases".into());
             }
+        }
+        if doc.nbt_transforms.len() > 128 || doc.nbt_transforms.iter().any(|t| {
+            t.scope != "world_saved_data" || t.name.is_empty() || t.name.len() > 128
+                || t.read.len() > 64 || t.write.len() > 64
+                || t.read.iter().chain(t.write.iter()).any(|op| {
+                    !valid_nbt_path(&op.from) || !valid_nbt_path(&op.to)
+                        || !matches!(op.kind.as_str(), "rename" | "int_to_long" | "long_to_int_checked" | "string_to_string")
+                })
+        }) {
+            return Err("invalid NBT transforms".into());
         }
         for (key, chain) in &doc.density {
             if !valid_id(key)
@@ -501,6 +588,7 @@ impl Pending {
             Profile {
                 names: doc.logic_hooks,
                 saved_tick_aliases: doc.saved_tick_aliases,
+                nbt_transforms: doc.nbt_transforms,
                 dispatch: None,
                 render: doc.render,
                 gameplay: doc.gameplay,

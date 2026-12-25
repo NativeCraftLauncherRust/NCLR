@@ -1,0 +1,15 @@
+--- a/crates/horizon-client/src/save/saved_data.rs
++++ b/crates/horizon-client/src/save/saved_data.rs
+@@ -45,7 +45,7 @@ pub(super) fn read_saved_data(world: &Path, name: &str) -> Option<Tag> {
+         Tag::Compound(map) => map.remove(&JavaString::from("data")),
+         _ => None,
+     };
+-    data.or_else(|| {
++    data.map(|data| crate::version_rules::transform_saved_data_read(name, data)).or_else(|| {
+         // `readSavedData` logs the file it cannot use; a missing one is quiet.
+         log::warn!("Horizon: saved data {name} has no data tag");
+         None
+@@ -64,6 +64,7 @@ pub(super) fn write_saved_data_checked(world: &Path, name: &str, data: Tag) -> crate::Result<()> {
+ pub(super) fn write_saved_data_checked(world: &Path, name: &str, data: Tag) -> crate::Result<()> {
++    let data = crate::version_rules::transform_saved_data_write(name, data);
+     write_dat(
