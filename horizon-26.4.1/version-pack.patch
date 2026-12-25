@@ -1,0 +1,90 @@
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -557,6 +557,14 @@
+ /// directory and the writable game directory. The synthetic command line is
+ /// accepted by the same parser the desktop executable uses.
+ pub fn prepare_ios(resources: PathBuf, game_dir: PathBuf) -> Result<Startup, String> {
++    prepare_ios_with_pack(resources, game_dir, None)
++}
++
++pub fn prepare_ios_with_pack(
++    resources: PathBuf,
++    game_dir: PathBuf,
++    version_pack: Option<PathBuf>,
++) -> Result<Startup, String> {
+     #[cfg(target_os = "ios")]
+     horizon_threads::ios_memory::start();
+     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+@@ -567,8 +575,14 @@
+         .arg("--game-dir")
+         .arg(game_dir)
+         .arg("--no-pause");
+-    let launch =
++    let mut launch =
+         LaunchArguments::for_command(&command).map_err(|error| error.to_string())?;
++    if let Some(path) = version_pack {
++        if !path.is_absolute() || !path.ends_with("runtime.hmod") || !path.is_file() {
++            return Err("NCLR version pack unavailable".into());
++        }
++        launch.context.dev_mods.push(path);
++    }
+     let options = game::Options::validate(launch.clone())
+         .map_err(|error| error.to_string())?
+         .ok_or_else(|| "iOS startup cannot use --help".to_owned())?;
+--- a/crates/horizon-ios/src/lib.rs
++++ b/crates/horizon-ios/src/lib.rs
+@@ -595,23 +595,42 @@
+ /// `game_dir` must be writable (the app's Documents directory).
+ #[unsafe(no_mangle)]
+ pub extern "C" fn horizon_ios_run(resources: *const c_char, game_dir: *const c_char) -> i32 {
++    nclr_run_version_pack_v1(resources, game_dir, std::ptr::null())
++}
++
++/// Optional extension. The caller verifies the signed descriptor and payload
++/// before passing the immutable local path. No process-wide pack selection.
++#[unsafe(no_mangle)]
++pub extern "C" fn nclr_run_version_pack_v1(
++    resources: *const c_char,
++    game_dir: *const c_char,
++    pack: *const c_char,
++) -> i32 {
+     if resources.is_null() || game_dir.is_null() {
+         return 2;
+     }
+     #[cfg(target_os = "ios")]
+     {
+-        horizon_guest_stack::run_ios_main(|| run_engine(resources, game_dir)).unwrap_or_else(|error| {
++        horizon_guest_stack::run_ios_main(|| run_engine(resources, game_dir, pack)).unwrap_or_else(|error| {
+             eprintln!("Horizon: iOS main stack unavailable: {error}");
+             5
+         })
+     }
+     #[cfg(not(target_os = "ios"))]
+-    run_engine(resources, game_dir)
++    run_engine(resources, game_dir, pack)
+ }
+ 
+ // Keep the startup frame off the host stack even with release LTO.
+ #[inline(never)]
+-fn run_engine(resources: *const c_char, game_dir: *const c_char) -> i32 {
++fn run_engine(resources: *const c_char, game_dir: *const c_char, pack: *const c_char) -> i32 {
++    let version_pack = if pack.is_null() {
++        None
++    } else {
++        match unsafe { CStr::from_ptr(pack) }.to_str() {
++            Ok(path) => Some(PathBuf::from(path)),
++            Err(_) => return 4,
++        }
++    };
+     let resources = match unsafe { CStr::from_ptr(resources) }.to_str() {
+         Ok(path) => PathBuf::from(path),
+         Err(_) => return 2,
+@@ -630,7 +649,7 @@
+         eprintln!("Horizon: cannot enter game directory: {error}");
+         return 4;
+     }
+-    let startup = match horizon_client::entry::prepare_ios(resources, game_dir) {
++    let startup = match horizon_client::entry::prepare_ios_with_pack(resources, game_dir, version_pack) {
+         Ok(startup) => startup,
+         Err(error) => {
+             eprintln!("Horizon: {error}");

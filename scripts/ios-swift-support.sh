@@ -68,7 +68,7 @@ nclr_compile_ios_sources() {
             swift_sources+=("$ROOT/ios/NCLRAccountSheets.swift")
         fi
         if grep -Fq '#import "NCLRDownloadCenter.h"' "$source"; then
-            swift_sources+=("$ROOT/ios/NCLRDownloadCenter.swift")
+            swift_sources+=("$ROOT/ios/NCLRDownloadCenter.swift" "$ROOT/ios/NCLRVersionPacks.swift")
         fi
         xcrun --sdk "$SDK_NAME" swiftc \
             -sdk "$SDK" -target "$IOS_TARGET" \

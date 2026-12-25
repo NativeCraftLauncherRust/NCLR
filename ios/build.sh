@@ -105,6 +105,7 @@ if [ -n "${NCLR_264_STATIC_LIB:-}" ]; then
     sed -n 's/^            "\([a-zA-Z0-9_]*\)",$/_\1/p' "$MAIN_SOURCE" | grep -E '^_(horizon_ios_|nclr_community_|nclr_direct_)' | sort -u > "$OUT/engine264.exports"
     test "$(wc -l < "$OUT/engine264.exports" | tr -d ' ')" = 51
     echo _nclr_bind_host >> "$OUT/engine264.exports"
+    echo _nclr_run_version_pack_v1 >> "$OUT/engine264.exports"
     xcrun --sdk "$SDK_NAME" clang -target "$IOS_TARGET" -isysroot "$SDK" -dynamiclib "$ROOT/ios/engine_host.c" \
         -Wl,-install_name,@rpath/Horizon264.framework/Horizon264 \
         -Wl,-exported_symbols_list,"$OUT/engine264.exports" \

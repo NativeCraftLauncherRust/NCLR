@@ -4,6 +4,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class NCLRAccountPalette;
 
+@interface NCLRVersionPacks : NSObject
++ (nullable NSString *)verifiedPath:(NSString *)hash;
++ (void)chooseFrom:(UIViewController *)owner completion:(void (^)(NSString *version, NSString *hash))completion;
+@end
+
 @interface NCLRDownloadCenterController : UIViewController
 - (instancetype)initWithGameHome:(NSString *)gameHome
                      resourceHome:(nullable NSString *)resourceHome

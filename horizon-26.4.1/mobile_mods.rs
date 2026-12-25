@@ -39,6 +39,18 @@ fn load_mobile_mods(
         })
         .collect();
         let code: std::collections::HashSet<_> = wasm.mods.iter().map(|m| m.fields().id).collect();
+        // Explicit iOS version modules are mandatory. Never open an existing
+        // world if its module was disabled, refused, duplicated or failed init.
+        for path in &launch.context.dev_mods {
+            let required = selected.iter().find(|p| &p.path == path)
+                .ok_or_else(|| "Required version pack not admitted".to_owned())?;
+            let manifest = &required.package.manifest;
+            if manifest.wasm.is_none() || !code.contains(manifest.id.as_str())
+                || selected.iter().filter(|p| p.package.manifest.id == manifest.id).count() != 1
+            {
+                return Err(format!("Required version module unavailable: {}", manifest.id));
+            }
+        }
         let manifests: Vec<_> = wasm
             .manifests
             .iter()

@@ -16,6 +16,19 @@
 
 website/download/engines/ 下两个 JSON 供网站维护者按原始字节部署到 https://nclauncher.top/download/engines/ 。文件已按 SHA-256 固定，必须禁用自动重排和换行转换。它们仅包含对应版本的 Mojang 元数据地址、摘要、协议号与模组 ABI。选择器可下载校验该配置，也可走内置的 Mojang 清单路径。游戏资源仍由原资源准备链下载。未实现运行从网站下载的原生二进制。只装过旧单引擎包的用户必须先安装一次双引擎版。
 
+## 官网版本包 v1（开发中）
+
+在 26.4.1 的实例管理中选择“新增”再选择“从 NCLR 官网下载版本包”。仅导出 nclr_run_version_pack_v1 的核心提供此入口。原生实例仍使用原有启动入口。版本包通过独立参数加入 Horizon 的 WASM 和内容加载流程，包内模组必须成功载入。拒绝加载或初始化失败时禁止进入游戏。此功能尚未通过设备验证。
+
+v1 使用现有 26.4.1 资源、协议 779、存档格式和模组 ABI 1。版本包是包含行为和内容的 .hmod。版本标签仅用于展示，不能更改协议号、原生渲染或存档格式。新版本需要将变化逐项实现为模块，并验证行为、存档和旧模组后才能发布。
+
+官网目录为 https://nclauncher.top/download/engines/v1/ 。发布工具读取已有的 .hmod 和离线 Ed25519 PEM，检查与 Info-launcher.plist 的注册表公钥匹配，仅在本地生成文件。私钥不要放入仓库或站点目录。
+
+    node horizon-26.4.1/version-packs.mjs --self-test
+    node horizon-26.4.1/version-packs.mjs 1 /secure/release.pem /staging/v1 26.4.1-test /artifacts/runtime.hmod
+
+每次发布递增 revision，传入完整版本列表，每个版本由标签和包路径两个参数组成。先部署按 SHA-256 命名的 .hmod，最后部署 catalog.json。目录载荷按原始字节添加专用签名前缀，签名和载荷采用标准 Base64。客户端限制目录 128 KiB、64 个版本，每包最多 64 MiB。旧包保留在 Application Support 内，启动时重新验证已保存的签名、摘要和实例绑定。下载新摘要会创建独立实例，同一摘要选回已有实例。已加载的核心仍有单会话限制。切换同一核心的不同模块可能需要重开应用。
+
 ## 本地复现
 
 使用本开发分支和独立的干净 Horizon 工作树。脚本只修改 Horizon 工作树。脚本使用 Python 3.10 或更新版本和 Git。

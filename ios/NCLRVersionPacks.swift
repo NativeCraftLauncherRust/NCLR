@@ -1,0 +1,149 @@
+import Foundation
+import CryptoKit
+import UIKit
+
+// Version packs are signed WASM/content packages. They never supply native code.
+@objc(NCLRVersionPacks)
+final class NCLRVersionPacks: NSObject {
+    struct Envelope: Codable { let payload, signature: String }
+    struct Catalog: Codable { let schema, revision: Int; let releases: [Release] }
+    struct Release: Codable {
+        let version, core, sha256: String
+        let size, modABI, runtimeABI, wireProtocol: Int
+        let requires: [String]
+
+        var compatible: Bool {
+            core == "26.4.1" && wireProtocol == 779 && runtimeABI == 1 && modABI == 1 &&
+            requires.allSatisfy { ["wasm-hmod-v1", "content-v1"].contains($0) }
+        }
+    }
+    enum Failure: LocalizedError {
+        case invalid, network
+        var errorDescription: String? {
+            switch self {
+            case .invalid: return "版本包签名、内容或版本信息无效，已保留原实例。"
+            case .network: return "无法获取官网版本包，请稍后重试。"
+            }
+        }
+    }
+    private static let endpoint = "https://nclauncher.top/download/engines/v1/"
+    private static let limit = 64 * 1024 * 1024
+    private static var root: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("NCLRVersionPacks/v1", isDirectory: true)
+    }
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+    private static func validDigest(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+    private static func verify(_ bytes: Data) throws -> Catalog {
+        let envelope = try JSONDecoder().decode(Envelope.self, from: bytes)
+        guard let encoded = Bundle.main.object(forInfoDictionaryKey: "NCLRCommunityRegistryPublicKey") as? String,
+              let rawKey = Data(base64Encoded: encoded.replacingOccurrences(of: "-", with: "+")
+                .replacingOccurrences(of: "_", with: "/") + "="),
+              let payload = Data(base64Encoded: envelope.payload),
+              let signature = Data(base64Encoded: envelope.signature),
+              try Curve25519.Signing.PublicKey(rawRepresentation: rawKey)
+                .isValidSignature(signature, for: Data("NCLR/version-packs/v1\n".utf8) + payload)
+        else { throw Failure.invalid }
+        let catalog = try JSONDecoder().decode(Catalog.self, from: payload)
+        guard catalog.schema == 1, catalog.revision > 0, catalog.releases.count <= 64,
+              Set(catalog.releases.map(\.sha256)).count == catalog.releases.count,
+              Set(catalog.releases.map(\.version)).count == catalog.releases.count,
+              catalog.releases.allSatisfy({ validDigest($0.sha256) && (1...limit).contains($0.size) &&
+                $0.version.range(of: #"\A[0-9][0-9A-Za-z._-]{0,39}\z"#, options: .regularExpression) != nil })
+        else { throw Failure.invalid }
+        return catalog
+    }
+    private static func fetch(_ file: String, maximum: Int) async throws -> Data {
+        guard let url = URL(string: endpoint + file) else { throw Failure.invalid }
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        let (stream, response) = try await URLSession.shared.bytes(for: request)
+        guard response.url == url, (response as? HTTPURLResponse)?.statusCode == 200,
+              response.expectedContentLength <= Int64(maximum) else { throw Failure.network }
+        var data = Data()
+        for try await byte in stream {
+            guard data.count < maximum else { throw Failure.invalid }
+            data.append(byte)
+        }
+        return data
+    }
+    private static func save(_ index: Data, _ pack: Data, _ release: Release) throws {
+        guard pack.count == release.size, digest(pack) == release.sha256 else { throw Failure.invalid }
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let dir = root.appendingPathComponent(release.sha256, isDirectory: true)
+        let tmp = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: tmp) }
+        try pack.write(to: tmp.appendingPathComponent("runtime.hmod"))
+        try index.write(to: tmp.appendingPathComponent("catalog.json"))
+        if fm.fileExists(atPath: dir.path) {
+            _ = try fm.replaceItemAt(dir, withItemAt: tmp)
+        } else {
+            try fm.moveItem(at: tmp, to: dir)
+        }
+    }
+    @objc(verifiedPath:)
+    static func verifiedPath(_ hash: String) -> String? {
+        guard validDigest(hash) else { return nil }
+        let dir = root.appendingPathComponent(hash, isDirectory: true)
+        let path = dir.appendingPathComponent("runtime.hmod")
+        guard let data = try? Data(contentsOf: dir.appendingPathComponent("catalog.json")),
+              let catalog = try? verify(data),
+              let release = catalog.releases.first(where: { $0.sha256 == hash && $0.compatible }),
+              let bytes = try? Data(contentsOf: path, options: .mappedIfSafe),
+              bytes.count == release.size, digest(bytes) == hash else { return nil }
+        return path.path
+    }
+
+    @MainActor private static var busy = false
+    @MainActor @objc(chooseFrom:completion:)
+    static func choose(from owner: UIViewController, completion: @escaping (String, String) -> Void) {
+        guard !busy else { return }
+        busy = true
+        func alert(_ title: String, _ message: String) -> UIAlertController {
+            UIAlertController(title: title, message: message, preferredStyle: .alert)
+        }
+        func fail(_ error: Error) {
+            let box = alert("版本包不可用", error.localizedDescription)
+            box.addAction(UIAlertAction(title: "好", style: .cancel))
+            if owner.viewIfLoaded?.window != nil { owner.present(box, animated: true) }
+        }
+        Task {
+            defer { busy = false }
+            do {
+                let data = try await fetch("catalog.json", maximum: 131072)
+                let list = try verify(data)
+                let key = "NCLR.VersionPacks.revision.v1"
+                guard list.revision >= UserDefaults.standard.integer(forKey: key) else { throw Failure.invalid }
+                UserDefaults.standard.set(list.revision, forKey: key)
+                let box = alert("官网版本包", list.releases.isEmpty ? "暂无可下载版本。" :
+                    "使用 26.4.1 核心。新包创建独立实例，已安装的包将选回原实例。")
+                for release in list.releases {
+                    let title = release.version + (release.compatible ? "" : " · 需更新核心")
+                    let action = UIAlertAction(title: title, style: .default) { _ in
+                        guard !busy else { return }
+                        busy = true
+                        Task { @MainActor in
+                            defer { busy = false }
+                            do {
+                                if verifiedPath(release.sha256) == nil {
+                                    let bytes = try await fetch(release.sha256 + ".hmod", maximum: release.size)
+                                    try save(data, bytes, release)
+                                }
+                                if owner.viewIfLoaded?.window != nil { completion(release.version, release.sha256) }
+                            } catch { fail(error) }
+                        }
+                    }
+                    action.isEnabled = release.compatible
+                    box.addAction(action)
+                }
+                box.addAction(UIAlertAction(title: "取消", style: .cancel))
+                if owner.viewIfLoaded?.window != nil { owner.present(box, animated: true) }
+            } catch { fail(error) }
+        }
+    }
+}

@@ -1146,6 +1146,7 @@ static BOOL NCLRAuthCanRenewAccount(NSString *accountKey) {
 #pragma mark - Models
 
 @interface NCLRVersion : NSObject
+@property (nonatomic, copy) NSString *runtimeHash;
 @property (nonatomic, copy) NSString *identifier;
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy) NSString *gameVersion;
@@ -1168,7 +1169,7 @@ static BOOL NCLRAuthCanRenewAccount(NSString *accountKey) {
         @"gameVersion" : self.gameVersion ?: @"",
         @"loader" : self.loader ?: @"Native",
         @"installed" : @(self.installed),
-        @"storageID" : self.storageID,
+        @"storageID" : self.storageID, @"runtimeHash": self.runtimeHash ?: @"",
         @"useSharedResources" : @(self.useSharedResources),
         @"useSharedKeymap" : @(self.useSharedKeymap),
         @"useSharedGameSettings" : @(self.useSharedGameSettings),
@@ -1185,6 +1186,7 @@ static BOOL NCLRAuthCanRenewAccount(NSString *accountKey) {
     version.gameVersion = NCLRString(dictionary[@"gameVersion"]) ?: @"26.3";
     version.loader = NCLRString(dictionary[@"loader"]) ?: @"Native";
     version.installed = [dictionary[@"installed"] boolValue];
+    version.runtimeHash = dictionary[@"runtimeHash"] ? (NCLRString(dictionary[@"runtimeHash"]) ?: @"invalid") : @"";
     NSString *storageID = NCLRString(dictionary[@"storageID"]);
     version.storageID = (storageID.length && [[NSUUID alloc] initWithUUIDString:storageID])
         ? storageID : NSUUID.UUID.UUIDString;
@@ -1218,6 +1220,7 @@ extern int horizon_ios_resume_title(void);
 @end
 
 @interface NCLRGameLoading : UIViewController
+@property(nonatomic, copy) NSString *runtimePath;
 @property(nonatomic, copy) NSData *gameIdentity;
 @property(nonatomic, copy) dispatch_block_t didReturn;
 @property(nonatomic, strong) NCLRLoadingWindow *overlay;
@@ -5856,7 +5859,7 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
 - (BOOL)updateVersion:(NCLRVersion *)version name:(NSString *)name profile:(NSString *)profile
      sharedResources:(BOOL)sharedResources sharedKeymap:(BOOL)sharedKeymap sharedGameSettings:(BOOL)sharedGameSettings icon:(UIImage *)icon {
     if (!version || !NCLRValidInstanceFolder(name) ||
-        version.javaProfile || ![profile isEqual:@"native26.3"]) return NO;
+        version.javaProfile || ![profile isEqual:@"native"]) return NO;
     BOOL editing = [self.versions containsObject:version];
     NCLRVersion *draft = [NCLRVersion new];
     draft.identifier = [name isEqual:version.name] ? version.identifier : [self safeInstanceIdentifier:name];
@@ -7211,6 +7214,7 @@ static NSArray<NSDictionary *> *NCLRLauncherVersionRows(BOOL home) {
         BOOL current = [version.identifier isEqualToString:store.selectedVersion];
         NSString *detail = version.javaProfile
             ? [NSString stringWithFormat:@"Fabric%@ · 仅多人游戏", version.gameVersion] : ([@"Native" stringByAppendingString:NCLRLinkedGame]);
+        if (version.runtimeHash.length) detail = [detail stringByAppendingString:@" · 官网版本包"];
         if (!home) detail = [detail stringByAppendingFormat:@"\n%@ · %@ · %@",
             version.useSharedResources ? @"共享资源" : @"独立资源",
             version.useSharedKeymap ? @"共享按键" : @"独立按键",
@@ -7585,7 +7589,7 @@ static NSData *NCLRGameIdentity(NSDictionary *account, NSString *token) {
         }
     }
     NCLRVersion *instance = NCLRStore.shared.selected;
-    NSArray *values = @[instance.storageID, instance.identifier, instance.loader, instance.gameVersion,
+    NSArray *values = @[instance.storageID, instance.runtimeHash ?: @"", instance.identifier, instance.loader, instance.gameVersion,
                         @(instance.useSharedResources), @(instance.useSharedKeymap), @(instance.useSharedGameSettings), mods, NCLRReadModSwitches(NCLRModSwitchesPath()),
                         @(NCLRGuestStackMiB()), @(NCLRWasmMemoryMib()), @(NCLRReadCallBudget()),
                         NCLRActiveTouchController(), @(NCLRMoreServerVersionsEnabled()),
@@ -7843,7 +7847,14 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     snprintf(limitMiB, sizeof limitMiB, "%.0f", terrainLimit);
     setenv("NCLR_PHYSICAL_MIB", physicalMiB, 1);
     setenv("NCLR_LIMIT_MIB", limitMiB, 1);
-    int result = horizon_ios_run(resources.UTF8String, game.UTF8String);
+    int result;
+    if (loading.runtimePath.length) {
+        typedef int (*RunPack)(const char *, const char *, const char *);
+        RunPack run = (RunPack)NCLREngineSymbol("nclr_run_version_pack_v1", NULL);
+        result = run ? run(resources.UTF8String, game.UTF8String, loading.runtimePath.fileSystemRepresentation) : 4;
+    } else {
+        result = horizon_ios_run(resources.UTF8String, game.UTF8String);
+    }
     [cadence.loading dismissLoading];
     cadence.loading = nil;
     unsetenv("NCLR_PHYSICAL_MIB");
@@ -8231,6 +8242,22 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         return;
     }
 
+    NCLRVersion *selectedRuntime = NCLRStore.shared.selected;
+    NSString *binding = [NCLRStore.shared.instanceDirectory stringByAppendingPathComponent:@".nclr-version-pack"];
+    if (selectedRuntime.runtimeHash.length || [files fileExistsAtPath:binding]) {
+        NSString *record = [NSString stringWithContentsOfFile:binding encoding:NSUTF8StringEncoding error:nil];
+        if (!selectedRuntime.runtimeHash.length || ![record isEqual:selectedRuntime.runtimeHash]) {
+            [self showLaunchError:@"实例与版本包记录不一致，已停止启动以保护存档。"];
+            return;
+        }
+    }
+    NSString *runtimePath = nil;
+    if (selectedRuntime.runtimeHash.length) {
+        if (!NCLREngineSymbol("nclr_run_version_pack_v1", NULL) || !(runtimePath = [NCLRVersionPacks verifiedPath:selectedRuntime.runtimeHash])) {
+            [self showLaunchError:@"版本包缺失、损坏或与当前核心不兼容。请重新下载对应版本包。"];
+            return;
+        }
+    }
     NSData *identity = NCLRGameIdentity(account, token);
     if (NCLRActiveGame) {
         NSString *home = NCLRStore.shared.instanceDirectory;
@@ -8334,6 +8361,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     UIWindow *window = self.view.window;
     NCLRGameLoading *loading = [NCLRGameLoading new];
     loading.gameIdentity = identity;
+    loading.runtimePath = runtimePath;
     __weak typeof(self) weakHome = self;
     loading.didReturn = ^{
         NCLRHomeController *home = weakHome;
@@ -8345,7 +8373,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     [loading presentInScene:window.windowScene];
     [loading afterFirstFrame:^{
         self.launchScheduled = NO;
-        if (!loading.overlay || !window.windowScene || self.viewIfLoaded.window != window ||
+        if (selectedRuntime != NCLRStore.shared.selected || !loading.overlay || !window.windowScene || self.viewIfLoaded.window != window ||
             window.windowScene.activationState != UISceneActivationStateForegroundActive) {
             [loading dismissLoading];
             [NCLRStore.shared captureSharedSettings];
@@ -8446,7 +8474,49 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 }
 
 - (void)addVersion {
-    [self presentInstanceEditor:nil];
+    if (!NCLREngineSymbol("nclr_run_version_pack_v1", NULL)) { [self presentInstanceEditor:nil]; return; }
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"新建实例"
+        message:@"官网版本包使用当前核心提供的游戏功能。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [menu addAction:[UIAlertAction actionWithTitle:@"普通实例" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { [self presentInstanceEditor:nil]; }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"从 NCLR 官网下载版本包" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) {
+            NCLRStore *store = NCLRStore.shared;
+            [NCLRVersionPacks chooseFrom:self completion:^(NSString *label, NSString *hash) {
+                if (!NCLRSlot || store != NCLRStore.shared || !self.viewIfLoaded.window) return;
+                if (NCLRResourcePreparer.shared.preparing || atomic_load(&NCLRGameRunning)) {
+                    [self showInstanceError:@"请等待游戏或资源准备结束后重试。"];
+                    return;
+                }
+                NCLRVersion *item = nil;
+                for (NCLRVersion *candidate in store.versions) {
+                    if ([candidate.runtimeHash isEqual:hash]) { item = candidate; break; }
+                }
+                BOOL creating = !item;
+                if (creating) {
+                    item = [NCLRVersion new];
+                    item.storageID = NSUUID.UUID.UUIDString;
+                    item.runtimeHash = hash;
+                    if (![store updateVersion:item name:[@"NCLR " stringByAppendingString:label]
+                        profile:@"native" sharedResources:NO sharedKeymap:NO sharedGameSettings:NO icon:nil]) {
+                        [self showInstanceError:@"无法创建独立实例。"]; return;
+                    }
+                }
+                NSString *home = [store.versionsDirectory stringByAppendingPathComponent:item.identifier];
+                NSString *binding = [home stringByAppendingPathComponent:@".nclr-version-pack"];
+                NSString *prior = [NSString stringWithContentsOfFile:binding encoding:NSUTF8StringEncoding error:nil];
+                if (![store ownsInstanceDirectory:item] || (prior && ![prior isEqual:hash]) ||
+                    ![hash writeToFile:binding atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
+                    [self showInstanceError:@"无法核对版本包与实例，请检查实例目录和可用空间。"]; return;
+                }
+                if (creating) [store.versions addObject:item];
+                [store selectVersion:item];
+                [self.pageContent updateValues:@{@"rows":NCLRLauncherVersionRows(NO)}];
+            }];
+        }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:menu animated:YES completion:nil];
 }
 
 - (void)presentInstanceEditor:(NCLRVersion *)version {
@@ -8462,7 +8532,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         @"name": version.name ?: @"",
         @"nativeTitle": [@"Native" stringByAppendingString:NCLRLinkedGame],
         @"profile": version.javaProfile.length ? [NSString stringWithFormat:@"fabric%@", version.javaProfile]
-                                                : @"native26.3",
+                                                : @"native",
         @"useSharedResources": @(version ? version.useSharedResources : YES),
         @"useSharedKeymap": @(version ? version.useSharedKeymap : YES),
         @"useSharedGameSettings": @(version.useSharedGameSettings),
@@ -8508,7 +8578,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 - (void)saveInstance:(NSDictionary *)values editing:(NCLRVersion *)editing {
     if (editing && ![self canModifyInstance:editing]) return;
     NSString *name = NCLRString(values[@"name"]);
-    NSString *profile = NCLRString(values[@"profile"]) ?: @"native26.3";
+    NSString *profile = NCLRString(values[@"profile"]) ?: @"native";
     BOOL sharedResources = [values[@"useSharedResources"] boolValue];
     BOOL sharedKeymap = [values[@"useSharedKeymap"] boolValue];
     BOOL sharedGameSettings = [values[@"useSharedGameSettings"] boolValue];

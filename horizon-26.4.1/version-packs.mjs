@@ -1,0 +1,77 @@
+/** Offline release tool. Takes existing packages only. Never uploads or compiles. */
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
+import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+
+const domain = Buffer.from("NCLR/version-packs/v1\n");
+const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+const message = payload => Buffer.concat([domain, payload]);
+const max = 64 * 1024 * 1024;
+function descriptor(version, bytes) {
+    assert.match(version, /^[0-9][0-9A-Za-z._-]{0,39}$/);
+    assert(bytes.length <= max && bytes.subarray(0, 4).toString("hex") === "504b0304");
+    assert(bytes.includes("horizon-mod.toml") && bytes.includes("mod.wasm"), "Expected a WASM hmod");
+    return { version, core:"26.4.1", wireProtocol:779, runtimeABI:1, modABI:1,
+        requires:["wasm-hmod-v1", "content-v1"], size:bytes.length, sha256:digest(bytes) };
+}
+function catalog(revision, releases, key) {
+    assert(Number.isSafeInteger(revision) && revision > 0);
+    assert(releases.length > 0 && releases.length <= 64);
+    for (const prop of ["version", "sha256"]) {
+        assert.equal(new Set(releases.map(r => r[prop])).size, releases.length);
+    }
+    assert.equal(key.asymmetricKeyType, "ed25519");
+    const payload = Buffer.from(JSON.stringify({schema:1, revision, releases}));
+    const signature = sign(null, message(payload), key);
+    return JSON.stringify({payload:payload.toString("base64"), signature:signature.toString("base64")});
+}
+function check(envelope, key) {
+    const {payload, signature} = JSON.parse(envelope);
+    const bytes = Buffer.from(payload, "base64");
+    assert(verify(null, message(bytes), key, Buffer.from(signature, "base64")));
+    return JSON.parse(bytes);
+}
+
+const args = process.argv.slice(2);
+if (args[0] === "--self-test") {
+    const {privateKey, publicKey} = generateKeyPairSync("ed25519");
+    const bytes = readFileSync(new URL("../fixtures/compat/87f37a-wasm-smoke.hmod", import.meta.url));
+    const r = descriptor("26.4.1-test", bytes);
+    const envelope = catalog(1, [r], privateKey);
+    assert.deepEqual(check(envelope, publicKey).releases, [r]);
+    assert.throws(() => check(envelope, generateKeyPairSync("ed25519").publicKey));
+    assert.throws(() => check(JSON.stringify({...JSON.parse(envelope), payload:"e30="}), publicKey));
+    assert.throws(() => descriptor("../bad", bytes));
+    assert.throws(() => descriptor("26.5", Buffer.from("bad")));
+    assert.throws(() => catalog(1, [r, r], privateKey));
+    assert.throws(() => catalog(0, [r], privateKey));
+    assert.notEqual(digest(bytes.subarray(1)), r.sha256);
+    console.log("PASS offline signature, integrity, input and revision checks");
+} else {
+    assert(args.length >= 5 && args.length % 2 === 1,
+        "Usage: node version-packs.mjs REVISION PRIVATE_KEY_PEM DEST VERSION FILE.hmod [VERSION FILE.hmod ...]");
+    const [revision, pem, dest, ...pairs] = args;
+    const key = createPrivateKey(readFileSync(pem));
+    const pub = createPublicKey(key);
+    const plist = readFileSync(new URL("../ios/Info-launcher.plist", import.meta.url), "utf8");
+    const trusted = plist.match(/<key>NCLRCommunityRegistryPublicKey<\/key>\s*<string>([^<]+)<\/string>/)[1];
+    assert.equal(pub.export({format:"jwk"}).x, trusted, "Unexpected release key");
+    const index = join(dest, "catalog.json");
+    if (existsSync(index)) assert(+revision > check(readFileSync(index,"utf8"), pub).revision);
+    mkdirSync(dest, {recursive:true});
+    const releases = [];
+    for (let i = 0; i < pairs.length; i += 2) {
+        const bytes = readFileSync(pairs[i+1]);
+        const r = descriptor(pairs[i], bytes);
+        const path = join(dest, r.sha256 + ".hmod");
+        if (existsSync(path)) assert.equal(digest(readFileSync(path)), r.sha256);
+        else writeFileSync(path, bytes, {flag:"wx"});
+        releases.push(r);
+    }
+    const output = catalog(+revision, releases, key);
+    check(output, pub);
+    const tmp = index + "." + process.pid;
+    writeFileSync(tmp, output, {flag:"wx"});
+    renameSync(tmp, index);
+}

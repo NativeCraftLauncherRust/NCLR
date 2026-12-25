@@ -83,6 +83,7 @@ if __name__=='__main__':
     ios=h/'crates/horizon-ios/src/lib.rs'
     ios.write_bytes(ios.read_bytes().replace(b'\r\n',b'\n'))
     run(h,'git','apply','--whitespace=nowarn',str(HERE/'ios-runtime.patch'))
+    run(h,'git','apply',str(HERE/'version-pack.patch'))
     shutil.copyfile(HERE/'mobile_mods.rs',h/'crates/horizon-ios/src/mobile_mods.rs')
     verify(h)
     for tool in ['check-media-abi.py','gen-frozen-imports.py']:

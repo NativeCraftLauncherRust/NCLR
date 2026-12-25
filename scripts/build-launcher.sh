@@ -71,7 +71,7 @@ sources = [
     root / "ios/NCLRSkyIsland.mm", root / "ios/NCLRSkyIsland.h",
     root / "ios/NCLRHomeAppearance.swift",
     root / "ios/NCLRLauncherPageContent.swift", root / "ios/NCLRLauncherPageContent.h",
-    root / "ios/NCLRDownloadCenter.swift", root / "ios/NCLRDownloadCenter.h",
+    root / "ios/NCLRDownloadCenter.swift", root / "ios/NCLRDownloadCenter.h", root / "ios/NCLRVersionPacks.swift",
     root / "ios/NCLRModCommunity.m", root / "ios/NCLRModCommunity.h",
     root / "ios/NCLRResourceCenter-Bridging.h", root / "ios/NCLRAnimatedCursor.h",
     root / "ios/NCLRResourceDownloader.m", root / "ios/NCLRResourceDownloader.h",

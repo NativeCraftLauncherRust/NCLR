@@ -227,7 +227,7 @@ private struct InstanceEditor: View {
     init(model: LauncherPageModel) {
         self.model = model
         _name = State(initialValue: model.text("name"))
-        _profile = State(initialValue: model.text("profile").isEmpty ? "native26.3" : model.text("profile"))
+        _profile = State(initialValue: model.text("profile").isEmpty ? "native" : model.text("profile"))
         _sharedResources = State(initialValue: model.flag("useSharedResources"))
         _sharedKeymap = State(initialValue: model.flag("useSharedKeymap"))
         _sharedGameSettings = State(initialValue: model.flag("useSharedGameSettings"))
@@ -271,7 +271,7 @@ private struct InstanceEditor: View {
 
                 Section("版本") {
                     Picker("运行版本", selection: $profile) {
-                        Text(verbatim: model.text("nativeTitle")).tag("native26.3")
+                        Text(verbatim: model.text("nativeTitle")).tag("native")
                     }
                     .pickerStyle(.menu)
                     if isFabric {
