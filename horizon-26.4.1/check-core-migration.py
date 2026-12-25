@@ -39,16 +39,32 @@ with tempfile.TemporaryDirectory(prefix="nclr-core-audit-") as temporary:
    raise SystemExit("Missing shared native implementation: " + row["area"])
 print("Reviewed shared native implementations:", len(rows))
 
+# The runtime and the actual network RegistryData adapter both compile this
+# shared source file. Ensure preparation installed it and the call remains live.
+prepared_registry = root / "crates/horizon-client/src/registry_snapshot.rs"
+registry_logic = shared / "registry_snapshot.rs"
+registry_runtime = root / "crates/horizon-client/src/version_rules.rs"
+registry_net = root / "crates/horizon-client/src/net.rs"
+if not registry_logic.is_file() or not prepared_registry.is_file() or "registry_snapshot.rs" not in registry_runtime.read_text(encoding="utf8"):
+ raise SystemExit("Missing shared registry snapshot logic from version runtime")
+if "apply_registry_aliases" not in registry_net.read_text(encoding="utf8"):
+ raise SystemExit("Shared registry transformation is not connected to RegistryData")
+for token in ("validates_canonical_ids", "maps_and_keeps_entry_order", "duplicate_targets_reject_atomically", "malformed_target_rejects_atomically"):
+ if token not in registry_logic.read_text(encoding="utf8"):
+  raise SystemExit("Missing shared registry regression test: " + token)
+print("Shared registry validation and alias mapping are installed on the live RegistryData path")
+
 # Registry construction and save codecs remain native, but their reviewed
 # 26.4.1 implementations must match the selected single-core source exactly.
 # This guards the prepared engine against drift without claiming these paths
 # have moved into a downloadable .nclr module.
 SOURCE = Path(__file__).resolve().parents[2] / "single-core-source"
+if not SOURCE.is_dir():
+ raise SystemExit("Missing pinned single-core source checkout: " + str(SOURCE))
 REGISTRY = {
  "crates/horizon-world/src/registry.rs": "41d51db2fe57bc23cecaa586d521d92a3a57a0b2b7765327c2cb0c83334e6e33",
  "crates/horizon-world/src/registry/snapshot.rs": "08fcd2e99d23c5288767b1b06e29b57b4c9b8b1ad2f9d579edaac90098e6bf39",
  "crates/horizon-world/src/registry/saved_cache.rs": "e1620ef07e75d265fbcd5d960ab6f3d9421b5bebb57bee32e6898c04c4a6d2ec",
- "crates/horizon-world/src/food_storage.rs": "b1ce17f2d8ef553cf19e6e915a50933e1ee692a37bdc4e1b4ff9e28189653872",
 }
 for relative, expected in REGISTRY.items():
  prepared = (root / relative).read_bytes()
@@ -56,7 +72,7 @@ for relative, expected in REGISTRY.items():
  if hashlib.sha256(prepared).hexdigest() != expected or prepared != source:
   raise SystemExit("Registry/save source differs from reviewed single-core source: " + relative)
 snapshot_tests = (root / "crates/horizon-world/src/registry/snapshot.rs").read_text(encoding="utf8")
-save_tests = (root / "crates/horizon-world/src/food_storage.rs").read_text(encoding="utf8")
+save_tests = (shared / "food_storage.rs").read_text(encoding="utf8")
 for token in ("snapshot_roundtrips_the_built_tables", "restore_rejects_beyond_the_tables"):
  if token not in snapshot_tests:
   raise SystemExit("Missing registry snapshot regression test: " + token)
@@ -66,4 +82,17 @@ for token in ("non_default_rules_round_trip_through_the_player_compound",
  if token not in save_tests:
   raise SystemExit("Missing save compatibility regression test: " + token)
 print("Reviewed registry construction/snapshot and player NBT save sources against single-core")
+shared_food = root / "crates/horizon-world/src/nclr_shared_food_storage.rs"
+if not shared_food.is_file() or hashlib.sha256(shared_food.read_bytes()).hexdigest() != "b13861f601cac9b3dd2cfa1c0ed786f732531f84c82af0d2db55aa6ef6955bb9":
+ raise SystemExit("Missing shared player NBT storage implementation")
+food_adapter = root / "crates/horizon-world/src/food_storage.rs"
+if 'include!("nclr_shared_food_storage.rs")' not in food_adapter.read_text(encoding="utf8"):
+ raise SystemExit("Shared player NBT storage is not installed in the live adapter")
+for token in ("non_default_rules_round_trip_through_the_player_compound",
+              "absent_or_malformed_rules_fall_back_to_vanilla_defaults",
+              "invalid_saved_rules_are_sanitized_when_read",
+              "default_rules_remove_a_stale_key_and_leave_the_vanilla_fields"):
+ if token not in shared_food.read_text(encoding="utf8"):
+  raise SystemExit("Missing shared player NBT compatibility regression: " + token)
+print("Shared player NBT read/write is installed with legacy-save regression coverage")
 

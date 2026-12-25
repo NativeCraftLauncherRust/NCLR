@@ -26,5 +26,12 @@
     "shared": "render_pacing.rs",
     "sha256": "412b38b71f50f39725cfa4ed97a214fe7f8b8d16c94ea7b359c30f0c52035353",
     "content_sha256": "412b38b71f50f39725cfa4ed97a214fe7f8b8d16c94ea7b359c30f0c52035353"
+  },
+  {
+    "area": "save_nbt",
+    "path": "crates/horizon-world/src/food_storage.rs",
+    "shared": "food_storage.rs",
+    "sha256": "b1ce17f2d8ef553cf19e6e915a50933e1ee692a37bdc4e1b4ff9e28189653872",
+    "content_sha256": "b13861f601cac9b3dd2cfa1c0ed786f732531f84c82af0d2db55aa6ef6955bb9"
   }
 ]

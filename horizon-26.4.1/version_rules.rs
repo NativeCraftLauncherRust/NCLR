@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, io::Read, path::Path, sync::OnceLock};
 use horizon_protocol::adapter::pre_config::pack_layouts::Fields;
 use horizon_world::worldgen::version_overlays::{self, Bundles};
 
-#[path = "registry_aliases.rs"]
+#[path = "registry_snapshot.rs"]
 mod registry_aliases;
 
 /// Apply the active version package's aliases to one registry's ordered ids.
@@ -20,17 +20,7 @@ pub fn apply_registry_aliases(wire: i32, registry: &str, ids: &mut [String]) -> 
     registry_aliases::apply(ids, aliases)
 }
 
-fn valid_id(s: &str) -> bool {
-    s.len() <= 128
-        && s.split_once(':').is_some_and(|(ns, path)| {
-            !ns.is_empty()
-                && !ns.contains('/')
-                && !path.split('/').any(|p| matches!(p, "" | "." | ".."))
-                && !path.contains(':')
-                && s.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-:/".contains(&b))
-        })
-}
+use registry_aliases::valid_id;
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Render {

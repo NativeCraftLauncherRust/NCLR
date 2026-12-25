@@ -105,6 +105,8 @@ if __name__=='__main__':
     shutil.copyfile(HERE/'pack_runs.rs',h/'crates/horizon-protocol/src/adapter/pre_config/pack_runs.rs')
     shutil.copyfile(HERE/'version_overlays.rs',h/'crates/horizon-world/src/worldgen/version_overlays.rs')
     shutil.copyfile(HERE/'version_rules.rs',h/'crates/horizon-client/src/version_rules.rs')
+    shutil.copyfile(HERE/'shared-core/registry_snapshot.rs',h/'crates/horizon-client/src/registry_snapshot.rs')
+    shutil.copyfile(HERE/'shared-core/food_storage.rs',h/'crates/horizon-world/src/food_storage.rs')
     shutil.copyfile(HERE/'pack_layouts.rs',h/'crates/horizon-protocol/src/adapter/pre_config/pack_layouts.rs')
     run(n,sys.executable,str(HERE/"install-baselines.py"),str(h),"26.4.1")
     verify(h)
