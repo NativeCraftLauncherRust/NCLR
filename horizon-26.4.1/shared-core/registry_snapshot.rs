@@ -25,9 +25,34 @@ pub fn apply(entries: &mut [String], aliases: &BTreeMap<String, String>) -> Resu
     Ok(())
 }
 
+/// Keep opaque host payloads and numeric indices unchanged while applying package aliases.
+pub fn apply_entries<T>(
+    entries: &mut [T], aliases: &BTreeMap<String, String>,
+    id: impl Fn(&T) -> &str, mut set_id: impl FnMut(&mut T, String),
+) -> Result<(), String> {
+    let mut ids: Vec<String> = entries.iter().map(|entry| id(entry).to_owned()).collect();
+    apply(&mut ids, aliases)?;
+    for (entry, mapped) in entries.iter_mut().zip(ids) {
+        if id(entry) != mapped { set_id(entry, mapped); }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn opaque_payloads_survive_and_failures_are_atomic() {
+        let mut entries = vec![("old:a".to_owned(), vec![10u8, 0, 255]), ("mod:b".to_owned(), vec![42])];
+        let map = BTreeMap::from([("old:a".into(), "new:a".into())]);
+        apply_entries(&mut entries, &map, |e| &e.0, |e, id| e.0 = id).unwrap();
+        assert_eq!(entries[0], ("new:a".into(), vec![10, 0, 255]));
+        assert_eq!(entries[1], ("mod:b".into(), vec![42]));
+        let before = entries.clone();
+        let invalid = BTreeMap::from([("new:a".into(), "mod:b".into())]);
+        assert!(apply_entries(&mut entries, &invalid, |e| &e.0, |_, _| panic!("partial mutation")).is_err());
+        assert_eq!(entries, before);
+    }
     fn aliases(rows: &[(&str, &str)]) -> BTreeMap<String, String> {
         rows.iter().map(|(a,b)| ((*a).into(), (*b).into())).collect()
     }

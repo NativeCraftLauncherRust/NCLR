@@ -13,11 +13,11 @@ mod registry_aliases;
 
 /// Apply the active version package's aliases to one registry's ordered ids.
 /// The host adapts its registry entries to strings and retains payloads locally.
-pub fn apply_registry_aliases(wire: i32, registry: &str, ids: &mut [String]) -> Result<(), String> {
+pub fn apply_registry_aliases<T>(wire: i32, registry: &str, entries: &mut [T], id: impl Fn(&T) -> &str, set_id: impl FnMut(&mut T, String)) -> Result<(), String> {
     let Some(aliases) = protocol(wire).and_then(|p| p.registry_aliases.get(registry)) else {
         return Ok(());
     };
-    registry_aliases::apply(ids, aliases)
+    registry_aliases::apply_entries(entries, aliases, id, set_id)
 }
 
 use registry_aliases::valid_id;
