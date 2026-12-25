@@ -191,7 +191,10 @@ static BOOL NCLRSelectFramework(NSString *game) {
     if ([game isEqual:@"26.4.1"] && !(target = NCLRLoadFramework())) return NO;
     // A parked engine resumes without calling run_engine again.
     NSString *home = NCLRHomeForEngine(target);
-    if (![NSFileManager.defaultManager changeCurrentDirectoryPath:home]) return NO;
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (![[files attributesOfItemAtPath:home error:nil][NSFileType] isEqual:NSFileTypeDirectory] ||
+        ![files changeCurrentDirectoryPath:home]) return NO;
+    unsetenv("HORIZON_HOME");
     atomic_store(&NCLRSelectedFramework, target);
     [NSUserDefaults.standardUserDefaults setObject:game forKey:NCLRNextEngineKey];
     return YES;
@@ -1458,11 +1461,13 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link);
 @property(nonatomic, copy) dispatch_block_t didReturn;
 @property(nonatomic, strong) NCLRGameLoading *loading;
 @property(nonatomic, copy) dispatch_block_t packReady;
+@property(nonatomic, assign) BOOL frameworkSlot;
 - (void)displayTick:(CADisplayLink *)link;
 @end
 
 @implementation NCLRDisplayCadence
 - (void)displayTick:(CADisplayLink *)link {
+    if (link.paused || link != self.display || self.frameworkSlot != NCLRSlot) return;
     if (self.packReady && horizon_ios_boot_stage(0) >= 11 && (horizon_ios_menu_tasks(0) & (1u << 9))) {
         self.packReady();
         self.packReady = nil;
@@ -4220,13 +4225,16 @@ static NSDictionary<NSString *, NSNumber *> *NCLRReadModSwitches(NSString *path)
     NSMutableDictionary *switches = [NSMutableDictionary dictionary];
     NSString *prefix = @"mod.";
     for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
-        if (![line hasPrefix:prefix]) continue;
         NSRange colon = [line rangeOfString:@":"];
         if (colon.location == NSNotFound) continue;
-        NSString *key = [line substringWithRange:NSMakeRange(prefix.length, colon.location - prefix.length)];
-        NSString *value = [[line substringFromIndex:colon.location + 1]
-            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-        switches[key] = @([value isEqualToString:@"true"]);
+        NSCharacterSet *ws = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+        NSString *field = [[line substringToIndex:colon.location] stringByTrimmingCharactersInSet:ws];
+        if (![field hasPrefix:prefix] || field.length == prefix.length) continue;
+        NSString *key = [field substringFromIndex:prefix.length];
+        NSString *value = [[line substringFromIndex:colon.location + 1] stringByTrimmingCharactersInSet:ws];
+        // Rust ModList builds separate sets. Any true entry selects a WASM mod.
+        if ([value isEqual:@"true"]) switches[key] = @YES;
+        else if ([value isEqual:@"false"] && !switches[key]) switches[key] = @NO;
     }
     return switches;
 }
@@ -4244,10 +4252,11 @@ static BOOL NCLRUpdateModSwitches(NSSet<NSString *> *identifiers, NSNumber *enab
     }
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
-        if ([line hasPrefix:@"mod."]) {
-            NSRange colon = [line rangeOfString:@":"];
-            if (colon.location != NSNotFound &&
-                [identifiers containsObject:[line substringWithRange:NSMakeRange(4, colon.location - 4)]]) continue;
+        NSRange colon = [line rangeOfString:@":"];
+        if (colon.location != NSNotFound) {
+            NSString *field = [[line substringToIndex:colon.location]
+                stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if ([field hasPrefix:@"mod."] && [identifiers containsObject:[field substringFromIndex:4]]) continue;
         }
         [lines addObject:line];
     }
@@ -5729,7 +5738,7 @@ static NSString *NCLRGameSettingsJournal(void) {
                 if (![session writeToFile:path atomically:YES]) return NO;
             }
             if (!NCLRApplyGameSettings(session[@"outgoing"], NCLRDocuments())) return NO;
-            [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"NCLRSharedGameSettingsInitialized"];
+            [NSUserDefaults.standardUserDefaults setBool:YES forKey:NCLRVersionKey(@"NCLRSharedGameSettingsInitialized")];
         }
         if (!NCLRApplyGameSettings(session[@"private"], home)) return NO;
         return [files removeItemAtPath:path error:nil];
@@ -5743,7 +5752,7 @@ static NSString *NCLRGameSettingsJournal(void) {
     NSDictionary *shared = NCLRReadGameSettings(NCLRDocuments());
     if (!local || !shared || ![self ownsInstanceDirectory:self.selected]) return NO;
     NSMutableDictionary *initial = [shared mutableCopy];
-    if (![NSUserDefaults.standardUserDefaults boolForKey:@"NCLRSharedGameSettingsInitialized"]) {
+    if (![NSUserDefaults.standardUserDefaults boolForKey:NCLRVersionKey(@"NCLRSharedGameSettingsInitialized")]) {
         // On upgrade, the shared files may contain only the former pack fields.
         // Fill missing settings from the first participating instance once.
         for (NSString *name in local) {
@@ -5828,12 +5837,21 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
 - (BOOL)captureSharedSettings {
     if (![self finishSharedGameSettings]) return NO;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    NSString *owner = [defaults stringForKey:@"NCLRRunningSharedPacks"];
+    // Older dual launchers saved the pending owner under the base key.
+    // Only consume a record when this store can prove ownership.
+    NSString *key = NCLRVersionKey(@"NCLRRunningSharedPacks");
+    NSString *owner = [defaults stringForKey:key];
+    if (!owner && NCLRSlot) {
+        key = @"NCLRRunningSharedPacks";
+        owner = [defaults stringForKey:key];
+    }
     if (!owner) return YES;
     for (NCLRVersion *version in self.versions) {
-        if ([version.storageID isEqual:owner] && ![self syncPackSettings:version launching:NO]) return NO;
+        if (![version.storageID isEqual:owner]) continue;
+        if (![self ownsInstanceDirectory:version] || ![self syncPackSettings:version launching:NO]) return NO;
+        [defaults removeObjectForKey:key];
+        break;
     }
-    [defaults removeObjectForKey:@"NCLRRunningSharedPacks"];
     return YES;
 }
 
@@ -5844,12 +5862,13 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
     if (self.selected.useSharedGameSettings) return [self beginSharedGameSettings];
     if (!self.selected.useSharedResources) return YES;
     if (![self syncPackSettings:self.selected launching:YES]) return NO;
-    [NSUserDefaults.standardUserDefaults setObject:self.selected.storageID forKey:@"NCLRRunningSharedPacks"];
+    [NSUserDefaults.standardUserDefaults setObject:self.selected.storageID forKey:NCLRVersionKey(@"NCLRRunningSharedPacks")];
     return YES;
 }
 
 - (BOOL)selectVersion:(NCLRVersion *)version {
     if (![self.versions containsObject:version]) return NO;
+    if (version.runtimeHash.length && (![self ownsInstanceDirectory:version] || !NCLRSlot)) return NO;
     NSString *oldSelection = self.selectedVersion, *oldPrevious = self.packPreviousID, *oldTrial = self.packTrialID;
     NCLRVersion *previous = self.selected;
     if (NCLRSlot && previous != version) {
@@ -5880,7 +5899,8 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
 }
 
 - (BOOL)rollbackPack {
-    if (!NCLRSlot || !self.selected.runtimeHash.length || !self.packPreviousID.length) return NO;
+    if (!NCLRSlot || !self.selected.runtimeHash.length || !self.packPreviousID.length ||
+        ![self captureSharedSettings]) return NO;
     for (NCLRVersion *candidate in self.versions) {
         if (candidate == self.selected || ![candidate.storageID isEqual:self.packPreviousID] ||
             ![self ownsInstanceDirectory:candidate]) continue;
@@ -6024,7 +6044,7 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
     }
     NSString *list = [home stringByAppendingPathComponent:@"horizon-mods.txt"];
     NSDictionary *switches = NCLRReadModSwitches(list);
-    NSDictionary *defaults = [NSUserDefaults.standardUserDefaults dictionaryForKey:@"NCLRModsEnabled"];
+    NSDictionary *defaults = [NSUserDefaults.standardUserDefaults dictionaryForKey:NCLRVersionKey(@"NCLRModsEnabled")];
     NSMutableString *text = [[NSString stringWithContentsOfFile:list encoding:NSUTF8StringEncoding error:nil] mutableCopy]
         ?: [NSMutableString string];
     for (NSString *folder in @[@"horizon-mods", @"mods"]) {
@@ -7645,6 +7665,11 @@ static NSData *NCLRGameIdentity(NSDictionary *account, NSString *token) {
     NSFileManager *files = NSFileManager.defaultManager;
     NSMutableArray *mods = [NSMutableArray array];
     NSMutableArray *directories = [NSMutableArray arrayWithObject:NCLRStore.shared.modsDirectory];
+    NSString *extra = [NCLRStore.shared.instanceDirectory stringByAppendingPathComponent:@"horizon-native-mods"];
+    if ([files attributesOfItemAtPath:extra error:nil]) {
+        if (!NCLRRealDirectory(extra)) return nil;
+        [directories addObject:extra];
+    }
     if (NCLRStore.shared.javaNativeServer) {
         NSString *directory = NCLRModListDirectory();
         [directories addObject:directory];
@@ -7664,10 +7689,24 @@ static NSData *NCLRGameIdentity(NSDictionary *account, NSString *token) {
         NSArray *names = [files contentsOfDirectoryAtPath:directory error:nil];
         if (!names) return nil;
         for (NSString *name in [names sortedArrayUsingSelector:@selector(compare:)]) {
-            if (![name.pathExtension.lowercaseString isEqualToString:@"hmod"]) continue;
             NSString *path = [directory stringByAppendingPathComponent:name];
+            // Include unpacked packages discovered by Rust, including nested assets.
+            if ([files fileExistsAtPath:[path stringByAppendingPathComponent:@"horizon-mod.toml"]]) {
+                if (!NCLRRealDirectory(path)) return nil;
+                NSArray *children = [files subpathsOfDirectoryAtPath:path error:nil];
+                if (!children) return nil;
+                for (NSString *child in [children sortedArrayUsingSelector:@selector(compare:)]) {
+                    NSDictionary *item = [files attributesOfItemAtPath:[path stringByAppendingPathComponent:child] error:nil];
+                    if ([item[NSFileType] isEqual:NSFileTypeDirectory]) continue;
+                    if (![item[NSFileType] isEqual:NSFileTypeRegular]) return nil;
+                    [mods addObject:@[path, child, item[NSFileSize] ?: @0, item[NSFileSystemFileNumber] ?: @0,
+                                      @([item[NSFileModificationDate] timeIntervalSince1970])]];
+                }
+                continue;
+            }
+            if (![name.pathExtension.lowercaseString isEqualToString:@"hmod"]) continue;
             NSDictionary *attrs = [files attributesOfItemAtPath:path error:nil];
-            if (!attrs) return nil;
+            if (![attrs[NSFileType] isEqual:NSFileTypeRegular]) return nil;
             [mods addObject:@[directory, name, attrs[NSFileSize] ?: @0, attrs[NSFileSystemFileNumber] ?: @0,
                               @([attrs[NSFileModificationDate] timeIntervalSince1970])]];
         }
@@ -7755,7 +7794,8 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link) {
 static BOOL NCLRResumeTitle(UIWindow *launcher) {
     NCLRDisplayCadence *cadence = NCLRActiveGame;
     UIWindow *game = cadence.game;
-    if (!game || cadence.launcher != launcher || !cadence.display.paused ||
+    if (!game || !game.hidden || cadence.frameworkSlot != NCLRSlot ||
+        !horizon_ios_launcher_parked() || cadence.launcher != launcher || !cadence.display.paused ||
         game.windowScene != launcher.windowScene ||
         launcher.windowScene.activationState != UISceneActivationStateForegroundActive ||
         !horizon_ios_resume_title()) return NO;
@@ -7800,6 +7840,8 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     // already-running UIApplication and drives its loop without a second
     // UIApplicationMain.
     NCLRDisplayCadence *cadence = [NCLRDisplayCadence new];
+    const int sessionSlot = NCLRSlot;
+    cadence.frameworkSlot = sessionSlot;
     cadence.loading = loading;
     cadence.launcher = launcherWindow;
     cadence.gameIdentity = loading.gameIdentity;
@@ -7912,14 +7954,14 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     id background = [NSNotificationCenter.defaultCenter
         addObserverForName:UIApplicationDidEnterBackgroundNotification
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-            if (!atomic_load(&NCLRGameRunning)) return;
+            if (cadence != NCLRActiveGame || !atomic_load(&NCLRGameRunning)) return;
             NCLRSetPressureForeground(false);
             NCLRBeginGameBackground();
         }];
     id foreground = [NSNotificationCenter.defaultCenter
         addObserverForName:UIApplicationWillEnterForegroundNotification
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-            if (!atomic_load(&NCLRGameRunning)) return;
+            if (cadence != NCLRActiveGame || !atomic_load(&NCLRGameRunning)) return;
             NCLRFinishGameBackground(NO);
             NCLRSetPressureForeground(true);
         }];
@@ -7948,8 +7990,8 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     [cadence.loading dismissLoading];
     cadence.loading = nil;
     unsetenv("NCLR_PHYSICAL_MIB");
-    NCLRActiveGame = nil;
-    NCLRRunningInstanceID = nil;
+    NCLRGameSessions[sessionSlot] = nil;
+    NCLRRunningIDs[sessionSlot] = nil;
     [NCLRStore.shared captureSharedSettings];
     NCLRPauseGameServices();
     unsetenv("NCLR_LIMIT_MIB");
@@ -8337,6 +8379,11 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 
     NCLRVersion *selectedRuntime = NCLRStore.shared.selected;
     NSString *binding = [NCLRStore.shared.instanceDirectory stringByAppendingPathComponent:@".nclr-version-pack"];
+    if ([files destinationOfSymbolicLinkAtPath:binding error:nil] ||
+        (selectedRuntime.runtimeHash.length && (!NCLRSlot || ![NCLRStore.shared ownsInstanceDirectory:selectedRuntime]))) {
+        [self showLaunchError:@"版本包实例目录或绑定异常，已停止启动。"];
+        return;
+    }
     if (selectedRuntime.runtimeHash.length || [files fileExistsAtPath:binding]) {
         NSString *record = [NSString stringWithContentsOfFile:binding encoding:NSUTF8StringEncoding error:nil];
         if (!selectedRuntime.runtimeHash.length || ![record isEqual:selectedRuntime.runtimeHash]) {
@@ -8356,16 +8403,17 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     NSData *identity = NCLRGameIdentity(account, token);
     if (NCLRActiveGame) {
         NSString *home = NCLRStore.shared.instanceDirectory;
-        if (![NCLRRunningInstanceID isEqual:NCLRStore.shared.selected.storageID] ||
-            ![NSFileManager.defaultManager changeCurrentDirectoryPath:home]) {
+        if (![NCLRRunningInstanceID isEqual:selectedRuntime.storageID] ||
+            ![NCLRStore.shared ownsInstanceDirectory:selectedRuntime]) {
             [self showLaunchError:@"无法恢复此实例。请选回原实例，或重新打开应用。"];
             return;
         }
-        setenv("HORIZON_HOME", home.fileSystemRepresentation, 1);
         // Never enter horizon_ios_run twice, even if a second tap was queued.
         if (![NCLRActiveGame.gameIdentity isEqual:identity]) {
             [self showLaunchError:@"账号、模组或启动配置已变更，或无法核对。请完全关闭并重新打开 NCLR 后再启动游戏。"];
-        } else if (![NCLRStore.shared prepareGameSettings]) {
+        } else if (![files changeCurrentDirectoryPath:home] ||
+                   setenv("HORIZON_HOME", home.fileSystemRepresentation, 1) != 0 ||
+                   ![NCLRStore.shared prepareGameSettings]) {
             [self showLaunchError:@"无法同步实例的游戏设置或资源配置，请检查文件权限和可用空间。"];
         } else if (!NCLRResumeTitle(self.view.window)) {
             [NCLRStore.shared captureSharedSettings];
@@ -14778,7 +14826,7 @@ static void NCLRSwitchSession(UIWindow *window, NSString *game) {
         ![game isEqual:NCLROtherGame] || !NCLRCanSwitchSession()) return;
     NCLRDisplayCadence *other = NCLRGameSessions[!NCLRSlot];
     if (other && (!other.display.paused || !other.game.hidden || other.launcher != window)) return;
-    if (!NCLRSelectFramework(game)) {
+    if (![NCLRStore.shared captureSharedSettings] || !NCLRSelectFramework(game)) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"引擎不可用"
             message:@"加载检查失败，保留当前游戏版本。" preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];

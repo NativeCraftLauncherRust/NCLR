@@ -70,7 +70,12 @@ int main(int argc, char **argv) {
             void *original = NCLRActiveFramework();
             NSFileManager *fm = NSFileManager.defaultManager;
             for (NSString *v in @[@"26.4.1",@"26.3",@"26.4.1",@"26.3",@"26.4.1"]) {
+                setenv("HORIZON_HOME", "previous-instance", 1);
                 assert(NCLRSelectFramework(v));
+                assert(!getenv("HORIZON_HOME"));
+                NSString *key = NCLRVersionKey(@"NCLRRunningSharedPacks");
+                NSString *expectedKey = [v isEqual:@"26.3"] ? @"NCLRRunningSharedPacks" : @"NCLR-26.4.1.NCLRRunningSharedPacks";
+                assert([key isEqual:expectedKey]);
                 for (NSString *folder in @[@"saves",@"horizon-mods",@"versions",@"config"]) {
                     assert([fm createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil]);
                     NSString *file=[folder stringByAppendingPathComponent:@"same-name"];

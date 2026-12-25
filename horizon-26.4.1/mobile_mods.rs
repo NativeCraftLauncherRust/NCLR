@@ -51,6 +51,9 @@ fn load_mobile_mods(
         })
         .collect();
         let code: std::collections::HashSet<_> = wasm.mods.iter().map(|m| m.fields().id).collect();
+        if code.len() != wasm.mods.len() {
+            return Err("Duplicate WASM dispatch id".into());
+        }
         // Explicit iOS version modules are mandatory. Never open an existing
         // world if its module was disabled, refused, duplicated or failed init.
         for path in &launch.context.dev_mods {
@@ -63,22 +66,24 @@ fn load_mobile_mods(
                 return Err(format!("Required version module unavailable: {}", manifest.id));
             }
         }
-        let manifests: Vec<_> = wasm
-            .manifests
-            .iter()
-            .filter(|m| code.contains(m.id.as_str()))
-            .chain(
-                selected
-                    .iter()
-                    .map(|p| &p.package.manifest)
-                    .filter(|m| !code.contains(m.id.as_str())),
-            )
-            .collect();
         let code_manifests: Vec<_> = wasm
             .manifests
             .iter()
             .filter(|m| code.contains(m.id.as_str()))
             .collect();
+        let checked_ids: std::collections::HashSet<_> =
+            code_manifests.iter().map(|m| m.id.as_str()).collect();
+        if code_manifests.len() != code.len() || checked_ids != code {
+            return Err("WASM dispatch does not match checked manifests".into());
+        }
+        // Match the desktop host: a content-only package with a conflicting
+        // id must reach dependency resolution instead of being silently hidden.
+        let manifests: Vec<_> = code_manifests.iter().copied().chain(
+            selected.iter().map(|p| &p.package.manifest).filter(|m| {
+                let has_code = m.native.is_some() || m.wasm.is_some();
+                !(has_code && code.contains(m.id.as_str()))
+            }),
+        ).collect();
         let declared: Vec<_> = code_manifests
             .iter()
             .map(|m| deps::from_manifest(&m.dependencies, side))
@@ -139,7 +144,7 @@ fn load_mobile_mods(
             .iter()
             .map(|id| {
                 entries
-                    .remove(id)
+                    .remove(*id)
                     .ok_or_else(|| format!("Missing dispatch entry {id}"))
             })
             .collect::<Result<_, _>>()?;

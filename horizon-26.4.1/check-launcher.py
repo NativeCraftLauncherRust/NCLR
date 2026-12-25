@@ -20,4 +20,25 @@ for version, protocol in [('26.3', 777), ('26.4.1', 779)]:
             profile['version'] != version or profile['protocol'] != protocol or
             profile['modABI'] != 1 or profile['versions'][0]['id'] != version):
         raise SystemExit('Unexpected profile for ' + version)
+# Compare the hand-written Objective-C surface against explicit Swift exports.
+header = (ios / 'NCLRDownloadCenter.h').read_text(encoding='utf8')
+header = header.split('@interface NCLRVersionPacks : NSObject', 1)[1].split('@end', 1)[0]
+swift = (ios / 'NCLRVersionPacks.swift').read_text(encoding='utf8')
+selectors = set(re.findall(r'@objc\(([\w:]+)\)', swift)) - {'NCLRVersionPacks'}
+declared = set()
+for method in re.findall(r'^\+ \([^)]+\)([^;]+);', header, re.M):
+    declared.add(''.join(re.findall(r'\b\w+:', method)) or method.strip())
+if selectors != declared or len(selectors) != 7:
+    raise SystemExit(f'Version pack bridge mismatch: {selectors ^ declared}')
+# Conflicting dispatch macros can silently bind a callback to another entry.
+for name in required:
+    macros = re.findall(r'^#define ' + name + r' (.+)$', source + '\n' + community, re.M)
+    if len(macros) != 1 or f'Symbol("{name}",' not in macros[0] or '&' + name not in macros[0]:
+        raise SystemExit('Wrong dispatch mapping: ' + name)
+for key in ['NCLRRunningSharedPacks', 'NCLRSharedGameSettingsInitialized', 'NCLRModsEnabled']:
+    if f'NCLRVersionKey(@"{key}")' not in source:
+        raise SystemExit('Unscoped instance preference: ' + key)
+if source.count('cadence != NCLRActiveGame || !atomic_load(&NCLRGameRunning)') != 2:
+    raise SystemExit('Background and foreground observers must both check session ownership')
+print('Checked 7 version pack selectors and session isolation guards')
 print('Checked 51 engine symbols and both pinned profiles')

@@ -138,12 +138,16 @@ final class NCLRVersionPacks: NSObject {
     static func verifiedPath(_ hash: String, hostABI: UInt32) -> String? {
         guard validDigest(hash) else { return nil }
         let dir = root.appendingPathComponent(hash, isDirectory: true)
-        guard let data = try? Data(contentsOf: dir.appendingPathComponent("catalog.json")),
+        guard (try? dir.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
+              let data = try? Data(contentsOf: dir.appendingPathComponent("catalog.json")),
               let catalog = try? verify(data),
               let release = catalog.releases.first(where: { $0.sha256 == hash && $0.compatible(with: hostABI) })
         else { return nil }
         let path = dir.appendingPathComponent(release.filename)
-        guard let bytes = try? Data(contentsOf: path, options: .mappedIfSafe),
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path.path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              (attrs[.size] as? NSNumber)?.intValue == release.size,
+              let bytes = try? Data(contentsOf: path, options: .mappedIfSafe),
               bytes.count == release.size, digest(bytes) == hash else { return nil }
         return path.path
     }
@@ -324,6 +328,7 @@ final class NCLRVersionPacks: NSObject {
                 }
             }
             busy = false
+            guard owner.viewIfLoaded?.window != nil, owner.presentedViewController == nil else { return }
             let box = alert(index == nil ? "本地版本包" : "官网版本包", note + (items.isEmpty ? "\n暂无可用版本。" : ""))
             let signedIndex = index
             for release in items {
