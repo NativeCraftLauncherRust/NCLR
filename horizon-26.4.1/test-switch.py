@@ -29,6 +29,9 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
         [prefs removeObjectForKey:NCLRNextEngineKey];
+        assert(NCLRShouldChooseAtLaunch()==[NSFileManager.defaultManager fileExistsAtPath:NCLREngineBinary()]);
+        NCLRDidBindLauncher=YES;
+        assert(!NCLRShouldChooseAtLaunch());
         NSString *requested=[NSString stringWithUTF8String:argv[1]];
         if (requested.length) [prefs setObject:requested forKey:NCLRNextEngineKey];
         NSString *expected=[NSString stringWithUTF8String:argv[2]];

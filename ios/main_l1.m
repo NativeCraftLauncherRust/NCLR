@@ -77,6 +77,11 @@ static NSString *NCLREngineBinary(void) {
     return [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"Horizon264.framework/Horizon264"];
 }
 // Select once. Never unload a Rust runtime with live callbacks, threads or allocations.
+static BOOL NCLRChoosingAtLaunch;
+static BOOL NCLRDidBindLauncher;
+static BOOL NCLRShouldChooseAtLaunch(void) {
+    return !NCLRDidBindLauncher && [NSFileManager.defaultManager fileExistsAtPath:NCLREngineBinary()];
+}
 static void *NCLRActiveFramework(void) {
     static dispatch_once_t once;
     static void *engine;
@@ -12629,8 +12634,11 @@ static CGFloat NCLRIntroEase(CGFloat x) {
 }
 @end
 
+static void NCLRBindLauncher(void);
+
 @interface NCLRSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property (nonatomic, strong) UIWindow *window;
+@property (nonatomic, strong) NSURL *pendingCommunityURL;
 @property (nonatomic) BOOL homeIndicatorRefreshPending;
 @property (nonatomic) BOOL networkPromptPending;
 - (void)warmUpWhenActive;
@@ -12716,6 +12724,7 @@ static void NCLRWarmUpNetwork(void) {
 }
 
 - (void)openCommunityURL:(NSURL *)url {
+    if (NCLRChoosingAtLaunch) { self.pendingCommunityURL = url; return; }
     NSDictionary *route = NCLRCommunityLink(url);
     if (!route) return;
     [self.intro finish];
@@ -12737,10 +12746,67 @@ static void NCLRWarmUpNetwork(void) {
     if (![scene isKindOfClass:[UIWindowScene class]]) {
         return;
     }
-    NCLRLog(@"scene connected");
     UIWindowScene *windowScene = (UIWindowScene *)scene;
-    NCLRThemeLoad();
+    if (!NCLRChoosingAtLaunch) {
+        [self startLauncher:windowScene options:connectionOptions];
+        return;
+    }
     self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
+    UIViewController *picker = [UIViewController new];
+    picker.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.window.rootViewController = picker;
+    UIStackView *stack = [UIStackView new];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 14;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [picker.view addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.centerXAnchor constraintEqualToAnchor:picker.view.safeAreaLayoutGuide.centerXAnchor],
+        [stack.centerYAnchor constraintEqualToAnchor:picker.view.safeAreaLayoutGuide.centerYAnchor],
+        [stack.widthAnchor constraintLessThanOrEqualToAnchor:picker.view.safeAreaLayoutGuide.widthAnchor constant:-24],
+    ]];
+    UILabel *title = [UILabel new];
+    title.text = @"选择游戏版本";
+    title.textAlignment = NSTextAlignmentCenter;
+    title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle2];
+    [stack addArrangedSubview:title];
+    NSString *preferred = [NSUserDefaults.standardUserDefaults stringForKey:NCLRNextEngineKey];
+    __weak typeof(self) weakSelf = self;
+    for (NSString *game in @[@"26.3", @"26.4.1"]) {
+        BOOL selected = [game isEqual:preferred ?: @"26.3"];
+        UIButtonConfiguration *config = selected ? UIButtonConfiguration.filledButtonConfiguration : UIButtonConfiguration.tintedButtonConfiguration;
+        config.title = [@"Minecraft " stringByAppendingString:game];
+        config.buttonSize = UIButtonConfigurationSizeLarge;
+        config.image = [UIImage systemImageNamed:selected ? @"checkmark.circle.fill" : @"play.circle"];
+        config.imagePadding = 10;
+        UIAction *choose = [UIAction actionWithHandler:^(UIAction *action) {
+            typeof(self) owner = weakSelf;
+            if (!owner || !NCLRChoosingAtLaunch || !owner.window.windowScene) return;
+            NCLRChoosingAtLaunch = NO;
+            [NSUserDefaults.standardUserDefaults setObject:game forKey:NCLRNextEngineKey];
+            NCLRBindLauncher();
+            [owner startLauncher:owner.window.windowScene options:connectionOptions];
+            if (owner.pendingCommunityURL) {
+                [owner openCommunityURL:owner.pendingCommunityURL];
+                owner.pendingCommunityURL = nil;
+            }
+            if (![game isEqual:NCLRLinkedGame]) {
+                UIAlertController *notice = [UIAlertController alertControllerWithTitle:@"已回退至 26.3"
+                    message:@"26.4.1 引擎未通过加载检查，已使用原有版本。" preferredStyle:UIAlertControllerStyleAlert];
+                [notice addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+                [owner.window.rootViewController presentViewController:notice animated:YES completion:nil];
+            }
+        }];
+        [stack addArrangedSubview:[UIButton buttonWithConfiguration:config primaryAction:choose]];
+    }
+    [self.window makeKeyAndVisible];
+}
+
+- (void)startLauncher:(UIWindowScene *)windowScene options:(UISceneConnectionOptions *)connectionOptions {
+    NCLRBindLauncher();
+    NCLRLog(@"scene connected");
+    NCLRThemeLoad();
+    if (self.window.windowScene != windowScene) self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
     self.window.overrideUserInterfaceStyle = NCLRThemeOverrideStyle();
     NCLRThemeResolveFromTraitCollection(self.window.traitCollection);
     NCLRRootController *launcher = [[NCLRRootController alloc] init];
@@ -12750,7 +12816,7 @@ static void NCLRWarmUpNetwork(void) {
     static BOOL didConnectLauncher = NO;
     BOOL cold = !didConnectLauncher;
     didConnectLauncher = YES;
-    if (cold && NCLRLaunchIntroEnabled() && !connectionOptions.URLContexts.count && !connectionOptions.userActivities.count &&
+    if (windowScene.activationState != UISceneActivationStateForegroundActive && cold && NCLRLaunchIntroEnabled() && !connectionOptions.URLContexts.count && !connectionOptions.userActivities.count &&
         !UIAccessibilityIsReduceMotionEnabled()) {
         NCLRLaunchIntro *intro = [[NCLRLaunchIntro alloc] initWithHost:launcher];
         [launcher.view addSubview:intro];
@@ -12785,6 +12851,7 @@ static void NCLRWarmUpNetwork(void) {
 // again and the engine reopens its stream. Activating the mixable category here does not
 // take the output from another player.
 - (void)sceneDidBecomeActive:(UIScene *)scene {
+    if (NCLRChoosingAtLaunch) return;
     [self.intro begin];
     [self warmUpWhenActive];
     NCLRRecoverGameAudio(@"returning to the foreground");
@@ -12815,6 +12882,7 @@ static void NCLRObserveHomeIndicatorTouches(UIEvent *event) {
 
 @implementation NCLRApplication
 - (void)sendEvent:(UIEvent *)event {
+    if (NCLRChoosingAtLaunch) { [super sendEvent:event]; return; }
     if (event.type == UIEventTypeTouches &&
         [event.allTouches.anyObject.window isKindOfClass:NCLRLoadingWindow.class]) {
         [super sendEvent:event];
@@ -13427,55 +13495,17 @@ static void NCLRFilePickerHook(uint64_t request, const char *destination, const 
         NCLRPressurePath[0] = 0;
     }
     atexit(NCLRClearPressureOnExit);
-    NCLRInstallCrashHandlers();
-    // Build marker: proves which build is installed (the touch-bridge test
-    // builds print this; older builds do not).
-    NSOperatingSystemVersion os = NSProcessInfo.processInfo.operatingSystemVersion;
-    NCLRLog(@"nclr build: legacy touch diagnostics %@", [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"]);
-    NCLRLog(@"nclr build: input profiles iOS %ld.%ld.%ld (route=%ld)",
-            (long)os.majorVersion, (long)os.minorVersion, (long)os.patchVersion,
-            (long)NCLRCurrentInputRoute());
-    NCLRLog(@"launch iOS %@ model %@", UIDevice.currentDevice.systemVersion,
-            UIDevice.currentDevice.model);
-    NCLRLaunchMemory baseline = NCLRLaunchMemoryNow();
-    NCLRLog(@"memory baseline: footprint=%.1fMB resident=%.1fMB available=%.1fMB physical=%.0fMB",
-            baseline.footprint_mb, baseline.resident_mb, baseline.available_mb,
-            (double)NSProcessInfo.processInfo.physicalMemory / (1024.0 * 1024.0));
-    [NCLRHardwareInput.shared startMouseObservation];
-    horizon_ios_set_text_input_hooks(NCLRTextInputBeginHook, NCLRTextInputEndHook);
-    horizon_ios_set_file_picker_hook(NCLRFilePickerHook);
-    // A call, Siri or keyboard dictation interrupts the mixable session and stops the
-    // engine's output; a route change or a media-services reset does the same. Each
-    // recovery re-arms the category and asks the engine to open its stream again,
-    // without taking Apple Music or a picture-in-picture player down.
-    [NSNotificationCenter.defaultCenter addObserver:self
-                                           selector:@selector(audioSessionInterrupted:)
-                                               name:AVAudioSessionInterruptionNotification
-                                             object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self
-                                           selector:@selector(audioRouteChanged:)
-                                               name:AVAudioSessionRouteChangeNotification
-                                             object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self
-                                           selector:@selector(audioMediaServicesReset:)
-                                               name:AVAudioSessionMediaServicesWereResetNotification
-                                             object:nil];
-    if ([NCLRActiveTouchController() isEqualToString:@"touchpad"] &&
-        ![NSFileManager.defaultManager fileExistsAtPath:NCLRTouchpadPath()]) {
-        NSError *error = nil;
-        if (![NCLRReadTouchpadProfile() prepareForGameWithError:&error]) {
-            NSLog(@"Unable to create the default touchpad layout: %@", error);
-        }
-    }
-    (void)NCLRInputPreferences.shared;
+    NCLRChoosingAtLaunch = NCLRShouldChooseAtLaunch();
+    if (!NCLRChoosingAtLaunch) NCLRBindLauncher();
     return YES;
 }
 
 - (void)applicationDidEnterBackground:(UIApplication *)application {
-    [[NCLRTextInput shared] end];
+    if (!NCLRChoosingAtLaunch) [[NCLRTextInput shared] end];
 }
 
 - (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
+    if (NCLRChoosingAtLaunch) return;
     (void)application;
     NCLRSamplePressure(true);
     atomic_fetch_add_explicit(&NCLRLaunchProbeWarnings, 1u, memory_order_relaxed);
@@ -13519,6 +13549,52 @@ static void NCLRFilePickerHook(uint64_t request, const char *destination, const 
     NCLRRecoverGameAudio(@"a media-services reset");
 }
 @end
+
+static void NCLRBindLauncher(void) {
+    if (NCLRDidBindLauncher) return;
+    NCLRDidBindLauncher = YES;
+    NCLRInstallCrashHandlers();
+    // Build marker: proves which build is installed (the touch-bridge test
+    // builds print this; older builds do not).
+    NSOperatingSystemVersion os = NSProcessInfo.processInfo.operatingSystemVersion;
+    NCLRLog(@"nclr build: legacy touch diagnostics %@", [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"]);
+    NCLRLog(@"nclr build: input profiles iOS %ld.%ld.%ld (route=%ld)",
+            (long)os.majorVersion, (long)os.minorVersion, (long)os.patchVersion,
+            (long)NCLRCurrentInputRoute());
+    NCLRLog(@"launch iOS %@ model %@", UIDevice.currentDevice.systemVersion,
+            UIDevice.currentDevice.model);
+    NCLRLaunchMemory baseline = NCLRLaunchMemoryNow();
+    NCLRLog(@"memory baseline: footprint=%.1fMB resident=%.1fMB available=%.1fMB physical=%.0fMB",
+            baseline.footprint_mb, baseline.resident_mb, baseline.available_mb,
+            (double)NSProcessInfo.processInfo.physicalMemory / (1024.0 * 1024.0));
+    [NCLRHardwareInput.shared startMouseObservation];
+    horizon_ios_set_text_input_hooks(NCLRTextInputBeginHook, NCLRTextInputEndHook);
+    horizon_ios_set_file_picker_hook(NCLRFilePickerHook);
+    // A call, Siri or keyboard dictation interrupts the mixable session and stops the
+    // engine's output; a route change or a media-services reset does the same. Each
+    // recovery re-arms the category and asks the engine to open its stream again,
+    // without taking Apple Music or a picture-in-picture player down.
+    [NSNotificationCenter.defaultCenter addObserver:UIApplication.sharedApplication.delegate
+                                           selector:@selector(audioSessionInterrupted:)
+                                               name:AVAudioSessionInterruptionNotification
+                                             object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:UIApplication.sharedApplication.delegate
+                                           selector:@selector(audioRouteChanged:)
+                                               name:AVAudioSessionRouteChangeNotification
+                                             object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:UIApplication.sharedApplication.delegate
+                                           selector:@selector(audioMediaServicesReset:)
+                                               name:AVAudioSessionMediaServicesWereResetNotification
+                                             object:nil];
+    if ([NCLRActiveTouchController() isEqualToString:@"touchpad"] &&
+        ![NSFileManager.defaultManager fileExistsAtPath:NCLRTouchpadPath()]) {
+        NSError *error = nil;
+        if (![NCLRReadTouchpadProfile() prepareForGameWithError:&error]) {
+            NSLog(@"Unable to create the default touchpad layout: %@", error);
+        }
+    }
+    (void)NCLRInputPreferences.shared;
+}
 
 int main(int argc, char *argv[]) {
     @autoreleasepool {
