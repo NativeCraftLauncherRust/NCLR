@@ -1,6 +1,8 @@
 //! Signed baseline logic, independent of the user mod registration inventory.
 use std::io::Read;
 use std::sync::RwLock;
+#[path = "regeneration.rs"]
+mod regeneration;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -147,23 +149,11 @@ pub(crate) fn observe(name: &str, data: [i32; 3]) {
 }
 
 pub(super) fn due(tick: i32, heal: i32, food: i32) -> u8 {
-    let fallback = u8::from(tick % heal == 0) | (u8::from(tick % food == 0) << 1);
     let Ok(slot) = ACTIVE.read() else {
-        return fallback;
+        return regeneration::due(tick, heal, food, None);
     };
     let Some((r, schedule, _)) = slot.as_ref() else {
-        return fallback;
+        return regeneration::due(tick, heal, food, None);
     };
-    let value = schedule([
-        fallback as f64,
-        tick as f64,
-        r.heal_ticks as f64,
-        r.food_ticks as f64,
-        0.,
-    ]);
-    if (0.0..=3.0).contains(&value) && value.fract() == 0.0 {
-        value as u8
-    } else {
-        fallback
-    }
+    regeneration::due(tick, heal, food, Some((r.heal_ticks, r.food_ticks, &**schedule)))
 }

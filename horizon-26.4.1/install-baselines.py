@@ -48,6 +48,7 @@ def install(root, core):
                         }""")
         link.write_bytes(text.encode())
     shutil.copyfile(HERE/"baseline_rules.rs",client/"baseline_rules.rs")
+    shutil.copyfile(HERE/"regeneration.rs",client/"regeneration.rs")
     path = client/"hunger.rs"
     src = path.read_text(encoding="utf8")
     if "pub mod baseline_rules;" not in src:
