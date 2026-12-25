@@ -21,6 +21,13 @@ mod datafix;
 #[path = "../../../horizon-26.4.1/shared-core/registry_snapshot.rs"]
 mod registry_snapshot;
 
+fn validate_registry_json(input: &str) -> Result<String, String> {
+    let mut ids: Vec<String> = serde_json::from_str(input)
+        .map_err(|e| format!("registry snapshot must be a JSON string array: {e}"))?;
+    registry_snapshot::apply(&mut ids, &std::collections::BTreeMap::new())?;
+    serde_json::to_string_pretty(&ids).map_err(|e| e.to_string())
+}
+
 /// Run one of this group's commands; `args` are the CLI arguments.
 pub fn run(args: &[String]) -> Result<(), String> {
     match args {
@@ -35,15 +42,37 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         [cmd, input, out] if cmd == "validate-registry" => {
             let text = std::fs::read_to_string(input).map_err(|e| e.to_string())?;
-            let mut ids: Vec<String> = serde_json::from_str(&text)
-                .map_err(|e| format!("registry snapshot must be a JSON string array: {e}"))?;
-            registry_snapshot::apply(&mut ids, &std::collections::BTreeMap::new())?;
-            std::fs::write(out, serde_json::to_vec_pretty(&ids).map_err(|e| e.to_string())?)
+            let normalized = validate_registry_json(&text)?;
+            std::fs::write(out, normalized.as_bytes())
                 .map_err(|e| e.to_string())
         }
         _ => {
             eprintln!("hzr-export(world): usage: hzr-export-world <biome-parameters|worldgen-blocks|datafix-tables|validate-registry> <input> <out>");
             return Err(String::from("usage"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_registry_json;
+
+    #[test]
+    fn validates_and_normalizes_registry_snapshot() {
+        let output = validate_registry_json(r#"["minecraft:stone","mod:item/a"]"#).unwrap();
+        assert!(output.contains("minecraft:stone"));
+        assert!(output.contains("mod:item/a"));
+    }
+
+    #[test]
+    fn rejects_non_array_json() {
+        let error = validate_registry_json(r#"{"id":"minecraft:stone"}"#).unwrap_err();
+        assert!(error.contains("JSON string array"));
+    }
+
+    #[test]
+    fn rejects_invalid_and_duplicate_ids() {
+        assert!(validate_registry_json(r#"["Minecraft:stone"]"#).is_err());
+        assert!(validate_registry_json(r#"["mod:item","mod:item"]"#).is_err());
     }
 }
