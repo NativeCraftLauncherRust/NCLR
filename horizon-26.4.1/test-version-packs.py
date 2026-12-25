@@ -137,10 +137,25 @@ for a,b in [(b"base_octave",b"firstOctave"),(b"0.75",b"0.01"),(b"1.125",b"3.0"),
             (b"42",b"-1"),(b'"octave_count": 3',b'"octave_count": 2')]:
     assert a in example7
     bad_v7.append(example7.replace(a,b))
-for name, data in [(v7,b) for b in bad_v7] + [(v6,b) for b in bad_v6] + [(v5,b) for b in bad_v5] + [(v4,b) for b in bad_v4] + [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
+v8 = entry.replace("v2", "v8")
+example8 = (HERE / "runtime-v8.example.json").read_bytes()
+assert inspect(sample(example8, v8)) == 8
+assert inspect(sample(document(schema=8, protocols=[dict(alias, run_codec=[3, []])]), v8)) == 8
+bad_v7.extend([example8, document(schema=7, metal_surface=["auto",2])])
+bad_v8 = [example7]
+for mode in [["fifo",0],["mailbox",4],["native",1],["auto",True]]:
+    bad_v8.append(document(schema=8, metal_surface=mode))
+inp = [["input",0]]
+for ops in [[], [["add",0]], inp*2+[["add",0]], [["constant",2]], inp+[["tap",[5,0]],["mul",0]],
+            inp+[["noise","a:b"],["add",0]], inp+[["constant",5],["max",0]], inp+[["shader",0]],
+            inp+[["abs",0]]*24, inp+[["tap",[1,0]],["mul",0]]*7, inp+[["constant",1]]*8+[["mul",0]]*8]:
+    bad_v8.append(document(schema=8,pixel_program=ops))
+for op in [["noise","nclr_runtime:missing"],["tap",[0,0]]]:
+    bad_v8.append(document(schema=8,terrain_programs={"minecraft:overworld":inp+[op,["add",0]]}))
+for name, data in [(v8,b) for b in bad_v8] + [(v7,b) for b in bad_v7] + [(v6,b) for b in bad_v6] + [(v5,b) for b in bad_v5] + [(v4,b) for b in bad_v4] + [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
     try:
         inspect(sample(data,name))
     except ValueError:
         continue
     raise AssertionError(data[:128])
-print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)+len(bad_v6)+len(bad_v7)} refusals")
+print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)+len(bad_v6)+len(bad_v7)+len(bad_v8)} refusals")

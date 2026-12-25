@@ -1,0 +1,20 @@
+{
+  "schema": 8,
+  "core_protocol": 779,
+  "metal_surface": ["fifo", 2],
+  "pixel_program": [
+    ["input", 0], ["constant", 0.96], ["mul", 0],
+    ["tap", [1, 0]], ["constant", 0.04], ["mul", 0], ["add", 0]
+  ],
+  "worldgen": {
+    "noises": {
+      "nclr_runtime:detail": {"base_octave": -5, "octave_count": 2, "amplitude_modifiers": [1, 0.5]}
+    }
+  },
+  "terrain_programs": {
+    "minecraft:overworld": [
+      ["input", 0], ["noise", "nclr_runtime:detail"], ["abs", 0],
+      ["constant", 0.015], ["mul", 0], ["add", 0]
+    ]
+  }
+}

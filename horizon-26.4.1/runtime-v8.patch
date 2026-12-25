@@ -1,0 +1,35 @@
+--- a/crates/horizon-client-render/src/gfx/output_apply.rs
++++ b/crates/horizon-client-render/src/gfx/output_apply.rs
+@@ -117,6 +117,10 @@
+ /// only piles submissions on the GPU: on Windows Vulkan an Intel integrated GPU lost its
+ /// device repeatedly above 100 FPS with Immediate (#23086), so every mode keeps 2 there.
+ pub(super) fn frame_latency(mode: wgpu::PresentMode, direct_scanout: bool) -> u32 {
++    #[cfg(target_os = "ios")]
++    if let Some((_, frames)) = horizon_world::worldgen::version_overlays::surface() {
++        return frames;
++    }
+     match mode {
+         wgpu::PresentMode::Mailbox | wgpu::PresentMode::Immediate if direct_scanout => 6,
+         _ => 2,
+--- a/crates/horizon-client-render/src/gfx/surface_setup.rs
++++ b/crates/horizon-client-render/src/gfx/surface_setup.rs
+@@ -83,6 +83,19 @@
+         })
+         .or_else(|| caps.present_modes.first().copied())
+         .unwrap_or(wgpu::PresentMode::Fifo);
++    #[cfg(target_os = "ios")]
++    if keep_mode.is_none() && adapter.get_info().backend == wgpu::Backend::Metal {
++        if let Some((mode, _)) = horizon_world::worldgen::version_overlays::surface() {
++            let requested = match mode {
++                "fifo" => wgpu::PresentMode::Fifo,
++                "mailbox" => wgpu::PresentMode::Mailbox,
++                _ => config.present_mode,
++            };
++            if caps.present_modes.contains(&requested) {
++                config.present_mode = requested;
++            }
++        }
++    }
+     config.desired_maximum_frame_latency =
+         super::output_apply::frame_latency(config.present_mode, direct_scanout);
+     if log_step {

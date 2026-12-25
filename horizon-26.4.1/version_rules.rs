@@ -54,6 +54,10 @@ const LIMIT: u64 = 256 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
+    metal_surface: Option<(String, u32)>,
+    pixel_program: Option<version_overlays::Program>,
+    #[serde(default)]
+    terrain_programs: version_overlays::Terrain,
     gpu_sampler: Option<(String, String, String)>,
     #[serde(default)]
     octave_samplers: version_overlays::Octaves,
@@ -208,7 +212,11 @@ impl Pending {
     fn parse(data: &[u8]) -> Result<Self, String> {
         let doc: Document =
             serde_json::from_slice(data).map_err(|e| format!("version profile: {e}"))?;
-        if !matches!(doc.schema, 2 | 3 | 4 | 5 | 6 | 7)
+        if !matches!(doc.schema, 2 | 3 | 4 | 5 | 6 | 7 | 8)
+            || (doc.schema < 8
+                && (doc.metal_surface.is_some()
+                    || doc.pixel_program.is_some()
+                    || !doc.terrain_programs.is_empty()))
             || (doc.schema < 7 && (doc.gpu_sampler.is_some() || !doc.octave_samplers.is_empty()))
             || (doc.schema < 6 && (doc.gpu_kernel.is_some() || !doc.warped_noise.is_empty()))
             || (doc.schema < 5 && (!doc.noise_layers.is_empty() || !doc.gpu_post.is_empty()))
@@ -255,10 +263,35 @@ impl Pending {
                 return Err("missing version noise".into());
             }
         }
+        for (id, p) in &doc.terrain_programs {
+            if !valid_id(id) || !(id.starts_with("minecraft:") || id.starts_with("nclr_runtime:")) {
+                return Err("invalid terrain target".into());
+            }
+            for (op, arg) in p {
+                if op == "noise"
+                    && !arg.as_str().is_some_and(|name| {
+                        valid_id(name)
+                            && name.starts_with("nclr_runtime:")
+                            && doc
+                                .worldgen
+                                .get("noises")
+                                .is_some_and(|n| n.contains_key(name))
+                    })
+                {
+                    return Err("missing program noise".into());
+                }
+            }
+        }
+        let programs = version_overlays::Programs::checked(
+            doc.metal_surface,
+            doc.pixel_program,
+            doc.terrain_programs,
+        )?;
         let algorithms = version_overlays::Algorithms::checked(doc.density, doc.lightmap)?
             .extend(doc.noise_layers, doc.gpu_post)?
             .filters(doc.gpu_kernel, doc.warped_noise)?
-            .native(doc.gpu_sampler, doc.octave_samplers)?;
+            .native(doc.gpu_sampler, doc.octave_samplers)?
+            .programs(programs);
         if let Some(r) = &doc.render {
             if ![r.distance, r.sky, r.cloud]
                 .iter()
@@ -369,7 +402,7 @@ impl Pending {
                 layouts.set_compression(p.wire, codec, *level)?;
             }
             if let Some((min, steps)) = &p.run_codec {
-                if doc.schema != 7 || p.compression.is_some() {
+                if doc.schema < 7 || p.compression.is_some() {
                     return Err("conflicting compression profile".into());
                 }
                 layouts.set_runs(p.wire, *min, steps)?;
@@ -407,7 +440,9 @@ impl Pending {
     pub fn read(path: &Path) -> Result<Option<Self>, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-        let abi = if path.ends_with("runtime-v7.hmod") {
+        let abi = if path.ends_with("runtime-v8.hmod") {
+            8
+        } else if path.ends_with("runtime-v7.hmod") {
             7
         } else if path.ends_with("runtime-v6.hmod") {
             6
@@ -422,7 +457,9 @@ impl Pending {
         } else {
             1
         };
-        let entry = if abi == 7 {
+        let entry = if abi == 8 {
+            "assets/nclr_runtime/runtime-v8.json"
+        } else if abi == 7 {
             "assets/nclr_runtime/runtime-v7.json"
         } else if abi == 6 {
             "assets/nclr_runtime/runtime-v6.json"

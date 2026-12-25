@@ -99,6 +99,47 @@ def noise(value):
             type(mods) is list and len(mods) in (0, count) and all(number(m, 1e6) for m in mods), "noise definition")
 
 
+def program(ops, gpu, noises):
+    require(type(ops) is list and 1 <= len(ops) <= 24, "program length")
+    depth = inputs = samples = 0
+    for row in ops:
+        require(type(row) is list and len(row) == 2, "instruction")
+        op, arg = row
+        zero = integer(arg, 0, 0)
+        if op == "input" and zero:
+            inputs += 1
+            depth += 1
+        elif op == "constant" and type(arg) in (int, float) and abs(arg) <= 4:
+            depth += 1
+        elif op == "tap" and gpu and type(arg) is list and len(arg) == 2 and all(integer(v, -4, 4) for v in arg):
+            samples += 1
+            depth += 1
+        elif op == "noise" and not gpu and ident(arg) and arg.startswith("nclr_runtime:") and arg in noises:
+            samples += 1
+            depth += 1
+        elif op in ("abs", "negate", "square") and zero and depth >= 1:
+            pass
+        elif op in ("mul", "add", "min", "max") and zero and depth >= 2:
+            depth -= 1
+        else:
+            raise ValueError("invalid instruction or missing operand")
+        require(depth <= 8 and samples <= 6, "program cost")
+    require(inputs == depth == 1, "program result")
+
+
+def programs(doc):
+    mode = doc.get("metal_surface", ["auto", 2])
+    require(type(mode) is list and len(mode) == 2 and mode[0] in ("auto", "fifo", "mailbox")
+            and integer(mode[1], 1, 3), "Metal surface")
+    if "pixel_program" in doc:
+        program(doc["pixel_program"], True, {})
+    terrain = doc.get("terrain_programs", {})
+    require(type(terrain) is dict and len(terrain) <= 8, "terrain programs")
+    for name, ops in terrain.items():
+        require(ident(name) and name.startswith(("minecraft:", "nclr_runtime:")), name)
+        program(ops, False, doc.get("worldgen", {}).get("noises", {}))
+
+
 def samplers(doc):
     gpu = doc.get("gpu_sampler", ["linear", "linear", "clamp"])
     require(type(gpu) is list and len(gpu) == 3 and all(f in ("nearest", "linear") for f in gpu[:2])
@@ -226,10 +267,10 @@ def validate(data):
     require(len(data) <= LIMIT, "oversize profile")
     doc = json.loads(data.decode("utf8"), object_pairs_hook=unique)
     require(type(doc) is dict, "profile")
-    v3 = doc.get("schema") in (3, 4, 5, 6, 7)
-    v4 = doc.get("schema") in (4, 5, 6, 7)
-    v5 = doc.get("schema") in (5, 6, 7)
-    v6 = doc.get("schema") in (6, 7)
+    v3 = doc.get("schema") in (3, 4, 5, 6, 7, 8)
+    v4 = doc.get("schema") in (4, 5, 6, 7, 8)
+    v5 = doc.get("schema") in (5, 6, 7, 8)
+    v6 = doc.get("schema") in (6, 7, 8)
     extra = {"worldgen", "render"} if v3 else set()
     network = {"incoming_fields", "outgoing_fields", "registry_aliases"} if v3 else set()
     if v4:
@@ -244,12 +285,15 @@ def validate(data):
         network.add("compression")
         filters(doc)
     overlays(doc)
-    if doc.get("schema") == 7:
+    if doc.get("schema") in (7, 8):
         extra.update(("gpu_sampler", "octave_samplers"))
         network.add("run_codec")
         samplers(doc)
+    if doc.get("schema") == 8:
+        extra.update(("metal_surface", "pixel_program", "terrain_programs"))
+        programs(doc)
     require(doc.keys() <= extra | {"schema", "core_protocol", "gameplay", "protocols"}, "schema")
-    require(integer(doc.get("schema"), 2, 7) and integer(doc.get("core_protocol"), 779, 779), "core")
+    require(integer(doc.get("schema"), 2, 8) and integer(doc.get("core_protocol"), 779, 779), "core")
     validate_rules(doc.get("gameplay", {}))
     rows = doc.get("protocols", [])
     require(type(rows) is list and len(rows) <= 128, "protocols")
@@ -322,6 +366,9 @@ def inspect(data):
         if ENTRY.replace("v2", "v7") in names:
             entry = ENTRY.replace("v2", "v7")
             abi = 7
+        if ENTRY.replace("v2", "v8") in names:
+            entry = ENTRY.replace("v2", "v8")
+            abi = 8
         if abi == 2:
             entry = ENTRY
         require(not any(n != entry and n.lower().startswith("assets/nclr_runtime/runtime-") for n in names), "unknown ABI")

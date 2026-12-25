@@ -7,8 +7,16 @@ pub type Octaves = BTreeMap<String, (f64, f64, u32)>;
 pub type Warps = BTreeMap<String, (String, String, String, f64, f64, f64, u8, f64)>;
 pub type Layers = BTreeMap<String, Vec<(String, String, f64, f64, f64)>>;
 pub type Light = Vec<(String, f32)>;
+#[path = "pack_programs.rs"]
+mod pack_programs;
+pub use pack_programs::{Program, Programs, Terrain};
+pub fn surface() -> Option<(&'static str, u32)> {
+    let (mode, n) = ACTIVE.get()?.1.programs.surface.as_ref()?;
+    Some((mode.as_str(), *n))
+}
 #[derive(Default)]
 pub struct Algorithms {
+    programs: Programs,
     density: Density,
     light: Light,
     sampler: (bool, bool, u8),
@@ -146,12 +154,17 @@ impl Algorithms {
         self.octaves = octaves;
         Ok(self)
     }
+    pub fn programs(mut self, value: Programs) -> Self {
+        self.programs = value;
+        self
+    }
     fn terrain(&self, bundle: &mut BTreeMap<String, String>) {
         let ids: std::collections::BTreeSet<_> = self
             .density
             .keys()
             .chain(self.layers.keys())
             .chain(self.warps.keys())
+            .chain(self.programs.terrain.keys())
             .collect();
         for id in ids {
             let Some(raw) = bundle.get_mut(id) else {
@@ -191,6 +204,7 @@ impl Algorithms {
                 let left = base.take();
                 *base = json!({"type":format!("minecraft:{op}"),"left":left,"right":arg});
             }
+            self.programs.density(id, base);
             *raw = settings.to_string();
         }
     }
@@ -316,7 +330,9 @@ pub(super) fn octaves(name: &str, raw: &str) -> Option<(f64, f64, u32)> {
 }
 pub fn post_shader(source: String) -> String {
     match ACTIVE.get() {
-        Some((_, a)) => convolution(stages(source, &a.gpu), a.kernel),
+        Some((_, a)) => a
+            .programs
+            .shader(convolution(stages(source, &a.gpu), a.kernel)),
         None => source,
     }
 }
