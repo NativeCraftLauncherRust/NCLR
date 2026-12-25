@@ -112,6 +112,69 @@ function publishDelta(dest, previous, release, target) {
     release.delta = {base:previous.sha256, size:patch.length, sha256};
 }
 
+function trustedKey() {
+    const plist = readFileSync(new URL("../ios/Info-launcher.plist", import.meta.url), "utf8");
+    const x = plist.match(/<key>NCLRCommunityRegistryPublicKey<\/key>\s*<string>([^<]+)<\/string>/)[1];
+    return createPublicKey({format:"jwk",key:{kty:"OKP",crv:"Ed25519",x}});
+}
+
+// Verify the complete directory before promoting its index. Never run package code.
+function audit(dest, envelope, pub) {
+    assert(Buffer.byteLength(envelope) <= 131072);
+    const c = check(envelope, pub);
+    assert(c.schema === 1 && Number.isSafeInteger(c.revision) && c.revision > 0);
+    assert(Array.isArray(c.releases) && c.releases.length && c.releases.length <= 64);
+    const sources = new Set();
+    for (const prop of ["version","sha256"])
+        assert.equal(new Set(c.releases.map(r => r[prop])).size,c.releases.length);
+    function object(hash, ext) {
+        assert.match(hash,/^[a-f0-9]{64}$/);
+        const data = readFileSync(join(dest,hash + ext));
+        assert(data.length <= max && digest(data) === hash, "Damaged release object");
+        return data;
+    }
+    for (const r of c.releases) {
+        const bytes = object(r.sha256,".hmod");
+        const {delta, updates, ...fields} = r;
+        assert.deepEqual(fields,descriptor(r.version,bytes,inspect(bytes)));
+        if (updates !== undefined) {
+            assert(Array.isArray(updates) && updates.length <= 16);
+            for (const hash of updates) {
+                assert.match(hash,/^[a-f0-9]{64}$/);
+                assert(hash !== r.sha256 && !sources.has(hash), "Ambiguous automatic update");
+                sources.add(hash);
+            }
+        }
+        if (delta) {
+            const patch = object(delta.sha256,".ncd");
+            assert(patch.length === delta.size && patch.length < bytes.length && delta.base !== r.sha256);
+            applyDelta(object(delta.base,".hmod"),patch,r);
+        }
+    }
+    return c;
+}
+
+function exportSite(source, dest, pub) {
+    const envelope = readFileSync(join(source,"catalog.json"),"utf8");
+    const c = audit(source,envelope,pub);
+    const files = new Set();
+    for (const r of c.releases) {
+        files.add(r.sha256 + ".hmod");
+        if (r.delta) {
+            files.add(r.delta.base + ".hmod");
+            files.add(r.delta.sha256 + ".ncd");
+        }
+    }
+    mkdirSync(dest); // require a fresh directory, never overwrite a live site
+    for (const name of files) {
+        const data = readFileSync(join(source,name));
+        assert.equal(digest(data),name.slice(0,64));
+        writeFileSync(join(dest,name),data,{flag:"wx"});
+    }
+    writeFileSync(join(dest,"catalog.json"),envelope,{flag:"wx"});
+    return c;
+}
+
 const args = process.argv.slice(2);
 if (args[0] === "--self-test") {
     const {privateKey, publicKey} = generateKeyPairSync("ed25519");
@@ -163,6 +226,22 @@ if (args[0] === "--self-test") {
         const full = {size:unrelated.length,sha256:digest(unrelated)};
         publishDelta(dir,base,full,unrelated);
         assert(!full.delta);
+        const file = join(dir,r.sha256 + ".hmod");
+        writeFileSync(file, bytes);
+        const signedRelease = changes => catalog(3,[{...r,...changes}],privateKey);
+        audit(dir,signedRelease({updates:[base.sha256]}),publicKey);
+        for (const bad of [{runtimeABI:11},{wireProtocol:1},{modABI:2},{requires:[]},
+                           {updates:[r.sha256]},{updates:[base.sha256,base.sha256]}])
+            assert.throws(() => audit(dir,signedRelease(bad),publicKey));
+        const site = join(dir,"site");
+        writeFileSync(join(dir,"private.pem"),"excluded");
+        writeFileSync(join(dir,"catalog.json"),envelope);
+        exportSite(dir,site,publicKey);
+        assert(!existsSync(join(site,"private.pem")));
+        assert.equal(audit(site,readFileSync(join(site,"catalog.json"),"utf8"),publicKey).revision,1);
+        assert.throws(() => exportSite(dir,site,publicKey));
+        writeFileSync(file,old);
+        assert.throws(() => audit(dir,envelope,publicKey));
     } finally { rmSync(dir,{recursive:true,force:true}); }
     assert(applyDelta(old,patch,meta).equals(updated));
     for (const bad of [patch.subarray(1),patch.subarray(0,-1),Buffer.concat([patch,Buffer.from([1])])])
@@ -173,7 +252,15 @@ if (args[0] === "--self-test") {
     }
     assert.throws(() => applyDelta(Buffer.alloc(old.length),patch,meta));
     assert.throws(() => applyDelta(old,patch,{...meta,size:1}));
-    console.log("PASS offline signature, integrity, revision and NCD1 delta checks");
+    console.log("PASS offline signature, integrity, revision, NCD1, compatibility, upgrades and site export");
+} else if (args[0] === "--export-site") {
+    assert.equal(args.length,3);
+    const c = exportSite(args[1],args[2],trustedKey());
+    console.log("Exported revision",c.revision,"packages",c.releases.length);
+} else if (args[0] === "--verify") {
+    assert.equal(args.length,2);
+    const c = audit(args[1],readFileSync(join(args[1],"catalog.json"),"utf8"),trustedKey());
+    console.log("Verified revision",c.revision,"packages",c.releases.length);
 } else {
     assert(args.length >= 5 && args.length % 2 === 1,
         "Usage: node version-packs.mjs REVISION PRIVATE_KEY_PEM DEST VERSION FILE.hmod [VERSION FILE.hmod ...]");
@@ -192,6 +279,11 @@ if (args[0] === "--self-test") {
     for (const [label, base] of Object.entries(from))
         assert(pairs.some((v,i) => i%2 === 0 && v === label) && prior?.releases.some(r => r.version === base),
             "Unknown delta target or predecessor");
+    const upgrades = JSON.parse(process.env.NCLR_AUTO_FROM || "{}");
+    assert(upgrades && typeof upgrades === "object" && !Array.isArray(upgrades));
+    for (const [label, source] of Object.entries(upgrades))
+        assert(pairs.some((v,i) => i%2 === 0 && v === label) && prior?.releases.some(r => r.version === source),
+            "Unknown automatic update target or predecessor");
     mkdirSync(dest, {recursive:true});
     const releases = [];
     for (let i = 0; i < pairs.length; i += 2) {
@@ -205,11 +297,16 @@ if (args[0] === "--self-test") {
         const previous = prior?.releases.find(p => p.version === (from[r.version] ?? r.version));
         if (previous?.sha256 === r.sha256 && previous.delta) r.delta = previous.delta;
         else publishDelta(dest, previous, r, bytes);
+        const source = prior?.releases.find(p => p.version === upgrades[label]);
+        if (source) {
+            r.updates = [...new Set([source.sha256,...(source.updates || [])])]
+                .filter(hash => hash !== r.sha256).slice(0,16);
+        }
         releases.push(r);
     }
     const output = catalog(+revision, releases, key);
     assert(Buffer.byteLength(output) <= 131072, "Catalog exceeds launcher limit");
-    check(output, pub);
+    audit(dest, output, pub);
     const tmp = index + "." + process.pid;
     writeFileSync(tmp, output, {flag:"wx"});
     renameSync(tmp, index);

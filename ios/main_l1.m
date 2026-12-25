@@ -8098,6 +8098,9 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 }
 
 - (void)refreshCounts {
+    if (NCLRSlot && NCLRStore.shared.selected.runtimeHash.length && !atomic_load(&NCLRGameRunning)) {
+        [NCLRVersionPacks checkUpdatesFor:NCLRStore.shared.selected.runtimeHash hostABI:NCLRPackABI()];
+    }
     NSUInteger enabled = 0;
     for (NCLRMod *mod in NCLRStore.shared.mods) if (mod.enabled) enabled++;
     [self.pageContent updateValues:@{
@@ -8594,11 +8597,17 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 - (void)addVersion {
     if (!NCLREngineSymbol("nclr_run_version_pack_v1", NULL)) { [self presentInstanceEditor:nil]; return; }
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"新建实例"
-        message:@"官网版本包使用当前核心提供的游戏功能。"
+        message:[NCLRVersionPacks updateStatusFor:NCLRStore.shared.selected.runtimeHash ?: @""]
         preferredStyle:UIAlertControllerStyleAlert];
     [menu addAction:[UIAlertAction actionWithTitle:@"普通实例" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *action) { [self presentInstanceEditor:nil]; }]];
     NCLRStore *store = NCLRStore.shared;
+    [menu addAction:[UIAlertAction actionWithTitle:([NCLRVersionPacks autoEnabled] ? @"关闭自动预下载" : @"开启自动预下载")
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            if (!NCLRSlot || store != NCLRStore.shared) return;
+            [NCLRVersionPacks setAutoEnabled:![NCLRVersionPacks autoEnabled]];
+            [NCLRVersionPacks checkUpdatesFor:store.selected.runtimeHash ?: @"" hostABI:NCLRPackABI()];
+        }]];
     void (^selectPack)(NSString *, NSString *) = ^(NSString *label, NSString *hash) {
                 if (!NCLRSlot || store != NCLRStore.shared || !self.viewIfLoaded.window) return;
                 if (NCLRResourcePreparer.shared.preparing || atomic_load(&NCLRGameRunning)) {

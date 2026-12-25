@@ -13,6 +13,7 @@ final class NCLRVersionPacks: NSObject {
     }
     struct Release: Codable {
         let delta: Delta?
+        let updates: [String]?
         let version, core, sha256: String
         let size, modABI, runtimeABI, wireProtocol: Int
         let requires: [String]
@@ -20,8 +21,16 @@ final class NCLRVersionPacks: NSObject {
         var filename: String { runtimeABI >= 2 ? "runtime-v\(runtimeABI).hmod" : "runtime.hmod" }
 
         func compatible(with hostABI: UInt32) -> Bool {
-            guard core == "26.4.1", wireProtocol == 779, modABI == 1,
-                  (1...11).contains(runtimeABI), runtimeABI <= Int(hostABI) else { return false }
+            incompatibility(hostABI) == nil
+        }
+
+        func incompatibility(_ hostABI: UInt32) -> String? {
+            if core != "26.4.1" { return "需要核心 \(core)" }
+            if wireProtocol != 779 { return "协议 \(wireProtocol) 不支持" }
+            if modABI != 1 { return "模组 ABI \(modABI) 不支持" }
+            if !(1...11).contains(runtimeABI) || runtimeABI > Int(hostABI) {
+                return "需要运行时 v\(runtimeABI)，当前 v\(hostABI)"
+            }
             let base = Set(["wasm-hmod-v1", "content-v1"])
             var expected = runtimeABI >= 2 ? base.union(["gameplay-v2", "play-layout-v2"]) : base
             if runtimeABI == 11 { expected.formUnion(["logic-wasm-v11", "gameplay-hooks-v11"]) }
@@ -33,7 +42,8 @@ final class NCLRVersionPacks: NSObject {
             if runtimeABI >= 5 { expected.formUnion(["gpu-post-v5", "noise-layers-v5", "framing-v5"]) }
             if runtimeABI >= 4 { expected.formUnion(["lightmap-v4", "density-v4", "codecs-v4"]) }
             if runtimeABI >= 3 { expected.formUnion(["packet-fields-v3", "worldgen-v3", "registries-v3", "render-v3"]) }
-            return runtimeABI >= 2 ? Set(requires) == expected : Set(requires).isSubset(of: base)
+            let valid = runtimeABI >= 2 ? Set(requires) == expected : Set(requires).isSubset(of: base)
+            return valid ? nil : "核心能力不匹配"
         }
     }
     enum Failure: LocalizedError {
@@ -74,7 +84,14 @@ final class NCLRVersionPacks: NSObject {
               catalog.releases.allSatisfy({ validDigest($0.sha256) && (1...limit).contains($0.size) &&
                 $0.version.range(of: #"\A[0-9][0-9A-Za-z._-]{0,39}\z"#, options: .regularExpression) != nil })
         else { throw Failure.invalid }
+        var sources = Set<String>()
         for release in catalog.releases {
+            let predecessors = release.updates ?? []
+            guard predecessors.count <= 16 else { throw Failure.invalid }
+            for source in predecessors {
+                guard validDigest(source), source != release.sha256, sources.insert(source).inserted
+                else { throw Failure.invalid }
+            }
             if let patch = release.delta {
                 guard validDigest(patch.base), validDigest(patch.sha256), patch.base != release.sha256,
                       patch.size >= 9, patch.size < release.size else { throw Failure.invalid }
@@ -82,9 +99,14 @@ final class NCLRVersionPacks: NSObject {
         }
         return catalog
     }
-    private static func fetch(_ file: String, maximum: Int) async throws -> Data {
+    private static func fetch(_ file: String, maximum: Int, automatic: Bool = false) async throws -> Data {
         guard let url = URL(string: endpoint + file) else { throw Failure.invalid }
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        if automatic {
+            request.allowsCellularAccess = false
+            request.allowsExpensiveNetworkAccess = false
+            request.allowsConstrainedNetworkAccess = false
+        }
         let (stream, response) = try await URLSession.shared.bytes(for: request)
         guard response.url == url, (response as? HTTPURLResponse)?.statusCode == 200,
               response.expectedContentLength <= Int64(maximum) else { throw Failure.network }
@@ -155,14 +177,15 @@ final class NCLRVersionPacks: NSObject {
         return result
     }
 
-    private static func install(_ release: Release, index: Data, hostABI: UInt32) async throws {
+    private static func install(_ release: Release, index: Data, hostABI: UInt32, automatic: Bool = false) async throws {
+        guard release.compatible(with: hostABI) else { throw Failure.invalid }
         if verifiedPath(release.sha256, hostABI: hostABI) != nil { return }
         var result: Data?
         if let patch = release.delta,
            let path = verifiedPath(patch.base, hostABI: hostABI),
            let base = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
             do {
-                let bytes = try await fetch(patch.sha256 + ".ncd", maximum: patch.size)
+                let bytes = try await fetch(patch.sha256 + ".ncd", maximum: patch.size, automatic: automatic)
                 result = try applyDelta(bytes, base: base, release: release)
             } catch {
                 try Task.checkCancellation()
@@ -171,7 +194,7 @@ final class NCLRVersionPacks: NSObject {
         }
         let bytes: Data
         if let result = result { bytes = result }
-        else { bytes = try await fetch(release.sha256 + ".hmod", maximum: release.size) }
+        else { bytes = try await fetch(release.sha256 + ".hmod", maximum: release.size, automatic: automatic) }
         try Task.checkCancellation()
         try save(index, bytes, release)
         guard verifiedPath(release.sha256, hostABI: hostABI) != nil else { throw Failure.invalid }
@@ -190,8 +213,9 @@ final class NCLRVersionPacks: NSObject {
         }.sorted { $0.version.localizedStandardCompare($1.version) == .orderedDescending }
     }
 
-    private static func remoteCatalog() async throws -> (Data, Catalog) {
-        let data = try await fetch("catalog.json", maximum: 131072)
+    @MainActor private static func remoteCatalog(automatic: Bool = false) async throws -> (Data, Catalog) {
+        let data = try await fetch("catalog.json", maximum: 131072, automatic: automatic)
+        try Task.checkCancellation()
         let list = try verify(data)
         let key = "NCLR.VersionPacks.revision.v1"
         let defaults = UserDefaults.standard
@@ -206,6 +230,59 @@ final class NCLRVersionPacks: NSObject {
         defaults.set(list.revision, forKey: key)
         if current != list.revision { defaults.removeObject(forKey: key + ".\(current)") }
         return (data, list)
+    }
+
+    private static let autoKey = "NCLR.VersionPacks.auto.264"
+    @MainActor private static var prefetch: Task<Void, Never>?
+    @MainActor private static var nextCheck: [String: Date] = [:]
+
+    @MainActor @objc(autoEnabled)
+    static func autoEnabled() -> Bool { UserDefaults.standard.bool(forKey: autoKey) }
+
+    @MainActor @objc(setAutoEnabled:)
+    static func setAutoEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: autoKey)
+        if !enabled { prefetch?.cancel(); nextCheck.removeAll() }
+    }
+
+    @MainActor @objc(checkUpdatesFor:hostABI:)
+    static func checkUpdates(for hash: String, hostABI: UInt32) {
+        guard autoEnabled(), validDigest(hash), hostABI > 0, !busy, prefetch == nil,
+              Date() >= (nextCheck[hash] ?? .distantPast) else { return }
+        prefetch = Task { @MainActor in
+            defer { prefetch = nil }
+            do {
+                let (data, list) = try await remoteCatalog(automatic: true)
+                try Task.checkCancellation()
+                UserDefaults.standard.removeObject(forKey: autoKey + ".ready." + hash)
+                guard let target = list.releases.first(where: { $0.updates?.contains(hash) == true }),
+                      target.compatible(with: hostABI) else {
+                    nextCheck[hash] = Date().addingTimeInterval(21600)
+                    return
+                }
+                let worker = Task.detached(priority: .utility) {
+                    try Task.checkCancellation()
+                    guard verifiedPath(hash, hostABI: hostABI) != nil else { throw Failure.invalid }
+                    try await install(target, index: data, hostABI: hostABI, automatic: true)
+                }
+                try await withTaskCancellationHandler(operation: { try await worker.value },
+                                                      onCancel: { worker.cancel() })
+                try Task.checkCancellation()
+                nextCheck[hash] = Date().addingTimeInterval(21600)
+                UserDefaults.standard.set(target.version + " · " + String(target.sha256.prefix(8)),
+                                          forKey: autoKey + ".ready." + hash)
+            } catch {
+                if !Task.isCancelled { nextCheck[hash] = Date().addingTimeInterval(900) }
+            }
+        }
+    }
+
+    @MainActor @objc(updateStatusFor:)
+    static func updateStatus(for hash: String) -> String {
+        if autoEnabled(), let name = UserDefaults.standard.string(forKey: autoKey + ".ready." + hash) {
+            return "已预下载 " + name + "，请从已安装版本中选择。"
+        }
+        return "自动更新仅预下载当前包的兼容升级，不使用蜂窝网络。切换需手动确认。"
     }
 
     @MainActor private static var busy = false
@@ -228,7 +305,9 @@ final class NCLRVersionPacks: NSObject {
         func present(_ box: UIAlertController) {
             if owner.viewIfLoaded?.window != nil { owner.present(box, animated: true) }
         }
+        prefetch?.cancel()
         Task {
+            await prefetch?.value
             let installed = await Task.detached(priority: .utility) { localReleases(hostABI: hostABI) }.value
             let hashes = Set(installed.map(\.sha256))
             var index: Data?
@@ -252,7 +331,7 @@ final class NCLRVersionPacks: NSObject {
                 let patch = release.delta.flatMap { hashes.contains($0.base) ? $0 : nil }
                 let size = ByteCountFormatter.string(fromByteCount: Int64(patch?.size ?? release.size), countStyle: .file)
                 let state = cached ? "本地" : (patch != nil ? "增量 " : "完整 ") + size
-                let kind = release.compatible(with: hostABI) ? state : "需更新核心"
+                let kind = release.incompatibility(hostABI) ?? state
                 let title = "\(release.version) · \(kind) · \(release.sha256.prefix(8))"
                 let action = UIAlertAction(title: title, style: .default) { _ in
                     guard !busy else { return }

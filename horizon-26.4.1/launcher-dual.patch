@@ -1,12 +1,16 @@
 diff --git a/ios/NCLRDownloadCenter.h b/ios/NCLRDownloadCenter.h
-index 3e8ef4b..b1a9a4c 100644
+index 3e8ef4b..7a63b67 100644
 --- a/ios/NCLRDownloadCenter.h
 +++ b/ios/NCLRDownloadCenter.h
-@@ -4,12 +4,20 @@ NS_ASSUME_NONNULL_BEGIN
+@@ -4,12 +4,24 @@ NS_ASSUME_NONNULL_BEGIN
  
  @class NCLRAccountPalette;
  
 +@interface NCLRVersionPacks : NSObject
+++ (BOOL)autoEnabled;
+++ (void)setAutoEnabled:(BOOL)enabled;
+++ (void)checkUpdatesFor:(NSString *)hash hostABI:(uint32_t)hostABI;
+++ (NSString *)updateStatusFor:(NSString *)hash;
 ++ (nullable NSString *)verifiedPath:(NSString *)hash hostABI:(uint32_t)hostABI;
 ++ (void)installedFrom:(UIViewController *)owner hostABI:(uint32_t)hostABI completion:(void (^)(NSString *version, NSString *hash))completion;
 ++ (void)chooseFrom:(UIViewController *)owner hostABI:(uint32_t)hostABI completion:(void (^)(NSString *version, NSString *hash))completion;
@@ -1198,10 +1202,10 @@ index 8a2ac0f..6c3c5c6 100644
      return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
 diff --git a/ios/NCLRVersionPacks.swift b/ios/NCLRVersionPacks.swift
 new file mode 100644
-index 0000000..e4108f7
+index 0000000..e114c94
 --- /dev/null
 +++ b/ios/NCLRVersionPacks.swift
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,374 @@
 +import Foundation
 +import CryptoKit
 +import UIKit
@@ -1217,6 +1221,7 @@ index 0000000..e4108f7
 +    }
 +    struct Release: Codable {
 +        let delta: Delta?
++        let updates: [String]?
 +        let version, core, sha256: String
 +        let size, modABI, runtimeABI, wireProtocol: Int
 +        let requires: [String]
@@ -1224,8 +1229,16 @@ index 0000000..e4108f7
 +        var filename: String { runtimeABI >= 2 ? "runtime-v\(runtimeABI).hmod" : "runtime.hmod" }
 +
 +        func compatible(with hostABI: UInt32) -> Bool {
-+            guard core == "26.4.1", wireProtocol == 779, modABI == 1,
-+                  (1...11).contains(runtimeABI), runtimeABI <= Int(hostABI) else { return false }
++            incompatibility(hostABI) == nil
++        }
++
++        func incompatibility(_ hostABI: UInt32) -> String? {
++            if core != "26.4.1" { return "需要核心 \(core)" }
++            if wireProtocol != 779 { return "协议 \(wireProtocol) 不支持" }
++            if modABI != 1 { return "模组 ABI \(modABI) 不支持" }
++            if !(1...11).contains(runtimeABI) || runtimeABI > Int(hostABI) {
++                return "需要运行时 v\(runtimeABI)，当前 v\(hostABI)"
++            }
 +            let base = Set(["wasm-hmod-v1", "content-v1"])
 +            var expected = runtimeABI >= 2 ? base.union(["gameplay-v2", "play-layout-v2"]) : base
 +            if runtimeABI == 11 { expected.formUnion(["logic-wasm-v11", "gameplay-hooks-v11"]) }
@@ -1237,7 +1250,8 @@ index 0000000..e4108f7
 +            if runtimeABI >= 5 { expected.formUnion(["gpu-post-v5", "noise-layers-v5", "framing-v5"]) }
 +            if runtimeABI >= 4 { expected.formUnion(["lightmap-v4", "density-v4", "codecs-v4"]) }
 +            if runtimeABI >= 3 { expected.formUnion(["packet-fields-v3", "worldgen-v3", "registries-v3", "render-v3"]) }
-+            return runtimeABI >= 2 ? Set(requires) == expected : Set(requires).isSubset(of: base)
++            let valid = runtimeABI >= 2 ? Set(requires) == expected : Set(requires).isSubset(of: base)
++            return valid ? nil : "核心能力不匹配"
 +        }
 +    }
 +    enum Failure: LocalizedError {
@@ -1278,7 +1292,14 @@ index 0000000..e4108f7
 +              catalog.releases.allSatisfy({ validDigest($0.sha256) && (1...limit).contains($0.size) &&
 +                $0.version.range(of: #"\A[0-9][0-9A-Za-z._-]{0,39}\z"#, options: .regularExpression) != nil })
 +        else { throw Failure.invalid }
++        var sources = Set<String>()
 +        for release in catalog.releases {
++            let predecessors = release.updates ?? []
++            guard predecessors.count <= 16 else { throw Failure.invalid }
++            for source in predecessors {
++                guard validDigest(source), source != release.sha256, sources.insert(source).inserted
++                else { throw Failure.invalid }
++            }
 +            if let patch = release.delta {
 +                guard validDigest(patch.base), validDigest(patch.sha256), patch.base != release.sha256,
 +                      patch.size >= 9, patch.size < release.size else { throw Failure.invalid }
@@ -1286,9 +1307,14 @@ index 0000000..e4108f7
 +        }
 +        return catalog
 +    }
-+    private static func fetch(_ file: String, maximum: Int) async throws -> Data {
++    private static func fetch(_ file: String, maximum: Int, automatic: Bool = false) async throws -> Data {
 +        guard let url = URL(string: endpoint + file) else { throw Failure.invalid }
-+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
++        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
++        if automatic {
++            request.allowsCellularAccess = false
++            request.allowsExpensiveNetworkAccess = false
++            request.allowsConstrainedNetworkAccess = false
++        }
 +        let (stream, response) = try await URLSession.shared.bytes(for: request)
 +        guard response.url == url, (response as? HTTPURLResponse)?.statusCode == 200,
 +              response.expectedContentLength <= Int64(maximum) else { throw Failure.network }
@@ -1359,14 +1385,15 @@ index 0000000..e4108f7
 +        return result
 +    }
 +
-+    private static func install(_ release: Release, index: Data, hostABI: UInt32) async throws {
++    private static func install(_ release: Release, index: Data, hostABI: UInt32, automatic: Bool = false) async throws {
++        guard release.compatible(with: hostABI) else { throw Failure.invalid }
 +        if verifiedPath(release.sha256, hostABI: hostABI) != nil { return }
 +        var result: Data?
 +        if let patch = release.delta,
 +           let path = verifiedPath(patch.base, hostABI: hostABI),
 +           let base = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
 +            do {
-+                let bytes = try await fetch(patch.sha256 + ".ncd", maximum: patch.size)
++                let bytes = try await fetch(patch.sha256 + ".ncd", maximum: patch.size, automatic: automatic)
 +                result = try applyDelta(bytes, base: base, release: release)
 +            } catch {
 +                try Task.checkCancellation()
@@ -1375,7 +1402,7 @@ index 0000000..e4108f7
 +        }
 +        let bytes: Data
 +        if let result = result { bytes = result }
-+        else { bytes = try await fetch(release.sha256 + ".hmod", maximum: release.size) }
++        else { bytes = try await fetch(release.sha256 + ".hmod", maximum: release.size, automatic: automatic) }
 +        try Task.checkCancellation()
 +        try save(index, bytes, release)
 +        guard verifiedPath(release.sha256, hostABI: hostABI) != nil else { throw Failure.invalid }
@@ -1394,8 +1421,9 @@ index 0000000..e4108f7
 +        }.sorted { $0.version.localizedStandardCompare($1.version) == .orderedDescending }
 +    }
 +
-+    private static func remoteCatalog() async throws -> (Data, Catalog) {
-+        let data = try await fetch("catalog.json", maximum: 131072)
++    @MainActor private static func remoteCatalog(automatic: Bool = false) async throws -> (Data, Catalog) {
++        let data = try await fetch("catalog.json", maximum: 131072, automatic: automatic)
++        try Task.checkCancellation()
 +        let list = try verify(data)
 +        let key = "NCLR.VersionPacks.revision.v1"
 +        let defaults = UserDefaults.standard
@@ -1410,6 +1438,59 @@ index 0000000..e4108f7
 +        defaults.set(list.revision, forKey: key)
 +        if current != list.revision { defaults.removeObject(forKey: key + ".\(current)") }
 +        return (data, list)
++    }
++
++    private static let autoKey = "NCLR.VersionPacks.auto.264"
++    @MainActor private static var prefetch: Task<Void, Never>?
++    @MainActor private static var nextCheck: [String: Date] = [:]
++
++    @MainActor @objc(autoEnabled)
++    static func autoEnabled() -> Bool { UserDefaults.standard.bool(forKey: autoKey) }
++
++    @MainActor @objc(setAutoEnabled:)
++    static func setAutoEnabled(_ enabled: Bool) {
++        UserDefaults.standard.set(enabled, forKey: autoKey)
++        if !enabled { prefetch?.cancel(); nextCheck.removeAll() }
++    }
++
++    @MainActor @objc(checkUpdatesFor:hostABI:)
++    static func checkUpdates(for hash: String, hostABI: UInt32) {
++        guard autoEnabled(), validDigest(hash), hostABI > 0, !busy, prefetch == nil,
++              Date() >= (nextCheck[hash] ?? .distantPast) else { return }
++        prefetch = Task { @MainActor in
++            defer { prefetch = nil }
++            do {
++                let (data, list) = try await remoteCatalog(automatic: true)
++                try Task.checkCancellation()
++                UserDefaults.standard.removeObject(forKey: autoKey + ".ready." + hash)
++                guard let target = list.releases.first(where: { $0.updates?.contains(hash) == true }),
++                      target.compatible(with: hostABI) else {
++                    nextCheck[hash] = Date().addingTimeInterval(21600)
++                    return
++                }
++                let worker = Task.detached(priority: .utility) {
++                    try Task.checkCancellation()
++                    guard verifiedPath(hash, hostABI: hostABI) != nil else { throw Failure.invalid }
++                    try await install(target, index: data, hostABI: hostABI, automatic: true)
++                }
++                try await withTaskCancellationHandler(operation: { try await worker.value },
++                                                      onCancel: { worker.cancel() })
++                try Task.checkCancellation()
++                nextCheck[hash] = Date().addingTimeInterval(21600)
++                UserDefaults.standard.set(target.version + " · " + String(target.sha256.prefix(8)),
++                                          forKey: autoKey + ".ready." + hash)
++            } catch {
++                if !Task.isCancelled { nextCheck[hash] = Date().addingTimeInterval(900) }
++            }
++        }
++    }
++
++    @MainActor @objc(updateStatusFor:)
++    static func updateStatus(for hash: String) -> String {
++        if autoEnabled(), let name = UserDefaults.standard.string(forKey: autoKey + ".ready." + hash) {
++            return "已预下载 " + name + "，请从已安装版本中选择。"
++        }
++        return "自动更新仅预下载当前包的兼容升级，不使用蜂窝网络。切换需手动确认。"
 +    }
 +
 +    @MainActor private static var busy = false
@@ -1432,7 +1513,9 @@ index 0000000..e4108f7
 +        func present(_ box: UIAlertController) {
 +            if owner.viewIfLoaded?.window != nil { owner.present(box, animated: true) }
 +        }
++        prefetch?.cancel()
 +        Task {
++            await prefetch?.value
 +            let installed = await Task.detached(priority: .utility) { localReleases(hostABI: hostABI) }.value
 +            let hashes = Set(installed.map(\.sha256))
 +            var index: Data?
@@ -1456,7 +1539,7 @@ index 0000000..e4108f7
 +                let patch = release.delta.flatMap { hashes.contains($0.base) ? $0 : nil }
 +                let size = ByteCountFormatter.string(fromByteCount: Int64(patch?.size ?? release.size), countStyle: .file)
 +                let state = cached ? "本地" : (patch != nil ? "增量 " : "完整 ") + size
-+                let kind = release.compatible(with: hostABI) ? state : "需更新核心"
++                let kind = release.incompatibility(hostABI) ?? state
 +                let title = "\(release.version) · \(kind) · \(release.sha256.prefix(8))"
 +                let action = UIAlertAction(title: title, style: .default) { _ in
 +                    guard !busy else { return }
@@ -1623,7 +1706,7 @@ index 0000000..86ba5e8
 +    return panel ? panel(id, count, bytes, len) : 0;
 +}
 diff --git a/ios/main_l1.m b/ios/main_l1.m
-index dc6516f..76ffbcb 100644
+index dc6516f..ec7d653 100644
 --- a/ios/main_l1.m
 +++ b/ios/main_l1.m
 @@ -67,43 +67,223 @@ static void NCLRInviteAction(uint32_t number, bool share) {
@@ -3542,7 +3625,17 @@ index dc6516f..76ffbcb 100644
      NSFileManager *files = NSFileManager.defaultManager;
      NSMutableArray *matches = [NSMutableArray array];
      for (NSString *file in [files contentsOfDirectoryAtPath:directory error:nil]) {
-@@ -7053,9 +8114,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7037,6 +8098,9 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+ }
+ 
+ - (void)refreshCounts {
++    if (NCLRSlot && NCLRStore.shared.selected.runtimeHash.length && !atomic_load(&NCLRGameRunning)) {
++        [NCLRVersionPacks checkUpdatesFor:NCLRStore.shared.selected.runtimeHash hostABI:NCLRPackABI()];
++    }
+     NSUInteger enabled = 0;
+     for (NCLRMod *mod in NCLRStore.shared.mods) if (mod.enabled) enabled++;
+     [self.pageContent updateValues:@{
+@@ -7053,9 +8117,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      NCLRAuth *auth = NCLRAuth.shared;
      NSDictionary *account = auth.selectedAccount;
      NCLRPlayerStage *stage = [[NCLRPlayerStage alloc] initWithFrame:CGRectZero skyIsland:YES];
@@ -3554,7 +3647,7 @@ index dc6516f..76ffbcb 100644
      self.prepareStatus = NCLRResourcePreparer.shared.preparing ? NCLRResourcePreparer.shared.lastLine : nil;
      __weak typeof(self) weakSelf = self;
      self.view.clipsToBounds = NO;
-@@ -7065,7 +8127,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7065,7 +8130,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      self.sceneView.isAccessibilityElement = NO;
      [self.view addSubview:self.sceneView];
      [self hostPage:@"home" values:@{
@@ -3563,7 +3656,7 @@ index dc6516f..76ffbcb 100644
          @"subtitle": [NSString stringWithFormat:@"%@ · %@ · %@", game, loader, state],
          @"playerView": stage,
          @"appearancePreview": @(self.appearancePreview),
-@@ -7090,6 +8152,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7090,6 +8155,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
          } else if ([action isEqual:@"select"] && !NCLRResourcePreparer.shared.preparing) {
              NSUInteger index = [values[@"index"] unsignedIntegerValue];
              NCLRStore *library = NCLRStore.shared;
@@ -3571,7 +3664,7 @@ index dc6516f..76ffbcb 100644
              if (index >= library.versions.count || library.selected == library.versions[index]) return;
              [library selectVersion:library.versions[index]];
              if (home.onDataChanged) home.onDataChanged();
-@@ -7175,6 +8238,12 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7175,6 +8241,12 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  - (void)launchTapped {
      if (self.launchScheduled || NCLRHardwareGameActive ||
          NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
@@ -3584,7 +3677,7 @@ index dc6516f..76ffbcb 100644
      // Unwind the SwiftUI button and UIKit gesture handlers before entering
      // winit's nested run loop, including on hosts with a small main stack.
      self.launchScheduled = YES;
-@@ -7193,6 +8262,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7193,6 +8265,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  }
  
  - (void)launchGameIfReady {
@@ -3592,7 +3685,7 @@ index dc6516f..76ffbcb 100644
      if (NCLRHardwareGameActive || NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
      NCLRAuth *auth = NCLRAuth.shared;
      __block NSDictionary *account = auth.selectedAccount;
-@@ -7228,7 +8298,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7228,7 +8301,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
          return;
      }
  
@@ -3601,7 +3694,7 @@ index dc6516f..76ffbcb 100644
      NSFileManager *files = NSFileManager.defaultManager;
      NSArray<NSString *> *required = @[@"horizon-resources.json", @"assets/minecraft/sounds.json", @"assets/minecraft/sounds"];
      for (NSString *relative in required) {
-@@ -7262,17 +8332,49 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7262,17 +8335,49 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
          return;
      }
  
@@ -3651,7 +3744,7 @@ index dc6516f..76ffbcb 100644
      NSString *touchController = NCLRActiveTouchController();
      NSError *touchError = nil;
      BOOL touchReady = YES;
-@@ -7287,10 +8389,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7287,10 +8392,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      }
      // The engine owns options.txt and horizon-graphics.txt. Display cadence
      // is a hint for frame generation, independent of the player's FPS limit.
@@ -3664,7 +3757,7 @@ index dc6516f..76ffbcb 100644
      NSInteger guestStack = NCLRGuestStackMiB();
      setenv("NCLR_GUEST_STACK_MIB", guestStack == 32 ? "32" : guestStack == 128 ? "128" : "64", 1);
      NCLRLog(@"WASM guest stack=%ld MiB, worker stack=%ld MiB", (long)guestStack, (long)guestStack + 8);
-@@ -7343,9 +8445,15 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7343,9 +8448,15 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
              setenv("HORIZON_OFFLINE_CAPE", capePath.UTF8String, 1);
          }
      }
@@ -3680,7 +3773,7 @@ index dc6516f..76ffbcb 100644
      __weak typeof(self) weakHome = self;
      loading.didReturn = ^{
          NCLRHomeController *home = weakHome;
-@@ -7357,18 +8465,45 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7357,18 +8468,45 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      [loading presentInScene:window.windowScene];
      [loading afterFirstFrame:^{
          self.launchScheduled = NO;
@@ -3727,7 +3820,7 @@ index dc6516f..76ffbcb 100644
          } else if (result != 0) {
              [self showLaunchError:@"引擎未接受启动请求，请重新登录或重新启动应用。"];
          }
-@@ -7425,6 +8560,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7425,6 +8563,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      } action:^(NSString *action, NSDictionary *values) {
          if ([action isEqual:@"add"]) [weakSelf addVersion];
          else if ([action isEqual:@"select"]) [weakSelf selectVersionAtIndex:[values[@"index"] integerValue]];
@@ -3738,7 +3831,7 @@ index dc6516f..76ffbcb 100644
          else if ([action isEqual:@"cancel"]) [weakSelf cancelPrepareTapped];
      }];
      NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-@@ -7453,38 +8592,192 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7453,38 +8595,198 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  }
  
  - (void)addVersion {
@@ -3760,11 +3853,17 @@ index dc6516f..76ffbcb 100644
 -    [alert addAction:[UIAlertAction actionWithTitle:@"创建" style:UIAlertActionStyleDefault
 +    if (!NCLREngineSymbol("nclr_run_version_pack_v1", NULL)) { [self presentInstanceEditor:nil]; return; }
 +    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"新建实例"
-+        message:@"官网版本包使用当前核心提供的游戏功能。"
++        message:[NCLRVersionPacks updateStatusFor:NCLRStore.shared.selected.runtimeHash ?: @""]
 +        preferredStyle:UIAlertControllerStyleAlert];
 +    [menu addAction:[UIAlertAction actionWithTitle:@"普通实例" style:UIAlertActionStyleDefault
 +        handler:^(UIAlertAction *action) { [self presentInstanceEditor:nil]; }]];
 +    NCLRStore *store = NCLRStore.shared;
++    [menu addAction:[UIAlertAction actionWithTitle:([NCLRVersionPacks autoEnabled] ? @"关闭自动预下载" : @"开启自动预下载")
++        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
++            if (!NCLRSlot || store != NCLRStore.shared) return;
++            [NCLRVersionPacks setAutoEnabled:![NCLRVersionPacks autoEnabled]];
++            [NCLRVersionPacks checkUpdatesFor:store.selected.runtimeHash ?: @"" hostABI:NCLRPackABI()];
++        }]];
 +    void (^selectPack)(NSString *, NSString *) = ^(NSString *label, NSString *hash) {
 +                if (!NCLRSlot || store != NCLRStore.shared || !self.viewIfLoaded.window) return;
 +                if (NCLRResourcePreparer.shared.preparing || atomic_load(&NCLRGameRunning)) {
@@ -3808,11 +3907,11 @@ index dc6516f..76ffbcb 100644
 -            [NCLRStore.shared addVersionNamed:name game:game loader:loader];
 -            if (self.onDataChanged) self.onDataChanged();
 +            [NCLRVersionPacks chooseFrom:self hostABI:NCLRPackABI() completion:selectPack];
-+        }]];
+         }]];
 +    [menu addAction:[UIAlertAction actionWithTitle:@"已安装版本 · 离线切换" style:UIAlertActionStyleDefault
 +        handler:^(UIAlertAction *action) {
 +            [NCLRVersionPacks installedFrom:self hostABI:NCLRPackABI() completion:selectPack];
-         }]];
++        }]];
 +    if (store.selected.runtimeHash.length && store.packPreviousID.length &&
 +        ![store.packPreviousID isEqual:store.selected.storageID]) {
 +        [menu addAction:[UIAlertAction actionWithTitle:@"回滚到原实例" style:UIAlertActionStyleDefault
@@ -3953,7 +4052,7 @@ index dc6516f..76ffbcb 100644
  }
  @end
  
-@@ -7499,45 +8792,65 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7499,45 +8801,65 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      __weak typeof(self) weakSelf = self;
      [self hostPage:@"mods" values:@{
          @"title": @"模组",
@@ -4032,7 +4131,7 @@ index dc6516f..76ffbcb 100644
      [self presentViewController:picker animated:YES completion:nil];
  }
  
-@@ -7547,16 +8860,86 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7547,16 +8869,86 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  
  - (void)documentPicker:(UIDocumentPickerViewController *)controller
      didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
@@ -4127,7 +4226,7 @@ index dc6516f..76ffbcb 100644
  }
  
  - (void)showModAtIndex:(NSInteger)index {
-@@ -7574,25 +8957,46 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7574,25 +8966,46 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      [self presentViewController:alert animated:YES completion:nil];
  }
  
@@ -4189,7 +4288,7 @@ index dc6516f..76ffbcb 100644
      }]];
      [self presentViewController:alert animated:YES completion:nil];
  }
-@@ -7614,9 +9018,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7614,9 +9027,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  
  @implementation NCLRPackController
  - (NSString *)directoryPath {
@@ -4200,7 +4299,7 @@ index dc6516f..76ffbcb 100644
  }
  
  - (BOOL)acceptsURL:(NSURL *)url {
-@@ -7630,7 +9032,17 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7630,7 +9041,17 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  }
  
  - (NSArray<NSString *> *)sortedPackFiles {
@@ -4219,7 +4318,7 @@ index dc6516f..76ffbcb 100644
      return [files sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
  }
  
-@@ -8797,6 +10209,13 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
+@@ -8797,6 +10218,13 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
      motion.accessibilityLabel = @"页面切换模糊效果";
      [motion addTarget:self action:@selector(pageBlurChanged:) forControlEvents:UIControlEventValueChanged];
  
@@ -4233,7 +4332,7 @@ index dc6516f..76ffbcb 100644
      UISwitch *moreVersions = [[UISwitch alloc] init];
      moreVersions.on = NCLRMoreServerVersionsEnabled();
      moreVersions.onTintColor = NCLRAccent();
-@@ -8912,6 +10331,12 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
+@@ -8912,6 +10340,12 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
      horizon_ios_set_mouse_look_sensitivity(sender.value);
  }
  
@@ -4246,7 +4345,7 @@ index dc6516f..76ffbcb 100644
  - (void)moreServerVersionsChanged:(UISwitch *)sender {
      [NSUserDefaults.standardUserDefaults setBool:sender.isOn forKey:kNCLRMoreServerVersionsKey];
  }
-@@ -8987,19 +10412,47 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
+@@ -8987,19 +10421,47 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
      }
  }
  
@@ -4299,7 +4398,7 @@ index dc6516f..76ffbcb 100644
              [NCLRStore.shared save];
              if (self.onDataChanged) self.onDataChanged();
          }]];
-@@ -10392,7 +11845,7 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
+@@ -10392,7 +11854,7 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
              [self presentViewController:alert animated:YES completion:nil];
              return;
          }
@@ -4308,7 +4407,7 @@ index dc6516f..76ffbcb 100644
          [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES
                                                   attributes:nil error:nil];
          NSString *name = [NSString stringWithFormat:@"keypad-%@.png", NSUUID.UUID.UUIDString.lowercaseString];
-@@ -11040,7 +12493,11 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
+@@ -11040,7 +12502,11 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
          [self showTouchError:error];
          return;
      }
@@ -4321,7 +4420,7 @@ index dc6516f..76ffbcb 100644
  }
  
  - (void)touchpadModeChanged:(UISegmentedControl *)sender {
-@@ -11101,7 +12558,7 @@ static BOOL NCLRValidResourceMetadata(id metadata) {
+@@ -11101,7 +12567,7 @@ static BOOL NCLRValidResourceMetadata(id metadata) {
  
  static NSDictionary *NCLRParseResourceVersion(NSData *data) {
      id version = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
@@ -4330,7 +4429,7 @@ index dc6516f..76ffbcb 100644
      id downloads = version[@"downloads"];
      if (![downloads isKindOfClass:NSDictionary.class] || !NCLRValidResourceMetadata(downloads[@"client"]) ||
          !NCLRValidResourceMetadata(version[@"assetIndex"])) return nil;
-@@ -11118,10 +12575,13 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
+@@ -11118,10 +12584,13 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
      dispatch_queue_t _queue;
  }
  + (instancetype)shared {
@@ -4348,7 +4447,7 @@ index dc6516f..76ffbcb 100644
  }
  - (instancetype)init {
      self = [super init];
-@@ -11136,7 +12596,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
+@@ -11136,7 +12605,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
  
  - (NSDictionary *)resourceVersionInCache:(NSString *)cache
                                    report:(NCLRResourceReport)report error:(NSString **)error {
@@ -4357,7 +4456,7 @@ index dc6516f..76ffbcb 100644
      NSDictionary *record = [NSDictionary dictionaryWithContentsOfFile:path];
      NSData *bytes = [record[@"bytes"] isKindOfClass:NSData.class] ? record[@"bytes"] : nil;
      NSString *sha1 = NCLRString(record[@"sha1"]);
-@@ -11149,16 +12609,17 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
+@@ -11149,16 +12618,17 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
      report(@"读取 Mojang 版本清单…", 0.01);
      NSURL *manifestURL = [NSURL URLWithString:@"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"];
      NSError *problem = nil;
@@ -4378,7 +4477,7 @@ index dc6516f..76ffbcb 100644
          NSData *versionData = [self.downloader fetchResource:[NSURL URLWithString:address] toPath:nil
                          sha1:expected size:nil preferMirror:NO usedMirror:NULL progress:nil error:&problem];
          NSDictionary *version = NCLRParseResourceVersion(versionData);
-@@ -11170,11 +12631,11 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
+@@ -11170,11 +12640,11 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
      }
  
      if (cached && !self.cancelRequested) {
@@ -4392,7 +4491,7 @@ index dc6516f..76ffbcb 100644
      return nil;
  }
  
-@@ -11268,7 +12729,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
+@@ -11268,7 +12738,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
          NSString *jarPath = [cache stringByAppendingPathComponent:@"client.jar"];
          NSString *indexPath = [cache stringByAppendingPathComponent:@"index.json"];
          NSString *objects = [cache stringByAppendingPathComponent:@"objects"];
@@ -4401,7 +4500,7 @@ index dc6516f..76ffbcb 100644
          NCLRCreateDirectory(cache);
          NCLRCreateDirectory(objects);
          NSString *error = nil;
-@@ -12019,9 +13480,10 @@ static CIContext *NCLRTransitionCIContext(void) {
+@@ -12019,9 +13489,10 @@ static CIContext *NCLRTransitionCIContext(void) {
              break;
          }
          case NCLRDownloadPage: {
@@ -4414,7 +4513,7 @@ index dc6516f..76ffbcb 100644
                        gameVersion:gameVersion
                    initialCategory:self.pendingDownloadCategory
                               route:self.pendingDownloadRoute
-@@ -12386,8 +13848,11 @@ static CGFloat NCLRIntroEase(CGFloat x) {
+@@ -12386,8 +13857,11 @@ static CGFloat NCLRIntroEase(CGFloat x) {
  }
  @end
  
@@ -4426,7 +4525,7 @@ index dc6516f..76ffbcb 100644
  @property (nonatomic) BOOL homeIndicatorRefreshPending;
  @property (nonatomic) BOOL networkPromptPending;
  - (void)warmUpWhenActive;
-@@ -12473,6 +13938,7 @@ static void NCLRWarmUpNetwork(void) {
+@@ -12473,6 +13947,7 @@ static void NCLRWarmUpNetwork(void) {
  }
  
  - (void)openCommunityURL:(NSURL *)url {
@@ -4434,7 +4533,7 @@ index dc6516f..76ffbcb 100644
      NSDictionary *route = NCLRCommunityLink(url);
      if (!route) return;
      [self.intro finish];
-@@ -12494,10 +13960,67 @@ static void NCLRWarmUpNetwork(void) {
+@@ -12494,10 +13969,67 @@ static void NCLRWarmUpNetwork(void) {
      if (![scene isKindOfClass:[UIWindowScene class]]) {
          return;
      }
@@ -4504,7 +4603,7 @@ index dc6516f..76ffbcb 100644
      self.window.overrideUserInterfaceStyle = NCLRThemeOverrideStyle();
      NCLRThemeResolveFromTraitCollection(self.window.traitCollection);
      NCLRRootController *launcher = [[NCLRRootController alloc] init];
-@@ -12507,7 +14030,7 @@ static void NCLRWarmUpNetwork(void) {
+@@ -12507,7 +14039,7 @@ static void NCLRWarmUpNetwork(void) {
      static BOOL didConnectLauncher = NO;
      BOOL cold = !didConnectLauncher;
      didConnectLauncher = YES;
@@ -4513,7 +4612,7 @@ index dc6516f..76ffbcb 100644
          !UIAccessibilityIsReduceMotionEnabled()) {
          NCLRLaunchIntro *intro = [[NCLRLaunchIntro alloc] initWithHost:launcher];
          [launcher.view addSubview:intro];
-@@ -12542,6 +14065,7 @@ static void NCLRWarmUpNetwork(void) {
+@@ -12542,6 +14074,7 @@ static void NCLRWarmUpNetwork(void) {
  // again and the engine reopens its stream. Activating the mixable category here does not
  // take the output from another player.
  - (void)sceneDidBecomeActive:(UIScene *)scene {
@@ -4521,7 +4620,7 @@ index dc6516f..76ffbcb 100644
      [self.intro begin];
      [self warmUpWhenActive];
      NCLRRecoverGameAudio(@"returning to the foreground");
-@@ -12572,6 +14096,7 @@ static void NCLRObserveHomeIndicatorTouches(UIEvent *event) {
+@@ -12572,6 +14105,7 @@ static void NCLRObserveHomeIndicatorTouches(UIEvent *event) {
  
  @implementation NCLRApplication
  - (void)sendEvent:(UIEvent *)event {
@@ -4529,7 +4628,7 @@ index dc6516f..76ffbcb 100644
      if (event.type == UIEventTypeTouches &&
          [event.allTouches.anyObject.window isKindOfClass:NCLRLoadingWindow.class]) {
          [super sendEvent:event];
-@@ -13184,55 +14709,17 @@ static void NCLRFilePickerHook(uint64_t request, const char *destination, const
+@@ -13184,55 +14718,17 @@ static void NCLRFilePickerHook(uint64_t request, const char *destination, const
          NCLRPressurePath[0] = 0;
      }
      atexit(NCLRClearPressureOnExit);
@@ -4589,7 +4688,7 @@ index dc6516f..76ffbcb 100644
      (void)application;
      NCLRSamplePressure(true);
      atomic_fetch_add_explicit(&NCLRLaunchProbeWarnings, 1u, memory_order_relaxed);
-@@ -13277,6 +14764,77 @@ static void NCLRFilePickerHook(uint64_t request, const char *destination, const
+@@ -13277,6 +14773,77 @@ static void NCLRFilePickerHook(uint64_t request, const char *destination, const
  }
  @end
  

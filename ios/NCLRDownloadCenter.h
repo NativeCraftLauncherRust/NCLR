@@ -5,6 +5,10 @@ NS_ASSUME_NONNULL_BEGIN
 @class NCLRAccountPalette;
 
 @interface NCLRVersionPacks : NSObject
++ (BOOL)autoEnabled;
++ (void)setAutoEnabled:(BOOL)enabled;
++ (void)checkUpdatesFor:(NSString *)hash hostABI:(uint32_t)hostABI;
++ (NSString *)updateStatusFor:(NSString *)hash;
 + (nullable NSString *)verifiedPath:(NSString *)hash hostABI:(uint32_t)hostABI;
 + (void)installedFrom:(UIViewController *)owner hostABI:(uint32_t)hostABI completion:(void (^)(NSString *version, NSString *hash))completion;
 + (void)chooseFrom:(UIViewController *)owner hostABI:(uint32_t)hostABI completion:(void (^)(NSString *version, NSString *hash))completion;
