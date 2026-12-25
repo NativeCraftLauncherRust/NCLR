@@ -1,5 +1,5 @@
 diff --git a/ios/NCLRDownloadCenter.swift b/ios/NCLRDownloadCenter.swift
-index efac20f..f61f18c 100644
+index efac20f..0538565 100644
 --- a/ios/NCLRDownloadCenter.swift
 +++ b/ios/NCLRDownloadCenter.swift
 @@ -368,7 +368,7 @@ private final class NCLRCommunityProvider: NCLRResourceProvider {
@@ -36,6 +36,63 @@ index efac20f..f61f18c 100644
      }
  
      private var searchPlacement: SearchFieldPlacement {
+@@ -2188,7 +2192,7 @@ private struct NCLRDownloadCenterView: View {
+         return .navigationBarDrawer(displayMode: .automatic)
+     }
+ 
+-    private var resourceBrowser: some View {
++    private var searchableResources: some View {
+         resourceList
+         .background { palette.canvas.ignoresSafeArea() }
+         .navigationTitle("下载")
+@@ -2196,17 +2200,27 @@ private struct NCLRDownloadCenterView: View {
+         .searchable(text: Binding(get: { model.searchText }, set: model.searchTextChanged),
+                     placement: searchPlacement,
+                     prompt: "搜索名称、作者或标签")
+-        .toolbar {
+-            let title = ToolbarItem(placement: .navigationBarLeading) {
+-                Text("下载")
+-                    .font(.headline)
+-                    .accessibilityAddTraits(.isHeader)
+-            }
+-            if #available(iOS 26, *) {
+-                title.sharedBackgroundVisibility(.hidden)
+-            } else {
+-                title
++    }
++
++    private var downloadTitle: some ToolbarContent {
++        ToolbarItem(placement: .navigationBarLeading) {
++            Text("下载").font(.headline).accessibilityAddTraits(.isHeader)
++        }
++    }
++
++    @ViewBuilder private var resourceBrowser: some View {
++        if #available(iOS 26, *) {
++            resourceControls.toolbar {
++                downloadTitle.sharedBackgroundVisibility(.hidden)
++                DefaultToolbarItem(kind: .search, placement: .bottomBar)
+             }
++        } else {
++            resourceControls.toolbar { downloadTitle }
++        }
++    }
++
++    private var resourceControls: some View {
++        searchableResources.toolbar {
+             ToolbarItem(placement: .principal) {
+                 Picker("资源类型", selection: Binding(get: { model.kind }, set: model.selectKind)) {
+                     ForEach(NCLRResourceKind.allCases) { kind in
+@@ -2229,9 +2243,6 @@ private struct NCLRDownloadCenterView: View {
+                     }
+                 }
+             }
+-            if #available(iOS 26, *) {
+-                DefaultToolbarItem(kind: .search, placement: .bottomBar)
+-            }
+         }
+     }
+ 
 diff --git a/ios/NCLRGlassFrame.m b/ios/NCLRGlassFrame.m
 index 5955f20..3a6445b 100644
 --- a/ios/NCLRGlassFrame.m

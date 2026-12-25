@@ -2192,7 +2192,7 @@ private struct NCLRDownloadCenterView: View {
         return .navigationBarDrawer(displayMode: .automatic)
     }
 
-    private var resourceBrowser: some View {
+    private var searchableResources: some View {
         resourceList
         .background { palette.canvas.ignoresSafeArea() }
         .navigationTitle("下载")
@@ -2200,17 +2200,27 @@ private struct NCLRDownloadCenterView: View {
         .searchable(text: Binding(get: { model.searchText }, set: model.searchTextChanged),
                     placement: searchPlacement,
                     prompt: "搜索名称、作者或标签")
-        .toolbar {
-            let title = ToolbarItem(placement: .navigationBarLeading) {
-                Text("下载")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
+    }
+
+    private var downloadTitle: some ToolbarContent {
+        ToolbarItem(placement: .navigationBarLeading) {
+            Text("下载").font(.headline).accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    @ViewBuilder private var resourceBrowser: some View {
+        if #available(iOS 26, *) {
+            resourceControls.toolbar {
+                downloadTitle.sharedBackgroundVisibility(.hidden)
+                DefaultToolbarItem(kind: .search, placement: .bottomBar)
             }
-            if #available(iOS 26, *) {
-                title.sharedBackgroundVisibility(.hidden)
-            } else {
-                title
-            }
+        } else {
+            resourceControls.toolbar { downloadTitle }
+        }
+    }
+
+    private var resourceControls: some View {
+        searchableResources.toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("资源类型", selection: Binding(get: { model.kind }, set: model.selectKind)) {
                     ForEach(NCLRResourceKind.allCases) { kind in
@@ -2232,9 +2242,6 @@ private struct NCLRDownloadCenterView: View {
                             .offset(x: 1, y: -1).accessibilityHidden(true)
                     }
                 }
-            }
-            if #available(iOS 26, *) {
-                DefaultToolbarItem(kind: .search, placement: .bottomBar)
             }
         }
     }
