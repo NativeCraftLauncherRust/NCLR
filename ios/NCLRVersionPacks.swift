@@ -16,10 +16,11 @@ final class NCLRVersionPacks: NSObject {
 
         func compatible(with hostABI: UInt32) -> Bool {
             guard core == "26.4.1", wireProtocol == 779, modABI == 1,
-                  (1...10).contains(runtimeABI), runtimeABI <= Int(hostABI) else { return false }
+                  (1...11).contains(runtimeABI), runtimeABI <= Int(hostABI) else { return false }
             let base = Set(["wasm-hmod-v1", "content-v1"])
             var expected = runtimeABI >= 2 ? base.union(["gameplay-v2", "play-layout-v2"]) : base
-            if runtimeABI == 10 { expected.formUnion(["device-recovery-v10", "pass-handles-v10", "draw-rules-v10"]) }
+            if runtimeABI == 11 { expected.formUnion(["logic-wasm-v11", "gameplay-hooks-v11"]) }
+            if runtimeABI >= 10 { expected.formUnion(["device-recovery-v10", "pass-handles-v10", "draw-rules-v10"]) }
             if runtimeABI >= 9 { expected.formUnion(["metal-device-v9", "metal-queue-v9", "post-commands-v9"]) }
             if runtimeABI >= 8 { expected.formUnion(["metal-surface-v8", "pixel-program-v8", "density-program-v8"]) }
             if runtimeABI >= 7 { expected.formUnion(["gpu-sampler-v7", "octaves-v7", "packet-rle-v7"]) }

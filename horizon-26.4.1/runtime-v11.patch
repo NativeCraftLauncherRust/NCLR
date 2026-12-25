@@ -1,0 +1,88 @@
+--- a/crates/horizon-mod-wasm/src/lib.rs
++++ b/crates/horizon-mod-wasm/src/lib.rs
+@@ -24,6 +24,7 @@
+ mod prepared;
+ mod registration_capabilities;
+ mod runtime;
++pub mod pack_logic;
+ pub mod standard_library;
+ // Why this thread's last guest call answered nothing, for the generated proxies' errors.
+ use horizon_mod_package::manifest::UsedCalls;
+--- a/crates/horizon-client/src/gameplay_knobs.rs
++++ b/crates/horizon-client/src/gameplay_knobs.rs
+@@ -60,7 +60,10 @@
+ #[horizon_mod_api_macros::replaceable]
+ pub fn villager_food_points(items: &Items, item: &str, vanilla: i32) -> i32 {
+     let _ = items;
+-    crate::version_rules::rules().villager_food.get(item).copied().unwrap_or(vanilla)
++    let base = crate::version_rules::rules().villager_food.get(item).copied().unwrap_or(vanilla);
++    if base <= 0 { return base; }
++    crate::version_rules::evaluate("food_points", base as f64,
++        [vanilla as f64, 0.0, 0.0, 0.0], 64.0).round() as i32
+ }
+ 
+ /// Whether villager `m` picks up and walks to the dropped `item` (`Villager.wantsToPickUp`); `vanilla` is the engine's answer
+--- a/crates/horizon-client/src/motion/ladder.rs
++++ b/crates/horizon-client/src/motion/ladder.rs
+@@ -170,8 +170,12 @@
+             strafe_impulse: p.applied_input[0],
+             client_side: p.client_side,
+         };
++        let mut motion = crate::version_rules::rules().climb(ClimbMotion::VANILLA);
++        motion.climb_up_speed = crate::version_rules::evaluate("climb", motion.climb_up_speed,
++            [context.pitch as f64, context.velocity_y, context.forward_impulse as f64,
++             if context.shift_key_down { 1.0 } else { 0.0 }], 2.0);
+         Ok(crate::gameplay_knobs::climb_motion_in(
+-            crate::version_rules::rules().climb(ClimbMotion::VANILLA),
++            motion,
+             &context,
+         ))
+     }
+--- a/crates/horizon-client/src/hunger.rs
++++ b/crates/horizon-client/src/hunger.rs
+@@ -41,6 +41,9 @@
+     /// exhaustion from movement, attacks and effects.
+     pub fn cause_food_exhaustion(&mut self, amount: f32) {
+         if !self.invulnerable && !self.spectator {
++            let amount = crate::version_rules::evaluate("exhaustion", amount as f64,
++                [self.health.food.food as f64, self.health.food.saturation as f64,
++                 self.health.health() as f64, self.health.tick_count as f64], 40.0) as f32;
+             self.health.food.add_exhaustion(amount);
+         }
+     }
+@@ -63,7 +66,9 @@
+             let health = self.health.health();
+             let maximum = self.attribute("minecraft:max_health")? as f32;
+             if health < maximum {
+-                let mut amount = pack.heal_amount.unwrap_or(1.0);
++                let mut amount = crate::version_rules::evaluate("heal",
++                    pack.heal_amount.unwrap_or(1.0) as f64, [health as f64, maximum as f64,
++                    self.health.food.food as f64, self.health.tick_count as f64], 20.0) as f32;
+                 let mut cancel = false;
+                 let view = crate::health::LiveEntityView::player(self, None);
+                 native_living_heal(
+@@ -98,7 +103,11 @@
+             let cap = self.health.food.rules.peaceful_saturation_cap;
+             let saturation = self.health.food.saturation;
+             if saturation < cap {
+-                self.health.food.saturation = saturation + 1.0;
++                let gain = crate::version_rules::evaluate("saturation", 1.0,
++                    [saturation as f64, cap as f64, self.health.food.food as f64,
++                     self.health.tick_count as f64], 20.0) as f32;
++                self.health.food.saturation = if gain == 1.0 { saturation + 1.0 }
++                    else { (saturation + gain).min(cap) };
+             }
+         }
+         if self.health.tick_count % pack.food_ticks.unwrap_or(10) == 0 && self.health.food.needs_food() {
+--- a/crates/horizon-client/src/legacy_combat.rs
++++ b/crates/horizon-client/src/legacy_combat.rs
+@@ -71,7 +71,8 @@
+     if let Some(a) = strength {
+         value *= 1.0 + crate::version_rules::rules().strength_factor.unwrap_or(1.3) * level(a);
+     }
+-    value.max(0.0) as f32
++    crate::version_rules::evaluate("attack", value.max(0.0),
++        [weapon, strength.unwrap_or(-1) as f64, weakness.unwrap_or(-1) as f64, 0.0], 1024.0) as f32
+ }
+ 
+ /// `EnumCreatureAttribute.UNDEAD`: 1.8.9's undead, and the ones added since that 26.3

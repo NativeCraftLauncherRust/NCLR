@@ -54,6 +54,8 @@ const LIMIT: u64 = 256 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
+    #[serde(default)]
+    logic_hooks: Vec<String>,
     metal_recovery: Option<version_overlays::Recovery>,
     #[serde(default)]
     draw_rules: version_overlays::Rules,
@@ -197,13 +199,29 @@ pub struct Protocol {
     outgoing_swaps: Vec<(i32, i32)>,
 }
 
+type Dispatch = Box<dyn Fn(&str, [f64; 5], f64) -> f64 + Send + Sync>;
+pub fn evaluate(name: &str, base: f64, args: [f64; 4], limit: f64) -> f64 {
+    let Some(call) = ACTIVE.get().and_then(|p| p.dispatch.as_ref()) else {
+        return base;
+    };
+    call(name, [base, args[0], args[1], args[2], args[3]], limit)
+}
 #[derive(Default)]
 struct Profile {
+    names: Vec<String>,
+    dispatch: Option<Dispatch>,
     render: Option<Render>,
     gameplay: Gameplay,
     protocols: BTreeMap<i32, Protocol>,
 }
-pub struct Pending(Profile, Layouts, Bundles, u32, version_overlays::Algorithms);
+pub struct Pending(
+    Profile,
+    Layouts,
+    Bundles,
+    u32,
+    version_overlays::Algorithms,
+    Vec<u8>,
+);
 static ACTIVE: OnceLock<Profile> = OnceLock::new();
 static DEFAULTS: std::sync::LazyLock<Gameplay> = std::sync::LazyLock::new(Gameplay::default);
 
@@ -215,10 +233,34 @@ pub fn protocol(wire: i32) -> Option<&'static Protocol> {
 }
 
 impl Pending {
+    pub fn bind_logic<F>(
+        &mut self,
+        load: impl FnOnce(&[u8], &[String]) -> Result<F, String>,
+    ) -> Result<(), String>
+    where
+        F: Fn(&str, [f64; 5], f64) -> f64 + Send + Sync + 'static,
+    {
+        if self.3 == 11 {
+            self.0.dispatch = Some(Box::new(load(&self.5, &self.0.names)?));
+            self.5 = Vec::new();
+        }
+        Ok(())
+    }
     fn parse(data: &[u8]) -> Result<Self, String> {
         let doc: Document =
             serde_json::from_slice(data).map_err(|e| format!("version profile: {e}"))?;
-        if !matches!(doc.schema, 2..=10)
+        let mut hooks = std::collections::BTreeSet::new();
+        if (doc.schema == 11) != (!doc.logic_hooks.is_empty())
+            || doc.logic_hooks.iter().any(|s| {
+                !matches!(
+                    s.as_str(),
+                    "heal" | "exhaustion" | "saturation" | "climb" | "attack" | "food_points"
+                ) || !hooks.insert(s.clone())
+            })
+        {
+            return Err("invalid logic hooks".into());
+        }
+        if !matches!(doc.schema, 2..=11)
             || (doc.schema < 10 && (doc.metal_recovery.is_some() || !doc.draw_rules.is_empty()))
             || (doc.schema < 9 && (doc.metal_device.is_some() || !doc.post_commands.is_empty()))
             || (doc.schema < 8
@@ -431,6 +473,8 @@ impl Pending {
         }
         Ok(Self(
             Profile {
+                names: doc.logic_hooks,
+                dispatch: None,
                 render: doc.render,
                 gameplay: doc.gameplay,
                 protocols,
@@ -439,6 +483,7 @@ impl Pending {
             bundles,
             doc.schema,
             algorithms,
+            Vec::new(),
         ))
     }
 
@@ -452,7 +497,9 @@ impl Pending {
     pub fn read(path: &Path) -> Result<Option<Self>, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-        let abi = if path.ends_with("runtime-v10.hmod") {
+        let abi = if path.ends_with("runtime-v11.hmod") {
+            11
+        } else if path.ends_with("runtime-v10.hmod") {
             10
         } else if path.ends_with("runtime-v9.hmod") {
             9
@@ -473,7 +520,9 @@ impl Pending {
         } else {
             1
         };
-        let entry = if abi == 10 {
+        let entry = if abi == 11 {
+            "assets/nclr_runtime/runtime-v11.json"
+        } else if abi == 10 {
             "assets/nclr_runtime/runtime-v10.json"
         } else if abi == 9 {
             "assets/nclr_runtime/runtime-v9.json"
@@ -492,9 +541,17 @@ impl Pending {
         } else {
             ENTRY
         };
+        const LOGIC: &str = "assets/nclr_runtime/logic.wasm";
+        let mut modules = 0;
         let mut count = 0;
         for item in archive.file_names() {
             let name = item.map_err(|e| e.to_string())?;
+            if name.eq_ignore_ascii_case(LOGIC) {
+                if name.as_ref() != LOGIC {
+                    return Err("invalid logic filename".into());
+                }
+                modules += 1;
+            }
             if name.as_ref() == entry {
                 count += 1;
             } else if name
@@ -503,6 +560,9 @@ impl Pending {
             {
                 return Err("unknown runtime entry".into());
             }
+        }
+        if modules != usize::from(abi == 11) {
+            return Err("missing, duplicate or unexpected logic module".into());
         }
         if count == 0 && path.ends_with("runtime.hmod") {
             return Ok(None);
@@ -520,7 +580,18 @@ impl Pending {
         if bytes.len() as u64 > LIMIT {
             return Err("version profile too large".into());
         }
-        let pack = Self::parse(&bytes)?;
+        let mut pack = Self::parse(&bytes)?;
+        if abi == 11 {
+            archive
+                .by_name(LOGIC)
+                .map_err(|e| e.to_string())?
+                .take(65537)
+                .read_to_end(&mut pack.5)
+                .map_err(|e| e.to_string())?;
+            if !(8..=65536).contains(&pack.5.len()) {
+                return Err("invalid logic size".into());
+            }
+        }
         if pack.3 != abi {
             return Err("wrong runtime schema".into());
         }
@@ -528,6 +599,9 @@ impl Pending {
     }
 
     pub fn activate(self) -> Result<(), String> {
+        if self.3 == 11 && self.0.dispatch.is_none() {
+            return Err("missing version logic".into());
+        }
         if ACTIVE.get().is_some() {
             return Err("version profile already installed".into());
         }

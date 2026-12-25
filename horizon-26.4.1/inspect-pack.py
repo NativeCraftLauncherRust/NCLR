@@ -303,14 +303,74 @@ def fields(row, wire, v4):
                         and integer(op[1], *limits[op[0]]), name)
 
 
+LOGIC = "assets/nclr_runtime/logic.wasm"
+HOOKS = {"heal", "saturation", "exhaustion", "climb", "attack", "food_points"}
+
+
+def logic_abi(data, hooks):
+    """Structural check only. Wasmtime validates function instructions on admission."""
+    stream = io.BytesIO(data)
+
+    def take(n):
+        require(n <= len(data), "section length")
+        value = stream.read(n)
+        require(len(value) == n, "truncated logic")
+        return value
+
+    def uint():
+        value = 0
+        for shift in range(0, 35, 7):
+            byte = take(1)[0]
+            value |= (byte & 127) << shift
+            if byte < 128:
+                require(value <= 0xffffffff, "invalid uint")
+                return value
+        raise ValueError("invalid LEB")
+
+    require(take(8) == b"\0asm\1\0\0\0", "logic header")
+    order = [1, 3, 7, 10]
+    types, funcs, exports = [], [], set()
+    while stream.tell() < len(data):
+        section, size = take(1)[0], uint()
+        end = stream.tell() + size
+        if section == 0:
+            take(size)
+            continue
+        require(order and section == order.pop(0), "forbidden or misplaced logic section")
+        count = uint()
+        require(1 <= count <= 64, "logic count")
+        if section == 1:
+            for _ in range(count):
+                require(take(1) == b"\x60", "function type")
+                args, result = take(uint()), take(uint())
+                require(all(124 <= t <= 127 for t in args + result), "numeric types only")
+                types.append((args, result))
+        elif section == 3:
+            funcs = [uint() for _ in range(count)]
+            require(all(i < len(types) for i in funcs), "function index")
+        elif section == 7:
+            for _ in range(count):
+                name = take(uint()).decode("utf8")
+                require(name in hooks and name not in exports and take(1) == b"\0", "unexpected hook")
+                i = uint()
+                require(i < len(funcs) and types[funcs[i]] == (b"\x7c"*5, b"\x7c"), "hook signature")
+                exports.add(name)
+        else:
+            require(count == len(funcs), "body count")
+            for _ in range(count):
+                require(take(uint()).endswith(b"\x0b"), "logic body")
+        require(stream.tell() == end, "logic section size")
+    require(not order and exports == set(hooks), "incomplete logic module")
+
+
 def validate(data):
     require(len(data) <= LIMIT, "oversize profile")
     doc = json.loads(data.decode("utf8"), object_pairs_hook=unique)
     require(type(doc) is dict, "profile")
-    v3 = doc.get("schema") in (3, 4, 5, 6, 7, 8, 9, 10)
-    v4 = doc.get("schema") in (4, 5, 6, 7, 8, 9, 10)
-    v5 = doc.get("schema") in (5, 6, 7, 8, 9, 10)
-    v6 = doc.get("schema") in (6, 7, 8, 9, 10)
+    v3 = doc.get("schema") in (3, 4, 5, 6, 7, 8, 9, 10, 11)
+    v4 = doc.get("schema") in (4, 5, 6, 7, 8, 9, 10, 11)
+    v5 = doc.get("schema") in (5, 6, 7, 8, 9, 10, 11)
+    v6 = doc.get("schema") in (6, 7, 8, 9, 10, 11)
     extra = {"worldgen", "render"} if v3 else set()
     network = {"incoming_fields", "outgoing_fields", "registry_aliases"} if v3 else set()
     if v4:
@@ -325,21 +385,26 @@ def validate(data):
         network.add("compression")
         filters(doc)
     overlays(doc)
-    if doc.get("schema") in (7, 8, 9, 10):
+    if doc.get("schema") in (7, 8, 9, 10, 11):
         extra.update(("gpu_sampler", "octave_samplers"))
         network.add("run_codec")
         samplers(doc)
-    if doc.get("schema") in (8, 9, 10):
+    if doc.get("schema") in (8, 9, 10, 11):
         extra.update(("metal_surface", "pixel_program", "terrain_programs"))
         programs(doc)
-    if doc.get("schema") in (9, 10):
+    if doc.get("schema") in (9, 10, 11):
         extra.update(("metal_device", "post_commands"))
         device_plan(doc)
-    if doc.get("schema") == 10:
+    if doc.get("schema") in (10, 11):
         extra.update(("metal_recovery", "draw_rules"))
         recovery(doc)
+    if doc.get("schema") == 11:
+        extra.add("logic_hooks")
+        hooks = doc.get("logic_hooks")
+        require(type(hooks) is list and 1 <= len(hooks) <= len(HOOKS) and
+                all(type(n) is str and n in HOOKS for n in hooks) and len(set(hooks)) == len(hooks), "logic hooks")
     require(doc.keys() <= extra | {"schema", "core_protocol", "gameplay", "protocols"}, "schema")
-    require(integer(doc.get("schema"), 2, 10) and integer(doc.get("core_protocol"), 779, 779), "core")
+    require(integer(doc.get("schema"), 2, 11) and integer(doc.get("core_protocol"), 779, 779), "core")
     validate_rules(doc.get("gameplay", {}))
     rows = doc.get("protocols", [])
     require(type(rows) is list and len(rows) <= 128, "protocols")
@@ -398,10 +463,11 @@ def inspect(data):
         require({"horizon-mod.toml", "mod.wasm"} <= set(names), "expected WASM hmod")
         with z.open("mod.wasm") as wasm:
             require(wasm.read(8) == b"\x00asm\x01\x00\x00\x00", "invalid WASM header")
-        profiles = {ENTRY.replace("v2", f"v{i}"): i for i in range(2, 11)}
+        profiles = {ENTRY.replace("v2", f"v{i}"): i for i in range(2, 12)}
         entry = next((n for n in names if n in profiles), ENTRY)
         abi = profiles[entry]
         require(not any(n != entry and n.lower().startswith("assets/nclr_runtime/runtime-") for n in names), "unknown ABI")
+        require([n for n in names if n.lower() == LOGIC] == ([LOGIC] if abi == 11 else []), "logic entry")
         if entry not in names:
             return 1
         require(z.getinfo("horizon-mod.toml").file_size <= LIMIT, "oversize manifest")
@@ -412,7 +478,11 @@ def inspect(data):
                 "declare the nclr_runtime asset namespace")
         require("wasm" in manifest, "no WASM manifest")
         require(z.getinfo(entry).file_size <= LIMIT, "oversize profile")
-        require(validate(z.read(entry)) == abi, "ABI mismatch")
+        profile = z.read(entry)
+        require(validate(profile) == abi, "ABI mismatch")
+        if abi == 11:
+            require(z.getinfo(LOGIC).file_size <= 65536, "oversize logic")
+            logic_abi(z.read(LOGIC), json.loads(profile)["logic_hooks"])
         return abi
 
 

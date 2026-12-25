@@ -1,0 +1,6 @@
+{
+  "schema": 11,
+  "core_protocol": 779,
+  "gameplay": {"heal_ticks": 20, "heal_amount": 1},
+  "logic_hooks": ["heal"]
+}

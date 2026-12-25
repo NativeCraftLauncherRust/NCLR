@@ -13,11 +13,17 @@ fn load_mobile_mods(
     use mod_api::__private::game::Fields as _;
     use horizon_mod_package::{dependencies as deps, mod_list, selection};
     horizon_client::version_rules::Pending::ensure_inactive()?;
-    let pending = match launch.context.dev_mods.as_slice() {
+    let mut pending = match launch.context.dev_mods.as_slice() {
         [] => None,
         [path] => horizon_client::version_rules::Pending::read(path)?,
         _ => return Err("Multiple iOS runtime packs".into()),
     };
+    if let Some(profile) = pending.as_mut() {
+        profile.bind_logic(|bytes, names| {
+            let logic = horizon_mod_wasm::pack_logic::Logic::load(bytes, names)?;
+            Ok(move |name: &str, values: [f64; 5], limit: f64| logic.call(name, values, limit))
+        })?;
+    }
     let dir = &launch.context.game_dir;
     let settings = mod_list::ModList::load(dir);
     let side = launch.installation_side();

@@ -23,7 +23,7 @@
 +    let mut launch =
          LaunchArguments::for_command(&command).map_err(|error| error.to_string())?;
 +    if let Some(path) = version_pack {
-+        if !path.is_absolute() || !(path.ends_with("runtime.hmod") || path.ends_with("runtime-v2.hmod") || path.ends_with("runtime-v3.hmod") || path.ends_with("runtime-v4.hmod") || path.ends_with("runtime-v5.hmod") || path.ends_with("runtime-v6.hmod") || path.ends_with("runtime-v7.hmod") || path.ends_with("runtime-v8.hmod") || path.ends_with("runtime-v9.hmod") || path.ends_with("runtime-v10.hmod")) || !path.is_file() {
++        if !path.is_absolute() || !(path.ends_with("runtime.hmod") || path.ends_with("runtime-v2.hmod") || path.ends_with("runtime-v3.hmod") || path.ends_with("runtime-v4.hmod") || path.ends_with("runtime-v5.hmod") || path.ends_with("runtime-v6.hmod") || path.ends_with("runtime-v7.hmod") || path.ends_with("runtime-v8.hmod") || path.ends_with("runtime-v9.hmod") || path.ends_with("runtime-v10.hmod") || path.ends_with("runtime-v11.hmod")) || !path.is_file() {
 +            return Err("NCLR version pack unavailable".into());
 +        }
 +        launch.context.dev_mods.push(path);
@@ -42,7 +42,7 @@
 +
 +#[unsafe(no_mangle)]
 +pub extern "C" fn nclr_version_pack_abi() -> u32 {
-+    10
++    11
 +}
 +
 +/// Optional extension. The caller verifies the signed descriptor and payload

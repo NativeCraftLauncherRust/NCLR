@@ -17,7 +17,7 @@ example = (HERE / "runtime-v2.example.json").read_bytes()
 assert validate(example) == 2
 
 
-def sample(profile, entry=entry):
+def sample(profile, entry=entry, logic=None):
     # An in-memory fixture, never exported or signed as a playable version.
     buf = io.BytesIO((fixtures / "87f37a-wasm-smoke.hmod").read_bytes())
     with ZipFile(buf, "r") as old:
@@ -28,6 +28,8 @@ def sample(profile, entry=entry):
         z.writestr("mod.wasm", wasm)
         z.writestr("horizon-mod.toml", manifest)
         z.writestr(entry, profile)
+        if logic is not None:
+            z.writestr(api["LOGIC"], logic)
     return out.getvalue()
 
 
@@ -189,10 +191,28 @@ for rows in [[], [rule,rule], [rule,[1024,1,"copy","rows",2]], [[1,1,"pointer","
              [[1,1,"current","rows",9]], [[1,1,"fxaa","draw",1]], [[1,1,"copy","execute",0]],
              [[0,1,"copy","draw",0]], [[16385,1,"fxaa","draw",0]], [[1,1,42,"draw",0]]]:
     bad_v10.append(document(schema=10,draw_rules={"fxaa":rows}))
+v11 = entry.replace("v2", "v11")
+example11 = (HERE / "runtime-v11.example.json").read_bytes()
+# Fixed identity-function bytes for structural inspection. No compiler or VM.
+identity = bytes.fromhex("0061736d01000000 010a0160057c7c7c7c7c017c 03020100 070801046865616c0000 0a0601040020000b")
+assert inspect(sample(example11, v11, identity)) == 11
+bad_logic = [(example10,v10,identity),(example11,v11,None),(example11,v10,identity)]
+for names in [[], ["bad"], ["heal","heal"], ["attack"], ["heal","climb"]]:
+    bad_logic.append((document(schema=11,logic_hooks=names),v11,identity))
+for invalid_module in [identity[:-1], b"x"*65537, b"not wasm", identity[:8]+b"\x02\x01\x00"+identity[8:],
+                       identity.replace(b"\x7c",b"\x7f"), identity+b"\x08\x01\x00",identity+b"\x05\x01\x00",
+                       identity.replace(b"heal",b"noop"), identity[:8]]:
+    bad_logic.append((example11,v11,invalid_module))
+for args in bad_logic:
+    try:
+        inspect(sample(*args))
+    except ValueError:
+        continue
+    raise AssertionError("accepted malformed logic")
 for name, data in [(v10,b) for b in bad_v10] + [(v9,b) for b in bad_v9] + [(v8,b) for b in bad_v8] + [(v7,b) for b in bad_v7] + [(v6,b) for b in bad_v6] + [(v5,b) for b in bad_v5] + [(v4,b) for b in bad_v4] + [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
     try:
         inspect(sample(data,name))
     except ValueError:
         continue
     raise AssertionError(data[:128])
-print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)+len(bad_v6)+len(bad_v7)+len(bad_v8)+len(bad_v9)+len(bad_v10)} refusals")
+print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)+len(bad_v6)+len(bad_v7)+len(bad_v8)+len(bad_v9)+len(bad_v10)+len(bad_logic)} refusals")
