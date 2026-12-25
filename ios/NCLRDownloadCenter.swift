@@ -617,24 +617,27 @@ private struct NCLRInstalledAssociation: Codable, Identifiable {
 
 private enum NCLRInstalledCatalog {
     private static let lock = NSRecursiveLock()
-    private static let path = applicationSupport
+    private static func catalogPath(_ gameHome: String) -> URL {
+        applicationSupport
         .appendingPathComponent("nclr-download-center", isDirectory: true)
-        .appendingPathComponent("installed.json")
+        .appendingPathComponent((gameHome as NSString).lastPathComponent == "NCLR-26.4.1" ? "installed-26.4.1.json" : "installed.json")
+    }
 
     private static var applicationSupport: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
     }
 
-    static func all() -> [NCLRInstalledAssociation] {
+    static func all(_ gameHome: String) -> [NCLRInstalledAssociation] {
+        let path = catalogPath(gameHome)
         lock.lock(); defer { lock.unlock() }
         guard let data = try? Data(contentsOf: path),
               let values = try? JSONDecoder().decode([NCLRInstalledAssociation].self, from: data) else { return [] }
         return values
     }
 
-    static func get(source: NCLRResourceSource, projectID: String) -> NCLRInstalledAssociation? {
-        all().first { $0.source == source && $0.projectID == projectID }
+    static func get(_ gameHome: String, source: NCLRResourceSource, projectID: String) -> NCLRInstalledAssociation? {
+        all(gameHome).first { $0.source == source && $0.projectID == projectID }
     }
 
     static func fileURL(for association: NCLRInstalledAssociation, gameHome: String) -> URL? {
@@ -657,7 +660,8 @@ private enum NCLRInstalledCatalog {
         return attributes[.type] as? FileAttributeType == .typeRegular
     }
 
-    static func put(_ association: NCLRInstalledAssociation) throws {
+    static func put(_ gameHome: String, _ association: NCLRInstalledAssociation) throws {
+        let path = catalogPath(gameHome)
         lock.lock(); defer { lock.unlock() }
         var values = (try? Data(contentsOf: path))
             .flatMap { try? JSONDecoder().decode([NCLRInstalledAssociation].self, from: $0) } ?? []
@@ -669,7 +673,8 @@ private enum NCLRInstalledCatalog {
         try data.write(to: path, options: .atomic)
     }
 
-    static func remove(source: NCLRResourceSource, projectID: String) throws {
+    static func remove(_ gameHome: String, source: NCLRResourceSource, projectID: String) throws {
+        let path = catalogPath(gameHome)
         lock.lock(); defer { lock.unlock() }
         var values = (try? Data(contentsOf: path))
             .flatMap { try? JSONDecoder().decode([NCLRInstalledAssociation].self, from: $0) } ?? []
@@ -820,8 +825,13 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
         return Array(jobs.values)
     }
 
-    func stagePath(id: String, source: NCLRResourceSource) -> URL {
-        let root = source == .community ? communityStagingRoot : stagingRoot
+    func stagePath(id: String, source: NCLRResourceSource, gameHome: String) -> URL {
+        var root = source == .community ? communityStagingRoot : stagingRoot
+        if source == .community && (gameHome as NSString).lastPathComponent == "NCLR-26.4.1" {
+            root = communityStagingRoot.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("nclr-mod-community-26.4.1/staging", isDirectory: true)
+            try? fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        }
         return root.appendingPathComponent("\(id).\(source == .community ? "hmod-download" : "zip-download")")
     }
 
@@ -829,7 +839,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
         lock.lock()
         if jobs.values.contains(where: {
             $0.source == job.source && $0.projectID == job.projectID
-                && $0.versionID == job.versionID && !$0.state.isTerminal
+                && $0.gameHome == job.gameHome && $0.versionID == job.versionID && !$0.state.isTerminal
         }) {
             lock.unlock()
             return
@@ -1237,7 +1247,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
     }
 
     private func installedOutputMatches(_ job: NCLRDownloadJob) -> Bool {
-        guard let association = NCLRInstalledCatalog.get(source: job.source, projectID: job.projectID),
+        guard let association = NCLRInstalledCatalog.get(job.gameHome, source: job.source, projectID: job.projectID),
               association.versionID == job.versionID,
               association.hashAlgorithm.caseInsensitiveCompare(job.hashAlgorithm) == .orderedSame,
               association.hash.caseInsensitiveCompare(job.expectedHash) == .orderedSame,
@@ -1318,7 +1328,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
             kind: .mods, versionID: job.versionID, version: job.version,
             fileName: "\(internalID).hmod", directoryName: nil,
             hashAlgorithm: "sha256", hash: selection.sha256, installedAt: Date(), updateVersionID: nil)
-        try NCLRInstalledCatalog.put(association)
+        try NCLRInstalledCatalog.put(job.gameHome, association)
     }
 
     private func installModrinth(_ job: NCLRDownloadJob, stage: URL) throws {
@@ -1337,7 +1347,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
             throw NCLRAPIError.http(409, "资源安装目录不是普通文件夹。")
         }
 
-        let existing = NCLRInstalledCatalog.get(source: .modrinth, projectID: job.projectID)
+        let existing = NCLRInstalledCatalog.get(job.gameHome, source: .modrinth, projectID: job.projectID)
         var targetName: String
         var previousURL: URL?
         if let existing,
@@ -1353,7 +1363,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
                 targetName = existing.fileName
                 previousURL = candidate
             } else {
-                try NCLRInstalledCatalog.remove(source: .modrinth, projectID: job.projectID)
+                try NCLRInstalledCatalog.remove(job.gameHome, source: .modrinth, projectID: job.projectID)
                 targetName = uniqueName(job.fileName, slug: job.projectSlug, projectID: job.projectID,
                                         in: directory)
             }
@@ -1391,7 +1401,7 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
                 fileName: targetName, directoryName: directoryName,
                 hashAlgorithm: job.hashAlgorithm, hash: job.expectedHash,
                 installedAt: Date(), updateVersionID: nil)
-            try NCLRInstalledCatalog.put(association)
+            try NCLRInstalledCatalog.put(job.gameHome, association)
             if oldMoved { try? fileManager.removeItem(at: backup) }
         } catch {
             var recoveryNote: String?
@@ -1632,7 +1642,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
     }
 
     private var shouldCheckUpdates: Bool {
-        guard !NCLRInstalledCatalog.all().isEmpty else { return false }
+        guard !NCLRInstalledCatalog.all(gameHome).isEmpty else { return false }
         let stored = UserDefaults.standard.object(forKey: "NCLRDownloadCenterLastUpdateCheck") as? Date
         return stored == nil || Date().timeIntervalSince(stored!) > 6 * 60 * 60
     }
@@ -1835,12 +1845,12 @@ private final class NCLRDownloadCenterModel: ObservableObject {
     }
 
     func preferredVersionID(for resource: NCLRResource) -> String? {
-        preferredVersions[resource.id] ?? NCLRInstalledCatalog.get(source: resource.kind.source,
+        preferredVersions[resource.id] ?? NCLRInstalledCatalog.get(gameHome, source: resource.kind.source,
                                                                    projectID: resource.id)?.updateVersionID
     }
 
     func association(for resource: NCLRResource) -> NCLRInstalledAssociation? {
-        guard let association = NCLRInstalledCatalog.get(source: resource.kind.source,
+        guard let association = NCLRInstalledCatalog.get(gameHome, source: resource.kind.source,
                                                           projectID: resource.id),
               NCLRInstalledCatalog.fileExists(association, gameHome: gameHome) else { return nil }
         return association
@@ -1954,7 +1964,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
                 projectSlug: resource.slug, title: resource.name, versionID: version.id,
                 version: version.version, fileName: "\(safeID).hmod", fileSize: version.fileSize,
                 hashAlgorithm: algorithm, expectedHash: hash, downloadURL: url,
-                stagePath: NCLRBackgroundDownloader.shared.stagePath(id: id, source: .community).path,
+                stagePath: NCLRBackgroundDownloader.shared.stagePath(id: id, source: .community, gameHome: gameHome).path,
                 gameHome: gameHome, targetDirectory: nil, communitySelection: selection,
                 communityInternalID: internalID, state: .queued, bytesReceived: 0,
                 totalBytes: version.fileSize, bytesPerSecond: 0, error: nil,
@@ -1970,7 +1980,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
             projectSlug: resource.slug, title: resource.name, versionID: version.id,
             version: version.version, fileName: version.fileName, fileSize: version.fileSize,
             hashAlgorithm: algorithm, expectedHash: hash, downloadURL: url,
-            stagePath: NCLRBackgroundDownloader.shared.stagePath(id: id, source: .modrinth).path,
+            stagePath: NCLRBackgroundDownloader.shared.stagePath(id: id, source: .modrinth, gameHome: gameHome).path,
             gameHome: gameHome, targetDirectory: targetDirectory, communitySelection: nil,
             communityInternalID: nil, state: .queued, bytesReceived: 0,
             totalBytes: version.fileSize, bytesPerSecond: 0, error: nil,
@@ -1991,7 +2001,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
             isCheckingUpdates = false
             UserDefaults.standard.set(Date(), forKey: "NCLRDownloadCenterLastUpdateCheck")
         }
-        let associations = NCLRInstalledCatalog.all().filter {
+        let associations = NCLRInstalledCatalog.all(gameHome).filter {
             NCLRInstalledCatalog.fileExists($0, gameHome: gameHome)
         }
         let communityItems = associations.filter { $0.source == .community }
@@ -2017,7 +2027,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
                     updateVersions[association.id] = version
                     var updated = association
                     updated.updateVersionID = version.id
-                    try? NCLRInstalledCatalog.put(updated)
+                    try? NCLRInstalledCatalog.put(gameHome, updated)
                 }
             } catch {
                 updateCheckMessage = "社区更新检查失败：\(error.localizedDescription)"
@@ -2052,7 +2062,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
                     updateVersions[association.id] = newer
                     var updated = association
                     updated.updateVersionID = newer.id
-                    try? NCLRInstalledCatalog.put(updated)
+                    try? NCLRInstalledCatalog.put(gameHome, updated)
                 }
                 try await Task.sleep(nanoseconds: 250_000_000)
             } catch {
@@ -2237,7 +2247,7 @@ private struct NCLRDownloadCenterView: View {
                 .accessibilityLabel("下载任务")
                 .tint(palette.foreground)
                 .overlay(alignment: .topTrailing) {
-                    if taskStore.jobs.contains(where: { !$0.state.isTerminal }) {
+                    if taskStore.jobs.contains(where: { $0.gameHome == model.gameHome && !$0.state.isTerminal }) {
                         Circle().fill(palette.accent).frame(width: 7, height: 7)
                             .offset(x: 1, y: -1).accessibilityHidden(true)
                     }
@@ -2486,7 +2496,7 @@ private struct NCLRDownloadTasksView: View {
                 }
             }
 
-            if taskStore.jobs.isEmpty {
+            if !taskStore.jobs.contains(where: { $0.gameHome == model.gameHome }) {
                 Text("没有下载任务。")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -2495,7 +2505,7 @@ private struct NCLRDownloadTasksView: View {
                     .listRowBackground(palette.canvas)
             }
 
-            ForEach(taskStore.jobs) { job in
+            ForEach(taskStore.jobs.filter { $0.gameHome == model.gameHome }) { job in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(job.title).font(.headline).lineLimit(2)

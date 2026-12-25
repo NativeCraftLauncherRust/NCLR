@@ -37,6 +37,14 @@ def install_port(n,h):
         ('assets/bedrock-touch','crates/horizon-client-render/src/touch/assets'),
         ('assets/controlify','crates/horizon-client-render/src/controlify_assets')]:
         shutil.copytree(n/src,h/dst)
+    # The two parked event loops must never downcast each other's UIKit objects.
+    for module, name in [('view', 'WinitUIView'), ('view_controller', 'WinitUIViewController'), ('window', 'WinitUIWindow')]:
+        file=h/'third_party/winit/src/platform_impl/ios'/f'{module}.rs'
+        source=file.read_text(encoding='utf8')
+        token=f'"{name}"'
+        if source.count(token)!=1:
+            raise SystemExit('Unexpected winit class declaration: '+name)
+        file.write_bytes(source.replace(token,f'"NCLR264{name}"').encode())
     p=h/'crates/horizon-client/src/multiversion/mod.rs'
     p.write_bytes(p.read_text(encoding='utf8').replace('26.3','26.4.1').replace('777','779').encode())
     for src,dst in [('acceptance.rs','horizon-protocol/examples/nclr_acceptance.rs'),

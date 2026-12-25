@@ -19,6 +19,7 @@ driver = r'''
 #import <Foundation/Foundation.h>
 #import <CommonCrypto/CommonDigest.h>
 #include <assert.h>
+#include <stdatomic.h>
 static NSString *testRoot(void) { return [NSString stringWithUTF8String:getenv("TESTROOT")]; }
 static int progress;
 void NCLRAssemblyProgress(int d,int t){progress=d+t;}
@@ -50,6 +51,15 @@ int main(int argc, char **argv) {
             NSData *data=[NSData dataWithContentsOfFile:[NSString stringWithFormat:@"%@/%@.json",[NSString stringWithUTF8String:argv[3]],v]];
             assert(NCLRValidProfile(data,v));
             assert(!NCLRValidProfile(data,[v isEqual:@"26.3"]?@"26.4.1":@"26.3"));
+        }
+        if (modern) {
+            void *original = NCLRActiveFramework();
+            assert(NCLRSelectFramework(@"26.3") && !NCLRActiveFramework());
+            assert([NCLRLinkedGame isEqual:@"26.3"]);
+            assert(![NCLRDocuments() hasSuffix:@"NCLR-26.4.1"]);
+            assert(NCLRSelectFramework(@"26.4.1") && NCLRActiveFramework()==original);
+            assert([NCLRDocuments() hasSuffix:@"NCLR-26.4.1"]);
+            assert(!NCLRSelectFramework(@"unknown") && NCLRActiveFramework()==original);
         }
         [prefs removeObjectForKey:NCLRNextEngineKey];
         NSLog(@"PASS %@ -> %@",requested,expected);

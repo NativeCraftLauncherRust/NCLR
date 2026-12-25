@@ -1,24 +1,39 @@
 extern void *NCLREngineSymbol(const char *, void *);
 #import "NCLRModCommunity.h"
 #include <stdbool.h>
+#include <dlfcn.h>
+#include <string.h>
+extern void *NCLRFrameworkForHome(NSString *);
+extern void *NCLRCurrentFramework(void);
+// Keep the allocator paired with each synchronous Rust request, even
+// if the player changes the active version on the main thread.
+static _Thread_local void *serviceEngine;
+static _Thread_local BOOL servicePinned;
+static _Thread_local void *resultEngine;
+static void *CommunitySymbol(const char *name, void *base) {
+    void *engine = servicePinned ? serviceEngine : NCLRCurrentFramework();
+    if (!strcmp(name, "nclr_community_free")) engine = resultEngine;
+    else resultEngine = engine;
+    return engine ? dlsym(engine, name) : base;
+}
 
 typedef struct NCLRCommunityCore NCLRCommunityCore;
 extern NCLRCommunityCore *nclr_community_open(const char *settings, char **error);
-#define nclr_community_open (*(__typeof__(&nclr_community_open))NCLREngineSymbol("nclr_community_open", (void *)&nclr_community_open))
+#define nclr_community_open (*(__typeof__(&nclr_community_open))CommunitySymbol("nclr_community_open", (void *)&nclr_community_open))
 extern char *nclr_community_call(NCLRCommunityCore *core, const char *request);
-#define nclr_community_call (*(__typeof__(&nclr_community_call))NCLREngineSymbol("nclr_community_call", (void *)&nclr_community_call))
+#define nclr_community_call (*(__typeof__(&nclr_community_call))CommunitySymbol("nclr_community_call", (void *)&nclr_community_call))
 extern char *nclr_community_link(const char *url);
-#define nclr_community_link (*(__typeof__(&nclr_community_link))NCLREngineSymbol("nclr_community_link", (void *)&nclr_community_link))
+#define nclr_community_link (*(__typeof__(&nclr_community_link))CommunitySymbol("nclr_community_link", (void *)&nclr_community_link))
 extern bool nclr_community_asset_redirect(const char *start, const char *target);
-#define nclr_community_asset_redirect (*(__typeof__(&nclr_community_asset_redirect))NCLREngineSymbol("nclr_community_asset_redirect", (void *)&nclr_community_asset_redirect))
+#define nclr_community_asset_redirect (*(__typeof__(&nclr_community_asset_redirect))CommunitySymbol("nclr_community_asset_redirect", (void *)&nclr_community_asset_redirect))
 extern char *nclr_community_validate_archive(const char *path);
-#define nclr_community_validate_archive (*(__typeof__(&nclr_community_validate_archive))NCLREngineSymbol("nclr_community_validate_archive", (void *)&nclr_community_validate_archive))
+#define nclr_community_validate_archive (*(__typeof__(&nclr_community_validate_archive))CommunitySymbol("nclr_community_validate_archive", (void *)&nclr_community_validate_archive))
 extern void nclr_community_free(char *result);
-#define nclr_community_free (*(__typeof__(&nclr_community_free))NCLREngineSymbol("nclr_community_free", (void *)&nclr_community_free))
+#define nclr_community_free (*(__typeof__(&nclr_community_free))CommunitySymbol("nclr_community_free", (void *)&nclr_community_free))
 extern char *horizon_ios_local_mod_info(const char *path);
-#define horizon_ios_local_mod_info (*(__typeof__(&horizon_ios_local_mod_info))NCLREngineSymbol("horizon_ios_local_mod_info", (void *)&horizon_ios_local_mod_info))
+#define horizon_ios_local_mod_info (*(__typeof__(&horizon_ios_local_mod_info))CommunitySymbol("horizon_ios_local_mod_info", (void *)&horizon_ios_local_mod_info))
 extern char *horizon_ios_mod_target_versions(void);
-#define horizon_ios_mod_target_versions (*(__typeof__(&horizon_ios_mod_target_versions))NCLREngineSymbol("horizon_ios_mod_target_versions", (void *)&horizon_ios_mod_target_versions))
+#define horizon_ios_mod_target_versions (*(__typeof__(&horizon_ios_mod_target_versions))CommunitySymbol("horizon_ios_mod_target_versions", (void *)&horizon_ios_mod_target_versions))
 
 typedef void (^NCLRCommunityResult)(NSDictionary *, NSString *);
 typedef void (^NCLRCommunityTransferResult)(NSData *, NSString *);
@@ -170,18 +185,36 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
 
 @implementation NCLRCommunityService
 + (instancetype)forHome:(NSString *)home {
-    static NCLRCommunityService *service;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        service = [self new];
-        service.home = home;
-        service.platform = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"ipados" : @"ios";
-        service.worker = dispatch_queue_create("dev.zrxmaxlnx.nclr.mods", DISPATCH_QUEUE_SERIAL);
-    });
-    return service;
+    static NSMutableDictionary *services;
+    @synchronized (self) {
+        if (!services) services = [NSMutableDictionary dictionary];
+        NCLRCommunityService *service = services[home];
+        if (!service) {
+            service = [self new];
+            service.home = home;
+            service.platform = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"ipados" : @"ios";
+            service.worker = dispatch_queue_create("dev.zrxmaxlnx.nclr.mods", DISPATCH_QUEUE_SERIAL);
+            services[home] = service;
+        }
+        return service;
+    }
 }
 
 - (NSDictionary *)invoke:(NSDictionary *)request {
+    void *engine = NCLRFrameworkForHome(self.home);
+    if (!engine && [self.home.lastPathComponent isEqual:@"NCLR-26.4.1"])
+        return @{@"error": @"对应的游戏引擎不可用"};
+    serviceEngine = engine;
+    servicePinned = YES;
+    @try {
+        return [self invokePinned:request];
+    } @finally {
+        servicePinned = NO;
+        serviceEngine = NULL;
+    }
+}
+
+- (NSDictionary *)invokePinned:(NSDictionary *)request {
     if (!self.core) {
         NSDictionary *bundle = NSBundle.mainBundle.infoDictionary;
         NSString *key = CommunityString(bundle[@"NCLRCommunityRegistryPublicKey"]);
@@ -189,7 +222,7 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
         NSURL *directory = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
                                                                inDomains:NSUserDomainMask].firstObject;
         if (!directory) return @{@"error": @"无法访问应用的私有存储。"};
-        self.support = [directory URLByAppendingPathComponent:@"nclr-mod-community" isDirectory:YES];
+        self.support = [directory URLByAppendingPathComponent:(serviceEngine ? @"nclr-mod-community-26.4.1" : @"nclr-mod-community") isDirectory:YES];
         BOOL hasWasmStandardLibrary =
             [NSBundle.mainBundle URLForResource:@"horizon-wasm-std" withExtension:@"wasm"] != nil ||
             [NSFileManager.defaultManager fileExistsAtPath:[NSBundle.mainBundle.bundlePath

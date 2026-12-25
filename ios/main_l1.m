@@ -82,12 +82,10 @@ static BOOL NCLRDidBindLauncher;
 static BOOL NCLRShouldChooseAtLaunch(void) {
     return !NCLRDidBindLauncher && [NSFileManager.defaultManager fileExistsAtPath:NCLREngineBinary()];
 }
-static void *NCLRActiveFramework(void) {
+static void *NCLRLoadFramework(void) {
     static dispatch_once_t once;
     static void *engine;
     dispatch_once(&once, ^{
-        NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-        if (![[prefs stringForKey:NCLRNextEngineKey] isEqual:@"26.4.1"]) return;
         NSString *path = NCLREngineBinary();
         if (path.length) engine = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
         const char *required[] = {
@@ -166,14 +164,45 @@ static void *NCLRActiveFramework(void) {
         }
         if (!engine) {
             NSLog(@"NCLR: Horizon 26.4 unavailable, using bundled 26.3");
-            [prefs removeObjectForKey:NCLRNextEngineKey];
+
         }
     });
     return engine;
 }
+// A parked engine still owns its Winit loop, Rust allocations and callbacks.
+static _Atomic(void *) NCLRSelectedFramework;
+static void *NCLRActiveFramework(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+        if ([[prefs stringForKey:NCLRNextEngineKey] isEqual:@"26.4.1"]) {
+            void *engine = NCLRLoadFramework();
+            atomic_store(&NCLRSelectedFramework, engine);
+            if (!engine) [prefs removeObjectForKey:NCLRNextEngineKey];
+        }
+    });
+    return atomic_load(&NCLRSelectedFramework);
+}
+static BOOL NCLRSelectFramework(NSString *game) {
+    if (![game isEqual:@"26.4.1"] && ![game isEqual:@"26.3"]) return NO;
+    (void)NCLRActiveFramework();
+    void *target = NULL;
+    if ([game isEqual:@"26.4.1"] && !(target = NCLRLoadFramework())) return NO;
+    atomic_store(&NCLRSelectedFramework, target);
+    [NSUserDefaults.standardUserDefaults setObject:game forKey:NCLRNextEngineKey];
+    return YES;
+}
+void *NCLRCurrentFramework(void) { return NCLRActiveFramework(); }
+void *NCLRFrameworkForHome(NSString *home) {
+    return [home.lastPathComponent isEqual:@"NCLR-26.4.1"] ? NCLRLoadFramework() : NULL;
+}
 void *NCLREngineSymbol(const char *name, void *base) {
     void *engine = NCLRActiveFramework();
     return engine ? dlsym(engine,name) : base;
+}
+#define NCLRSlot (NCLRActiveFramework() != NULL)
+static NSString *NCLRVersionKey(NSString *key) {
+    return NCLRSlot ? [@"NCLR-26.4.1." stringByAppendingString:key] : key;
 }
 #define NCLRLinkedGame (NCLRActiveFramework() ? @"26.4.1" : @"26.3")
 #define NCLROtherGame (NCLRActiveFramework() ? @"26.3" : @"26.4.1")
@@ -452,7 +481,7 @@ static NSString *const kNCLRThemeKey = @"NCLRThemeDark";
 static NSString *const kNCLRThemeModeKey = @"NCLRThemeMode";
 static NSString *const kNCLRResourceMirrorKey = @"NCLRResourceUseBMCLAPI";
 static NSString *const kNCLRResourceConcurrencyKey = @"NCLRResourceDownloadConcurrency";
-static NSString *const kNCLRMoreServerVersionsKey = @"NCLRMoreServerVersions";
+#define kNCLRMoreServerVersionsKey NCLRVersionKey(@"NCLRMoreServerVersions")
 
 static BOOL NCLRMoreServerVersionsEnabled(void) {
     NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:kNCLRMoreServerVersionsKey];
@@ -4017,8 +4046,8 @@ static NSString *NCLRModSwitchesPath(void) {
 
 #pragma mark - WASM memory
 
-static NSString *const kNCLRWasmMemoryMibKey = @"NCLRWasmMemoryMib";
-static NSString *const kNCLRGuestStackKey = @"NCLRGuestStackMiB";
+#define kNCLRWasmMemoryMibKey NCLRVersionKey(@"NCLRWasmMemoryMib")
+#define kNCLRGuestStackKey NCLRVersionKey(@"NCLRGuestStackMiB")
 
 static NSInteger NCLRGuestStackMiB(void) {
     NSInteger mib = [NSUserDefaults.standardUserDefaults integerForKey:kNCLRGuestStackKey];
@@ -4287,8 +4316,8 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove) 
 
 #pragma mark - Keymap
 
-static NSString *const NCLRTouchControllerPreference = @"NCLRTouchController";
-static NSString *const NCLRHardwareInputPreference = @"NCLRHardwareInputPreferences";
+#define NCLRTouchControllerPreference NCLRVersionKey(@"NCLRTouchController")
+#define NCLRHardwareInputPreference NCLRVersionKey(@"NCLRHardwareInputPreferences")
 
 // Keep transparent keys visible and selectable only on the editing canvas.
 static CGFloat NCLRKeypadEditorAlpha(CGFloat opacity) {
@@ -4488,9 +4517,11 @@ static NSData *NCLRReadMouseCursorPNG(NSURL *url) {
 
 @implementation NCLRInputPreferences
 + (instancetype)shared {
-    static NCLRInputPreferences *preferences;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
+    static NCLRInputPreferences *slots[2];
+    const int slot = NCLRSlot;
+    static dispatch_once_t once[2];
+    dispatch_once(&once[slot], ^{
+        NCLRInputPreferences *preferences;
         preferences = [[NCLRInputPreferences alloc] init];
         NSDictionary *stored = [NSUserDefaults.standardUserDefaults dictionaryForKey:NCLRHardwareInputPreference];
         NSDictionary *json = stored ?: NCLRReadKeypadConfiguration();
@@ -4517,8 +4548,9 @@ static NSData *NCLRReadMouseCursorPNG(NSURL *url) {
             NCLRFlagFile(@"virtual-mouse.txt");
         [preferences updateMouseMirrors];
         if (!stored) [preferences save];
+        slots[slot] = preferences;
     });
-    return preferences;
+    return slots[slot];
 }
 
 - (void)updateMouseMirrors {
@@ -4639,13 +4671,16 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
 
 @implementation NCLRKeymap
 + (instancetype)shared {
-    static NCLRKeymap *keymap;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
+    static NCLRKeymap *slots[2];
+    const int slot = NCLRSlot;
+    static dispatch_once_t once[2];
+    dispatch_once(&once[slot], ^{
+        NCLRKeymap *keymap;
         keymap = [[NCLRKeymap alloc] init];
         [keymap load];
+        slots[slot] = keymap;
     });
-    return keymap;
+    return slots[slot];
 }
 
 - (NSString *)path {
@@ -5213,10 +5248,13 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
 
 @implementation NCLRStore
 + (instancetype)shared {
-    static NCLRStore *store;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ store = [[NCLRStore alloc] init]; });
-    return store;
+    static NCLRStore *slots[2];
+    const int slot = NCLRSlot;
+    static dispatch_once_t once[2];
+    dispatch_once(&once[slot], ^{
+        slots[slot] = [[NCLRStore alloc] init];
+    });
+    return slots[slot];
 }
 
 - (instancetype)init {
@@ -6498,9 +6536,11 @@ static BOOL NCLRPendingEngine(NSString *game) {
         [[NSUserDefaults.standardUserDefaults stringForKey:NCLRNextEngineKey] isEqual:game];
 }
 
+static BOOL NCLRCanSwitchSession(void);
+static void NCLRSwitchSession(UIWindow *window, NSString *game);
 static void NCLRChooseEngine(UIViewController *owner, NSString *game) {
     BOOL present = [game isEqual:NCLROtherGame] && NCLRHasEngine(game);
-    NSString *message = present ? @"完全退出并重新打开启动器后生效。两个版本使用独立的游戏目录，首次启动会下载游戏资源。"
+    NSString *message = present ? @"返回启动器后可以直接切换。存档、模组和游戏设置按版本隔离。首次启动需要下载资源。"
         : @"当前安装包未包含此引擎。请先安装包含双引擎的签名版本。";
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Horizon %@",game]
         message:message preferredStyle:UIAlertControllerStyleAlert];
@@ -6511,6 +6551,12 @@ static void NCLRChooseEngine(UIViewController *owner, NSString *game) {
         }]];
     }
     if (present) {
+        if (NCLRCanSwitchSession()) {
+            UIWindow *window = owner.view.window;
+            [alert addAction:[UIAlertAction actionWithTitle:@"立即切换" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                dispatch_async(dispatch_get_main_queue(), ^{ NCLRSwitchSession(window, game); });
+            }]];
+        }
         [alert addAction:[UIAlertAction actionWithTitle:@"下载官网版本配置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             NCLRFetchProfile(owner, game);
         }]];
@@ -6540,7 +6586,7 @@ static NSArray<NSDictionary *> *NCLRLauncherVersionRows(BOOL home) {
     }];
     BOOL ready = NCLRHasEngine(NCLROtherGame);
     [rows addObject:@{@"id": @"engine:other", @"title": [@"Horizon " stringByAppendingString:NCLROtherGame],
-        @"detail": NCLRPendingEngine(NCLROtherGame) ? @"下次启动生效 · 点按可撤销" : ready ? @"切换内置引擎 · 重启应用生效" : @"此安装包尚未内置",
+        @"detail": NCLRPendingEngine(NCLROtherGame) ? @"下次启动生效 · 点按可撤销" : ready ? @"切换版本 · 独立存档和模组" : @"此安装包尚未内置",
         @"index": @(store.versions.count), @"current": @NO, @"badge": ready ? @"切换" : @"官网"}];
     return rows;
 }
@@ -6896,7 +6942,13 @@ static NSData *NCLRGameIdentity(NSDictionary *account, NSString *token) {
 
 // Retained by the one display link until winit actually returns. Pausing the
 // link stops polling on the launcher without installing a second run loop.
-static __weak NCLRDisplayCadence *NCLRActiveGame;
+static NCLRDisplayCadence *NCLRGameSessions[2];
+#define NCLRActiveGame NCLRGameSessions[NCLRSlot]
+static BOOL NCLRCanSwitchSession(void) {
+    NCLRDisplayCadence *current = NCLRActiveGame;
+    return !atomic_load(&NCLRGameRunning) && !NCLRResourcePreparer.shared.preparing &&
+        (!current || (current.display.paused && current.game.hidden && horizon_ios_launcher_parked()));
+}
 
 static void NCLRStartGameGyro(UIWindowScene *scene) {
     NCLRInputPreferences *input = NCLRInputPreferences.shared;
@@ -6926,7 +6978,7 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link) {
     if (scene && scene.activationState != UISceneActivationStateForegroundActive) return;
     UIWindow *game = nil;
     for (UIWindow *window in scene.windows) {
-        if (!window.hidden && [NSStringFromClass(window.class) isEqualToString:@"WinitUIWindow"]) {
+        if (!window.hidden && [NSStringFromClass(window.class) isEqualToString:(NCLRSlot ? @"NCLR264WinitUIWindow" : @"WinitUIWindow")]) {
             game = window;
             if (window.isKeyWindow) break;
         }
@@ -6956,6 +7008,7 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
         game.windowScene != launcher.windowScene ||
         launcher.windowScene.activationState != UISceneActivationStateForegroundActive ||
         !horizon_ios_resume_title()) return NO;
+    setenv("HORIZON_OLDER_SERVERS", NCLRMoreServerVersionsEnabled() ? "1" : "0", 1);
     NCLRHardwareGameActive = YES;
     NCLRGameAudioActive = YES;
     NCLRConfigureAudioSessionForMixing();
@@ -11365,10 +11418,13 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     dispatch_queue_t _queue;
 }
 + (instancetype)shared {
-    static NCLRResourcePreparer *shared = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ shared = [[NCLRResourcePreparer alloc] init]; });
-    return shared;
+    static NCLRResourcePreparer *slots[2];
+    const int slot = NCLRSlot;
+    static dispatch_once_t once[2];
+    dispatch_once(&once[slot], ^{
+        slots[slot] = [[NCLRResourcePreparer alloc] init];
+    });
+    return slots[slot];
 }
 - (instancetype)init {
     self = [super init];
@@ -13549,6 +13605,29 @@ static void NCLRFilePickerHook(uint64_t request, const char *destination, const 
     NCLRRecoverGameAudio(@"a media-services reset");
 }
 @end
+
+static void NCLRSwitchSession(UIWindow *window, NSString *game) {
+    if (!window || window.hidden || window.windowScene.activationState != UISceneActivationStateForegroundActive ||
+        ![game isEqual:NCLROtherGame] || !NCLRCanSwitchSession()) return;
+    NCLRDisplayCadence *other = NCLRGameSessions[!NCLRSlot];
+    if (other && (!other.display.paused || !other.game.hidden || other.launcher != window)) return;
+    if (!NCLRSelectFramework(game)) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"引擎不可用"
+            message:@"加载检查失败，保留当前游戏版本。" preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+        [window.rootViewController presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    strlcpy(NCLRCrashLogPath, NCLRStartupLogPath().fileSystemRepresentation, sizeof NCLRCrashLogPath);
+    horizon_ios_set_text_input_hooks(NCLRTextInputBeginHook, NCLRTextInputEndHook);
+    horizon_ios_set_file_picker_hook(NCLRFilePickerHook);
+    [NCLRInputPreferences.shared updateMouseMirrors];
+    [NCLRStore.shared reloadMods];
+    window.rootViewController = [NCLRRootController new];
+    [window makeKeyAndVisible];
+    [NCLRHardwareInput.shared start];
+    NCLRLog(@"Selected Horizon %@ from launcher", game);
+}
 
 static void NCLRBindLauncher(void) {
     if (NCLRDidBindLauncher) return;
