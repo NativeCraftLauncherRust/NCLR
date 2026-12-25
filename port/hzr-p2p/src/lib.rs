@@ -1,10 +1,23 @@
 //! The game owns a Room; dropping it tears down all approved peers. Joining
 //! blocks only Horizon's existing network thread, never the menu or game tick.
+#[cfg(not(target_arch = "wasm32"))]
 mod direct;
+#[cfg(not(target_arch = "wasm32"))]
 mod peer;
+#[cfg(not(target_arch = "wasm32"))]
 mod punch;
+#[cfg(not(target_arch = "wasm32"))]
 mod tcp;
+#[cfg(not(target_arch = "wasm32"))]
 mod wire;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+#[cfg(target_arch = "wasm32")]
+pub use wasm::*;
+#[cfg(target_arch = "wasm32")]
+#[allow(dead_code)]
+const WASM_NETWORK_BACKEND: &str = "host-callback";
+#[cfg(not(target_arch = "wasm32"))]
 use futures_util::{SinkExt, StreamExt};
 use std::{
     collections::BTreeMap,
