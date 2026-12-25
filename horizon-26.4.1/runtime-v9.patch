@@ -1,0 +1,105 @@
+--- a/crates/horizon-client-render/src/gfx/device.rs
++++ b/crates/horizon-client-render/src/gfx/device.rs
+@@ -955,7 +955,13 @@
+     }
+     let adapter = instance
+         .request_adapter(&wgpu::RequestAdapterOptions {
+-            power_preference: wgpu::PowerPreference::HighPerformance,
++            power_preference: if cfg!(target_os = "ios")
++                && horizon_world::worldgen::version_overlays::device_plan().is_some_and(|p| p.low_power)
++            {
++                wgpu::PowerPreference::LowPower
++            } else {
++                wgpu::PowerPreference::HighPerformance
++            },
+             compatible_surface: surface.as_ref(),
+             force_fallback_adapter: false,
+             ..Default::default()
+--- a/crates/horizon-client-render/src/gfx/surface_setup.rs
++++ b/crates/horizon-client-render/src/gfx/surface_setup.rs
+@@ -268,7 +268,13 @@
+         label: Some("Horizon device"),
+         required_features: features,
+         required_limits: limits,
+-        memory_hints: MEMORY_HINTS,
++        memory_hints: if cfg!(target_os = "ios") && info.backend == wgpu::Backend::Metal
++            && horizon_world::worldgen::version_overlays::device_plan().is_some_and(|p| p.compact)
++        {
++            wgpu::MemoryHints::MemoryUsage
++        } else {
++            MEMORY_HINTS
++        },
+         experimental_features: mesh_shader::experimental(features),
+         ..Default::default()
+     };
+--- a/crates/horizon-client-render/src/gfx.rs
++++ b/crates/horizon-client-render/src/gfx.rs
+@@ -14536,6 +14536,15 @@
+             self.first_frame = FirstFrame::Drawn;
+         }
+         let submission = crate::spans::time("submit", || {
++            // Both submissions stay on the same queue. Completion of the last
++            // submission covers the uploads and preserves existing readback order.
++            #[cfg(target_os = "ios")]
++            if horizon_world::worldgen::version_overlays::device_plan().is_some_and(|p| p.split_uploads) {
++                if let Some(upload) = copies {
++                    let _ = self.queue.submit([upload]);
++                }
++                return self.queue.submit([commands]);
++            }
+             self.queue.submit(copies.into_iter().chain([commands]))
+         });
+         if exporting && export_result.is_ok() {
+--- a/crates/horizon-client-render/src/gfx/world_post.rs
++++ b/crates/horizon-client-render/src/gfx/world_post.rs
+@@ -1267,6 +1267,50 @@
+             color_attachments: &attachments,
+             ..Default::default()
+         });
++        #[cfg(target_os = "ios")]
++        {
++            use horizon_world::worldgen::version_overlays::{Command, device_plan};
++            let key = if std::ptr::eq(pipeline, &self.copy) {
++                "copy"
++            } else if std::ptr::eq(pipeline, &self.fxaa) {
++                "fxaa"
++            } else if std::ptr::eq(pipeline, &self.sharpen) {
++                "sharpen"
++            } else {
++                "" // Never override the pack-specific pipeline.
++            };
++            if let Some(code) = device_plan().and_then(|p| p.commands(key)) {
++                for &cmd in code {
++                    match cmd {
++                        Command::Pipeline => pass.set_pipeline(pipeline),
++                        Command::Texture => pass.set_bind_group(0, group, &[]),
++                        Command::Draw => pass.draw(0..3, 0..1),
++                        Command::Columns(n) | Command::Rows(n) => {
++                            let texture = screen.texture();
++                            if texture.mip_level_count() != 1 {
++                                pass.draw(0..3, 0..1);
++                                continue;
++                            }
++                            let (w, h) = (texture.width(), texture.height());
++                            let rows = matches!(cmd, Command::Rows(_));
++                            let extent = if rows { h } else { w };
++                            let count = u32::from(n).min(extent);
++                            for i in 0..count {
++                                let start = i * extent / count;
++                                let len = (i + 1) * extent / count - start;
++                                if rows {
++                                    pass.set_scissor_rect(0, start, w, len);
++                                } else {
++                                    pass.set_scissor_rect(start, 0, len, h);
++                                }
++                                pass.draw(0..3, 0..1);
++                            }
++                        }
++                    }
++                }
++                return;
++            }
++        }
+         pass.set_pipeline(pipeline);
+         pass.set_bind_group(0, group, &[]);
+         pass.draw(0..3, 0..1);

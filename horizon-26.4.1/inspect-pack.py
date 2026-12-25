@@ -127,6 +127,22 @@ def program(ops, gpu, noises):
     require(inputs == depth == 1, "program result")
 
 
+def device_plan(doc):
+    prefs = doc.get("metal_device", ["performance", "default", "batch"])
+    require(type(prefs) is list and len(prefs) == 3 and prefs[0] in ("performance", "low_power")
+            and prefs[1] in ("default", "compact") and prefs[2] in ("batch", "uploads_first"), "device")
+    passes = doc.get("post_commands", {})
+    require(type(passes) is dict and passes.keys() <= {"copy", "fxaa", "sharpen"}, "post passes")
+    for name, ops in passes.items():
+        require(type(ops) is list and len(ops) == 3 and all(
+            type(op) is list and len(op) == 2 and type(op[0]) is str for op in ops), name)
+        require({ops[0][0], ops[1][0]} == {"pipeline", "texture"} and
+                all(integer(op[1], 0, 0) for op in ops[:2]), "bindings")
+        op, n = ops[2]
+        require((op == "draw" and integer(n, 0, 0)) or
+                (op in ("rows", "columns") and integer(n, 2, 8)), "draw")
+
+
 def programs(doc):
     mode = doc.get("metal_surface", ["auto", 2])
     require(type(mode) is list and len(mode) == 2 and mode[0] in ("auto", "fifo", "mailbox")
@@ -267,10 +283,10 @@ def validate(data):
     require(len(data) <= LIMIT, "oversize profile")
     doc = json.loads(data.decode("utf8"), object_pairs_hook=unique)
     require(type(doc) is dict, "profile")
-    v3 = doc.get("schema") in (3, 4, 5, 6, 7, 8)
-    v4 = doc.get("schema") in (4, 5, 6, 7, 8)
-    v5 = doc.get("schema") in (5, 6, 7, 8)
-    v6 = doc.get("schema") in (6, 7, 8)
+    v3 = doc.get("schema") in (3, 4, 5, 6, 7, 8, 9)
+    v4 = doc.get("schema") in (4, 5, 6, 7, 8, 9)
+    v5 = doc.get("schema") in (5, 6, 7, 8, 9)
+    v6 = doc.get("schema") in (6, 7, 8, 9)
     extra = {"worldgen", "render"} if v3 else set()
     network = {"incoming_fields", "outgoing_fields", "registry_aliases"} if v3 else set()
     if v4:
@@ -285,15 +301,18 @@ def validate(data):
         network.add("compression")
         filters(doc)
     overlays(doc)
-    if doc.get("schema") in (7, 8):
+    if doc.get("schema") in (7, 8, 9):
         extra.update(("gpu_sampler", "octave_samplers"))
         network.add("run_codec")
         samplers(doc)
-    if doc.get("schema") == 8:
+    if doc.get("schema") in (8, 9):
         extra.update(("metal_surface", "pixel_program", "terrain_programs"))
         programs(doc)
+    if doc.get("schema") == 9:
+        extra.update(("metal_device", "post_commands"))
+        device_plan(doc)
     require(doc.keys() <= extra | {"schema", "core_protocol", "gameplay", "protocols"}, "schema")
-    require(integer(doc.get("schema"), 2, 8) and integer(doc.get("core_protocol"), 779, 779), "core")
+    require(integer(doc.get("schema"), 2, 9) and integer(doc.get("core_protocol"), 779, 779), "core")
     validate_rules(doc.get("gameplay", {}))
     rows = doc.get("protocols", [])
     require(type(rows) is list and len(rows) <= 128, "protocols")
@@ -369,6 +388,9 @@ def inspect(data):
         if ENTRY.replace("v2", "v8") in names:
             entry = ENTRY.replace("v2", "v8")
             abi = 8
+        if ENTRY.replace("v2", "v9") in names:
+            entry = ENTRY.replace("v2", "v9")
+            abi = 9
         if abi == 2:
             entry = ENTRY
         require(not any(n != entry and n.lower().startswith("assets/nclr_runtime/runtime-") for n in names), "unknown ABI")

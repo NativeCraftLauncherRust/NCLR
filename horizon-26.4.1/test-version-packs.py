@@ -152,10 +152,30 @@ for ops in [[], [["add",0]], inp*2+[["add",0]], [["constant",2]], inp+[["tap",[5
     bad_v8.append(document(schema=8,pixel_program=ops))
 for op in [["noise","nclr_runtime:missing"],["tap",[0,0]]]:
     bad_v8.append(document(schema=8,terrain_programs={"minecraft:overworld":inp+[op,["add",0]]}))
-for name, data in [(v8,b) for b in bad_v8] + [(v7,b) for b in bad_v7] + [(v6,b) for b in bad_v6] + [(v5,b) for b in bad_v5] + [(v4,b) for b in bad_v4] + [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
+v9 = entry.replace("v2", "v9")
+example9 = (HERE / "runtime-v9.example.json").read_bytes()
+assert inspect(sample(example9, v9)) == 9
+assert inspect(sample(example8.replace(b'"schema": 8', b'"schema": 9'), v9)) == 9
+bad_v8.extend([example9, document(schema=8, metal_device=["performance","default","batch"])])
+bad_v9 = [example8]
+for options in [["raw","compact","batch"],["performance","raw","batch"],["low_power","compact","raw"],[]]:
+    bad_v9.append(document(schema=9, metal_device=options))
+bind = [["pipeline",0],["texture",0]]
+for ops in [[], bind, bind+[["rows",1]], bind+[["columns",9]], bind+[["draw",1]],
+            bind+[["dispatch",0]], bind+[["draw",False]], [["draw",0]]+bind,
+            [["texture",0]]*2+[["draw",0]], [["pipeline",0]]*2+[["draw",0]]]:
+    bad_v9.append(document(schema=9,post_commands={"copy":ops}))
+bad_v9.append(document(schema=9,post_commands={"pack_filter":bind+[["draw",0]]}))
+for extent in [1, 2, 3, 7, 15, 1179, 2556, 4095, 16384]:
+    for parts in range(2,9):
+        count = min(parts, extent)
+        spans = [(i*extent//count, (i+1)*extent//count) for i in range(count)]
+        assert spans[0][0] == 0 and spans[-1][1] == extent
+        assert all(a < b for a,b in spans) and all(a[1] == b[0] for a,b in zip(spans, spans[1:]))
+for name, data in [(v9,b) for b in bad_v9] + [(v8,b) for b in bad_v8] + [(v7,b) for b in bad_v7] + [(v6,b) for b in bad_v6] + [(v5,b) for b in bad_v5] + [(v4,b) for b in bad_v4] + [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
     try:
         inspect(sample(data,name))
     except ValueError:
         continue
     raise AssertionError(data[:128])
-print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)+len(bad_v6)+len(bad_v7)+len(bad_v8)} refusals")
+print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)+len(bad_v6)+len(bad_v7)+len(bad_v8)+len(bad_v9)} refusals")

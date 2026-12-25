@@ -7,8 +7,14 @@ pub type Octaves = BTreeMap<String, (f64, f64, u32)>;
 pub type Warps = BTreeMap<String, (String, String, String, f64, f64, f64, u8, f64)>;
 pub type Layers = BTreeMap<String, Vec<(String, String, f64, f64, f64)>>;
 pub type Light = Vec<(String, f32)>;
+#[path = "pack_device.rs"]
+mod pack_device;
 #[path = "pack_programs.rs"]
 mod pack_programs;
+pub use pack_device::{Command, Commands, DevicePlan};
+pub fn device_plan() -> Option<&'static DevicePlan> {
+    Some(&ACTIVE.get()?.1.device)
+}
 pub use pack_programs::{Program, Programs, Terrain};
 pub fn surface() -> Option<(&'static str, u32)> {
     let (mode, n) = ACTIVE.get()?.1.programs.surface.as_ref()?;
@@ -16,6 +22,7 @@ pub fn surface() -> Option<(&'static str, u32)> {
 }
 #[derive(Default)]
 pub struct Algorithms {
+    device: DevicePlan,
     programs: Programs,
     density: Density,
     light: Light,
@@ -27,6 +34,10 @@ pub struct Algorithms {
     gpu: Light,
 }
 impl Algorithms {
+    pub fn device(mut self, plan: DevicePlan) -> Self {
+        self.device = plan;
+        self
+    }
     pub fn checked(density: Density, light: Light) -> Result<Self, String> {
         if density.len() > 32 || light.len() > 32 {
             return Err("algorithm limit".into());

@@ -1,0 +1,11 @@
+{
+  "schema": 9,
+  "core_protocol": 779,
+  "metal_device": ["low_power", "compact", "uploads_first"],
+  "metal_surface": ["auto", 2],
+  "post_commands": {
+    "copy": [["pipeline", 0], ["texture", 0], ["draw", 0]],
+    "fxaa": [["pipeline", 0], ["texture", 0], ["rows", 3]],
+    "sharpen": [["texture", 0], ["pipeline", 0], ["columns", 2]]
+  }
+}

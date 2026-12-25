@@ -54,6 +54,9 @@ const LIMIT: u64 = 256 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
+    metal_device: Option<(String, String, String)>,
+    #[serde(default)]
+    post_commands: version_overlays::Commands,
     metal_surface: Option<(String, u32)>,
     pixel_program: Option<version_overlays::Program>,
     #[serde(default)]
@@ -212,7 +215,8 @@ impl Pending {
     fn parse(data: &[u8]) -> Result<Self, String> {
         let doc: Document =
             serde_json::from_slice(data).map_err(|e| format!("version profile: {e}"))?;
-        if !matches!(doc.schema, 2 | 3 | 4 | 5 | 6 | 7 | 8)
+        if !matches!(doc.schema, 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9)
+            || (doc.schema < 9 && (doc.metal_device.is_some() || !doc.post_commands.is_empty()))
             || (doc.schema < 8
                 && (doc.metal_surface.is_some()
                     || doc.pixel_program.is_some()
@@ -291,7 +295,11 @@ impl Pending {
             .extend(doc.noise_layers, doc.gpu_post)?
             .filters(doc.gpu_kernel, doc.warped_noise)?
             .native(doc.gpu_sampler, doc.octave_samplers)?
-            .programs(programs);
+            .programs(programs)
+            .device(version_overlays::DevicePlan::checked(
+                doc.metal_device,
+                doc.post_commands,
+            )?);
         if let Some(r) = &doc.render {
             if ![r.distance, r.sky, r.cloud]
                 .iter()
@@ -440,7 +448,9 @@ impl Pending {
     pub fn read(path: &Path) -> Result<Option<Self>, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-        let abi = if path.ends_with("runtime-v8.hmod") {
+        let abi = if path.ends_with("runtime-v9.hmod") {
+            9
+        } else if path.ends_with("runtime-v8.hmod") {
             8
         } else if path.ends_with("runtime-v7.hmod") {
             7
@@ -457,7 +467,9 @@ impl Pending {
         } else {
             1
         };
-        let entry = if abi == 8 {
+        let entry = if abi == 9 {
+            "assets/nclr_runtime/runtime-v9.json"
+        } else if abi == 8 {
             "assets/nclr_runtime/runtime-v8.json"
         } else if abi == 7 {
             "assets/nclr_runtime/runtime-v7.json"
