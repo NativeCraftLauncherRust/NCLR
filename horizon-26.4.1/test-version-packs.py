@@ -81,6 +81,13 @@ for wire, ops in [(779, [["copy",1]]), (47, [["copy",1]]), (777, [["copy",0]]),
                   (777, [["expect_u8",256]]), (777, [["copy",1]] * 33), (777, [["unknown",1]])]:
     bad_v3.append(document(schema=3, protocols=[{"wire":wire,"incoming_fields":[[1,ops]]}]))
 bad_v3.append(document(schema=3, protocols=[{"wire":777,"registry_aliases":{"a:b":{"a:c":"a:d","a:e":"a:d"}}}]))
+bad_v3.extend([
+    document(schema=3, protocols=[{"wire":777,"registry_aliases":{"a:b":{"a:c":"a:c"}}}]),
+    document(schema=3, protocols=[{"wire":777,"registry_aliases":{f"a:r{i}":{} for i in range(65)}}]),
+    document(schema=3, protocols=[{"wire":777,"registry_aliases":{"a:b":{f"a:s{i}":f"a:t{i}" for i in range(4097)}}}]),
+    document(schema=3, protocols=[{"wire":779,"registry_aliases":{"a:b":{"a:c":"a:d"}}}]),
+])
+assert validate(document(schema=3, protocols=[{"wire":777,"registry_aliases":{"minecraft:block":{"nclr:old":"minecraft:new"}}}])) == 3
 v4 = entry.replace("v2", "v4")
 example4 = (HERE / "runtime-v4.example.json").read_bytes()
 assert inspect(sample(example4, v4)) == 4

@@ -409,9 +409,11 @@ impl Pending {
             for (registry, aliases) in &p.registry_aliases {
                 let mut seen = std::collections::BTreeSet::new();
                 if !valid_id(registry)
+                    || p.registry_aliases.len() > 64
+                    || aliases.len() > 4096
                     || aliases
                         .iter()
-                        .any(|(a, b)| !valid_id(a) || !valid_id(b) || !seen.insert(b.clone()))
+                        .any(|(a, b)| a == b || !valid_id(a) || !valid_id(b) || !seen.insert(b.clone()))
                 {
                     return Err("invalid registry alias".into());
                 }
@@ -633,5 +635,18 @@ mod tests {
             let data = format!(r#"{{"schema":2,"core_protocol":779,{bad}}}"#);
             assert!(Pending::parse(data.as_bytes()).is_err());
         }
+        for aliases in [
+            r#"{"a:b":{"a:c":"a:c"}}"#,
+            r#"{"a:b":{"a:c":"a:d","a:e":"a:d"}}"#,
+        ] {
+            let data = format!(r#"{{"schema":3,"core_protocol":779,"protocols":[{{"wire":777,"registry_aliases":{aliases}}}]}}"#);
+            assert!(Pending::parse(data.as_bytes()).is_err());
+        }
+        let too_many_registries = (0..65).map(|n| format!(r#""a:r{n}":{{}}"#)).collect::<Vec<_>>().join(",");
+        let data = format!(r#"{{"schema":3,"core_protocol":779,"protocols":[{{"wire":777,"registry_aliases":{{{too_many_registries}}}}}]}}"#);
+        assert!(Pending::parse(data.as_bytes()).is_err());
+        let too_many_aliases = (0..4097).map(|n| format!(r#""a:s{n}":"a:t{n}""#)).collect::<Vec<_>>().join(",");
+        let data = format!(r#"{{"schema":3,"core_protocol":779,"protocols":[{{"wire":777,"registry_aliases":{{"a:b":{{{too_many_aliases}}}}}}}]}}"#);
+        assert!(Pending::parse(data.as_bytes()).is_err());
     }
 }

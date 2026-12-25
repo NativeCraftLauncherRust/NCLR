@@ -282,10 +282,11 @@ def algorithms(doc):
 
 def fields(row, wire, v4):
     aliases = row.get("registry_aliases", {})
-    require(type(aliases) is dict, "aliases")
+    require(type(aliases) is dict and len(aliases) <= 64, "aliases")
     for registry, names in aliases.items():
-        require(ident(registry) and type(names) is dict and all(ident(k) and ident(v) for k, v in names.items())
-                and len(set(names.values())) == len(names), registry)
+        require(ident(registry) and type(names) is dict and len(names) <= 4096 and
+                all(ident(k) and ident(v) and k != v for k, v in names.items()) and
+                len(set(names.values())) == len(names), registry)
     limits = {"copy": (1, 65536), "expect_u8": (0, 255), "emit_u8": (0, 255),
               "emit_varint": (-2**31, 2**31-1), "varint_to_i32": (0, 0), "i32_to_varint": (0, 0)}
     if v4:
