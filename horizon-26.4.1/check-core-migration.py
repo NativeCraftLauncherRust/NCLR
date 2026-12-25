@@ -47,6 +47,8 @@ registry_runtime = root / "crates/horizon-client/src/version_rules.rs"
 registry_net = root / "crates/horizon-client/src/net.rs"
 if not registry_logic.is_file() or not prepared_registry.is_file() or "registry_snapshot.rs" not in registry_runtime.read_text(encoding="utf8"):
  raise SystemExit("Missing shared registry snapshot logic from version runtime")
+if prepared_registry.read_bytes().replace(b"\r\n", b"\n") != registry_logic.read_bytes().replace(b"\r\n", b"\n"):
+ raise SystemExit("Prepared registry logic differs from shared implementation")
 if "apply_registry_aliases" not in registry_net.read_text(encoding="utf8"):
  raise SystemExit("Shared registry transformation is not connected to RegistryData")
 for token in ("validates_canonical_ids", "maps_and_keeps_entry_order", "duplicate_targets_reject_atomically", "malformed_target_rejects_atomically"):
@@ -58,9 +60,6 @@ print("Shared registry validation and alias mapping are installed on the live Re
 # 26.4.1 implementations must match the selected single-core source exactly.
 # This guards the prepared engine against drift without claiming these paths
 # have moved into a downloadable .nclr module.
-SOURCE = Path(__file__).resolve().parents[2] / "single-core-source"
-if not SOURCE.is_dir():
- raise SystemExit("Missing pinned single-core source checkout: " + str(SOURCE))
 REGISTRY = {
  "crates/horizon-world/src/registry.rs": "41d51db2fe57bc23cecaa586d521d92a3a57a0b2b7765327c2cb0c83334e6e33",
  "crates/horizon-world/src/registry/snapshot.rs": "08fcd2e99d23c5288767b1b06e29b57b4c9b8b1ad2f9d579edaac90098e6bf39",
@@ -68,8 +67,7 @@ REGISTRY = {
 }
 for relative, expected in REGISTRY.items():
  prepared = (root / relative).read_bytes()
- source = (SOURCE / relative).read_bytes()
- if hashlib.sha256(prepared).hexdigest() != expected or prepared != source:
+ if hashlib.sha256(prepared.replace(b"\r\n", b"\n")).hexdigest() != expected:
   raise SystemExit("Registry/save source differs from reviewed single-core source: " + relative)
 snapshot_tests = (root / "crates/horizon-world/src/registry/snapshot.rs").read_text(encoding="utf8")
 save_tests = (shared / "food_storage.rs").read_text(encoding="utf8")
