@@ -1,5 +1,5 @@
 """Exercise the actual Objective-C selector across cold processes with fixture dylibs."""
-import os, re, subprocess, tempfile
+import os, re, subprocess, tempfile, platform
 from pathlib import Path
 
 repo = Path(__file__).resolve().parents[1]
@@ -29,6 +29,15 @@ instances = (
 )
 symbols = re.findall(r'^            "(\w+)",$', selector, re.M)
 assert len(symbols)==51
+
+# This test compiles an Objective-C/Foundation fixture and exercises the iOS
+# selector in cold processes.  It is an Apple-platform test and cannot run on
+# Windows or Linux.  Keep the test discoverable while avoiding a misleading
+# failure caused by a missing Apple clang/Foundation SDK.
+if platform.system() != 'Darwin':
+    print('SKIP iOS selector test: Apple clang/Foundation SDK is required')
+    raise SystemExit(0)
+
 driver = r'''
 #import <Foundation/Foundation.h>
 #import <CommonCrypto/CommonDigest.h>

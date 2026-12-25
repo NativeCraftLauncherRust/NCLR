@@ -3,35 +3,35 @@
     "area": "world_simulation",
     "path": "crates/horizon-world/src/food.rs",
     "shared": "world_simulation.rs",
-    "sha256": "5398641f6db7e1c2607d8fd4760fdf061b5cc348903b9d772287732e44d02e4a",
-    "content_sha256": "7c1a70178dc1bea403e485aa3be7045e0a1e8aa3b8676b8e2214a38a149dd33b"
+    "sha256": "e6da04c6f8a2e803e3b4a802726a14d5d2eb15b708189d09b6c52c2f79d6f515",
+    "content_sha256": "bfce31a45f9b155a9994116622a468652686843156d0f57a7323ee383ffc46f2"
   },
   {
     "area": "network_state_machine",
     "path": "crates/horizon-client/src/game/network/remote/polling.rs",
     "shared": "network_state_machine.rs",
-    "sha256": "f20901f924037a1158b5bfb7bd472844aa618410f41bebcaa3dd99c9a7b35b93",
-    "content_sha256": "571a95b4099740dbc84b6fd4a901589234a2a4a206a652511f10a94ca6c70999"
+    "sha256": "7582222ff5da38cc46c32cec17e20d0e97d087065e150834ef6a3c99fd76977f",
+    "content_sha256": "0aa38e7c96a6220ebd9a4e893927e954156d64aefbd6e1cdf8c4ac13385f949a"
   },
   {
     "area": "world_tick",
     "path": "crates/horizon-client/src/game/network/remote/client_level_tick.rs",
     "shared": "world_tick.rs",
-    "sha256": "a85f0dcb4ed9efb043d0cc8d147b798c0016c2c675b8812d49c505bc476df1a3",
-    "content_sha256": "a85f0dcb4ed9efb043d0cc8d147b798c0016c2c675b8812d49c505bc476df1a3"
+    "sha256": "5fb4e51ce7fb4332ef34698f2b9797c5b6c4153dabab0865c47d2dae96a475b7",
+    "content_sha256": "5fb4e51ce7fb4332ef34698f2b9797c5b6c4153dabab0865c47d2dae96a475b7"
   },
   {
     "area": "render_pacing",
     "path": "crates/horizon-client-render/src/gfx/frame_gen/pacing.rs",
     "shared": "render_pacing.rs",
-    "sha256": "412b38b71f50f39725cfa4ed97a214fe7f8b8d16c94ea7b359c30f0c52035353",
-    "content_sha256": "412b38b71f50f39725cfa4ed97a214fe7f8b8d16c94ea7b359c30f0c52035353"
+    "sha256": "ccc9a77e85f0a79ca0ea7139b24c1d630d9127d1861230eb5115e10b002145d0",
+    "content_sha256": "ccc9a77e85f0a79ca0ea7139b24c1d630d9127d1861230eb5115e10b002145d0"
   },
   {
     "area": "save_nbt",
     "path": "crates/horizon-world/src/food_storage.rs",
     "shared": "food_storage.rs",
-    "sha256": "b1ce17f2d8ef553cf19e6e915a50933e1ee692a37bdc4e1b4ff9e28189653872",
-    "content_sha256": "b13861f601cac9b3dd2cfa1c0ed786f732531f84c82af0d2db55aa6ef6955bb9"
+    "sha256": "78ce1a7b45f58f3e8ca18f521d698cf3b76fc6d662ebbfde57546037ac8d1f4f",
+    "content_sha256": "6a84f63df82ab2007a37d97c7aeb2218bed78fc7c5ddfbc2981c4275badf8dad"
   }
 ]

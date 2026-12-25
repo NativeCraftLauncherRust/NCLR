@@ -81,7 +81,7 @@ for token in ("non_default_rules_round_trip_through_the_player_compound",
   raise SystemExit("Missing save compatibility regression test: " + token)
 print("Reviewed registry construction/snapshot and player NBT save sources against single-core")
 shared_food = root / "crates/horizon-world/src/nclr_shared_food_storage.rs"
-if not shared_food.is_file() or hashlib.sha256(shared_food.read_bytes()).hexdigest() != "b13861f601cac9b3dd2cfa1c0ed786f732531f84c82af0d2db55aa6ef6955bb9":
+if not shared_food.is_file() or hashlib.sha256(shared_food.read_bytes()).hexdigest() != "6a84f63df82ab2007a37d97c7aeb2218bed78fc7c5ddfbc2981c4275badf8dad":
  raise SystemExit("Missing shared player NBT storage implementation")
 food_adapter = root / "crates/horizon-world/src/food_storage.rs"
 if 'include!("nclr_shared_food_storage.rs")' not in food_adapter.read_text(encoding="utf8"):

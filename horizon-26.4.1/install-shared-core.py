@@ -25,7 +25,7 @@ def install(root):
             docs.append(lines.pop(0))
         wrapper = ''.join(docs).encode() + wrapper
         body = ''.join(lines).encode()
-        current = target.read_text(encoding='utf8').encode()
+        current = target.read_bytes()
         if current != wrapper and hashlib.sha256(current).hexdigest() != row['sha256']:
             raise ValueError('review changed native implementation: ' + row['path'])
         if hashlib.sha256(body).hexdigest() != row['content_sha256']:
