@@ -97,6 +97,7 @@ if __name__=='__main__':
     run(h,'git','apply',str(HERE/'runtime-v7.patch'))
     run(h,'git','apply',str(HERE/'runtime-v8.patch'))
     run(h,'git','apply',str(HERE/'runtime-v9.patch'))
+    run(h,'git','apply',str(HERE/'runtime-v10.patch'))
     shutil.copyfile(HERE/'pack_device.rs',h/'crates/horizon-world/src/worldgen/pack_device.rs')
     shutil.copyfile(HERE/'pack_programs.rs',h/'crates/horizon-world/src/worldgen/pack_programs.rs')
     shutil.copyfile(HERE/'pack_runs.rs',h/'crates/horizon-protocol/src/adapter/pre_config/pack_runs.rs')

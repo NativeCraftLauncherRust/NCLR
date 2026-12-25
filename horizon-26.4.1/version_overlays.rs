@@ -11,12 +11,29 @@ pub type Light = Vec<(String, f32)>;
 mod pack_device;
 #[path = "pack_programs.rs"]
 mod pack_programs;
-pub use pack_device::{Command, Commands, DevicePlan};
+pub use pack_device::{Command, Commands, DevicePlan, Handle, Recovery, Rules};
+fn host_graphics() -> bool {
+    ACTIVE.get().is_some_and(|(_, a)| a.device.disabled())
+}
+pub fn recovery_delays(default: &[std::time::Duration]) -> &[std::time::Duration] {
+    if cfg!(target_os = "ios") {
+        if let Some(delays) = ACTIVE.get().and_then(|(_, a)| a.device.lost()) {
+            return delays;
+        }
+    }
+    default
+}
 pub fn device_plan() -> Option<&'static DevicePlan> {
+    if host_graphics() {
+        return None;
+    }
     Some(&ACTIVE.get()?.1.device)
 }
 pub use pack_programs::{Program, Programs, Terrain};
 pub fn surface() -> Option<(&'static str, u32)> {
+    if host_graphics() {
+        return None;
+    }
     let (mode, n) = ACTIVE.get()?.1.programs.surface.as_ref()?;
     Some((mode.as_str(), *n))
 }
@@ -332,6 +349,9 @@ fn convolution(mut source: String, kernel: Option<[f32; 9]>) -> String {
     source
 }
 pub fn sampler() -> (bool, bool, u8) {
+    if host_graphics() {
+        return Default::default();
+    }
     ACTIVE.get().map(|(_, a)| a.sampler).unwrap_or_default()
 }
 pub(super) fn octaves(name: &str, raw: &str) -> Option<(f64, f64, u32)> {
@@ -340,6 +360,9 @@ pub(super) fn octaves(name: &str, raw: &str) -> Option<(f64, f64, u32)> {
     (bundles.get("noises")?.get(name)? == raw).then_some(*settings)
 }
 pub fn post_shader(source: String) -> String {
+    if host_graphics() {
+        return source;
+    }
     match ACTIVE.get() {
         Some((_, a)) => a
             .programs
@@ -348,6 +371,9 @@ pub fn post_shader(source: String) -> String {
     }
 }
 pub fn shade(pixels: &mut [u8; 1024]) {
+    if host_graphics() {
+        return;
+    }
     let Some((_, a)) = ACTIVE.get() else { return };
     if a.light.is_empty() {
         return;

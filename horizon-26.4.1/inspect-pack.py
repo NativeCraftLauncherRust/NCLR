@@ -127,6 +127,30 @@ def program(ops, gpu, noises):
     require(inputs == depth == 1, "program result")
 
 
+def recovery(doc):
+    if "metal_recovery" in doc:
+        policy = doc["metal_recovery"]
+        require(type(policy) is list and len(policy) == 2 and policy[1] in ("host", "rebind"), "recovery")
+        delays = policy[0]
+        require(type(delays) is list and 1 <= len(delays) <= 4 and
+                all(integer(n, 100, 1500) for n in delays) and sorted(delays) == delays
+                and sum(delays) <= 3250, "retry delays")
+    passes = doc.get("draw_rules", {})
+    require(type(passes) is dict and passes.keys() <= {"copy", "fxaa", "sharpen"}, "draw targets")
+    for rows in passes.values():
+        require(type(rows) is list and 1 <= len(rows) <= 8, "rule count")
+        seen = []
+        for row in rows:
+            require(type(row) is list and len(row) == 5, "draw rule")
+            width, height, target, draw, n = row
+            require(integer(width, 1, 16384) and integer(height, 1, 16384)
+                    and not any(width >= w and height >= h for w,h in seen), "unreachable draw rule")
+            seen.append((width, height))
+            require(target in ("current", "copy", "fxaa", "sharpen") and
+                    ((draw == "draw" and integer(n, 0, 0)) or
+                     (draw in ("rows", "columns") and integer(n, 2, 8))), "draw rule")
+
+
 def device_plan(doc):
     prefs = doc.get("metal_device", ["performance", "default", "batch"])
     require(type(prefs) is list and len(prefs) == 3 and prefs[0] in ("performance", "low_power")
@@ -283,10 +307,10 @@ def validate(data):
     require(len(data) <= LIMIT, "oversize profile")
     doc = json.loads(data.decode("utf8"), object_pairs_hook=unique)
     require(type(doc) is dict, "profile")
-    v3 = doc.get("schema") in (3, 4, 5, 6, 7, 8, 9)
-    v4 = doc.get("schema") in (4, 5, 6, 7, 8, 9)
-    v5 = doc.get("schema") in (5, 6, 7, 8, 9)
-    v6 = doc.get("schema") in (6, 7, 8, 9)
+    v3 = doc.get("schema") in (3, 4, 5, 6, 7, 8, 9, 10)
+    v4 = doc.get("schema") in (4, 5, 6, 7, 8, 9, 10)
+    v5 = doc.get("schema") in (5, 6, 7, 8, 9, 10)
+    v6 = doc.get("schema") in (6, 7, 8, 9, 10)
     extra = {"worldgen", "render"} if v3 else set()
     network = {"incoming_fields", "outgoing_fields", "registry_aliases"} if v3 else set()
     if v4:
@@ -301,18 +325,21 @@ def validate(data):
         network.add("compression")
         filters(doc)
     overlays(doc)
-    if doc.get("schema") in (7, 8, 9):
+    if doc.get("schema") in (7, 8, 9, 10):
         extra.update(("gpu_sampler", "octave_samplers"))
         network.add("run_codec")
         samplers(doc)
-    if doc.get("schema") in (8, 9):
+    if doc.get("schema") in (8, 9, 10):
         extra.update(("metal_surface", "pixel_program", "terrain_programs"))
         programs(doc)
-    if doc.get("schema") == 9:
+    if doc.get("schema") in (9, 10):
         extra.update(("metal_device", "post_commands"))
         device_plan(doc)
+    if doc.get("schema") == 10:
+        extra.update(("metal_recovery", "draw_rules"))
+        recovery(doc)
     require(doc.keys() <= extra | {"schema", "core_protocol", "gameplay", "protocols"}, "schema")
-    require(integer(doc.get("schema"), 2, 9) and integer(doc.get("core_protocol"), 779, 779), "core")
+    require(integer(doc.get("schema"), 2, 10) and integer(doc.get("core_protocol"), 779, 779), "core")
     validate_rules(doc.get("gameplay", {}))
     rows = doc.get("protocols", [])
     require(type(rows) is list and len(rows) <= 128, "protocols")
@@ -371,28 +398,9 @@ def inspect(data):
         require({"horizon-mod.toml", "mod.wasm"} <= set(names), "expected WASM hmod")
         with z.open("mod.wasm") as wasm:
             require(wasm.read(8) == b"\x00asm\x01\x00\x00\x00", "invalid WASM header")
-        entry = ENTRY.replace("v2", "v3")
-        abi = 3 if entry in names else 2
-        if ENTRY.replace("v2", "v4") in names:
-            entry = ENTRY.replace("v2", "v4")
-            abi = 4
-        if ENTRY.replace("v2", "v5") in names:
-            entry = ENTRY.replace("v2", "v5")
-            abi = 5
-        if ENTRY.replace("v2", "v6") in names:
-            entry = ENTRY.replace("v2", "v6")
-            abi = 6
-        if ENTRY.replace("v2", "v7") in names:
-            entry = ENTRY.replace("v2", "v7")
-            abi = 7
-        if ENTRY.replace("v2", "v8") in names:
-            entry = ENTRY.replace("v2", "v8")
-            abi = 8
-        if ENTRY.replace("v2", "v9") in names:
-            entry = ENTRY.replace("v2", "v9")
-            abi = 9
-        if abi == 2:
-            entry = ENTRY
+        profiles = {ENTRY.replace("v2", f"v{i}"): i for i in range(2, 11)}
+        entry = next((n for n in names if n in profiles), ENTRY)
+        abi = profiles[entry]
         require(not any(n != entry and n.lower().startswith("assets/nclr_runtime/runtime-") for n in names), "unknown ABI")
         if entry not in names:
             return 1

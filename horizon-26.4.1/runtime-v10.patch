@@ -1,0 +1,31 @@
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -8405,7 +8405,7 @@
+         let mut renderer = recover_renderer_with_retry(
+             previous_api,
+             fallback_api,
+-            &DEVICE_RECOVERY_RETRY_DELAYS,
++            horizon_world::worldgen::version_overlays::recovery_delays(&DEVICE_RECOVERY_RETRY_DELAYS),
+             std::thread::sleep,
+             Renderer::graphics_api,
+             |api| {
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -378,7 +378,7 @@
+         let renderer = recover_renderer_with_retry(
+             preferred,
+             fallback,
+-            &DEVICE_RECOVERY_RETRY_DELAYS,
++            horizon_world::worldgen::version_overlays::recovery_delays(&DEVICE_RECOVERY_RETRY_DELAYS),
+             std::thread::sleep,
+             Renderer::graphics_api,
+             |api| {
+@@ -649,7 +649,7 @@
+                     recover_renderer_with_retry(
+                         preferred,
+                         fallback,
+-                        &DEVICE_RECOVERY_RETRY_DELAYS,
++                        horizon_world::worldgen::version_overlays::recovery_delays(&DEVICE_RECOVERY_RETRY_DELAYS),
+                         std::thread::sleep,
+                         Renderer::graphics_api,
+                         |api| build(None, None, api),

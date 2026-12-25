@@ -172,10 +172,27 @@ for extent in [1, 2, 3, 7, 15, 1179, 2556, 4095, 16384]:
         spans = [(i*extent//count, (i+1)*extent//count) for i in range(count)]
         assert spans[0][0] == 0 and spans[-1][1] == extent
         assert all(a < b for a,b in spans) and all(a[1] == b[0] for a,b in zip(spans, spans[1:]))
-for name, data in [(v9,b) for b in bad_v9] + [(v8,b) for b in bad_v8] + [(v7,b) for b in bad_v7] + [(v6,b) for b in bad_v6] + [(v5,b) for b in bad_v5] + [(v4,b) for b in bad_v4] + [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
+v10 = entry.replace("v2", "v10")
+example10 = (HERE / "runtime-v10.example.json").read_bytes()
+for abi in range(2, 11):
+    payload = (HERE / f"runtime-v{abi}.example.json").read_bytes()
+    assert inspect(sample(payload, entry.replace("v2", f"v{abi}"))) == abi
+assert inspect(sample(example10.replace(b'"host"', b'"rebind"'), v10)) == 10
+assert inspect(sample(example9.replace(b'"schema": 9', b'"schema": 10'), v10)) == 10
+bad_v9.extend([example10, document(schema=9, metal_recovery=[[100],"host"])])
+bad_v10 = [example9, document(schema=10,draw_rules={"pack_filter":[]})]
+for policy in [[[], "host"], [[0],"host"], [[1501],"host"], [[300,200],"host"],
+               [[100]*5,"rebind"], [[1000]*4,"host"], [[True],"host"], [[250],"native"]]:
+    bad_v10.append(document(schema=10,metal_recovery=policy))
+rule = [1,1,"current","draw",0]
+for rows in [[], [rule,rule], [rule,[1024,1,"copy","rows",2]], [[1,1,"pointer","draw",0]],
+             [[1,1,"current","rows",9]], [[1,1,"fxaa","draw",1]], [[1,1,"copy","execute",0]],
+             [[0,1,"copy","draw",0]], [[16385,1,"fxaa","draw",0]], [[1,1,42,"draw",0]]]:
+    bad_v10.append(document(schema=10,draw_rules={"fxaa":rows}))
+for name, data in [(v10,b) for b in bad_v10] + [(v9,b) for b in bad_v9] + [(v8,b) for b in bad_v8] + [(v7,b) for b in bad_v7] + [(v6,b) for b in bad_v6] + [(v5,b) for b in bad_v5] + [(v4,b) for b in bad_v4] + [(entry, b) for b in invalid] + [(v3,b) for b in bad_v3]:
     try:
         inspect(sample(data,name))
     except ValueError:
         continue
     raise AssertionError(data[:128])
-print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)+len(bad_v6)+len(bad_v7)+len(bad_v8)+len(bad_v9)} refusals")
+print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)+len(bad_v6)+len(bad_v7)+len(bad_v8)+len(bad_v9)+len(bad_v10)} refusals")

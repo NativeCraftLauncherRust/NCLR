@@ -54,6 +54,9 @@ const LIMIT: u64 = 256 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
+    metal_recovery: Option<version_overlays::Recovery>,
+    #[serde(default)]
+    draw_rules: version_overlays::Rules,
     metal_device: Option<(String, String, String)>,
     #[serde(default)]
     post_commands: version_overlays::Commands,
@@ -215,7 +218,8 @@ impl Pending {
     fn parse(data: &[u8]) -> Result<Self, String> {
         let doc: Document =
             serde_json::from_slice(data).map_err(|e| format!("version profile: {e}"))?;
-        if !matches!(doc.schema, 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9)
+        if !matches!(doc.schema, 2..=10)
+            || (doc.schema < 10 && (doc.metal_recovery.is_some() || !doc.draw_rules.is_empty()))
             || (doc.schema < 9 && (doc.metal_device.is_some() || !doc.post_commands.is_empty()))
             || (doc.schema < 8
                 && (doc.metal_surface.is_some()
@@ -296,10 +300,10 @@ impl Pending {
             .filters(doc.gpu_kernel, doc.warped_noise)?
             .native(doc.gpu_sampler, doc.octave_samplers)?
             .programs(programs)
-            .device(version_overlays::DevicePlan::checked(
-                doc.metal_device,
-                doc.post_commands,
-            )?);
+            .device(
+                version_overlays::DevicePlan::checked(doc.metal_device, doc.post_commands)?
+                    .with_recovery(doc.metal_recovery, doc.draw_rules)?,
+            );
         if let Some(r) = &doc.render {
             if ![r.distance, r.sky, r.cloud]
                 .iter()
@@ -448,7 +452,9 @@ impl Pending {
     pub fn read(path: &Path) -> Result<Option<Self>, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-        let abi = if path.ends_with("runtime-v9.hmod") {
+        let abi = if path.ends_with("runtime-v10.hmod") {
+            10
+        } else if path.ends_with("runtime-v9.hmod") {
             9
         } else if path.ends_with("runtime-v8.hmod") {
             8
@@ -467,7 +473,9 @@ impl Pending {
         } else {
             1
         };
-        let entry = if abi == 9 {
+        let entry = if abi == 10 {
+            "assets/nclr_runtime/runtime-v10.json"
+        } else if abi == 9 {
             "assets/nclr_runtime/runtime-v9.json"
         } else if abi == 8 {
             "assets/nclr_runtime/runtime-v8.json"

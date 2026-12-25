@@ -52,13 +52,13 @@
          if exporting && export_result.is_ok() {
 --- a/crates/horizon-client-render/src/gfx/world_post.rs
 +++ b/crates/horizon-client-render/src/gfx/world_post.rs
-@@ -1267,6 +1267,50 @@
+@@ -1267,6 +1267,59 @@
              color_attachments: &attachments,
              ..Default::default()
          });
 +        #[cfg(target_os = "ios")]
 +        {
-+            use horizon_world::worldgen::version_overlays::{Command, device_plan};
++            use horizon_world::worldgen::version_overlays::{Command, Handle, device_plan};
 +            let key = if std::ptr::eq(pipeline, &self.copy) {
 +                "copy"
 +            } else if std::ptr::eq(pipeline, &self.fxaa) {
@@ -68,7 +68,16 @@
 +            } else {
 +                "" // Never override the pack-specific pipeline.
 +            };
-+            if let Some(code) = device_plan().and_then(|p| p.commands(key)) {
++            // Resolve logical handles on this renderer, never cache GPU objects across loss.
++            if let Some((handle, code)) = device_plan().and_then(|p| {
++                p.resolve(key, screen.texture().width(), screen.texture().height())
++            }) {
++                let pipeline = match handle {
++                    Handle::Current => pipeline,
++                    Handle::Copy => &self.copy,
++                    Handle::Fxaa => &self.fxaa,
++                    Handle::Sharpen => &self.sharpen,
++                };
 +                for &cmd in code {
 +                    match cmd {
 +                        Command::Pipeline => pass.set_pipeline(pipeline),

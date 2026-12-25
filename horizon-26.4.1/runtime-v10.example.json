@@ -1,0 +1,12 @@
+{
+  "schema": 10,
+  "core_protocol": 779,
+  "metal_recovery": [[250, 500, 1000], "host"],
+  "draw_rules": {
+    "fxaa": [
+      [1920, 1080, "current", "rows", 2],
+      [1, 1, "current", "draw", 0]
+    ],
+    "copy": [[1, 1, "copy", "draw", 0]]
+  }
+}
