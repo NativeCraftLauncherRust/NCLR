@@ -150,6 +150,10 @@ impl Algorithms {
         self.warps = warps;
         Ok(self)
     }
+    pub fn octaves(&self, bundles: &Bundles, name: &str, raw: &str) -> Option<(f64, f64, u32)> {
+        let settings = self.octaves.get(name)?;
+        (bundles.get("noises")?.get(name)? == raw).then_some(*settings)
+    }
     pub fn native(
         mut self,
         sampler: Option<(String, String, String)>,
@@ -356,8 +360,7 @@ pub fn sampler() -> (bool, bool, u8) {
 }
 pub(super) fn octaves(name: &str, raw: &str) -> Option<(f64, f64, u32)> {
     let (bundles, a) = ACTIVE.get()?;
-    let settings = a.octaves.get(name)?;
-    (bundles.get("noises")?.get(name)? == raw).then_some(*settings)
+    a.octaves(bundles, name, raw)
 }
 pub fn post_shader(source: String) -> String {
     if host_graphics() {
@@ -448,6 +451,20 @@ mod tests {
     }
     #[test]
     fn post_and_noise() {
+        let algorithms = Algorithms::default()
+            .native(
+                None,
+                BTreeMap::from([("nclr_runtime:ridge".into(), (0.75, 1.125, 42))]),
+            )
+            .unwrap();
+        let bundles = BTreeMap::from([(
+            "noises".into(),
+            BTreeMap::from([("nclr_runtime:ridge".into(), r#"{"base_octave":-6}"#.into())]),
+        )]);
+        assert_eq!(algorithms.octaves(&bundles, "nclr_runtime:ridge", r#"{"base_octave":-6}"#), Some((0.75, 1.125, 42)));
+        assert_eq!(algorithms.octaves(&bundles, "nclr_runtime:ridge", "mod-replacement"), None);
+        assert_eq!(algorithms.octaves(&bundles, "mod-added-noise", "raw"), None);
+
         let a = Algorithms::default()
             .extend(
                 BTreeMap::from([(

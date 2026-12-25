@@ -23,6 +23,7 @@ v2 增加随包下发的游戏规则和客户端联机映射。使用一次包�
 将 runtime-v2.example.json 作为 assets/nclr_runtime/runtime-v2.json 放入已有 WASM 模块，确保 horizon-mod.toml 以 nclr_runtime 为模组 ID 或在顶层 namespaces 列表声明该命名空间。不要在两处重复声明。保留原有 WASM 校验、资源权限和模组 ABI 1。普通玩家模组不提供全局版本配置。签名发布工具使用 Python 3.11+，可通过 PYTHON 指定解释器。它会按归档内容自动选择 v1 或 v2。检查现有文件时可使用以下命令。
 
     python3 horizon-26.4.1/test-version-packs.py
+    python3 horizon-26.4.1/test-runtime-patches.py
     node horizon-26.4.1/version-packs.mjs --self-test
 
 规则文件最大 256 KiB。schema 为 2，core_protocol 为 779。字段省略时保留核心原行为，示例不改变原协议编号。版本包与账号、模组、启动参数一起参与恢复检查。修改包内容会产生新摘要，下载后创建独立实例。不同规则的包不能在同一个已初始化的 26.4.1 会话内互换，须重启应用。
