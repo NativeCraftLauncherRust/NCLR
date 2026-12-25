@@ -55,11 +55,7 @@ static UIView *glassControl(NSDictionary *item, CGSize size) {
 
     UIView *view;
     if ([kind isEqualToString:@"glass"]) {
-#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000
-        UIGlassEffect *effect = [[UIGlassEffect alloc] initWithStyle:UIGlassEffectStyleRegular];
-#else
         UIGlassEffect *effect = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
-#endif
         view = [[UIVisualEffectView alloc] initWithEffect:effect];
         view.layer.cornerCurve = kCACornerCurveContinuous;
         view.layer.cornerRadius = MIN(26, MIN(rect.size.width, rect.size.height) / 2);

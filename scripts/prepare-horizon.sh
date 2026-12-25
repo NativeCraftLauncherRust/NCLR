@@ -778,4 +778,8 @@ rm -rf "$CONTROLIFY_ASSETS"
 mkdir -p "$CONTROLIFY_ASSETS"
 cp -R "$ROOT/assets/controlify/controller" "$ROOT/assets/controlify/ui" "$CONTROLIFY_ASSETS/"
 
+if ! apply_horizon_patch --reverse --check "$ROOT/patches/mobile-ui-bridge.patch" 2>/dev/null; then
+    apply_horizon_patch "$ROOT/patches/mobile-ui-bridge.patch"
+fi
+
 echo "prepared $HORIZON_DIR at $PIN"

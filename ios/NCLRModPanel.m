@@ -142,11 +142,7 @@ static UIVisualEffect *panelMaterial(void) {
     if (UIAccessibilityIsReduceTransparencyEnabled()) return nil;
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
     if (@available(iOS 26.0, *)) {
-#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000
-        return [[UIGlassEffect alloc] initWithStyle:UIGlassEffectStyleRegular];
-#else
         return [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
-#endif
     }
 #endif
     return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];

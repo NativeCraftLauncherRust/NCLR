@@ -1,0 +1,28 @@
+--- a/crates/horizon-client/src/game/modding/native_data_import.rs
++++ b/crates/horizon-client/src/game/modding/native_data_import.rs
+@@ -10,11 +10,7 @@
+         }
+         #[cfg(target_os = "ios")]
+         {
+-            unsafe extern "C" {
+-                fn nclr_glass_frame(bytes: *const u8, len: usize) -> i32;
+-            }
+-            // The iOS entry point copies the frame synchronously and never retains this pointer.
+-            unsafe { nclr_glass_frame(frame.as_ptr(), frame.len()) != 0 }
++            winit::platform::ios::nclr_submit_glass(frame)
+         }
+         #[cfg(not(target_os = "ios"))]
+         {
+@@ -36,11 +32,7 @@
+         }
+         #[cfg(target_os = "ios")]
+         {
+-            unsafe extern "C" {
+-                fn nclr_present_mod_panel(owner: *const u8, owner_len: usize, bytes: *const u8, len: usize) -> i32;
+-            }
+-            // The iOS entry point copies the frame synchronously and never retains this pointer.
+-            unsafe { nclr_present_mod_panel(mod_id.as_ptr(), mod_id.len(), frame.as_ptr(), frame.len()) }
++            winit::platform::ios::nclr_submit_panel(mod_id, frame)
+         }
+         #[cfg(not(target_os = "ios"))]
+         {

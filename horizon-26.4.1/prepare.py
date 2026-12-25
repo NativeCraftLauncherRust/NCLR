@@ -79,6 +79,7 @@ if __name__=='__main__':
     for root,patch in patches:
         run(root,'git','apply','--whitespace=nowarn',str(patch))
     install_port(n,h)
+    run(h,'git','apply',str(n/'patches/mobile-ui-bridge.patch'))
     ios=h/'crates/horizon-ios/src/lib.rs'
     ios.write_bytes(ios.read_bytes().replace(b'\r\n',b'\n'))
     run(h,'git','apply','--whitespace=nowarn',str(HERE/'ios-runtime.patch'))

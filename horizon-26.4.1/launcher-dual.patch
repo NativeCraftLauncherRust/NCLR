@@ -311,18 +311,15 @@ index efac20f..9714480 100644
                      HStack(alignment: .firstTextBaseline) {
                          Text(job.title).font(.headline).lineLimit(2)
 diff --git a/ios/NCLRGlassFrame.m b/ios/NCLRGlassFrame.m
-index 5955f20..3a6445b 100644
+index 5955f20..3020810 100644
 --- a/ios/NCLRGlassFrame.m
 +++ b/ios/NCLRGlassFrame.m
-@@ -55,7 +55,11 @@ static UIView *glassControl(NSDictionary *item, CGSize size) {
+@@ -55,7 +55,7 @@ static UIView *glassControl(NSDictionary *item, CGSize size) {
  
      UIView *view;
      if ([kind isEqualToString:@"glass"]) {
-+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000
-         UIGlassEffect *effect = [[UIGlassEffect alloc] initWithStyle:UIGlassEffectStyleRegular];
-+#else
+-        UIGlassEffect *effect = [[UIGlassEffect alloc] initWithStyle:UIGlassEffectStyleRegular];
 +        UIGlassEffect *effect = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
-+#endif
          view = [[UIVisualEffectView alloc] initWithEffect:effect];
          view.layer.cornerCurve = kCACornerCurveContinuous;
          view.layer.cornerRadius = MIN(26, MIN(rect.size.width, rect.size.height) / 2);
@@ -426,18 +423,15 @@ index b42d1a9..f2e4e57 100644
              [NSBundle.mainBundle URLForResource:@"horizon-wasm-std" withExtension:@"wasm"] != nil ||
              [NSFileManager.defaultManager fileExistsAtPath:[NSBundle.mainBundle.bundlePath
 diff --git a/ios/NCLRModPanel.m b/ios/NCLRModPanel.m
-index 8a2ac0f..48f84fd 100644
+index 8a2ac0f..6c3c5c6 100644
 --- a/ios/NCLRModPanel.m
 +++ b/ios/NCLRModPanel.m
-@@ -142,7 +142,11 @@ static UIVisualEffect *panelMaterial(void) {
+@@ -142,7 +142,7 @@ static UIVisualEffect *panelMaterial(void) {
      if (UIAccessibilityIsReduceTransparencyEnabled()) return nil;
  #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
      if (@available(iOS 26.0, *)) {
-+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 270000
-         return [[UIGlassEffect alloc] initWithStyle:UIGlassEffectStyleRegular];
-+#else
+-        return [[UIGlassEffect alloc] initWithStyle:UIGlassEffectStyleRegular];
 +        return [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
-+#endif
      }
  #endif
      return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];

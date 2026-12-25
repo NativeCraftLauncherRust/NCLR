@@ -19,7 +19,7 @@ jobs:
       - run: bash scripts/check-launcher-source.sh --compile ios/main_l1.m
   engine:
     if: "!contains(github.event.head_commit.message, '[selector]')"
-    runs-on: ${{ contains(github.event.head_commit.message, '[engine-only]') && 'xcode-27' || 'macos-26' }}
+    runs-on: xcode-27
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -48,7 +48,7 @@ jobs:
             git -C "$HORIZON_DIR" checkout --detach FETCH_HEAD
             python3 horizon-26.4.1/prepare.py "$PWD" "$HORIZON_DIR"
           fi
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -60,6 +60,14 @@ jobs:
         run: |
           cd "$HORIZON_DIR"
           IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo +1.100.0 build --target-dir target --profile fast --target aarch64-apple-ios -p horizon-ios
+      - uses: actions/cache/save@v4
+        if: failure()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/horizon/target
+          key: dual-${{ runner.os }}-${{ runner.arch }}-${{ matrix.version }}-rust100-${{ github.sha }}
       - name: Check legacy WASM fixtures
         run: |
           set -eo pipefail
@@ -75,7 +83,7 @@ jobs:
           if-no-files-found: error
   ipa:
     needs: [engine, selector]
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4

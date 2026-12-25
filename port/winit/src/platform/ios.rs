@@ -517,3 +517,21 @@ pub enum StatusBarStyle {
     LightContent,
     DarkContent,
 }
+
+/// Pass a validated glass frame to UIKit synchronously on the main thread.
+pub fn nclr_submit_glass(frame: &str) -> bool {
+    unsafe extern "C" {
+        fn nclr_glass_frame(bytes: *const u8, len: usize) -> i32;
+    }
+    // SAFETY: the host reads exactly these bytes before returning, retaining no pointers.
+    unsafe { nclr_glass_frame(frame.as_ptr(), frame.len()) != 0 }
+}
+
+/// Submit the panel of the mod owning the current screen.
+pub fn nclr_submit_panel(owner: &str, frame: &str) -> i32 {
+    unsafe extern "C" {
+        fn nclr_present_mod_panel(id: *const u8, count: usize, bytes: *const u8, len: usize) -> i32;
+    }
+    // SAFETY: both borrowed slices live through the synchronous host call.
+    unsafe { nclr_present_mod_panel(owner.as_ptr(), owner.len(), frame.as_ptr(), frame.len()) }
+}
