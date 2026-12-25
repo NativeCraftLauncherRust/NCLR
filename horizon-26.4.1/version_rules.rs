@@ -88,6 +88,7 @@ fn apply_nbt_ops(root: &mut Tag, ops: &[NbtOp]) -> Result<(), String> {
             _ => unreachable!(),
         };
         let Some((map, key)) = nbt_parent(root, &op.to) else { return Err("NBT transform destination missing".into()) };
+        if map.contains_key(&key) { return Err("NBT transform destination already exists".into()); }
         map.insert(key, value);
     }
     Ok(())
@@ -749,6 +750,22 @@ impl Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nbt_destination_collision_rejects_without_overwriting() {
+        let mut data = Tag::compound([("old", Tag::Int(7)), ("new", Tag::Int(9))]);
+        let op = NbtOp { from: "old".into(), to: "new".into(), kind: "rename".into() };
+        let original = data.clone();
+        let mut candidate = data.clone();
+        assert!(apply_nbt_ops(&mut candidate, &[op]).is_err());
+        assert_eq!(candidate.get("new"), Some(&Tag::Int(9)));
+        // The public read/write adapter commits a candidate only on success.
+        assert_eq!(data, original);
+        let op = NbtOp { from: "old".into(), to: "moved".into(), kind: "int_to_long".into() };
+        assert!(apply_nbt_ops(&mut data, &[op]).is_ok());
+        assert_eq!(data.get("moved"), Some(&Tag::Long(7)));
+        assert_eq!(data.get("new"), Some(&Tag::Int(9)));
+    }
+
     #[test]
     fn profiles_are_checked_before_activation() {
         let parsed = Pending::parse(br#"{"schema":2,"core_protocol":779,"gameplay":{"heal_ticks":12},"protocols":[{"wire":47,"chat_limit":80}]}"#).unwrap();
