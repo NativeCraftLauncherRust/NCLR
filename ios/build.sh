@@ -114,6 +114,7 @@ if [ -n "${NCLR_264_STATIC_LIB:-}" ]; then
     echo _nclr_run_baseline_264_selected >> "$OUT/engine264.exports"
     echo _nclr_run_baseline_264_resume_status >> "$OUT/engine264.exports"
     echo _nclr_run_baseline_264_resume >> "$OUT/engine264.exports"
+    echo _nclr_run_baseline_264_catalog >> "$OUT/engine264.exports"
     echo _nclr_run_baseline_264_verified >> "$OUT/engine264.exports"
     echo _nclr_run_baseline_264 >> "$OUT/engine264.exports"
     echo _nclr_version_pack_abi >> "$OUT/engine264.exports"

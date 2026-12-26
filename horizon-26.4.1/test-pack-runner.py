@@ -10,17 +10,30 @@ source = r'''
 #include <assert.h>
 #include "NCLRPackRunner.h"
 int main(void) {
+    for (unsigned abi = 1; abi <= 20; ++abi) {
+        for (unsigned scope = 0; scope < 4; ++scope) {
+            unsigned host = (scope << 30) | abi;
+            assert(nclr_catalog_matches(host, 777) ==
+                   ((scope == 2 && abi >= 12) || (scope == 1 && abi >= 19)));
+            assert(nclr_catalog_matches(host, 779) == (scope == 0 && abi >= 12));
+            assert(!nclr_catalog_matches(host, 778));
+        }
+    }
+    assert(!nclr_shared_candidate(NULL));
+    assert(!nclr_shared_candidate("runtime.nclr"));
     const char *baseline[] = {"runtime-v12.nclr", "runtime-v13.nclr",
         "runtime-v14.nclr", "runtime-v12.hmod", "runtime-v13.hmod"};
     for (unsigned i = 0; i < sizeof baseline / sizeof baseline[0]; ++i) {
         assert(nclr_pack_uses_baseline_runner(baseline[i]));
         assert(!nclr_pack_uses_version_runner(baseline[i]));
+        assert(nclr_shared_candidate(baseline[i]) == (i < 3));
     }
     assert(nclr_pack_uses_version_runner("runtime.nclr"));
     for (int abi = 2; abi <= 11; ++abi) {
         char name[32];
         __builtin_snprintf(name, sizeof name, "runtime-v%d.nclr", abi);
         assert(nclr_pack_uses_version_runner(name));
+        assert(!nclr_shared_candidate(name));
         assert(!nclr_pack_uses_baseline_runner(name));
     }
     const char *invalid[] = {0, "runtime-v1.nclr", "runtime-v02.nclr",

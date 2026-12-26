@@ -201,19 +201,42 @@ static BOOL NCLRSelectFramework(NSString *game) {
     return YES;
 }
 // The scope owns storage and preferences. Only execution follows the shared host.
-static void *NCLRSharedHost(void) {
+static void *NCLRAvailableSharedHost(void) {
     static dispatch_once_t once;
     static void *host;
     dispatch_once(&once, ^{
-        if (![NSProcessInfo.processInfo.arguments containsObject:@"--nclr-shared-host"]) return;
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--nclr-dual-host"]) return;
         void *candidate = NCLRLoadFramework();
         if (!candidate) return;
         typedef uint32_t (*HostABI)(void);
         HostABI abi = (HostABI)dlsym(candidate, "nclr_run_baseline_264_abi");
-        if (abi && abi() >= 19 && dlsym(candidate, "nclr_run_baseline_264_verified"))
+        if (abi && abi() >= 19 && dlsym(candidate, "nclr_run_baseline_264_verified") &&
+            dlsym(candidate, "nclr_run_baseline_264_catalog") &&
+            dlsym(candidate, "nclr_run_baseline_264_resume") &&
+            dlsym(candidate, "nclr_run_baseline_264_resume_status") &&
+            dlsym(candidate, "nclr_run_baseline_264"))
             host = candidate;
     });
     return host;
+}
+static atomic_bool NCLRSharedSelected;
+static void *NCLRSharedHost(void) {
+    static dispatch_once_t once;
+    static BOOL forced;
+    dispatch_once(&once, ^{
+        forced = [NSProcessInfo.processInfo.arguments containsObject:@"--nclr-shared-host"];
+    });
+    return (forced || atomic_load(&NCLRSharedSelected)) ? NCLRAvailableSharedHost() : NULL;
+}
+extern int32_t nclr_run_baseline_263_catalog(const char *, int32_t, const char *);
+int32_t nclr_host_catalog(uint32_t hostABI, const char *path, int32_t wire, const char *metadata) {
+    // The download may finish after the user has changed storage scopes.
+    if (!nclr_catalog_matches(hostABI, wire)) return 4;
+    if ((hostABI >> 30) == 2) return nclr_run_baseline_263_catalog(path, wire, metadata);
+    void *engine = NCLRLoadFramework();
+    typedef int32_t (*Catalog)(const char *, int32_t, const char *);
+    Catalog check = engine ? (Catalog)dlsym(engine, "nclr_run_baseline_264_catalog") : NULL;
+    return check ? check(path, wire, metadata) : 4;
 }
 static void *NCLRActiveFramework(void) {
     return NCLRScopeFramework() ?: NCLRSharedHost();
@@ -7302,7 +7325,17 @@ extern int nclr_run_baseline_263_selected(const char *, const char *, const char
 extern int nclr_run_baseline_263_verified(const char *, const char *, const char *, int32_t, const char *) __attribute__((weak_import));
 extern int nclr_run_baseline_263(const char *, const char *, const char *) __attribute__((weak_import));
 extern uint32_t nclr_run_baseline_263_abi(void) __attribute__((weak_import));
+static NCLRDisplayCadence *NCLRGameSessions[2];
+static BOOL NCLRCanStartShared(void) {
+    return !NCLRGameSessions[0] && !NCLRGameSessions[1] &&
+        !NCLRStore.shared.javaNativeServer && NCLRAvailableSharedHost();
+}
 static uint32_t NCLRPackABI(void) {
+    if (!NCLRSlot && NCLRCanStartShared()) {
+        typedef uint32_t (*ABI)(void);
+        ABI abi = (ABI)dlsym(NCLRAvailableSharedHost(), "nclr_run_baseline_264_abi");
+        return 0x40000000u | abi();
+    }
     // Carry the core identity with the ABI across asynchronous downloads.
     BOOL legacy = !NCLRActiveFramework();
     uint32_t scope = legacy ? 0x80000000u : (!NCLRSlot ? 0x40000000u : 0);
@@ -7789,7 +7822,7 @@ static NSData *NCLRGameIdentity(NSDictionary *account, NSString *token, BOOL sha
 // link stops polling on the launcher without installing a second run loop.
 static NSString *NCLRRunningIDs[2];
 #define NCLRRunningInstanceID NCLRRunningIDs[NCLRSlot]
-static NCLRDisplayCadence *NCLRGameSessions[2];
+
 #define NCLRActiveGame NCLRGameSessions[NCLRSlot]
 static BOOL NCLRPendingEngineLaunch;
 static BOOL NCLRCanSwitchSession(void) {
@@ -7898,6 +7931,11 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
 @implementation NCLRGameLaunchCoordinator
 + (int)runFromWindow:(UIWindow *)launcherWindow resources:(NSString *)resources
             gameHome:(NSString *)game sessionPath:(NSString *)sessionPath loading:(NCLRGameLoading *)loading {
+    // Bind only after resource preparation. Cancellation must not change execution.
+    if (loading.restartIdentity && nclr_shared_candidate(loading.runtimePath.lastPathComponent.UTF8String)
+        && NCLRCanStartShared()) {
+        atomic_store(&NCLRSharedSelected, true);
+    }
     NSFileManager *files = NSFileManager.defaultManager;
     NSInteger screenLimit = launcherWindow.screen.maximumFramesPerSecond;
     BOOL highRefresh = screenLimit >= 120 && !NSProcessInfo.processInfo.isLowPowerModeEnabled;
@@ -8099,6 +8137,8 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     [files removeItemAtPath:sessionPath error:nil];
     launcherWindow.userInteractionEnabled = YES;
     [launcherWindow makeKeyAndVisible];
+    // A parked game stays inside winit. A returned runner no longer owns a session.
+    if (!NCLRGameSessions[0] && !NCLRGameSessions[1]) atomic_store(&NCLRSharedSelected, false);
     return result;
 }
 @end
@@ -8500,7 +8540,9 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
             return;
         }
     }
-    NSData *restartIdentity = NCLRSharedHost() ? NCLRGameIdentity(account, token, YES) : nil;
+    BOOL sharedCandidate = nclr_shared_candidate(runtimePath.lastPathComponent.UTF8String)
+        && NCLRCanStartShared();
+    NSData *restartIdentity = (NCLRSharedHost() || sharedCandidate) ? NCLRGameIdentity(account, token, YES) : nil;
     // A downloaded revision can replace the parked instance in the same scope.
     // Only an exact instance resume may reuse its existing mod callbacks.
     BOOL replaceInstance = NCLRSharedHost() && NCLRActiveGame &&

@@ -78,3 +78,15 @@ for guard in ('hostABI >> 30', 'hostABI & 0x3fffffff',
     if guard not in packs:
         raise SystemExit(f'Missing catalog scope check: {guard}')
 print('Checked shared host routing and scope guards (static)')
+
+# Selection may outlive the UI scope, and resource preparation can be cancelled.
+assert 'nclr_host_catalog(hostABI, path, wire, $0)' in packs
+assert 'nclr_run_baseline_263_catalog' not in packs
+assert 'nclr_host_catalog(uint32_t hostABI,' in (ios / 'NCLRResourceCenter-Bridging.h').read_text()
+assert 'echo _nclr_run_baseline_264_catalog' in (ios / 'build.sh').read_text()
+assert 'if (!nclr_catalog_matches(hostABI, wire)) return 4;' in source
+assert '!NCLRGameSessions[0] && !NCLRGameSessions[1] &&' in source
+assert source.index('@implementation NCLRGameLaunchCoordinator') < source.index(
+    'atomic_store(&NCLRSharedSelected, true)') < source.index('NCLRActiveGame = cadence;')
+assert 'nclr_shared_candidate(loading.runtimePath.lastPathComponent.UTF8String)' in source
+print('Checked deferred shared execution and pinned catalog routing (static)')

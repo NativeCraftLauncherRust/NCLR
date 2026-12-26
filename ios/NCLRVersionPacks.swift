@@ -186,7 +186,7 @@ final class NCLRVersionPacks: NSObject {
         }
         return data
     }
-    private static func checkContract(_ release: Release, path: String) throws {
+    private static func checkContract(_ release: Release, path: String, hostABI: UInt32) throws {
         if (12...14).contains(release.runtimeABI) {
             let contract = CatalogContract(sha256: release.sha256, size: release.size,
                                            wireProtocol: release.wireProtocol,
@@ -194,14 +194,14 @@ final class NCLRVersionPacks: NSObject {
             let metadata = String(decoding: try JSONEncoder().encode(contract), as: UTF8.self)
             guard let wire = Int32(exactly: release.wireProtocol) else { throw Failure.invalid }
             let status = path.withCString { path in
-                metadata.withCString { nclr_run_baseline_263_catalog(path, wire, $0) }
+                metadata.withCString { nclr_host_catalog(hostABI, path, wire, $0) }
             }
             guard status == 0 else { throw Failure.invalid }
         }
         try Task.checkCancellation()
     }
 
-    private static func save(_ index: Data, _ pack: Data, _ release: Release) throws {
+    private static func save(_ index: Data, _ pack: Data, _ release: Release, hostABI: UInt32) throws {
         guard pack.count == release.size, digest(pack) == release.sha256 else { throw Failure.invalid }
         saveLock.lock()
         defer { saveLock.unlock() }
@@ -213,7 +213,7 @@ final class NCLRVersionPacks: NSObject {
         defer { try? fm.removeItem(at: tmp) }
         let staged = tmp.appendingPathComponent(release.filename)
         try pack.write(to: staged)
-        try checkContract(release, path: staged.path)
+        try checkContract(release, path: staged.path, hostABI: hostABI)
         try index.write(to: tmp.appendingPathComponent("catalog.json"))
         if fm.fileExists(atPath: dir.path) {
             _ = try fm.replaceItemAt(dir, withItemAt: tmp)
@@ -307,7 +307,7 @@ final class NCLRVersionPacks: NSObject {
         guard release.compatible(with: hostABI) else { throw Failure.invalid }
         if let cached = verifiedPath(release.sha256, hostABI: hostABI) {
             guard URL(fileURLWithPath: cached).lastPathComponent == release.filename else { throw Failure.invalid }
-            try checkContract(release, path: cached)
+            try checkContract(release, path: cached, hostABI: hostABI)
             return
         }
         var result: Data?
@@ -332,7 +332,7 @@ final class NCLRVersionPacks: NSObject {
             }
         }
         try Task.checkCancellation()
-        try save(index, bytes, release)
+        try save(index, bytes, release, hostABI: hostABI)
         guard verifiedPath(release.sha256, hostABI: hostABI) != nil else { throw Failure.invalid }
     }
 
@@ -397,7 +397,7 @@ final class NCLRVersionPacks: NSObject {
                     guard let previousPath = verifiedPath(hash, hostABI: hostABI),
                           let previous = localReleases(hostABI: hostABI).first(where: { $0.sha256 == hash }),
                           target.canUpgrade(previous) else { throw Failure.invalid }
-                    try checkContract(previous, path: previousPath)
+                    try checkContract(previous, path: previousPath, hostABI: hostABI)
                     try await install(target, index: data, hostABI: hostABI, automatic: true)
                 }
                 try await withTaskCancellationHandler(operation: { try await worker.value },
@@ -484,7 +484,7 @@ final class NCLRVersionPacks: NSObject {
                             if let data = signedIndex {
                                 try await install(release, index: data, hostABI: hostABI)
                             } else if let path = verifiedPath(release.sha256, hostABI: hostABI) {
-                                try checkContract(release, path: path)
+                                try checkContract(release, path: path, hostABI: hostABI)
                             } else {
                                 throw Failure.invalid
                             }
