@@ -43,3 +43,29 @@ pub fn upgrade<'a>(
     }))
     .map_err(|_| "upgrading an older record failed")
 }
+
+/// Player and SavedData roots use different missing-version defaults.
+/// Commit a converted copy only after the complete native fix succeeds.
+pub fn upgrade_dat(
+    tag: &mut Tag,
+    ty: Ty,
+    default: i32,
+    target: i32,
+    version: impl FnOnce(&Tag) -> Option<i64>,
+) -> Result<(), &'static str> {
+    if target > datafix::CURRENT {
+        return Err("unsupported save version");
+    }
+    if version(tag).unwrap_or(i64::from(default)) >= i64::from(target) {
+        return Ok(());
+    }
+    let from = datafix::dynamic::as_int(tag.get("DataVersion"), default);
+    let mut fixed = tag.clone();
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        datafix::update(ty, &mut fixed, from, target);
+        datafix::dynamic::set(&mut fixed, "DataVersion", Tag::Int(target));
+    }))
+    .map_err(|_| "upgrading an older data file failed")?;
+    *tag = fixed;
+    Ok(())
+}

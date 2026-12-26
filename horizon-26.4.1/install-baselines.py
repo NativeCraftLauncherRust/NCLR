@@ -55,6 +55,42 @@ def install_ingress(client):
     path.write_bytes(source.encode())
 
 
+def install_dat_upgrade(src, modern):
+    if "record_upgrade::upgrade_dat(" in src:
+        return src
+    native = "WORLD_DATA_VERSION" if modern else "DATA_VERSION"
+    start = src.index("fn upgrade_tag(")
+    end = src.index("\n}", start) + 2
+    if hashlib.sha256(src[start:end].encode()).hexdigest() != ['c509d03f5911bc5ab451f4e1ccc7c4fc82c72c8ed386662086d19dbae5d08d9c', 'c673db986edfd4d2bcf1e1705129aceae4157089b50ea730949406f3a1ace441'][0 if modern else 1]:
+        raise ValueError("review changed player and saved data upgrade")
+    body = """fn upgrade_tag(tag: &mut Tag, default: i32, what: &str, ty: horizon_world::datafix::schema::Ty) {
+    let target = crate::hunger::baseline_rules::save_target(NATIVE);
+    if let Err(reason) = record_upgrade::upgrade_dat(tag, ty, default, target, |t| number(t.get("DataVersion"))) {
+        log::warn!("Horizon: {what}: {reason}; it is read as saved");
+    }
+}""".replace("NATIVE", native)
+    src = src[:start] + body + src[end:]
+    bulk = "    horizon_world::datafix::files::upgrade_world_with(world, progress)"
+    edits = [
+        ("""upgrade_tag(tag, -1, "player file", |t| {
+        horizon_world::datafix::update_player(t)
+    });""", 'upgrade_tag(tag, -1, "player file", horizon_world::datafix::schema::Ty::Player);'),
+        ("""upgrade_tag(&mut tag, 1343, "saved data", |t| {
+            horizon_world::datafix::update_saved_data(ty, t)
+        });""", 'upgrade_tag(&mut tag, 1343, "saved data", ty);'),
+        (bulk, """    // The file fixer still stamps level.dat with its compiled version.
+    if crate::hunger::baseline_rules::save_target(NATIVE) != NATIVE {
+        return Err("world conversion requires the matching save codec".into());
+    }
+""".replace("NATIVE", native) + bulk),
+    ]
+    for old, new in edits:
+        if src.count(old) != 1:
+            raise ValueError("unexpected data upgrade call: " + old)
+        src = src.replace(old, new)
+    return src
+
+
 def install_record_upgrade(client, modern):
     path = client/"save.rs"
     src = path.read_text(encoding="utf8")
@@ -80,6 +116,7 @@ def install_record_upgrade(client, modern):
         src = src.replace("mod saved_data;", "mod saved_data;\nmod record_upgrade;")
     if src.count("record_upgrade::upgrade(") != 1 or src.count("mod record_upgrade;") != 1:
         raise ValueError("incomplete region upgrade integration")
+    src = install_dat_upgrade(src, modern)
     shutil.copyfile(HERE/"shared-core/record_upgrade.rs", client/"save/record_upgrade.rs")
     path.write_bytes(src.encode())
 

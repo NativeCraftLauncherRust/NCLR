@@ -20,6 +20,75 @@ fn version_of(tag: &Tag) -> Option<i64> {
     }
 }
 
+fn dat_roundtrip(path: &Path, tag: Tag) -> Tag {
+    let root = NamedTag { name: JavaString::default(), tag };
+    let bytes = horizon_core::nbt::write_named(&root, Limits::saved()).unwrap();
+    fs::write(path, Compression::Gzip.encode(&bytes).unwrap()).unwrap();
+    let bytes = Compression::Gzip.decode(&fs::read(path).unwrap(), 1048576).unwrap();
+    let (saved, n) = horizon_core::nbt::read_named(&bytes, Limits::saved()).unwrap();
+    assert_eq!(n, bytes.len());
+    assert_eq!(root, saved);
+    saved.tag
+}
+
+fn check_dat(target: i32, dir: &Path) {
+    use horizon_world::datafix::schema::Ty;
+    let component = Tag::compound([("mod:marker", Tag::Int(17))]);
+    let components = Tag::compound([("minecraft:equippable", component)]);
+    let stack = Tag::compound([
+        ("id", Tag::String("minecraft:iron_helmet".into())),
+        ("count", Tag::Int(1)),
+        ("components", components),
+    ]);
+    let mut player = Tag::compound([
+        ("DataVersion", Tag::Int(5023)),
+        ("Inventory", Tag::List(vec![stack])),
+    ]);
+    let path = dir.join("player.dat");
+    player = dat_roundtrip(&path, player);
+    let before = player.clone();
+    record_upgrade::upgrade_dat(&mut player, Ty::Player, -1, target, version_of).unwrap();
+    player = dat_roundtrip(&path, player);
+    fs::remove_file(path).unwrap();
+    assert_eq!(version_of(&player), Some(target.into()));
+    let Some(Tag::List(items)) = player.get("Inventory") else {
+        panic!()
+    };
+    let equip = items[0]
+        .get("components")
+        .unwrap()
+        .get("minecraft:equippable")
+        .unwrap();
+    assert_eq!(equip.get("mod:marker"), Some(&Tag::Int(17)));
+    if target == 5023 {
+        assert_eq!(player, before);
+    } else {
+        assert_eq!(
+            equip.get("equip_sound"),
+            Some(&Tag::String("minecraft:item.armor.equip_generic".into()))
+        );
+    }
+    let mut future = Tag::compound([("DataVersion", Tag::Int(5142)), ("mod:item", Tag::Long(5))]);
+    let before = future.clone();
+    record_upgrade::upgrade_dat(&mut future, Ty::Player, -1, target, version_of).unwrap();
+    assert_eq!(future, before);
+    let mut weather = Tag::compound([
+        ("DataVersion", Tag::Int(5022)),
+        ("data", Tag::compound([("mod:rain", Tag::Byte(1))])),
+    ]);
+    assert!(
+        record_upgrade::upgrade_dat(&mut weather, Ty::SavedWeather, 1343, 5142, version_of)
+            .is_err()
+    );
+    assert_eq!(version_of(&weather), Some(5022));
+    record_upgrade::upgrade_dat(&mut weather, Ty::SavedWeather, 1343, target, version_of).unwrap();
+    assert_eq!(version_of(&weather), Some(target.into()));
+    assert_eq!(
+        weather.get("data").unwrap().get("mod:rain"),
+        Some(&Tag::Byte(1))
+    );
+}
+
 fn check_upgrade(target: i32) {
     let sample = |version| {
         Tag::compound([
@@ -93,6 +162,7 @@ pub fn check(protocol: i32, dir: &Path) {
     check_upgrade(target);
     let temp = dir.join(format!("region-test-{}", std::process::id()));
     fs::create_dir(&temp).unwrap();
+    check_dat(target, &temp);
     let file = temp.join("r.-1.0.mca");
     let key = format!("old{protocol}");
     let other = if protocol == 777 { "old779" } else { "old777" };
@@ -174,25 +244,15 @@ pub fn check(protocol: i32, dir: &Path) {
     use crate::baseline_rules::pack_nbt::{pack_saved, unpack_saved};
     let transformed = read(data.clone());
     assert_eq!(transformed.get("value"), Some(&Tag::Long(57)));
-    let envelope = NamedTag {
-        name: JavaString::default(),
-        tag: pack_saved(transformed.clone(), version, write),
-    };
-    let bytes = horizon_core::nbt::write_named(&envelope, Limits::saved()).unwrap();
-    fs::write(&dat, Compression::Gzip.encode(&bytes).unwrap()).unwrap();
-    let bytes = Compression::Gzip
-        .decode(&fs::read(&dat).unwrap(), 1048576)
-        .unwrap();
-    let (saved, n) = horizon_core::nbt::read_named(&bytes, Limits::saved()).unwrap();
-    assert_eq!(n, bytes.len());
-    assert_eq!(saved.tag.get("DataVersion"), Some(&Tag::Int(version)));
-    assert_eq!(saved.tag.get("data"), Some(&data));
-    assert_eq!(unpack_saved(saved.tag, read), Some(transformed));
+    let saved = dat_roundtrip(&dat, pack_saved(transformed.clone(), version, write));
+    assert_eq!(saved.get("DataVersion"), Some(&Tag::Int(version)));
+    assert_eq!(saved.get("data"), Some(&data));
+    assert_eq!(unpack_saved(saved, read), Some(transformed));
     assert_eq!(unpack_saved(Tag::Int(0), read), None);
     fs::remove_file(dat).unwrap();
     fs::remove_file(file).unwrap();
     fs::remove_dir(temp).unwrap();
     println!(
-        "PASS SavedData and Anvil {protocol} four codecs, edited NBT, opaque mod data and neighbor"
+        "PASS Player, SavedData and Anvil {protocol} four codecs, edited NBT, opaque mod data and neighbor"
     );
 }
