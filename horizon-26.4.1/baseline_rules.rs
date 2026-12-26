@@ -156,11 +156,12 @@ pub fn install<F>(
     dispatch: Dispatch,
     load_food: impl FnOnce(&[u8]) -> Result<Food, String>,
     load_clock: impl FnOnce(&[u8]) -> Result<Clock, String>,
+    load_pacing: impl FnOnce(&[u8]) -> Result<horizon_client_render::pack_pacing::Policy, String>,
 ) -> Result<(), String>
 where
     F: Fn([f64; 5]) -> f64 + Send + Sync + 'static,
 {
-    install_selected(horizon_protocol::PROTOCOL_VERSION, path, load, register, dispatch, load_food, load_clock)
+    install_selected(horizon_protocol::PROTOCOL_VERSION, path, load, register, dispatch, load_food, load_clock, load_pacing)
 }
 
 /// The caller supplies the selected protocol independently of the package.
@@ -173,6 +174,7 @@ pub fn install_selected<F>(
     dispatch: Dispatch,
     load_food: impl FnOnce(&[u8]) -> Result<Food, String>,
     load_clock: impl FnOnce(&[u8]) -> Result<Clock, String>,
+    load_pacing: impl FnOnce(&[u8]) -> Result<horizon_client_render::pack_pacing::Policy, String>,
 ) -> Result<(), String>
 where
     F: Fn([f64; 5]) -> f64 + Send + Sync + 'static,
@@ -185,7 +187,8 @@ where
     let extended = typed || path.ends_with("runtime-v13.nclr") || path.ends_with("runtime-v13.hmod");
     let has_food = archive.by_name("food_guest.wasm").is_ok();
     let has_clock = archive.by_name("clock.wasm").is_ok();
-    if archive.len() != 2 + usize::from(has_clock) + usize::from(extended) + usize::from(has_food) {
+    let has_pacing = archive.by_name("pacing.wasm").is_ok();
+    if archive.len() != 2 + usize::from(has_pacing) + usize::from(has_clock) + usize::from(extended) + usize::from(has_food) {
         return Err("unexpected engine files".into());
     }
     let mut read = |name: &str| -> Result<Vec<u8>, String> {
@@ -241,6 +244,7 @@ where
     }
     let food = if has_food { Some(load_food(&read("food_guest.wasm")?)?) } else { None };
     let clock = if has_clock { Some(load_clock(&read("clock.wasm")?)?) } else { None };
+    let pacing = if has_pacing { Some(load_pacing(&read("pacing.wasm")?)?) } else { None };
     let schedule = load(&read("logic.wasm")?)?;
     let mut slot = ACTIVE.write().map_err(|_| "engine schedule unavailable")?;
     if slot.is_some() {
@@ -249,12 +253,14 @@ where
     if extended {
         register(rules.apis.clone(), &read("api.wasm")?)?;
     }
+    horizon_client_render::pack_pacing::replace(pacing);
     *slot = Some((rules, Box::new(schedule), dispatch, food, clock));
     Ok(())
 }
 
 pub fn clear() {
     if let Ok(mut slot) = ACTIVE.write() {
+        horizon_client_render::pack_pacing::replace(None);
         *slot = None;
     }
 }

@@ -107,6 +107,12 @@ def install(root, core):
         link.write_bytes(text.encode())
     shutil.copyfile(HERE/"baseline_rules.rs",client/"baseline_rules.rs")
     shutil.copyfile(HERE/"regeneration.rs",client/"regeneration.rs")
+    render = root/"crates/horizon-client-render/src"
+    shutil.copyfile(HERE/"pack_pacing.rs", render/"pack_pacing.rs")
+    render_lib = render/"lib.rs"
+    if "pub mod pack_pacing;" not in render_lib.read_text(encoding="utf8"):
+        with render_lib.open("ab") as f:
+            f.write(b"\npub mod pack_pacing;\n")
     install_aliases(client, modern)
     install_ingress(client)
     path = client/"hunger.rs"

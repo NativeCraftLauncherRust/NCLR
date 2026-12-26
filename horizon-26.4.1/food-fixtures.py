@@ -40,7 +40,7 @@ for core, other in [("26.3", "26.4.1"), ("26.4.1", "26.3")]:
                 assert "alias" in str(exc)
             else:
                 raise AssertionError(bad)
-        raw = package(core, clock=True, aliases=aliases, food_guest=guest, apis=rows, api_wasm=api, ingress=policy)
+        raw = package(core, pacing=True, clock=True, aliases=aliases, food_guest=guest, apis=rows, api_wasm=api, ingress=policy)
         name = f"runtime-v{abi}.nclr"
         (folder / name).write_bytes(raw)
         invalid = folder / "invalid"

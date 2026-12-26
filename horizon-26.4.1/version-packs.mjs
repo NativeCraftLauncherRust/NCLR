@@ -34,7 +34,7 @@ function descriptor(version, bytes, abi = 1) {
             assert(WebAssembly.validate(program),"Invalid extension bytecode");
         }
         for (const feature of abi.features ?? []) {
-            const entry = {"food-wasm-v1":"food_guest.wasm","clock-wasm-v1":"clock.wasm"}[feature];
+            const entry = {"food-wasm-v1":"food_guest.wasm","clock-wasm-v1":"clock.wasm","frame-pacing-v1":"pacing.wasm"}[feature];
             if (entry) {
                 const bytesOfModule = execFileSync(process.env.PYTHON || "python3",
                     ["-c","import sys,io,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read(sys.argv[1]))",entry],

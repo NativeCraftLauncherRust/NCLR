@@ -6,6 +6,19 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent / 'shared-core'
 
 
+TREND = b"""let trend = match crate::pack_pacing::trend(active, self.level, budget, gpu.is_some(), work, frame) {
+            Some(0) => Trend::Hold,
+            Some(1) => Trend::Reduce,
+            Some(2) => Trend::Improve,
+            Some(3) => Trend::Native,
+            _ => if !active {"""
+
+
+def render_adapter(body):
+    return body.replace(b"let trend = if !active {", TREND).replace(
+        b"        };\n        if self.trend != trend", b"        }\n        };\n        if self.trend != trend")
+
+
 def legacy_source(area, source):
     # Keep 26.3's negative-zero clamp, FoodWorld ABI, chat and view settings.
     if area == "world_simulation":
@@ -46,6 +59,8 @@ def install(root, core="26.4.1"):
             docs.append(lines.pop(0))
         wrapper = ''.join(docs).encode() + wrapper
         body = ''.join(lines).encode()
+        if row["area"] == "render_pacing":
+            body = render_adapter(body)
         if row["area"] == "world_tick":
             body = body.replace(b'let partial = f64::from(clock.partial_tick) + delta as f64 * f64::from(clock.rate);', b'let partial = horizon_client::hunger::baseline_rules::clock_step(\n        clock.partial_tick, delta, clock.rate,\n    ).unwrap_or_else(|| f64::from(clock.partial_tick) + delta as f64 * f64::from(clock.rate));')
         current = target.read_bytes().replace(b'\r\n', b'\n')
@@ -54,7 +69,7 @@ def install(root, core="26.4.1"):
         if hashlib.sha256(body).hexdigest() != expected['content_sha256']:
             raise ValueError('shared content digest mismatch: ' + row['area'])
         if shared.exists() and shared.read_bytes().replace(b'\r\n', b'\n') != body and not (
-                row["area"] == "world_tick" and shared.read_bytes().replace(b'\r\n', b'\n') == data and current == wrapper):
+                row["area"] in ("world_tick", "render_pacing") and shared.read_bytes().replace(b'\r\n', b'\n') == data and current == wrapper):
             raise ValueError('conflicting shared implementation: ' + str(shared))
         plan.append((target, shared, wrapper, body))
     for target, shared, wrapper, data in plan:

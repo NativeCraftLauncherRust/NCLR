@@ -44,7 +44,40 @@ def clock_program():
             + section(10, vec(code)))
 
 
-def package(core, *, clock=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None):
+def pacing_program():
+    """Pure frame trend decision. Preserve the renderer's f32 threshold arithmetic."""
+    import struct
+    def length(n):
+        return bytes([n]) if n < 128 else bytes([128 | (n & 127), n >> 7])
+    def vec(data):
+        return length(len(data)) + data
+    def section(i,data):
+        return bytes([i]) + vec(bytes([1]) + data)
+    def f32(i):
+        return bytes([0x20,i,0xb6])  # local.get, f32.demote_f64
+    def flag(mask):
+        return bytes([0x20,0,0xaa,0x41,mask,0x71])
+    def compare(i, ratio, op):
+        return f32(i) + f32(2) + b"\x43" + struct.pack("<f",ratio) + bytes([0x94,op])
+    def choose(cond, yes, no):
+        return cond + bytes([4,0x7c]) + yes + bytes([5]) + no + bytes([11])
+    hold,reduce,improve,native = [b"\x44"+struct.pack("<d",n) for n in range(4)]
+    lt,gt = 0x5d,0x5e
+    both,either = bytes([0x71]),bytes([0x72])
+    # Flags: bit zero active, bit one valid GPU sample. Normalize before AND.
+    gpu = flag(2) + bytes([0x45,0x45])
+    slow = compare(3,1.12,gt) + gpu + bytes([0x45]) + compare(4,1.25,gt) + both + either
+    reduce_now = compare(3,1.75,gt) + compare(4,2.25,gt) + either
+    native_now = gpu + compare(3,0.80,lt) + both + compare(4,2.15,lt) + both
+    improve_now = f32(1) + bytes([0x43,0,0,0,0,gt]) + compare(3,1.35,lt) + both + compare(4,2.10,lt) + both
+    active = choose(reduce_now,reduce,choose(native_now,native,choose(improve_now,improve,hold)))
+    code = bytes([0]) + choose(flag(1),active,choose(slow,reduce,hold)) + bytes([11])
+    return (bytes.fromhex("0061736d01000000") + section(1, bytes([96,5]+[124]*5+[1,124]))
+            + section(3, bytes([0])) + section(7, vec(b"frame_trend")+bytes(2))
+            + section(10, vec(code)))
+
+
+def package(core, *, pacing=False, clock=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None):
     profile = (HERE/"website/download/engines"/(core+".json")).read_bytes()
     doc = json.loads(profile)
     data = {"schema":12, "core":core, "protocol":doc["protocol"], "mod_abi":1,
@@ -61,6 +94,8 @@ def package(core, *, clock=False, aliases=None, food_guest=None, apis=None, api_
     buf = io.BytesIO()
     with ZipFile(buf, "w") as archive:
         entries = [("nclr-engine.json",json.dumps(data, sort_keys=True).encode()),("logic.wasm",logic())]
+        if pacing:
+            entries.append(("pacing.wasm", pacing_program()))
         if clock:
             entries.append(("clock.wasm", clock_program()))
         if api_wasm is not None:
@@ -74,7 +109,7 @@ def package(core, *, clock=False, aliases=None, food_guest=None, apis=None, api_
             entry.create_system = 0
             archive.writestr(entry,content)
     raw = buf.getvalue()
-    if aliases is not None or clock or food_guest is not None or api_wasm is not None or ingress is not None:
+    if pacing or aliases is not None or clock or food_guest is not None or api_wasm is not None or ingress is not None:
         import runpy
         runpy.run_path(str(HERE / "inspect-pack.py"))["inspect"](raw)
     return raw

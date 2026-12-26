@@ -8,6 +8,9 @@ mod runtime {
     }
 }
 
+extern crate self as horizon_client_render;
+#[path = "../pack_pacing.rs"]
+pub mod pack_pacing;
 extern crate self as horizon_world;
 #[allow(dead_code)]
 #[path = "../shared-core/world_simulation.rs"]
@@ -34,6 +37,7 @@ fn install(protocol: i32, path: &std::path::Path) -> Result<(), String> {
             Ok(Box::new(move |input, queries| guest.step(input, queries)))
         },
         pack_logic::Logic::clock,
+        pack_logic::Logic::pacing,
     )
 }
 
@@ -42,6 +46,7 @@ mod dynamic_api;
 mod bridge;
 mod parity;
 mod clock;
+mod pacing;
 mod registry;
 mod probe;
 
@@ -62,6 +67,7 @@ fn main() {
                 let other = if protocol == 777 { 779 } else { 777 };
                 assert!(install(other, &dir.join("wrong.nclr")).is_err());
                 assert_eq!(step(), (name == "new.nclr").then_some((20, 4., 2., 0, 0.)));
+                pacing::compare(false);
                 registry::check(protocol, false);
                 clock::compare(false);
                 parity::compare(name == "new.nclr");
@@ -100,6 +106,7 @@ fn main() {
                 assert!(dynamic_api::bind("ext_cap@1.2").is_none());
                 assert_eq!(baseline_rules::event("heal", 25., 1, 18, 0.), 20.);
                 registry::check(protocol, true);
+                pacing::compare(true);
                 clock::compare(true);
                 parity::compare(true);
                 let upper = dynamic_api::bind_text("ext_upper@1.0");
@@ -118,6 +125,7 @@ fn main() {
                 }
                 baseline_rules::clear();
                 dynamic_api::clear();
+                pacing::compare(false);
                 registry::check(protocol, false);
                 assert!(baseline_rules::ingress_budget().is_none());
                 if let Some(previous) = &mut stale { previous.check(0); }

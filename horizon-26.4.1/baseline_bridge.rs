@@ -1,6 +1,6 @@
 
 #[unsafe(no_mangle)]
-pub extern "C" fn RUN_BASELINE_abi() -> u32 { 16 } // Host capability level, package schemas remain 12..14.
+pub extern "C" fn RUN_BASELINE_abi() -> u32 { 17 } // Host capability level, package schemas remain 12..14.
 
 #[unsafe(no_mangle)]
 pub extern "C" fn RUN_BASELINE(resources: *const c_char, home: *const c_char, pack: *const c_char) -> i32 {
@@ -22,7 +22,7 @@ pub extern "C" fn RUN_BASELINE_selected(resources: *const c_char, home: *const c
     }, horizon_mod_wasm::dynamic_api::install, horizon_mod_wasm::dynamic_api::dispatch, |bytes| {
         let guest = horizon_mod_wasm::pack_logic::food_host::FoodModule::load(bytes)?;
         Ok(Box::new(move |input, queries| guest.step(input, queries)))
-    }, horizon_mod_wasm::pack_logic::Logic::clock);
+    }, horizon_mod_wasm::pack_logic::Logic::clock, horizon_mod_wasm::pack_logic::Logic::pacing);
     if let Err(e) = result {
         eprintln!("NCLR engine pack refused: {e}");
         return 4;

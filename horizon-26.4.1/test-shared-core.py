@@ -79,6 +79,38 @@ fn main() {
             subprocess.run([str(exe)],check=True)
             print("PASS installed clock dispatch, fallback and overflow atomicity")
             assert reconstructed.replace('let partial = horizon_client::hunger::baseline_rules::clock_step(\n        clock.partial_tick, delta, clock.rate,\n    ).unwrap_or_else(|| f64::from(clock.partial_tick) + delta as f64 * f64::from(clock.rate));', 'let partial = f64::from(clock.partial_tick) + delta as f64 * f64::from(clock.rate);') == original
+        elif row['area'] == 'render_pacing':
+            harness = root/"pacing.rs"
+            harness.write_text("""
+mod graphics {
+    #[derive(Default, Clone, Copy, PartialEq)]
+    pub enum FrameGeneration { #[default] Off, Fsr31, Balanced, Performance, Auto }
+}
+mod pack_pacing {
+""" + (here/"pack_pacing.rs").read_text() + """
+}
+mod renderer {
+""" + reconstructed + """
+}
+#[test]
+fn session_policy() {
+    let mut t = renderer::Tuning::default();
+    t.set(graphics::FrameGeneration::Auto);
+    // Force a reduction in an otherwise idle frame, then drop the session.
+    pack_pacing::replace(Some(Box::new(|_| Some(1.))));
+    for _ in 0..29 { assert!(!t.observe(false, 60, None, 1., 1.)); }
+    assert!(t.observe(false, 60, None, 1., 1.));
+    pack_pacing::replace(None);
+    for _ in 0..60 { assert!(!t.observe(false, 60, None, 1., 1.)); }
+    pack_pacing::replace(Some(Box::new(|_| Some(3.))));
+    for _ in 0..150 { assert!(t.observe(true, 60, None, 1., 1.)); }
+    pack_pacing::replace(None);
+}
+""", encoding="utf8")
+            binary = root / ("pacing.exe" if os.name == "nt" else "pacing")
+            subprocess.run(["rustc","--edition=2024","--test",str(harness),"-o",str(binary)],check=True)
+            subprocess.run([str(binary),"--test-threads=1"],check=True)
+            assert reconstructed.encode() == runpy.run_path(str(here/'install-shared-core.py'))['render_adapter'](original.encode())
         else:
             assert reconstructed == original
     # A changed upstream file must leave every earlier destination untouched.

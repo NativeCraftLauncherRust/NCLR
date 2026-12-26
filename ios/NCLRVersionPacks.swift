@@ -57,10 +57,10 @@ final class NCLRVersionPacks: NSObject {
                     else { return "扩展 API 不兼容" }
                     required.insert("numeric-api-v1")
                 }
-                let extras: Set<String> = ["food-wasm-v1", "clock-wasm-v1", "chunk-ingress-v1", "registry-aliases-v1"]
+                let extras: Set<String> = ["food-wasm-v1", "clock-wasm-v1", "chunk-ingress-v1", "registry-aliases-v1", "frame-pacing-v1"]
                 let requested = extras.intersection(requires)
                 if !requested.isEmpty {
-                    let minimum: UInt32 = requested.contains("registry-aliases-v1") ? 16 : 15
+                    let minimum: UInt32 = requested.contains("frame-pacing-v1") ? 17 : (requested.contains("registry-aliases-v1") ? 16 : 15)
                     guard (hostABI & 0x7fffffff) >= minimum else { return "需要新版引擎宿主" }
                     required.formUnion(requested)
                 }

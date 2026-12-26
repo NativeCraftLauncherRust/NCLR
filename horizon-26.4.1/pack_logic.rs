@@ -11,6 +11,10 @@ pub struct Logic {
     hooks: Vec<(String, Hook, std::sync::atomic::AtomicBool)>,
 }
 impl Logic {
+    pub fn pacing(bytes: &[u8]) -> Result<Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, String> {
+        let module = Self::load(bytes, &["frame_trend".into()])?;
+        Ok(Box::new(move |args| module.checked("frame_trend", args, 0., 3.)))
+    }
     pub fn clock(bytes: &[u8]) -> Result<Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, String> {
         let module = Self::load(bytes, &["clock_step".into()])?;
         Ok(Box::new(move |args| module.checked("clock_step", args, f64::MIN, f64::MAX)))

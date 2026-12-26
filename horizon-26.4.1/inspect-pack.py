@@ -511,6 +511,9 @@ def validate(data):
 def baseline(z):
     extended = "api.wasm" in z.namelist()
     expected = ["logic.wasm","nclr-engine.json"] + (["api.wasm"] if extended else [])
+    if "pacing.wasm" in z.namelist():
+        expected.append("pacing.wasm")
+        logic_abi(z.read("pacing.wasm"), ["frame_trend"])
     if "clock.wasm" in z.namelist():
         expected.append("clock.wasm")
         logic_abi(z.read("clock.wasm"), ["clock_step"])
@@ -624,7 +627,7 @@ if __name__ == "__main__":
         with ZipFile(io.BytesIO(raw)) as z:
             info = {"core":baseline(z),"abi":abi}
             features = []
-            for entry, feature in (("food_guest.wasm","food-wasm-v1"), ("clock.wasm","clock-wasm-v1")):
+            for entry, feature in (("food_guest.wasm","food-wasm-v1"), ("clock.wasm","clock-wasm-v1"), ("pacing.wasm","frame-pacing-v1")):
                 if entry in z.namelist():
                     features.append(feature)
             if "aliases" in json.loads(z.read("nclr-engine.json")):
