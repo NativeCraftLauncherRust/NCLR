@@ -19,3 +19,10 @@ pub fn name() -> &'static str {
         _ => crate::WORLD_VERSION_NAME,
     }
 }
+
+pub fn last_stack_fixer() -> i32 {
+    match version() {
+        5023 => 5016,
+        _ => 5125,
+    }
+}

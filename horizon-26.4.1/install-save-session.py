@@ -57,3 +57,46 @@ def install(root):
                    "modding/native_player_data.rs", "network/lan/advancement_records.rs", "world/autosave.rs"):
         change(client / "game" / source, ".to_json(&self.adv.tree, horizon_world::WORLD_DATA_VERSION)",
                f".to_json(&self.adv.tree, {target})")
+
+    # The selected profile owns auxiliary save headers as well as level.dat.
+    for source, count in (
+        ("command_storage.rs", 1), ("stopwatches.rs", 1),
+        ("game/administration/functions.rs", 1), ("game/administration/structure_blocks.rs", 2),
+        ("game/blocks/maps/mod.rs", 2), ("game/interface/bossbars.rs", 1),
+        ("game/interface/chat.rs", 1), ("game/interface/scoreboard/mod.rs", 2),
+        ("game/items/trading.rs", 1), ("game/mobs/dragon.rs", 1),
+        ("game/mobs/raids/mod.rs", 1), ("game/world/carrier_transfers.rs", 1),
+        ("game/modding/native_datafix.rs", 1),
+    ):
+        change(client / source, "horizon_world::WORLD_DATA_VERSION", target, count)
+    change(gameplay / "wandering_trader.rs", "horizon_world::WORLD_DATA_VERSION", target)
+    change(client / "save/preset_generation.rs", "Tag::Int(WORLD_DATA_VERSION)", f"Tag::Int({target})")
+    hotbar = client / "hotbar.rs"
+    change(hotbar, "horizon_world::WORLD_DATA_VERSION", target, 2)
+    change(hotbar, "const LAST_STACK_FIXER: i32 = 5125;",
+           "let last_stack_fixer = horizon_world::save_session::last_stack_fixer();")
+    change(hotbar, "version < LAST_STACK_FIXER", "version < last_stack_fixer")
+
+    # Never run modern component migrations and then label their output 26.3.
+    fix = world / "datafix/mod.rs"
+    change(fix, ", CURRENT);", ", crate::save_session::version());", 7)
+    single = world / "datafix/single.rs"
+    change(single, "data_version > CURRENT", "data_version > crate::save_session::version()")
+    change(single, "data_version == CURRENT", "data_version == crate::save_session::version()")
+    change(single, "data_version, CURRENT);", "data_version, crate::save_session::version());")
+    change(single, "({CURRENT})\"", "({})\", crate::save_session::version()")
+    change(single, "use super::{CURRENT, Ty, key, schema, update};",
+           "#[cfg(test)]\nuse super::CURRENT;\nuse super::{Ty, key, schema, update};")
+    # Implicit file entry points must agree with the explicit world upgrader.
+    # Keep CURRENT for host capability checks and explicit target validation.
+    for call in (
+        "read_saved_data(&path, Ty::SavedWorldGenSettings, CURRENT)",
+        "fix_world_files_deferred(base, &UpgradeProgress::new(), CURRENT)",
+        "update(Ty::WorldGenSettings, &mut settings, V, CURRENT)",
+        "Ty::SavedWorldGenSettings,\n        CURRENT,",
+        "upgrade_json_to(path, ty, CURRENT)",
+        "upgrade_world_data_to(base, progress, cancelable, regions, CURRENT)",
+        "upgrade_world_to(base, progress, CURRENT)",
+        "data_files_need_upgrade_to(base, CURRENT)",
+    ):
+        change(files, call, call.replace("CURRENT", "crate::save_session::version()"))

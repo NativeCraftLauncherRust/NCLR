@@ -160,6 +160,23 @@ pub fn check(protocol: i32, dir: &Path) {
     let target = crate::baseline_rules::save_target(horizon_world::datafix::CURRENT);
     assert_eq!(target, if protocol == 777 { 5023 } else { 5141 });
     assert_eq!(horizon_world::save_session::version(), target);
+    assert_eq!(horizon_world::save_session::last_stack_fixer(), if protocol == 777 { 5016 } else { 5125 });
+    use horizon_world::datafix::{upgrade_item_stack, UpgradeError};
+    let Tag::Compound(stack) = horizon_core::nbt::parse_snbt(
+        r#"{id:"minecraft:apple",count:1,components:{"minecraft:consumable":{},"mod:opaque":42}}"#
+    ).unwrap().0 else { unreachable!() };
+    assert_eq!(upgrade_item_stack(target + 1, stack.clone()), Err(UpgradeError::FutureVersion(target + 1)));
+    assert_eq!(upgrade_item_stack(target, stack.clone()), Ok(stack.clone()));
+    let result = Tag::Compound(upgrade_item_stack(5022, stack).unwrap());
+    let components = result.get("components").unwrap();
+    assert_eq!(components.get("mod:opaque"), Some(&Tag::Int(42)));
+    let sound = components.get("minecraft:consumable").unwrap().get("sound");
+    if protocol == 777 {
+        assert!(sound.is_none(), "26.4 component upgrade leaked into 26.3");
+    } else {
+        assert_eq!(sound, Some(&Tag::String("minecraft:entity.generic.eat".into())));
+    }
+    println!("PASS item migration boundary and opaque mod components {protocol}");
     assert_eq!(horizon_world::save_session::name(), if target == 5023 { "26.3" } else { "26.4.1" });
     for fix in [horizon_world::datafix::files::upgrade_stats_json, horizon_world::datafix::files::upgrade_advancements_json] {
         let text = fix(r#"{"DataVersion":5022,"mod:keep":{}}"#).unwrap();
@@ -297,7 +314,8 @@ fn check_bulk(target: i32, base: &Path) {
     fs::remove_file(broken).unwrap();
     assert!(convert(5024).is_err());
     assert!(files::data_files_need_upgrade_to(base, target));
-    assert_eq!(convert(target).unwrap(), 5022);
+    assert!(files::data_files_need_upgrade(base));
+    assert_eq!(files::upgrade_world(base).unwrap(), 5022);
     let result = files::read_dat(&level).unwrap().unwrap();
     let data = result.get("Data").unwrap();
     assert_eq!(version_of(data), Some(target.into()));
@@ -305,6 +323,7 @@ fn check_bulk(target: i32, base: &Path) {
     assert_eq!(version_of(&files::read_dat(&player).unwrap().unwrap()), Some(target.into()));
     assert!(fs::read_to_string(stats).unwrap().contains(&target.to_string()));
     assert!(!files::data_files_need_upgrade_to(base, target));
+    assert!(!files::data_files_need_upgrade(base));
     if target == 5141 {
         assert!(convert(5023).is_err());
         assert_eq!(files::read_dat(&level).unwrap().unwrap(), result);
