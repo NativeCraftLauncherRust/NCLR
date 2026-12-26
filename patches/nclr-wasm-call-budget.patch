@@ -305,15 +305,6 @@
  pub(crate) static CALL_BUDGET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
  fn note(reason: String) {
      LAST_REFUSAL.with(|last| *last.borrow_mut() = Some(reason));
-@@ -944,7 +952,7 @@
-             let legacy_profile = match profiles {
-                 // Current standard libraries use named CALLS, even for a shared layout.
--                Some(profiles) if legacy_std && mod_abi == 1 => profiles.get(&name).copied(),
-+                Some(profiles) if legacy_std && (mod_abi == 1 || allow_mismatch) => profiles.get(&name).copied(),
-                 Some(_) => None,
-                 // Synthetic WAT tests lack generated Guest method exports.
-                 None => crate::legacy_abi1::profile_by_layout(layout),
-             };
 @@ -1068,6 +1076,7 @@
          )
      }
@@ -332,7 +323,8 @@
              engine,
 @@ -1084,6 +1094,7 @@
              cache,
-             cfg!(target_os = "ios"),
+-            cfg!(target_os = "ios"),
++            cfg!(any(target_os = "ios", feature = "release-verifier")),
              Some(profiles),
 +            call_budget_ms,
          )
@@ -372,6 +364,24 @@
          let mut store = Store::new(engine, State::new(limits));
          store.limiter(|state| &mut state.limits);
          store.set_epoch_deadline(horizon_mod_runtime::MAX_GUEST_CALL_BUDGET_MILLIS);
+@@ -1320,7 +1320,7 @@
+                 .map_err(load)?;
+             let legacy_profile = match profiles {
+                 // Current standard libraries use named CALLS, even for a shared layout.
+-                Some(profiles) if legacy_std && mod_abi == 1 => profiles.get(&name).copied(),
++                Some(profiles) if legacy_std && (mod_abi == 1 || allow_mismatch) => profiles.get(&name).copied(),
+                 Some(_) => None,
+                 // Synthetic WAT tests lack generated Guest method exports.
+                 None => crate::legacy_abi1::profile_by_layout(layout),
+@@ -1359,7 +1359,7 @@
+                 if abi_compatible || allow_mismatch {
+                     log::warn!(
+                         "wasm mod {name}: layout {layout} differs from this game ({mod_abi}); \
+-                         accepted because the mod ABI matches"
++                         accepted by layout policy (ABI match: {abi_compatible}, legacy: {legacy_profile:?})"
+                     );
+                 } else {
+                     if layout == mod_api::wire_core_layout() {
 @@ -1506,9 +1526,11 @@
                  let budget = if class == CallClass::Load {
                      horizon_mod_runtime::MAX_GUEST_CALL_BUDGET_MILLIS
