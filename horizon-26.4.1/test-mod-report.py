@@ -9,20 +9,29 @@ with tempfile.TemporaryDirectory(dir=root.parent) as folder:
     test = Path(folder)/"report.rs"
     test.write_text(report + """
 type Manifest = u32;
-type WasmMod = u32;
+#[derive(Clone, Debug)]
+struct WasmMod(std::sync::Arc<std::sync::atomic::AtomicBool>);
+impl WasmMod {
+    fn shares_guest_group(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) }
+    fn disable(&self) { self.0.store(true, std::sync::atomic::Ordering::Release); }
+    fn is_stopped(&self) -> bool { self.0.load(std::sync::atomic::Ordering::Acquire) }
+}
 type Refusal = u32;
 fn main() {
     assert!(current_report().modules.is_empty());
     for version in [777, 779, 777] {
         let prior = current_report();
+        let guest = WasmMod(Default::default());
         publish_report(SessionReport {
-            modules: vec![(version, version)],
+            modules: vec![(version, guest.clone())],
             refused: vec![(version.to_string(), version)].into(),
         });
         let active = current_report();
-        assert_eq!(active.modules, [(version, version)]);
+        assert_eq!(active.modules[0].0, version);
         assert_eq!(active.refused[0].1, version);
-        assert_ne!(prior.modules, active.modules);
+        assert!(prior.modules.iter().all(|(_, m)| m.is_stopped()));
+        publish_report(SessionReport { modules: vec![(version, guest.clone())], ..Default::default() });
+        assert!(!guest.is_stopped());
     }
     publish_report(SessionReport::default());
     assert!(current_report().modules.is_empty());

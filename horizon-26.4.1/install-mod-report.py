@@ -1,10 +1,38 @@
 """Replace process-wide mod reports with one coherent, replaceable snapshot."""
 from pathlib import Path
 
+PUBLISH = """fn publish_report(report: SessionReport) {
+    let next = std::sync::Arc::new(report);
+    let retired = NCLR_REPORT.write().unwrap_or_else(|e| e.into_inner()).replace(next.clone());
+    // Only retire after publication. Native callbacks can retain old guest handles.
+    // Shared group members must stay alive while any member is still active.
+    if let Some(old) = retired {
+        for (_, guest) in &old.modules {
+            if !guest.is_stopped() && !next.modules.iter().any(|(_, live)| guest.shares_guest_group(live)) {
+                guest.disable();
+            }
+        }
+    }
+}"""
+
 def install(wasm):
     path = Path(wasm) / "lib.rs"
     src = path.read_text(encoding="utf8")
+    runtime = path.with_name("runtime.rs")
+    body = runtime.read_text(encoding="utf8")
+    marker = "    pub(crate) fn is_stopped(&self) -> bool {"
+    if "fn shares_guest_group(" not in body:
+        if body.count(marker) != 1:
+            raise ValueError("review changed WASM group ownership")
+        runtime.write_bytes(body.replace(marker, """    pub(crate) fn shares_guest_group(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.running, &other.running)
+    }
+""" + marker).encode())
     if "static NCLR_REPORT:" in src:
+        if "shares_guest_group" not in src:
+            start = src.index("fn publish_report(")
+            end = src.index("\n}", start)+2
+            path.write_bytes((src[:start]+PUBLISH+src[end:]).encode())
         return
     def edit(old, new):
         nonlocal src
@@ -26,12 +54,7 @@ fn current_report() -> std::sync::Arc<SessionReport> {
     NCLR_REPORT.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
 }
 
-fn publish_report(report: SessionReport) {
-    let next = std::sync::Arc::new(report);
-    let retired = NCLR_REPORT.write().unwrap_or_else(|e| e.into_inner()).replace(next);
-    // Guest destructors may call into the host. Release the lock before dropping them.
-    drop(retired);
-}
+""" + PUBLISH + """
 """)
     edit("""pub fn refused() -> &'static [(String, Refusal)] {
     REFUSED.get().map_or(&[], Vec::as_slice)""", """pub fn refused() -> std::sync::Arc<[(String, Refusal)]> {
