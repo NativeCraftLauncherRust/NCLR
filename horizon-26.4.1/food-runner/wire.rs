@@ -155,6 +155,7 @@ fn connection(selected: i32, expected: i32, compressed: bool, aliases: bool, hos
     if compressed && expected == 779 {
         peer.set_compression(1);
     }
+    known_packs(&mut peer, &mut client, expected, hosted);
     registry(&mut peer, &mut client, expected, aliases);
     peer.send(&[3]).unwrap();
     let (id, bytes) = client.recv().unwrap();
@@ -185,6 +186,33 @@ fn connection(selected: i32, expected: i32, compressed: bool, aliases: bool, hos
 
 #[path = "../shared-core/registry_install.rs"]
 mod registry_install;
+
+fn known_packs(peer: &mut Connection, client: &mut Connection, wire: i32, hosted: bool) {
+    let game = crate::baseline_rules::game_identity().1;
+    let server = if hosted || wire == 779 { "26.4.1" } else { "26.3" };
+    let pack = |namespace: &str, id: &str, version: &str| cfg::KnownPack {
+        namespace: namespace.into(), id: id.into(), version: version.into(),
+    };
+    let core = pack("minecraft", "core", server);
+    let mut offers = vec![pack("mod", "core", game), pack("minecraft", "other", game),
+                          pack("minecraft", "core", "26.2")];
+    if !hosted {
+        offers.push(pack("minecraft", "core", if wire == 777 { "26.4.1" } else { "26.3" }));
+    }
+    assert!(registry_install::known_core(offers.clone(), game).is_empty());
+    offers.extend([core.clone(), core.clone()]);
+    peer.send(&cfg::Clientbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: offers }).encode()).unwrap();
+    let (id, bytes) = client.recv().unwrap();
+    let cfg::Clientbound::SelectKnownPacks(request) = cfg::Clientbound::decode(id, &bytes).unwrap()
+        else { panic!("missing core offer") };
+    let packs = registry_install::known_core(request.packs, game);
+    assert_eq!(packs, vec![pack("minecraft", "core", game)]);
+    client.send(&cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs }).encode()).unwrap();
+    let (id, bytes) = peer.recv().unwrap();
+    assert_eq!(id, 7);
+    assert_eq!(cfg::Serverbound::decode(id, &bytes).unwrap(),
+        cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: vec![core] }));
+}
 
 fn registry(peer: &mut Connection, client: &mut Connection, expected: i32, aliases: bool) {
     use horizon_protocol::registry::Dynamic;

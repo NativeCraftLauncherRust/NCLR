@@ -264,6 +264,19 @@ def install_registry(client, modern):
         src = (src[:begin] + handler + src[stop:]).replace("mod known_packs;", "mod registry_install;\nmod known_packs;")
     if src.count(handler) != 1:
         raise ValueError("incomplete registry integration")
+    if modern:
+        known = client / "net/known_packs.rs"
+        text = known.read_text(encoding="utf8")
+        old_select = """    let (namespace, id, version) = crate::lan::data::CORE_PACK;
+    offered
+        .into_iter()
+        .filter(|p| p.namespace == namespace && p.id == id && p.version == version)
+        .collect()"""
+        select = "    super::registry_install::known_core(offered, crate::hunger::baseline_rules::game_identity().1)"
+        if select not in text:
+            if text.count(old_select) != 1:
+                raise ValueError("review known pack selection")
+            known.write_bytes(text.replace(old_select, select).encode())
     shutil.copyfile(HERE/"shared-core/registry_install.rs", client/"net/registry_install.rs")
     path.write_bytes(src.encode())
 
