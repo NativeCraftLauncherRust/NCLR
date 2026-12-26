@@ -1,0 +1,21 @@
+// The client owns ACTIVE. Resolve through its existing lock on every operation
+// so clearing a pack cannot leave a second, stale version selector behind.
+use std::sync::OnceLock;
+
+static TARGET: OnceLock<fn(i32) -> i32> = OnceLock::new();
+
+pub fn bind(resolve: fn(i32) -> i32) {
+    TARGET.get_or_init(|| resolve);
+}
+
+pub fn version() -> i32 {
+    let native = crate::WORLD_DATA_VERSION;
+    TARGET.get().map_or(native, |resolve| resolve(native))
+}
+
+pub fn name() -> &'static str {
+    match version() {
+        5023 => "26.3",
+        _ => crate::WORLD_VERSION_NAME,
+    }
+}

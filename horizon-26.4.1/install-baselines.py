@@ -355,6 +355,9 @@ def install(root, core):
     install_nbt(client, modern)
     install_saved_data(client, modern)
     install_record_upgrade(client, modern)
+    if modern:
+        import runpy
+        runpy.run_path(str(HERE / "install-save-session.py"))["install"](root)
     install_aliases(client, modern)
     install_registry(client, modern)
     if modern:

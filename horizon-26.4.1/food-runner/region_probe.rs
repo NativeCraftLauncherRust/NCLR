@@ -159,6 +159,16 @@ fn check_upgrade(target: i32) {
 pub fn check(protocol: i32, dir: &Path) {
     let target = crate::baseline_rules::save_target(horizon_world::datafix::CURRENT);
     assert_eq!(target, if protocol == 777 { 5023 } else { 5141 });
+    assert_eq!(horizon_world::save_session::version(), target);
+    assert_eq!(horizon_world::save_session::name(), if target == 5023 { "26.3" } else { "26.4.1" });
+    for fix in [horizon_world::datafix::files::upgrade_stats_json, horizon_world::datafix::files::upgrade_advancements_json] {
+        let text = fix(r#"{"DataVersion":5022,"mod:keep":{}}"#).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json["DataVersion"], target);
+        assert!(json.get("mod:keep").is_some());
+        assert!(fix(&text).is_none());
+        assert!(fix(r#"{"DataVersion":5142}"#).is_none());
+    }
     check_upgrade(target);
     let temp = dir.join(format!("region-test-{}", std::process::id()));
     fs::create_dir(&temp).unwrap();
@@ -221,6 +231,14 @@ pub fn check(protocol: i32, dir: &Path) {
         .unwrap();
         assert_eq!(root.tag.get("value"), Some(&Tag::Long(-7)));
         assert_eq!(root.tag.get(other), Some(&Tag::Int(91)));
+        let chunk = horizon_world::chunk::ChunkData::new(root.clone()).unwrap();
+        assert_eq!(chunk.position(), pos);
+        assert_eq!(version_of(&chunk.into_nbt().tag), Some(target.into()));
+        let mut foreign = root.clone();
+        if let Tag::Compound(fields) = &mut foreign.tag {
+            fields.insert("DataVersion".into(), Tag::Int(if target == 5023 { 5141 } else { 5023 }));
+        }
+        assert!(horizon_world::chunk::ChunkData::new(foreign).is_err());
         let opaque = root.tag.get("mod:opaque").unwrap() as *const Tag;
         transform_chunk_read(&mut root.tag);
         assert_eq!(root.tag.get("mod:opaque").unwrap() as *const Tag, opaque);

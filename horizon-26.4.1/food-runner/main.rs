@@ -71,6 +71,8 @@ mod registry;
 mod probe;
 
 fn main() {
+    #[cfg(feature = "wire")]
+    horizon_world::save_session::bind(baseline_rules::save_target);
     if let Some(dir) = std::env::args_os().nth(2) {
         let dir = std::path::PathBuf::from(dir);
         for (name, expected) in [("v1", None), ("override", Some(1.)), ("invalid", None)] {
@@ -161,6 +163,8 @@ fn main() {
                     }
                 }
                 baseline_rules::clear();
+                #[cfg(feature = "wire")]
+                assert_eq!(horizon_world::save_session::version(), horizon_world::WORLD_DATA_VERSION);
                 dynamic_api::clear();
                 save_probe::check(protocol,false);
                 pacing::compare(false);
