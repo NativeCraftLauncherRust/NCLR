@@ -7348,8 +7348,11 @@ static BOOL NCLRResourcesMatch(NSString *root, NSString *version) {
     if (!bytes.length || bytes.length > 65536) return NO;
     id doc = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
     NSNumber *expected = [version isEqual:@"26.3"] ? @5023 : [version isEqual:@"26.4.1"] ? @5141 : nil;
-    return expected && [doc isKindOfClass:NSDictionary.class] &&
-        [doc[@"minecraft"] isEqual:version] && [doc[@"data_version"] isEqual:expected];
+    if (!expected || ![doc isKindOfClass:NSDictionary.class]) return NO;
+#if NCLR_SINGLE_CORE
+    if (![doc[@"schema"] isEqual:@7] || ![doc[@"nclr_table_schema"] isEqual:@1]) return NO;
+#endif
+    return [doc[@"minecraft"] isEqual:version] && [doc[@"data_version"] isEqual:expected];
 }
 static NSString *NCLRProfileKey(NSString *version) {
     return [@"NCLR.Profile." stringByAppendingString:version];

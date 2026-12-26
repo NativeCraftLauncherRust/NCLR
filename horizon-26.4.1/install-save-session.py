@@ -100,3 +100,85 @@ def install(root):
         "data_files_need_upgrade_to(base, CURRENT)",
     ):
         change(files, call, call.replace("CURRENT", "crate::save_session::version()"))
+
+    # A JAR is prepared before the game is admitted. Bind its identity to
+    # this export's existing worker session, independent of any parked game.
+    crates = root / "crates"
+    session = crates / "hzr-export-shapes/src/session.rs"
+    change(session, "    jar: PathBuf,", "    jar: PathBuf,\n    data_version: Option<i32>,")
+    change(session, "    pub fn new(jar: &Path) -> Arc<Self> {", """    pub fn for_game(jar: &Path, data_version: i32) -> Arc<Self> {
+        Arc::new(Self { jar: jar.to_owned(), data_version: Some(data_version), ..Self::default() })
+    }
+
+    pub fn data_version() -> i32 {
+        // Preserve the standalone 26.3 export tools' original default.
+        ACTIVE.with(|slot| slot.borrow().as_ref().and_then(|s| s.data_version).unwrap_or(5023))
+    }
+
+    pub fn new(jar: &Path) -> Arc<Self> {""")
+    change(device.with_name("tables.rs"), "let session = hzr_export_shapes::Session::new(client_jar);",
+           "let (_, version) = hzr_fetch::jar::resource_identity(client_jar)?;\n    let session = hzr_export_shapes::Session::for_game(client_jar, version);")
+    export = crates / "hzr-export/src"
+    stamp = "hzr_export_shapes::Session::data_version()"
+    change(export / "lib.rs", "Value::Number(5023.into())", f"Value::Number({stamp}.into())")
+    change(export / "shape.rs", "write_int(&mut out, DATA_VERSION);", f"write_int(&mut out, {stamp});", 2)
+    for source in ("shape_final.rs", "geometry.rs"):
+        change(export / source, "data_version: DATA_VERSION,", f"data_version: {stamp},")
+
+    for source in ("block_properties.rs", "collision.rs", "movement_properties.rs", "registry.rs",
+                   "attributes/entity.rs", "damage_source.rs", "effect_particles.rs", "item_use_catalog.rs"):
+        path = world / source
+        if source in ("block_properties.rs", "collision.rs", "movement_properties.rs", "registry.rs"):
+            change(path, "Some(&Tag::Int(DATA_VERSION))", "Some(&Tag::Int(crate::save_session::version()))")
+        else:
+            change(path, "i64::from(DATA_VERSION)", "i64::from(crate::save_session::version())")
+        if source == "attributes/entity.rs":
+            change(path, '"data_version": DATA_VERSION,', '"data_version": crate::DATA_VERSION,')
+        if source in ("registry.rs", "attributes/entity.rs", "effect_particles.rs", "item_use_catalog.rs"):
+            change(path, "crate::{DATA_VERSION, compression::invalid" if source != "registry.rs" else "crate::{DATA_VERSION, chunk::BlockState",
+                   "crate::{compression::invalid" if source != "registry.rs" else "crate::{chunk::BlockState")
+        else:
+            indent = "    " if source == "damage_source.rs" else "        "
+            if indent + "DATA_VERSION,\n" in path.read_text(encoding="utf8"):
+                path.write_bytes(path.read_text(encoding="utf8").replace(indent + "DATA_VERSION,\n", "").encode())
+    change(assets.with_name("options_file.rs"), "horizon_world::DATA_VERSION", target)
+    change(assets.with_name("server_terrain.rs"), "Tag::Int(DATA_VERSION)", f"Tag::Int({target})", 3)
+    for source, count in (("save/far_summaries.rs", 6), ("lan/arrivals.rs", 3), ("lan/import.rs", 2)):
+        change(client / source, "horizon_world::DATA_VERSION", target, count)
+    change(assets.with_name("server_terrain.rs"), "        DATA_VERSION,\n", "        /* version follows the resource session */\n")
+    change(assets.with_name("server_terrain.rs"), "use crate::{\n    blocks::BlockFacts,",
+           "#[cfg(test)]\nuse horizon_world::DATA_VERSION;\nuse crate::{\n    blocks::BlockFacts,")
+    change(session, "#[cfg(test)]\nmod tests {", """#[cfg(test)]
+#[test]
+fn simultaneous_resource_versions() {
+    use crate::shape::{Tables, movement_nbt, block_properties_nbt};
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for version in [5023_i32, 5141] {
+            let barrier = &barrier;
+            scope.spawn(move || {
+                let jar = Path::new("client.jar");
+                let session = Session::for_game(jar, version);
+                session.enter(|| {
+                    barrier.wait();
+                    let tables = Tables { blocks: vec![] };
+                    for bytes in [movement_nbt(&tables), block_properties_nbt(&tables)] {
+                        let mut expected = b"DataVersion".to_vec();
+                        expected.extend(version.to_be_bytes());
+                        assert!(bytes.windows(expected.len()).any(|v| v == expected));
+                    }
+                    Session::new(jar).enter(|| assert_eq!(Session::data_version(), 5023));
+                    assert_eq!(Session::data_version(), version);
+                });
+                assert_eq!(Session::data_version(), 5023);
+            });
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {""")
+    # Invalidate old shared-host caches whose manifest was correct but whose
+    # individual tables could still be stamped with the other game's version.
+    change(device, '        "minecraft": game,\n        "data_version": data_version,',
+           '        "minecraft": game,\n        "data_version": data_version,\n        "nclr_table_schema": 1,')

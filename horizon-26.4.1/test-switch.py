@@ -113,6 +113,13 @@ int main(int argc, char **argv) {
             NSDictionary *resource = @{@"minecraft":v, @"data_version":[v isEqual:@"26.3"] ? @5023 : @5141};
             NSString *manifest = [testRoot() stringByAppendingPathComponent:@"horizon-resources.json"];
             assert([[NSJSONSerialization dataWithJSONObject:resource options:0 error:nil] writeToFile:manifest atomically:YES]);
+#if NCLR_SINGLE_CORE
+            assert(!NCLRResourcesMatch(testRoot(),v));
+            NSMutableDictionary *fresh = [resource mutableCopy];
+            fresh[@"schema"] = @7;
+            fresh[@"nclr_table_schema"] = @1;
+            assert([[NSJSONSerialization dataWithJSONObject:fresh options:0 error:nil] writeToFile:manifest atomically:YES]);
+#endif
             assert(NCLRResourcesMatch(testRoot(),v));
             assert(!NCLRResourcesMatch(testRoot(),[v isEqual:@"26.3"] ? @"26.4.1" : @"26.3"));
             assert(!NCLRValidProfile(data,[v isEqual:@"26.3"]?@"26.4.1":@"26.3"));

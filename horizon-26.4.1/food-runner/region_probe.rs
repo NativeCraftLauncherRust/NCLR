@@ -158,6 +158,19 @@ fn check_upgrade(target: i32) {
 
 pub fn check(protocol: i32, dir: &Path) {
     let target = crate::baseline_rules::save_target(horizon_world::datafix::CURRENT);
+    for version in [5023, 5141] {
+        let catalog = serde_json::json!({"data_version": version, "types": []});
+        let damage = horizon_world::damage_source::Catalog::from_json(&catalog, &serde_json::json!({}));
+        assert_eq!(damage.is_ok(), version == target);
+        let registry = Tag::compound([
+            ("DataVersion", Tag::Int(version)),
+            ("states", Tag::List(vec![Tag::compound([("id", Tag::String("minecraft:air".into()))])].into())),
+            ("defaults", Tag::compound([("minecraft:air", Tag::Int(0))])),
+        ]);
+        let blocks = horizon_world::registry::BlockRegistry::from_nbt(&registry);
+        assert_eq!(blocks.is_ok(), version == target);
+    }
+    println!("PASS session registry and damage catalog isolation {protocol}");
     assert_eq!(target, if protocol == 777 { 5023 } else { 5141 });
     assert_eq!(horizon_world::save_session::version(), target);
     assert_eq!(horizon_world::save_session::last_stack_fixer(), if protocol == 777 { 5016 } else { 5125 });
