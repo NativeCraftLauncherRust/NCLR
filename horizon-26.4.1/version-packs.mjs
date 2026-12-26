@@ -85,11 +85,14 @@ function check(envelope, key) {
 // NCD1: copy a full aligned 64 KiB block (1,index), or append literal
 // bytes (0,length,data). Both integers are unsigned big-endian.
 const block = 65536;
+// Small engine packages cannot reuse even one full NCD1 block.
 function delta(base, target) {
+    const compact = target.length <= 65536 && base.length <= 65536;
+    const block = compact ? 128 : 65536;
     const blocks = new Map();
     for (let i = 0; i + block <= base.length; i += block)
         blocks.set(digest(base.subarray(i, i + block)), i / block);
-    const parts = [Buffer.from("NCD1")];
+    const parts = [Buffer.from(compact ? "NCD2" : "NCD1")];
     for (let i = 0; i < target.length; i += block) {
         const bytes = target.subarray(i, i + block);
         const index = bytes.length === block ? blocks.get(digest(bytes)) : undefined;
@@ -107,7 +110,9 @@ function applyDelta(base, patch, release) {
         assert.equal(digest(patch), release.delta.sha256);
         assert.equal(digest(base), release.delta.base);
     }
-    assert.equal(patch.subarray(0,4).toString(), "NCD1");
+    const magic = patch.subarray(0,4).toString();
+    assert(magic === "NCD1" || (magic === "NCD2" && release.size <= 65536 && base.length <= 65536));
+    const block = magic === "NCD2" ? 128 : 65536;
     const parts = [];
     let size = 0;
     for (let i = 4; i < patch.length;) {
@@ -130,7 +135,7 @@ function applyDelta(base, patch, release) {
     return bytes;
 }
 function publishDelta(dest, previous, release, target) {
-    if (!previous || previous.sha256 === release.sha256 || target.length <= block) return;
+    if (!previous || previous.sha256 === release.sha256 || target.length <= 128) return;
     const path = [".nclr", ".hmod"].map(ext => join(dest, previous.sha256 + ext)).find(existsSync);
     if (!path) return;
     const base = readFileSync(path);
@@ -403,6 +408,16 @@ if (args[0] === "--self-test") {
     assert.notEqual(digest(bytes.subarray(1)), r.sha256);
     const old = Buffer.concat([Buffer.alloc(block,1),Buffer.alloc(block,2)]);
     const updated = Buffer.concat([old.subarray(block),Buffer.alloc(block,3),old.subarray(0,block),bytes.subarray(0,113)]);
+    const small = Buffer.alloc(2626, 1);
+    const changed = Buffer.from(small);
+    changed[300] = 2;
+    const compact = delta(small, changed);
+    assert.equal(compact.subarray(0,4).toString(), "NCD2");
+    assert(compact.length < changed.length / 2);
+    const compactMeta = {size:changed.length,sha256:digest(changed)};
+    assert.deepEqual(applyDelta(small, compact, compactMeta), changed);
+    assert.throws(() => applyDelta(small, compact.subarray(0,-1), compactMeta));
+    assert.throws(() => applyDelta(small, compact, {...compactMeta,size:65537}));
     const patch = delta(old, updated);
     const meta = {size:updated.length,sha256:digest(updated)};
     assert(patch.length < updated.length / 2);

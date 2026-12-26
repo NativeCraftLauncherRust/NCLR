@@ -67,6 +67,36 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
             pairs.extend([core+"-r"+str(revision),str(path)])
         return cli(str(revision),"test.pem","repo",*pairs,mapping=mapping,reject=reject)
 
+    if len(sys.argv) > 2:
+        candidates = Path(sys.argv[2]).resolve()
+        for rev in (1, 2):
+            args = []
+            for core in cores:
+                src = candidates / (core + ".nclr")
+                if rev == 2:
+                    dst = root / (core + "-update.nclr")
+                    with ZipFile(src) as archive, ZipFile(dst, "w") as out:
+                        for name in archive.namelist():
+                            data = archive.read(name)
+                            if name == "nclr-engine.json":
+                                doc = json.loads(data)
+                                doc["ingress"]["overdue_ms"] += 1
+                                data = json.dumps(doc, sort_keys=True).encode()
+                            out.writestr(ZipInfo(name), data)
+                    src = dst
+                args.extend([core+"-r"+str(rev), str(src)])
+            cli(str(rev),"test.pem","small",*args,mapping={c+"-r2":c+"-r1" for c in cores} if rev==2 else {})
+            rows = releases("small")
+            if rev == 1:
+                original = rows
+                cli("--export-site","small","small-site")
+            else:
+                for row in rows:
+                    patch = root/"small"/(row["delta"]["sha256"]+".ncd")
+                    assert patch.read_bytes().startswith(b"NCD2")
+                    print(row["core"], patch.stat().st_size, "of", row["size"])
+        cli("--restore","small-site","small-back","3","test.pem")
+        assert releases("small-back") == original
     publish(1)
     first = releases("repo")
     cli("--export-site","repo","snapshot")

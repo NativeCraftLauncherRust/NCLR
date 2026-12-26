@@ -273,8 +273,13 @@ final class NCLRVersionPacks: NSObject {
     private static func applyDelta(_ patch: Data, base: Data, release: Release) throws -> Data {
         guard let descriptor = release.delta, patch.count == descriptor.size,
               digest(patch) == descriptor.sha256, digest(base) == descriptor.base,
-              patch.starts(with: "NCD1".utf8) else { throw Failure.invalid }
-        let block = 65536
+              patch.count >= 4 else { throw Failure.invalid }
+        let block: Int
+        if patch.starts(with: "NCD1".utf8) {
+            block = 65536
+        } else if patch.starts(with: "NCD2".utf8), release.size <= 65536, base.count <= 65536 {
+            block = 128
+        } else { throw Failure.invalid }
         var result = Data()
         result.reserveCapacity(release.size)
         var i = 4
