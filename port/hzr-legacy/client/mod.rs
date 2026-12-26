@@ -84,8 +84,8 @@ fn choose(
     probe: impl FnOnce() -> Option<i32>,
 ) -> Result<i32, &'static str> {
     let session = network_session();
-    // Only use profiles backed by an installed adapter. Local and friend
-    // transports bypass this selector and retain their native protocol.
+    // Only use profiles backed by an installed adapter. Local pipes use the
+    // native protocol and invite tunnels follow the selected pack.
     let fallback = if supported(session.1) { session.1 } else { NATIVE };
     if !enabled {
         return Ok(fallback);
@@ -109,7 +109,7 @@ pub(crate) fn resolve(
     transfer: bool,
 ) -> Result<i32, &'static str> {
     if address.starts_with(crate::net::FRIEND) {
-        return Ok(NATIVE);
+        return Ok(network_session().1);
     }
     let protocol = choose(crate::net::older_servers_enabled(), manual, || {
         if let Some(p) = reported(address) {

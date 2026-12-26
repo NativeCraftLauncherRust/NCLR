@@ -1,5 +1,7 @@
 #[path = "../pack_login.rs"]
 mod pack_login;
+#[path = "../shared-core/peer_protocol.rs"]
+mod peer_protocol;
 use horizon_protocol::{
     PROTOCOL_VERSION,
     connection::Connection,
@@ -11,15 +13,27 @@ use std::{
 };
 
 pub fn roundtrip(selected: i32, expected: i32, aliases: bool) {
+    let (active, game) = crate::baseline_rules::game_identity();
+    assert_eq!(active, selected);
+    assert_eq!(game, if selected == 777 { "26.3" } else { "26.4.1" });
+    let other = if selected == 777 { 779 } else { 777 };
+    assert!(peer_protocol::native_connection(active, 779, true));
+    assert!(!peer_protocol::native_connection(active, other, false));
+    assert!(peer_protocol::client_adapter(active, other, false).is_none());
+    assert_eq!(peer_protocol::shown(active, other, false), active);
+    assert_eq!(peer_protocol::shown(active, 777, true), 777);
+    assert_eq!(peer_protocol::shown(active, 779, true), active);
+    assert!(peer_protocol::client_adapter(active, 765, true).is_none());
     for compressed in [false, true] {
-        connection(selected, expected, compressed, aliases);
+        connection(selected, expected, compressed, aliases, false);
+        connection(selected, expected, compressed, aliases, true);
     }
     println!(
-        "PASS TCP pack {expected} login/registry(aliases={aliases})/play with and without compression"
+        "PASS TCP independent and hosted pack {expected} login/registry(aliases={aliases})/play with and without compression"
     );
 }
 
-fn connection(selected: i32, expected: i32, compressed: bool, aliases: bool) {
+fn connection(selected: i32, expected: i32, compressed: bool, aliases: bool, hosted: bool) {
     assert_eq!(PROTOCOL_VERSION, 779);
     assert_eq!(selected, expected);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -47,6 +61,14 @@ fn connection(selected: i32, expected: i32, compressed: bool, aliases: bool) {
     let hello = handshake::decode_intention(id, &bytes, 255).unwrap();
     assert_eq!((hello.protocol, hello.intent), (expected, handshake::LOGIN));
 
+    if hosted {
+        if let Some(adapter) = peer_protocol::client_adapter(selected, hello.protocol, false) {
+            peer.serve_older(adapter);
+        } else {
+            assert!(peer_protocol::native_connection(selected, hello.protocol, peer.is_memory()));
+        }
+        assert_eq!(peer.session_protocol(), selected);
+    }
     let name = "PackProbe";
     client
         .send(
@@ -92,7 +114,7 @@ fn connection(selected: i32, expected: i32, compressed: bool, aliases: bool) {
     finish.extend(name.as_bytes());
     finish.push(0);
     finish.extend(123u128.to_be_bytes());
-    if expected == 779 {
+    if hosted || expected == 779 {
         finish.push(options);
     }
     peer.send(&finish).unwrap();
@@ -146,7 +168,7 @@ fn connection(selected: i32, expected: i32, compressed: bool, aliases: bool) {
     assert_eq!(peer.recv().unwrap(), (3, vec![]));
 
     let nonce = -0x102030405060708i64;
-    let mut packet = vec![if expected == 777 { 45 } else { 46 }];
+    let mut packet = vec![if !hosted && expected == 777 { 45 } else { 46 }];
     packet.extend(nonce.to_be_bytes());
     peer.send(&packet).unwrap();
     let (id, bytes) = client.recv().unwrap();

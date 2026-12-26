@@ -83,3 +83,38 @@ pub fn root() -> Option<PathBuf> {
 """ + source[end:]
             cache.write_bytes(source.encode())
         change("chunk_ref_net.rs", "Store::open(root, &s.address", "Store::open(&root, &s.address")
+        shutil.copyfile(Path(__file__).parent / "shared-core/peer_protocol.rs", client / "lan/peer_protocol.rs")
+        rules = "crate::hunger::baseline_rules::"
+        active = rules + "network_session().1"
+        name = rules + "game_identity().1"
+        change("net.rs", """    hzr_p2p::Version { wire: 1, protocol: PROTOCOL_VERSION,
+        game: horizon_protocol::GAME_VERSION.to_owned(), required }""",
+               """    let (protocol, game) = crate::hunger::baseline_rules::game_identity();
+    hzr_p2p::Version { wire: 1, protocol, game: game.to_owned(), required }""")
+        change("net.rs", "if local.is_some() || address.starts_with(FRIEND) {\n        PROTOCOL_VERSION",
+               "if local.is_some() {\n        PROTOCOL_VERSION\n    } else if address.starts_with(FRIEND) {\n        " + active)
+        change("net.rs", "protocol: PROTOCOL_VERSION,\n            host: format!(\"{host}{query}\"),",
+               "protocol: " + active + ",\n            host: format!(\"{host}{query}\"),")
+        change("lan/mod.rs", "pub mod abilities;", "mod peer_protocol;\npub mod abilities;")
+        change("lan/mod.rs", "self.status_json_for(PROTOCOL_VERSION)", f"self.status_json_for({active})")
+        change("lan/mod.rs", "Json::String(GAME_VERSION.to_owned())", f"Json::String({name}.to_owned())")
+        change("lan/mod.rs", "    GAME_VERSION, PROTOCOL_VERSION, crypto::uuid_string,",
+               "    crypto::uuid_string,")
+        change("lan/conn.rs", "use horizon_protocol::{\n    PROTOCOL_VERSION,\n    connection::{ConnWriter,",
+               "#[cfg(test)]\nuse horizon_protocol::PROTOCOL_VERSION;\nuse horizon_protocol::{\n    connection::{ConnWriter,")
+        change("lan/conn.rs", """    use horizon_protocol::adapter::ServerVersion;
+    let version = ServerVersion::from_protocol(protocol)?;
+    (shared.config.accept_older_clients
+        && version.at_most(ServerVersion::V26_4)
+        && !version.at_most(ServerVersion::V1_20_3))
+    .then_some(version)""",
+               f"    super::peer_protocol::client_adapter({active}, protocol, shared.config.accept_older_clients)")
+        change("lan/conn.rs", "else if intention.protocol != PROTOCOL_VERSION {",
+               f"else if !super::peer_protocol::native_connection({active}, intention.protocol, c.is_memory()) {{")
+        change("lan/conn.rs", "                    horizon_protocol::GAME_VERSION\n",
+               f"                    {name}\n")
+        change("lan/conn.rs", """                let shown = match older_client(shared, protocol) {
+                    Some(_) => protocol,
+                    None => PROTOCOL_VERSION,
+                };""",
+               f"                let shown = super::peer_protocol::shown({active}, protocol, shared.config.accept_older_clients);")
