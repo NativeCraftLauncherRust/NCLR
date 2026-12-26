@@ -91,4 +91,9 @@ assert '!NCLRGameSessions[0] && !NCLRGameSessions[1] &&' in source
 assert source.index('@implementation NCLRGameLaunchCoordinator') < source.index(
     'atomic_store(&NCLRSharedSelected, true)') < source.index('NCLRActiveGame = cadence;')
 assert 'nclr_shared_candidate(loading.runtimePath.lastPathComponent.UTF8String)' in source
+for token in ('canBindExistingVersion:', 'bindExistingVersion:', 'toPackHash:',
+              'verifiedPath:hash hostABI:hostABI', '使用旧实例', '新建独立实例'):
+    if token not in source:
+        raise SystemExit(f'Missing legacy instance binding guard: {token}')
+assert 'nclr_pack_binding_allowed(' in source and 'nclr_pack_hash_valid(' in source
 print('Checked deferred shared execution and pinned catalog routing (static)')

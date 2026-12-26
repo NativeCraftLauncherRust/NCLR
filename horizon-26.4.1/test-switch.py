@@ -26,6 +26,10 @@ instances = (
 @property(nonatomic, copy) NSString *packPreviousID;
 - (BOOL)selectVersion:(NCLRVersion *)version;
 - (BOOL)persistInstances;
+- (BOOL)ownsInstanceDirectory:(NCLRVersion *)version;
+- (BOOL)canBindExistingVersion:(NCLRVersion *)version;
+- (BOOL)bindExistingVersion:(NCLRVersion *)version toPackHash:(NSString *)hash;
+- (BOOL)prepareDirectoryForVersion:(NCLRVersion *)version;
 @end
 @implementation NCLRStore
 """
@@ -275,7 +279,7 @@ with tempfile.TemporaryDirectory() as tmp:
 void NCLRAssemblyProgress(int,int);
 int32_t nclr_glass_frame(const uint8_t *,size_t);
 int32_t nclr_present_mod_panel(const uint8_t *,size_t,const uint8_t *,size_t);
-uint32_t nclr_run_baseline_264_abi(void){return 20;}
+uint32_t nclr_run_baseline_264_abi(void){return 21;}
 int32_t nclr_run_baseline_264_catalog(const char *p,int32_t w,const char *m){return w;}
 void nclr_run_baseline_264(void){}
 void nclr_run_baseline_264_verified(void){}
