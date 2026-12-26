@@ -28596,10 +28596,10 @@ index 799fe68cab00154e07694114e0ef08007f56ba5d..7d179ec888239d0f2bd418304520dea1
 +}
 diff --git a/crates/horizon-client-render/src/touch/touchpad.rs b/crates/horizon-client-render/src/touch/touchpad.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..92f5de5731862d609f4889cf3bf538ccc511ad2c
+index 0000000000000000000000000000000000000000..9f68d2b679cd46e636f4ac614e513a3b5cabada3
 --- /dev/null
 +++ b/crates/horizon-client-render/src/touch/touchpad.rs
-@@ -0,0 +1,2550 @@
+@@ -0,0 +1,2588 @@
 +//! NCLR's versioned iOS touchpad profile, shared by drawing and hit testing.
 +use super::{Control, DOUBLE_TAP, DRAG_SLOP, HOLD_DELAY, Placement, TouchControls, layout};
 +use super::layout::Settings;
@@ -29289,7 +29289,7 @@ index 0000000000000000000000000000000000000000..92f5de5731862d609f4889cf3bf538cc
 +    ComboPress(Input),
 +    Release(Input),
 +    Click(Input),
-+    // Combo modifiers also participate in the game's live modifier word.
++    // Standalone and chord modifiers participate in the game's live modifier word.
 +    Modifier(KeyCode, bool),
 +}
 +
@@ -29391,14 +29391,20 @@ index 0000000000000000000000000000000000000000..92f5de5731862d609f4889cf3bf538cc
 +        })
 +    }
 +
-+    fn combo_modifier_held(&self, input: Input) -> bool {
-+        self.holds().any(|binding| {
-+            matches!(binding, Binding::Combo(inputs) if inputs.contains(&input))
-+        })
-+    }
-+
 +    fn press(&self, binding: &Binding, hold: bool) -> Vec<Edge> {
 +        let inputs = match binding {
++            Binding::Single(Input::Key(key)) if Input::Key(*key).is_modifier() => {
++                // The virtual cursor reads the live modifier state on mouse down.
++                let input = Input::Key(*key);
++                if self.held(input) {
++                    return Vec::new();
++                }
++                return if hold {
++                    vec![Edge::Modifier(*key, true), Edge::Press(input)]
++                } else {
++                    vec![Edge::Modifier(*key, true), Edge::Click(input), Edge::Modifier(*key, false)]
++                };
++            }
 +            Binding::Single(input) => {
 +                return if !hold {
 +                    vec![Edge::Click(*input)]
@@ -29414,7 +29420,7 @@ index 0000000000000000000000000000000000000000..92f5de5731862d609f4889cf3bf538cc
 +        for &input in inputs.iter().filter(|&&input| input != Input::Keyboard) {
 +            if let Input::Key(key) = input
 +                && input.is_modifier()
-+                && !self.combo_modifier_held(input)
++                && !self.held(input)
 +            {
 +                edges.push(Edge::Modifier(key, true));
 +            }
@@ -29435,7 +29441,6 @@ index 0000000000000000000000000000000000000000..92f5de5731862d609f4889cf3bf538cc
 +
 +    fn release_holds(&self, bindings: &[Binding]) -> Vec<Edge> {
 +        let mut released = HashSet::new();
-+        let mut modifiers = HashSet::new();
 +        let mut edges = Vec::new();
 +        for binding in bindings {
 +            for &input in binding.inputs().iter().rev() {
@@ -29444,14 +29449,9 @@ index 0000000000000000000000000000000000000000..92f5de5731862d609f4889cf3bf538cc
 +                }
 +                if released.insert(input) && !self.held(input) {
 +                    edges.push(Edge::Release(input));
-+                }
-+                if let Binding::Combo(_) = binding
-+                    && let Input::Key(key) = input
-+                    && input.is_modifier()
-+                    && modifiers.insert(key)
-+                    && !self.combo_modifier_held(input)
-+                {
-+                    edges.push(Edge::Modifier(key, false));
++                    if let Input::Key(key) = input && input.is_modifier() {
++                        edges.push(Edge::Modifier(key, false));
++                    }
 +                }
 +            }
 +        }
@@ -30757,6 +30757,44 @@ index 0000000000000000000000000000000000000000..92f5de5731862d609f4889cf3bf538cc
 +            controls.keyboard_rect(390.0, 844.0, Some([0.08, 0.12])),
 +            controls.keyboard_rect(390.0, 844.0, None)
 +        );
++    }
++
++    #[test]
++    fn shift_stays_live_for_pointer_click_until_the_last_release() {
++        let mut contacts = Contacts::default();
++        let key = KeyCode::ShiftLeft;
++        let shift = Input::Key(key);
++        let single = Binding::Single(shift);
++        let mouse = Input::Mouse(MouseButton::Left);
++        let chord = Binding::Combo(Arc::from([shift, mouse]));
++        let button = ButtonId::Builtin(Control::Move);
++        assert_eq!(contacts.press(&single, true), [Edge::Modifier(key, true), Edge::Press(shift)]);
++        contacts.latched.insert(button, (single.clone(), [0.0; 2]));
++        assert_eq!(contacts.press(&chord, true), [Edge::ComboPress(mouse)]);
++        assert_eq!(contacts.release_holds(&[chord.clone()]), [Edge::Release(mouse)]);
++        contacts.latched.insert(button, (chord.clone(), [0.0; 2]));
++        assert!(contacts.release_holds(&[single.clone()]).is_empty());
++        contacts.latched.clear();
++        assert_eq!(contacts.release_holds(&[single, chord]), [
++            Edge::Release(mouse), Edge::Release(shift), Edge::Modifier(key, false),
++        ]);
++    }
++
++    #[test]
++    fn standalone_modifiers_pair_down_and_up_even_for_repeat() {
++        let contacts = Contacts::default();
++        for key in [
++            KeyCode::ShiftLeft, KeyCode::ShiftRight, KeyCode::ControlLeft, KeyCode::ControlRight,
++            KeyCode::AltLeft, KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight,
++        ] {
++            let input = Input::Key(key);
++            let binding = Binding::Single(input);
++            assert_eq!(contacts.press(&binding, true), [Edge::Modifier(key, true), Edge::Press(input)]);
++            assert_eq!(contacts.press(&binding, false), [
++                Edge::Modifier(key, true), Edge::Click(input), Edge::Modifier(key, false),
++            ]);
++            assert_eq!(contacts.release_holds(&[binding]), [Edge::Release(input), Edge::Modifier(key, false)]);
++        }
 +    }
 +
 +    #[test]

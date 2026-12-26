@@ -60,6 +60,14 @@
              return false;
          }
          let size = self
+@@ -5553,6 +5551,7 @@
+             winit::event::TouchPhase::Cancelled => ios_menu_pointer::Phase::Cancel,
+         };
+         self.sync_ios_menu_pointer_pair();
++        self.ios_menu_pointer.buttons_hidden = !self.ios_menu_pointer_buttons_shown();
+         let actions = self.ios_menu_pointer.event(
+             touch.id as u64,
+             phase,
 --- a/crates/horizon-client/src/ios_menu_pointer.rs
 +++ b/crates/horizon-client/src/ios_menu_pointer.rs
 @@ -29,6 +29,7 @@
@@ -70,10 +78,11 @@
  }
  /// A finger resting on the grip above the pair: it moves the pair only after resting for
  /// [`GRIP_HOLD`]; a tap, or a finger sweeping across it, moves nothing.
-@@ -66,6 +67,11 @@
+@@ -66,6 +67,12 @@
      owner: Option<u64>,
      secondary: Option<u64>,
      scrolling: bool,
++    pub buttons_hidden: bool,
 +    // Lock to the first deliberate vertical motion, so two moving fingers
 +    // produce one wheel stream regardless of touch delivery order.
 +    wheel_owner: Option<u64>,
@@ -82,7 +91,22 @@
      /// At most one finger grips the pair: another finger on the grip is swallowed.
      grip: Option<Grip>,
      /// Where the player left the pair: fractions of the screen, `None` for the default place.
-@@ -181,6 +187,7 @@
+@@ -167,8 +174,12 @@
+         Geometry {
+             lmb,
+             rmb,
+-            // No grip strip: the pair stays where it is (empty rect, never hit).
+-            grip: [0.0; 4],
++            // Independently positioned buttons have no shared origin to move.
++            grip: if self.l_centre.is_none() && self.r_centre.is_none() {
++                [x, y - GRIP_ABOVE, pair_width(size, scale), GRIP_HEIGHT]
++            } else {
++                [0.0; 4]
++            },
+         }
+     }
+     /// The LMB and RMB as they are drawn, left to right.
+@@ -181,10 +192,12 @@
              .contacts
              .values()
              .filter_map(|c| c.button)
@@ -90,7 +114,13 @@
              .map(|b| Action::Button(b, false))
              .collect();
          // A screen change drops the contact state, never the place the player put the pair.
-@@ -217,6 +224,7 @@
+-        let offset = self.offset;
++        // A context switch cancels a drag before it can emit Save.
++        let offset = self.grip.as_ref().map_or(self.offset, |grip| grip.origin_offset);
+         let centres = [self.l_centre, self.r_centre];
+         let scale = self.scale;
+         *self = Self::default();
+@@ -217,6 +230,7 @@
                  dragged: true,
                  button: None,
                  right_sent: true,
@@ -98,17 +128,23 @@
              },
          );
      }
-@@ -308,6 +316,7 @@
+@@ -308,8 +322,9 @@
              if self.owns(id) {
                  return output;
              }
 +            let previous = self.last_tap.take();
              let geometry = self.geometry(size);
-             if Self::contains(geometry.grip, point) {
+-            if Self::contains(geometry.grip, point) {
++            if !self.buttons_hidden && Self::contains(geometry.grip, point) {
                  if self.grip.is_some() {
-@@ -330,7 +339,16 @@
+                     // One grip at a time: the second finger holds nothing and says nothing.
+                     self.swallow(id, point, now);
+@@ -328,9 +343,18 @@
+             }
+             let button = [geometry.lmb, geometry.rmb]
                  .iter()
-                 .position(|rect| Self::contains(*rect, point))
+-                .position(|rect| Self::contains(*rect, point))
++                .position(|rect| !self.buttons_hidden && Self::contains(*rect, point))
                  .map(|b| b as u8);
 +            let mut dragged = false;
 +            let mut second_tap = false;
@@ -123,7 +159,7 @@
                  if self
                      .contacts
                      .values()
-@@ -342,11 +360,22 @@
+@@ -342,11 +366,22 @@
                  output.push(Action::Button(button, true));
              } else if self.owner.is_none() && !self.scrolling {
                  self.owner = Some(id);
@@ -147,7 +183,7 @@
                  }
              }
              self.contacts.insert(
-@@ -355,9 +384,10 @@
+@@ -355,9 +390,10 @@
                      point,
                      origin: point,
                      since: now,
@@ -159,7 +195,7 @@
                  },
              );
              return output;
-@@ -365,17 +395,29 @@
+@@ -365,17 +401,29 @@
          let Some(contact) = self.contacts.get_mut(&id) else {
              return output;
          };
@@ -199,7 +235,7 @@
                  let speed = if speed.is_finite() {
                      speed.clamp(0.5, 10.0)
                  } else {
-@@ -386,9 +428,14 @@
+@@ -386,9 +434,14 @@
                      (cursor[1] + delta[1] * speed).clamp(0.0, (size[1] - 1.0).max(0.0)),
                  ]));
              }
@@ -215,7 +251,7 @@
              output.push(Action::Button(button, false));
          } else if matches!(phase, Phase::End)
              && self.owner == Some(id)
-@@ -396,20 +443,24 @@
+@@ -396,20 +449,24 @@
              && !contact.dragged
              && !contact.right_sent
          {
@@ -248,7 +284,7 @@
          }
          output
      }
-@@ -420,6 +471,13 @@
+@@ -420,6 +477,13 @@
          let Some(contact) = self.owner.and_then(|key| self.contacts.get_mut(&key)) else {
              return Vec::new();
          };
@@ -262,7 +298,49 @@
          if contact.button.is_none()
              && !contact.dragged
              && !contact.right_sent
-@@ -635,3 +693,121 @@
+@@ -625,6 +689,41 @@
+         assert!(!p.active());
+     }
+     #[test]
++    fn hidden_buttons_and_grip_leave_taps_to_the_cursor() {
++        let mut p = Pointer::default();
++        p.buttons_hidden = true;
++        let now = Instant::now();
++        for (id, point) in [(1, grip_point(&p)), (2, lmb_point(&p))] {
++            assert!(event(&mut p, id, Phase::Start, point, now).is_empty());
++            assert_eq!(event(&mut p, id, Phase::End, point, now),
++                [Action::Button(0, true), Action::Button(0, false)]);
++        }
++    }
++
++    #[test]
++    fn resetting_mid_drag_restores_the_saved_position() {
++        let now = Instant::now();
++        let mut p = Pointer::with_offset(Some([0.5, 0.4]));
++        let grip = grip_point(&p);
++        let saved = p.offset();
++        event(&mut p, 1, Phase::Start, grip, now);
++        event(&mut p, 1, Phase::Move, [grip[0] - 30.0, grip[1]], now + GRIP_HOLD);
++        assert_ne!(p.offset(), saved);
++        assert!(p.reset().is_empty());
++        assert_eq!(p.offset(), saved);
++        assert!(!p.active());
++    }
++
++    #[test]
++    fn independently_placed_buttons_have_no_invisible_grip() {
++        let mut p = Pointer::default();
++        p.set_centres([Some([0.2, 0.3]), None]);
++        let geometry = p.geometry([300.0, 200.0]);
++        assert_eq!(geometry.grip, [0.0; 4]);
++        assert!(!Pointer::contains(geometry.grip, [0.0; 2]));
++    }
++
++    #[test]
+     fn a_saved_place_keeps_the_pair_on_screen() {
+         let mut p = Pointer::default();
+         p.set_offset(Some([9.0, -9.0]));
+@@ -635,3 +734,121 @@
          assert!(geometry.grip[1] >= 0.0);
      }
  }
@@ -384,3 +462,21 @@
 +        assert!(p.reset().is_empty());
 +    }
 +}
+--- a/crates/horizon-client/src/game/interface/hud.rs
++++ b/crates/horizon-client/src/game/interface/hud.rs
+@@ -90,6 +90,15 @@
+             let geometry = self
+                 .ios_menu_pointer
+                 .geometry([batch.width, batch.height]);
++            let [gx, gy, gw, gh] = geometry.grip;
++            if gw > 0.0 && gh > 0.0 {
++                use horizon_client_render::hud::rgba;
++                let width = gw.min(24.0);
++                let x = gx + (gw - width) * 0.5;
++                let y = gy + gh * 0.5;
++                batch.fill(&self.gui.atlas, x - 1.0, y - 2.0, width + 2.0, 5.0, rgba(0, 0, 0, 150));
++                batch.fill(&self.gui.atlas, x, y - 1.0, width, 3.0, rgba(255, 255, 255, 210));
++            }
+             for (index, [x, y, w, h]) in [geometry.lmb, geometry.rmb].into_iter().enumerate() {
+                 let label = if index == 0 { "L" } else { "R" };
+                 if self.touch.uses_launcher_keypad() {
