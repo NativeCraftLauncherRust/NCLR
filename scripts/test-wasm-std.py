@@ -200,6 +200,7 @@ def check_preparation():
             paths.extend(p for p in (horizon / relative).rglob('*') if p.is_file())
         # Compare every patched integration point as well as the copied modules.
         reverse_patches = (
+            'nclr-lan-online-mode-api',
             'fabric-state-26-3',
             'nclr-mod-parity',
             'nclr-stack-size-past-99-api',

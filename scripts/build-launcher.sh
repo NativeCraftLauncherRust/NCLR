@@ -109,6 +109,7 @@ sources = [
     root / "patches/nclr-structure-bounds-api.patch",
     root / "patches/nclr-client-seed-api.patch",
     root / "patches/nclr-spawn-chunk-range-api.patch",
+    root / "patches/nclr-lan-online-mode-api.patch",
     root / "patches/nclr-tweakeroo-render-apis.patch",
     root / "patches/nclr-tweakeroo-tick-chat-apis.patch",
     root / "patches/nclr-tweakeroo-creative-flat-apis.patch",

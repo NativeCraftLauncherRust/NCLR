@@ -190,6 +190,7 @@ overlays=(
     nclr-stack-size-past-99-api
     nclr-mod-parity
     fabric-state-26-3
+    nclr-lan-online-mode-api
 )
 patches=()
 for overlay in "${overlays[@]}"; do

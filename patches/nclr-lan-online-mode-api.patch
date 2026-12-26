@@ -1,0 +1,271 @@
+diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+index 768ae67b..00cb2bd8 100644
+--- a/abi/nclr-wire-contract.json
++++ b/abi/nclr-wire-contract.json
+@@ -58,7 +58,7 @@
+     "crates/horizon-mod-api-gen/src/surface/wire_forms.rs": "c657e56ec23889c4d1ecdcfd4aa2dbcf7a3319d140cca2b4482787056c062ae6",
+     "crates/horizon-mod-api-gen/src/wire/append.rs": "699b60fbf2231b7a182f0ee27b6a17ac7a1854d07403e321ef5aad1c0423d2d0",
+     "crates/horizon-mod-api-gen/src/wire/borrowed.rs": "886d570ad909aad2e890d4d52c82147e63919aeda2a0e142ac7b29bc0578fcca",
+-    "crates/horizon-mod-api-gen/src/wire/calls.rs": "63602d4fa6cb08aa4289bdfd2814472ec9f9c24040bdd20fd8433c547a7ecf4e",
++    "crates/horizon-mod-api-gen/src/wire/calls.rs": "e46b6a02b0f9c728a7151e607f83c1734f7a5d71ceb30e501da2dc9fd710f530",
+     "crates/horizon-mod-api-gen/src/wire/host.rs": "ac7c43cd1d43218bf610396c069a7850c2833fca1cf230bb98991192356151fb",
+     "abi/nclr-call-adapters.json": "30c293fb450132417cd35946ce98937b3b9ee9a18603da3611458741df71096e",
+     "crates/horizon-mod-wasm/src/calls.rs": "9cd315c892569e0cd09680169c0b218a558dd53ea77a7fa0795e4b3f641d090a",
+@@ -1757,9 +1757,10 @@
+     "crates/horizon-client/src/game/modding/native_config_files.rs": "7e08c524b51717dc081dd504e89b54e11f3bcb3cdbb1716eb8e3e90d061865e0",
+     "crates/horizon-client/src/game/modding/native_mod_events.rs": "1949d6ac28ff67b4f32186a7bf20dbe0afc56429abcfa9ea07bff4a46cdb819d",
+     "crates/horizon-client/src/game/modding/native_client_session.rs": "0fee8ce765e5cc5713936276f12eb2366041b53b706ef8c426f58fdc4a8ee33c",
+-    "crates/horizon-client/src/game/native_hooks/mod_event.rs": "5a4271eb7212d69987672dad5e602c2cd7d9ced286c68a1f0af83ba8523d0243"
++    "crates/horizon-client/src/game/native_hooks/mod_event.rs": "5a4271eb7212d69987672dad5e602c2cd7d9ced286c68a1f0af83ba8523d0243",
++    "crates/horizon-mod-vocab/src/host/nclr_lan.rs": "a3fc54ddeef607a86c2dfab7d4414a17ddeb2b291573329a2a45e07fbd54cfee"
+   },
+-  "generated_host_sha256": "825855ae282bcea9b9bbcf7ca86a00ef92ebe48fcba6b33a91c59f33820c2085",
++  "generated_host_sha256": "7de8efb0c96cf17e3e8091e13ac4a02c80d4b9e0529df21c76b31601fb221f1e",
+   "imports": [
+     {
+       "id": 0,
+@@ -12290,6 +12291,16 @@
+       "id": 2105,
+       "owner": "ClientHost",
+       "method": "read_global_model_file"
++    },
++    {
++      "id": 2106,
++      "owner": "ServerHost",
++      "method": "nclr_lan_online_mode"
++    },
++    {
++      "id": 2107,
++      "owner": "ServerHost",
++      "method": "nclr_lan_set_online_mode"
+     }
+   ],
+   "exports": [
+@@ -17540,6 +17551,7 @@
+     "can_eat": "omit can_always_eat and preserve its native value on return",
+     "shared_callbacks_verified": 598,
+     "upstream_87f37a": "source hashes and generated host refreshed for the 87f37a port; legacy imports/exports IDs and the screen_view/can_eat projections are unchanged",
+-    "upstream_2da1c007": "source hashes, generated host and imports refreshed for the 2da1c007 port; the frozen 1472 imports stay pinned first and the new upstream imports follow them; new upstream exports included; the legacy 69ab profile and the screen_view/can_eat projections are unchanged; the frozen 846 exports stay in front and new upstream callbacks follow"
++    "upstream_2da1c007": "source hashes, generated host and imports refreshed for the 2da1c007 port; the frozen 1472 imports stay pinned first and the new upstream imports follow them; new upstream exports included; the legacy 69ab profile and the screen_view/can_eat projections are unchanged; the frozen 846 exports stay in front and new upstream callbacks follow",
++    "nclr_lan_online_mode": "new ServerHost imports nclr_lan_online_mode (2106) and nclr_lan_set_online_mode (2107) appended after all frozen imports; existing IDs and codecs unchanged"
+   }
+ }
+diff --git a/crates/horizon-client/src/game/modding/native_lan_online_mode.rs b/crates/horizon-client/src/game/modding/native_lan_online_mode.rs
+new file mode 100644
+index 00000000..f2fe310b
+--- /dev/null
++++ b/crates/horizon-client/src/game/modding/native_lan_online_mode.rs
+@@ -0,0 +1,24 @@
++//! Switching an integrated LAN room's online authentication from a server mod
++//! (`nclr_lan_online_mode` and `nclr_lan_set_online_mode`).
++use super::Game;
++use horizon_client::lan::Lan;
++
++impl Game<'_> {
++    /// Whether LAN guests must authenticate with a Microsoft account right now; None when no
++    /// integrated LAN server is open.
++    pub(super) fn nclr_lan_online_mode(&self) -> Option<bool> {
++        Some(self.integrated_lan()?.shared.online_mode())
++    }
++
++    /// Switches authentication for later LAN logins; returns the setting now in effect.
++    pub(super) fn nclr_lan_set_online_mode(&mut self, online: bool) -> Option<bool> {
++        let shared = &self.integrated_lan()?.shared;
++        shared.set_online_mode(online).then(|| shared.online_mode())
++    }
++
++    /// The running integrated server's LAN network, not a dedicated server's.
++    fn integrated_lan(&self) -> Option<&Lan> {
++        self.options.dedicated.is_some().then_some(())?;
++        Some(&self.lan.as_ref()?.hub.lan)
++    }
++}
+diff --git a/crates/horizon-client/src/lan/conn.rs b/crates/horizon-client/src/lan/conn.rs
+index 9eeef5d9..bcaffa33 100644
+--- a/crates/horizon-client/src/lan/conn.rs
++++ b/crates/horizon-client/src/lan/conn.rs
+@@ -1863,7 +1863,11 @@ fn serve_login(
+     // integrated server's own player through memory, derive the profile
+     // from the name. Behind a Velocity proxy (forwarding.secret) the proxy has
+     // authenticated the player and the profile is the one it forwards.
+-    let online = shared.config.online.as_ref().filter(|_| !c.is_memory());
++    let online = shared
++        .config
++        .online
++        .as_ref()
++        .filter(|_| shared.online_mode() && !c.is_memory());
+     let forwarding = shared
+         .config
+         .forwarding_secret
+@@ -5164,6 +5168,68 @@ mod tests {
+         assert_eq!(guest.uuid, offline_uuid("Alex"));
+     }
+ 
++    /// Turning online authentication off for a LAN room takes effect on the next
++    /// real TCP login: the guest gets the offline profile instead of an
++    /// encryption request, without rebuilding the server.
++    #[test]
++    fn switching_lan_online_mode_off_lets_a_tcp_guest_log_in_offline() {
++        let config = crate::lan::NetConfig {
++            online: Some(Arc::new(crate::lan::OnlineMode::generate(false).unwrap())),
++            ..crate::lan::NetConfig::loopback(0, "Offline switch".into(), 8)
++        };
++        let lan =
++            crate::lan::Lan::start_with(Arc::new(crate::lan::data::SyncData::empty()), config)
++                .unwrap();
++        assert!(lan.shared.online_mode());
++        assert!(lan.shared.set_online_mode(false));
++        assert!(!lan.shared.online_mode());
++        let stream = std::net::TcpStream::connect(("127.0.0.1", lan.port)).unwrap();
++        let mut c = Connection::from_stream(stream).unwrap();
++        c.send(
++            &handshake::Serverbound::Intention(handshake::Intention {
++                protocol: horizon_protocol::PROTOCOL_VERSION,
++                host: "127.0.0.1".into(),
++                port: lan.port,
++                intent: handshake::LOGIN,
++            })
++            .encode(),
++        )
++        .unwrap();
++        c.send(
++            &login::Serverbound::Hello(login::ServerHello {
++                name: "Alex".into(),
++                uuid: offline_uuid("Alex"),
++            })
++            .encode(),
++        )
++        .unwrap();
++        loop {
++            let (id, payload) = c.recv().unwrap();
++            match login::Clientbound::decode(id, &payload).unwrap() {
++                login::Clientbound::Compression(p) => c.set_compression(p.threshold),
++                login::Clientbound::LoginFinished(p) => {
++                    assert_eq!(p.profile.uuid, offline_uuid("Alex"));
++                    break;
++                }
++                other => panic!("online authentication was still required: {other:?}"),
++            }
++        }
++    }
++
++    /// A room opened offline has no account key, so it cannot be switched online.
++    #[test]
++    fn changing_lan_online_mode_requires_the_rooms_key() {
++        let lan = crate::lan::Lan::start_with(
++            Arc::new(crate::lan::data::SyncData::empty()),
++            crate::lan::NetConfig::loopback(0, "Offline only".into(), 8),
++        )
++        .unwrap();
++        assert!(!lan.shared.online_mode());
++        assert!(!lan.shared.set_online_mode(true));
++        assert!(!lan.shared.online_mode());
++        assert!(lan.shared.set_online_mode(false));
++    }
++
+     /// Logs "Alex" in over memory up to `LoginFinished`; returns the server (kept alive by the
+     /// caller), the connection and the lines the server's log writes (en_us's text for the one key
+     /// the refusals use).
+diff --git a/crates/horizon-client/src/lan/hub.rs b/crates/horizon-client/src/lan/hub.rs
+index 86cf64b1..8b768365 100644
+--- a/crates/horizon-client/src/lan/hub.rs
++++ b/crates/horizon-client/src/lan/hub.rs
+@@ -2671,7 +2671,7 @@ impl Hub {
+             limited_crafting: self.limited_crafting,
+             spawn: self.spawn_info(i, 0, ctx.sea_level),
+             // MinecraftServer.usesAuthentication, enforceSecureProfile.
+-            online_mode: self.lan.shared.config.online.is_some(),
++            online_mode: self.lan.shared.online_mode(),
+             enforces_secure_chat: self.enforces_secure_chat(),
+         }));
+         g.send(&C::ChangeDifficulty(play::ChangeDifficulty {
+diff --git a/crates/horizon-client/src/lan/mod.rs b/crates/horizon-client/src/lan/mod.rs
+index e5af5f0f..62183be1 100644
+--- a/crates/horizon-client/src/lan/mod.rs
++++ b/crates/horizon-client/src/lan/mod.rs
+@@ -495,6 +495,8 @@ pub struct Shared {
+     pub far: Option<crate::lod_net::Front>,
+     motd: Mutex<String>,
+     max_players: AtomicUsize,
++    /// Whether logins must authenticate with a Microsoft account right now.
++    online_enabled: AtomicBool,
+     hide_online_players: AtomicBool,
+     enable_status: AtomicBool,
+     /// `DedicatedServer.setAcceptsTransfers`: whether a login by transfer from another server
+@@ -730,6 +732,23 @@ impl Shared {
+     pub fn set_hide_online_players(&self, hide: bool) {
+         self.hide_online_players.store(hide, Ordering::Relaxed);
+     }
++    /// Whether logins must authenticate with a Microsoft account right now.
++    /// Starts as whether the network was built with an `OnlineMode` (an online
++    /// config); a LAN host can switch it off for later logins without rebuilding
++    /// the server. Never true when the config has no `OnlineMode` key.
++    pub fn online_mode(&self) -> bool {
++        self.config.online.is_some() && self.online_enabled.load(Ordering::Relaxed)
++    }
++    /// Switches online authentication for later logins on this server. Returns
++    /// false, changing nothing, when `online` is true and the network was built
++    /// without an `OnlineMode` key (there is no key to encrypt the challenge).
++    pub fn set_online_mode(&self, online: bool) -> bool {
++        if online && self.config.online.is_none() {
++            return false;
++        }
++        self.online_enabled.store(online, Ordering::Relaxed);
++        true
++    }
+     /// `DedicatedServer.setRepliesToStatus`: change whether status pings are answered.
+     pub fn enable_status(&self) -> bool {
+         self.enable_status.load(Ordering::Relaxed)
+@@ -1306,6 +1325,7 @@ impl Lan {
+             events: tx,
+             motd: Mutex::new(config.motd.clone()),
+             max_players: AtomicUsize::new(config.max_players),
++            online_enabled: AtomicBool::new(config.online.is_some()),
+             hide_online_players: AtomicBool::new(hide_online_players),
+             enable_status: AtomicBool::new(enable_status),
+             accepts_transfers: AtomicBool::new(config.accepts_transfers),
+diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
+index 33afcaa3..e61ab876 100644
+--- a/crates/horizon-mod-api-gen/src/wire/calls.rs
++++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
+@@ -1657,6 +1657,8 @@ pub(super) const APPENDED_IMPORTS: &[(&str, &str)] = &[
+     ("ClientHost", "local_food_env"),
+     ("ClientHost", "global_model_files"),
+     ("ClientHost", "read_global_model_file"),
++    ("ServerHost", "nclr_lan_online_mode"),
++    ("ServerHost", "nclr_lan_set_online_mode"),
+ ];
+ 
+ // Upstream appends new host calls into the method list; NCLR's numeric wire contract
+diff --git a/crates/horizon-mod-vocab/src/host/nclr_lan.rs b/crates/horizon-mod-vocab/src/host/nclr_lan.rs
+new file mode 100644
+index 00000000..7dee90a5
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/host/nclr_lan.rs
+@@ -0,0 +1,26 @@
++//! NCLR private host API for integrated LAN rooms.
++#![allow(unused_variables)]
++use crate::*;
++
++/// The server host's NCLR-private LAN methods, reached through [`ServerHost`].
++#[horizon_mod_api_macros::host_area]
++pub trait NclrLanServerHost {
++    /// Side: server.
++    /// Whether guests joining this integrated (Open to LAN) room must authenticate with a
++    /// Microsoft account right now. None when no integrated server is open (client, menu, or
++    /// dedicated server). A room opened while the host is signed in starts true; one opened
++    /// without a signed-in account starts false.
++    #[access(WorldOnly)]
++    fn nclr_lan_online_mode(&self) -> Option<bool>;
++
++    /// Side: server.
++    /// Switches online authentication for later logins to this integrated room without
++    /// restarting or reopening it: `false` lets offline (non-premium) players join. Guests
++    /// already in the world stay, and a login whose authentication is already in flight
++    /// finishes as it started. Returns the setting now in effect, or None when no integrated
++    /// server is open, or when `online` is true but the room was opened without an account
++    /// key (offline from the start); turning an offline-opened room online is not possible.
++    /// The choice belongs to this room and is not written to the world or launcher settings.
++    #[access(WorldOnly)]
++    fn nclr_lan_set_online_mode(&mut self, online: bool) -> Option<bool>;
++}
