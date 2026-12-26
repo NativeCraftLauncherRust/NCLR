@@ -200,6 +200,28 @@ fn prepare_mobile_mods(
     }
 }
 
+// The legacy parser ignores invalid values. A restart must not interpret
+// a partially written selection as permission to drop a guest.
+fn mobile_mod_selection_valid(text: &str) -> bool {
+    text.lines().all(|line| {
+        let line = line.trim();
+        if !line.starts_with("mod.") { return true; }
+        let Some((field, value)) = line.split_once(':') else { return false; };
+        !field[4..].trim().is_empty() && matches!(value.trim(), "true" | "false")
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn restart_requires_complete_mod_selection() {
+    for text in ["", "# legacy", "mod.old:false\r\nkey.old.jump:key.keyboard.x", " mod.old : true ", "mod.a:false\nmod.a:true"] {
+        assert!(mobile_mod_selection_valid(text));
+    }
+    for text in ["mod.old", "mod.old:", "mod.:false", "mod.old:tru", "mod.old:false:true", "mod.a:false\n mod.b : t"] {
+        assert!(!mobile_mod_selection_valid(text));
+    }
+}
+
 // Consult the live host too: a directory scan alone cannot see a guest
 // that was deleted after launch but still owns registered callbacks.
 fn mobile_session_can_resume(home: &std::path::Path) -> bool {
@@ -213,7 +235,8 @@ fn mobile_session_can_resume(home: &std::path::Path) -> bool {
     }
     // A malformed or unreadable mod list must not silently disable a required guest.
     let settings = match std::fs::read_to_string(home.join(mod_list::FILE)) {
-        Ok(text) => mod_list::ModList::parse(&text),
+        Ok(text) if mobile_mod_selection_valid(&text) => mod_list::ModList::parse(&text),
+        Ok(_) => return false,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => mod_list::ModList::default(),
         Err(_) => return false,
     };
