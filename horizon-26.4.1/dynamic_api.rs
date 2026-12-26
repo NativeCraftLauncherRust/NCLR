@@ -71,6 +71,13 @@ pub fn install(rows: Vec<Binding>, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+pub fn detach_parked() -> Result<impl FnOnce(), String> {
+    let previous = ACTIVE.write().map_err(|_| "API lock")?.take();
+    Ok(move || {
+        *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = previous;
+    })
+}
+
 pub fn clear() {
     if let Ok(mut active) = ACTIVE.write() {
         *active = None;

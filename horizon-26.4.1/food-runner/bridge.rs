@@ -16,7 +16,7 @@ fn horizon_ios_run(_: *const c_char, _: *const c_char) -> i32 {
 }
 include!("../baseline_bridge.rs");
 
-pub fn check_preflight(dir: &Path, selected: i32, abi: i32) {
+pub fn check_preflight(dir: &Path, selected: i32, abi: i32) -> impl FnOnce() + use<> {
     let session = baseline_rules::network_session();
     let name = format!("runtime-v{abi}.nclr");
     let verify = |path: &Path, protocol| {
@@ -73,6 +73,27 @@ pub fn check_preflight(dir: &Path, selected: i32, abi: i32) {
         assert_eq!(verify(&dir.join(invalid), selected), 4);
     }
     assert_eq!(baseline_rules::network_session(), session);
+    let cap = crate::dynamic_api::bind("ext_cap@1.0").unwrap();
+    assert!(ParkedPack::stage(filename.as_ptr(), selected, b"{}").is_err());
+    assert_eq!(baseline_rules::network_session().1, session.1);
+    assert_eq!(cap(8., 3., 0., 0., 0.), 3.);
+    {
+        let _pending = ParkedPack::stage(filename.as_ptr(), selected, metadata.to_string().as_bytes()).unwrap();
+        assert_eq!(baseline_rules::network_session().1, selected);
+        assert!(crate::dynamic_api::bind("ext_cap@1.0").is_some());
+        // Simulate a failed surface acquisition after successful admission.
+    }
+    assert_eq!(baseline_rules::network_session().1, session.1);
+    assert_eq!(cap(8., 3., 0., 0., 0.), 3.);
+    assert_ne!(baseline_rules::network_session().0, session.0);
+    move || {
+        ParkedPack::stage(filename.as_ptr(), selected, metadata.to_string().as_bytes()).unwrap().commit();
+        assert_eq!(baseline_rules::network_session().1, selected);
+        assert_eq!(cap(8., 3., 0., 0., 0.), 8.);
+        let fresh = crate::dynamic_api::bind("ext_cap@1.0").unwrap();
+        assert_eq!(fresh(8., 3., 0., 0., 0.), 3.);
+        println!("PASS parked rollback and commit {} -> {selected}", session.1);
+    }
 }
 
 pub fn check(dir: &Path) {

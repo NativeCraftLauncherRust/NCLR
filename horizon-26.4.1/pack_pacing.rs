@@ -2,6 +2,10 @@
 pub type Policy = Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>;
 static POLICY: std::sync::RwLock<Option<Policy>> = std::sync::RwLock::new(None);
 
+pub fn take_parked() -> Option<Policy> {
+    POLICY.write().unwrap_or_else(|e| e.into_inner()).take()
+}
+
 pub fn replace(policy: Option<Policy>) {
     *POLICY.write().unwrap_or_else(|e| e.into_inner()) = policy;
 }

@@ -42,6 +42,33 @@ fn RUN_BASELINE_start(resources: *const c_char, home: *const c_char, pack: *cons
     status
 }
 
+// Called exclusively while the session is dormant. The caller owns the
+// rollback guard until the new loading screen has acquired its surface.
+struct ParkedPack(Option<Box<dyn FnOnce()>>);
+impl Drop for ParkedPack {
+    fn drop(&mut self) {
+        if let Some(restore) = self.0.take() { restore(); }
+    }
+}
+impl ParkedPack {
+    fn commit(mut self) { self.0 = None; }
+    fn stage(pack: *const c_char, selected: i32, metadata: &[u8]) -> Result<Self, i32> {
+        use horizon_client::hunger::baseline_rules;
+        if metadata.is_empty() || metadata.len() > 8192 ||
+            !baseline_rules::verified_target(baseline_rules::native_protocol(), selected) {
+            return Err(4);
+        }
+        let rules = baseline_rules::detach_parked().map_err(|_| 4)?;
+        let apis = match horizon_mod_wasm::dynamic_api::detach_parked() {
+            Ok(restore) => restore,
+            Err(_) => { rules(); return Err(4); }
+        };
+        let guard = Self(Some(Box::new(move || { apis(); rules(); })));
+        if RUN_BASELINE_load(pack, selected, false, Some(metadata)) != 0 { return Err(4); }
+        Ok(guard)
+    }
+}
+
 // The statically linked host can validate either pack without entering a game.
 #[unsafe(no_mangle)]
 pub extern "C" fn RUN_BASELINE_preflight(pack: *const c_char, selected: i32) -> i32 {

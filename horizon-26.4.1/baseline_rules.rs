@@ -432,6 +432,21 @@ where
     Ok(())
 }
 
+// Only the dormant event loop may detach a session. Keep the actual WASM
+// instances alive until the replacement renderer has acknowledged startup.
+pub fn detach_parked() -> Result<impl FnOnce(), String> {
+    let mut slot = ACTIVE.write().map_err(|_| "engine schedule unavailable")?;
+    let previous = slot.take().ok_or("no parked engine")?;
+    let pacing = horizon_client_render::pack_pacing::take_parked();
+    Ok(move || {
+        let mut slot = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
+        horizon_client_render::pack_pacing::replace(pacing);
+        // Never reuse a network generation after a candidate has run.
+        GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        *slot = Some(previous);
+    })
+}
+
 pub fn clear() {
     if let Ok(mut slot) = ACTIVE.write() {
         horizon_client_render::pack_pacing::replace(None);
