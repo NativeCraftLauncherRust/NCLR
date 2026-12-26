@@ -1,0 +1,25 @@
+// Called from UIKit on the dormant event loop thread. A zero result only
+// acknowledges queuing. Renderer startup owns the final commit.
+#[cfg(target_os = "ios")]
+#[unsafe(no_mangle)]
+pub extern "C" fn nclr_run_baseline_264_resume(resources: *const c_char, home: *const c_char,
+    pack: *const c_char, selected: i32, metadata: *const c_char) -> i32 {
+    use horizon_client::entry::{ios_launcher, prepare_ios};
+    use std::path::PathBuf;
+    if !ios_launcher::parked() || resources.is_null() || home.is_null() || metadata.is_null() {
+        return 4;
+    }
+    let Ok(resources) = unsafe { CStr::from_ptr(resources) }.to_str() else { return 4 };
+    let Ok(home) = unsafe { CStr::from_ptr(home) }.to_str() else { return 4 };
+    let root = PathBuf::from(resources);
+    let home = PathBuf::from(home);
+    let Ok(cwd) = std::env::current_dir().and_then(|p| p.canonicalize()) else { return 4 };
+    if !root.is_absolute() || !root.is_dir() || !home.is_absolute() || !home.is_dir() ||
+        home.canonicalize().ok() != Some(cwd) {
+        return 4;
+    }
+    let bytes = unsafe { CStr::from_ptr(metadata) }.to_bytes();
+    let Ok(guard) = ParkedPack::stage(pack, selected, bytes) else { return 4 };
+    let Ok(startup) = prepare_ios(root.clone(), home) else { return 2 };
+    if ios_launcher::resume_pack(startup, root, Box::new(move || guard.commit())) { 0 } else { 4 }
+}

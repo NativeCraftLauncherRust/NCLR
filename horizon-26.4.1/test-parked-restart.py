@@ -10,7 +10,23 @@ with tempfile.TemporaryDirectory(dir=root.parents[3]) as tmp:
     path.write_text("""
 mod game { pub type Options = i32; }
 pub struct Startup { options: game::Options }
-""" + machine + """
+""" + machine + Path(__file__).with_name("resume_bridge.rs").read_text().replace('#[cfg(target_os = "ios")]', '') + """
+use std::ffi::{CStr, CString, c_char};
+mod horizon_client {
+    pub mod entry {
+        pub use crate::ios_launcher;
+        pub fn prepare_ios(_: std::path::PathBuf, _: std::path::PathBuf) -> Result<crate::Startup, ()> {
+            Ok(crate::Startup { options: 779 })
+        }
+    }
+}
+struct ParkedPack;
+impl ParkedPack {
+    fn stage(_: *const c_char, wire: i32, contract: &[u8]) -> Result<Self, ()> {
+        if wire == 779 && contract == b"valid" { Ok(Self) } else { Err(()) }
+    }
+    fn commit(self) { ACTIVE.store(779, Ordering::Release); }
+}
 use ios_launcher::*;
 use std::sync::atomic::{AtomicI32, Ordering};
 static ACTIVE: AtomicI32 = AtomicI32::new(777);
@@ -28,8 +44,11 @@ impl Host for Renderer {
     }
 }
 fn submit() -> bool {
-    resume_pack(Startup { options: 779 }, std::env::current_dir().unwrap(),
-        Box::new(|| ACTIVE.store(779, Ordering::Release)))
+    let dir = CString::new(std::env::current_dir().unwrap().to_str().unwrap()).unwrap();
+    let p = dir.as_ptr();
+    assert_eq!(nclr_run_baseline_264_resume(p, c".".as_ptr(), p, 779, c"valid".as_ptr()), 4);
+    assert_eq!(nclr_run_baseline_264_resume(p, p, p, 779, c"bad".as_ptr()), 4);
+    nclr_run_baseline_264_resume(p, p, p, 779, c"valid".as_ptr()) == 0
 }
 fn main() {
     attach();

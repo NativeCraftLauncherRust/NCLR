@@ -296,6 +296,14 @@ def install_bridge(ios, modern):
     symbol = "nclr_run_baseline_264" if modern else "nclr_run_baseline_263"
     existing = ios.read_text(encoding="utf8")
     bridge = BRIDGE.replace("RUN_BASELINE", symbol)
+    if modern:
+        shutil.copyfile(HERE / "resume_bridge.rs", ios.parent / "resume_bridge.rs")
+        include = 'include!("resume_bridge.rs");'
+        if include not in existing:
+            if bridge in existing:
+                existing = existing.replace(bridge, include + "\n" + bridge)
+                ios.write_bytes(existing.encode())
+                return
     if bridge in existing:
         return
     if symbol in existing:
@@ -305,6 +313,8 @@ def install_bridge(ios, modern):
         if abi < 0 or start < 0 or hashlib.sha256(tail.encode()).hexdigest() not in PREVIOUS_BRIDGES:
             raise ValueError("unrecognized baseline bridge, prepare a clean engine checkout")
         existing = existing[:start]
+    if modern and include not in existing:
+        existing += "\n" + include
     ios.write_bytes((existing + "\n" + bridge).encode())
 
 
