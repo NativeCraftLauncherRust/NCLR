@@ -93,6 +93,15 @@ fn main() {
                 baseline_rules::clear();
                 assert!(baseline_rules::ingress_turn(Duration::ZERO, 1, true).is_none());
             }
+            for (case, expected) in [("time-hold", 0), ("time-fast", 1), ("time-trap", 1)] {
+                let path = std::path::Path::new(&root).join(version).join(case).join("runtime-v12.nclr");
+                install(wire, &path).unwrap();
+                assert_eq!(baseline_rules::remote_time_delta(false), 0);
+                assert_eq!(baseline_rules::remote_time_delta(true), expected);
+                baseline_rules::clear();
+                assert_eq!(baseline_rules::remote_time_delta(true), 1);
+            }
+            println!("PASS {version} remote time hold, invalid step, trap and teardown");
             for case in ["weather-trap", "weather-invalid"] {
                 let path = std::path::Path::new(&root).join(version).join(case).join("runtime-v12.nclr");
                 install(wire, &path).unwrap();

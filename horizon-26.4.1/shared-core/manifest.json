@@ -26,12 +26,12 @@
     "path": "crates/horizon-client/src/game/network/remote/client_level_tick.rs",
     "shared": "world_tick.rs",
     "sha256": "a85f0dcb4ed9efb043d0cc8d147b798c0016c2c675b8812d49c505bc476df1a3",
-    "previous_sha256": "1195c7b9fc4e087125c091b9189d470341c4808e390ad4a17a18ec0237d535bb",
-    "content_sha256": "587794b0130101bc99dc8aa2ae9cbe199a45c75cb204ad2d4be4fd98f7052830",
+    "previous_sha256": "587794b0130101bc99dc8aa2ae9cbe199a45c75cb204ad2d4be4fd98f7052830",
+    "content_sha256": "c30439750f0564f5be81feacb818fbf77a7837e8f09825bcec4189f73d0dfa59",
     "legacy": {
       "sha256": "4381ef4292179ad28e6c4216cdb8b2eb4b62b7a9955291fc5a5d47c04a2b9fee",
-      "previous_sha256": "8f8d27914a1e2127f88b6ea5efac62215e1a4389be38482558ea81d321ac4919",
-      "content_sha256": "4a9cd3f7903297aa8b64d7f7cd87a392b2b907b9fb060e8f3e40ed9fb7d2cdc6"
+      "previous_sha256": "4a9cd3f7903297aa8b64d7f7cd87a392b2b907b9fb060e8f3e40ed9fb7d2cdc6",
+      "content_sha256": "52baf1ac5f8b4cc4d6d44251bd011c3b6ec7f70fc9403c6442ef7a37f776bdb0"
     }
   },
   {

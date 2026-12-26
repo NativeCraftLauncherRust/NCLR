@@ -1,6 +1,8 @@
 use crate::baseline_rules;
 
 pub fn compare(enabled: bool) {
+    assert_eq!(baseline_rules::remote_time_delta(false), 0);
+    assert_eq!(baseline_rules::remote_time_delta(true), 1);
     for running in [true, false] {
         for still in [true, false] {
             assert_eq!(baseline_rules::level_flags(running, still),

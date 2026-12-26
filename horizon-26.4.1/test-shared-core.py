@@ -78,6 +78,8 @@ fn main() {
             subprocess.run(["rustc","--edition=2024",str(test),"-o",str(exe)],check=True)
             subprocess.run([str(exe)],check=True)
             print("PASS installed clock dispatch, fallback and overflow atomicity")
+            assert 'self.world.game_time = self.world.game_time.wrapping_add(horizon_client::hunger::baseline_rules::remote_time_delta(running));' in reconstructed
+            reconstructed = reconstructed.replace('self.world.game_time = self.world.game_time.wrapping_add(horizon_client::hunger::baseline_rules::remote_time_delta(running));', 'self.world.game_time += 1;')
             assert 'let still = !running && self.clock.still();\n        let (hold, count_use) = horizon_client::hunger::baseline_rules::level_flags(running, still)\n            .unwrap_or((still, true));' in reconstructed and "if count_use && self.use_delay > 0" in reconstructed
             reconstructed = reconstructed.replace('let still = !running && self.clock.still();\n        let (hold, count_use) = horizon_client::hunger::baseline_rules::level_flags(running, still)\n            .unwrap_or((still, true));', 'let hold = !running && self.clock.still();').replace("if count_use && self.use_delay", "if self.use_delay")
             assert reconstructed.replace('let partial = horizon_client::hunger::baseline_rules::clock_step(\n        clock.partial_tick, delta, clock.rate,\n    ).unwrap_or_else(|| f64::from(clock.partial_tick) + delta as f64 * f64::from(clock.rate));', 'let partial = f64::from(clock.partial_tick) + delta as f64 * f64::from(clock.rate);') == original

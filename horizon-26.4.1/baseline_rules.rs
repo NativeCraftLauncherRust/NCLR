@@ -224,6 +224,17 @@ pub fn weather_levels(rain: f32, raining: bool, thunder: f32, thundering: bool) 
     Some((step(rain, raining, 0.)?, step(thunder, thundering, 1.)?))
 }
 
+// Keep the absolute i64 world time out of floating point guest arguments.
+// A remote tick can advance by one or hold. Freeze and invalid results
+// never let a guest accelerate server time.
+pub fn remote_time_delta(running: bool) -> i64 {
+    if !running { return 0; }
+    match clock_step(0., 1, 1.) {
+        Some(0.) => 0,
+        _ => 1,
+    }
+}
+
 pub fn clock_step(partial: f32, delta: i64, rate: f32) -> Option<f64> {
     let slot = ACTIVE.read().ok()?;
     let call = slot.as_ref()?.4.as_ref()?;

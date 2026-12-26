@@ -228,6 +228,18 @@ try Client.check()
                                 assert data.endswith(bytes([0x96, 0xbb, 11]))
                                 data = data[:-3] + bytes([op, 0xbb, 11])
                             dst.writestr(name, data)
+                # Replace delta * rate with delta - rate (hold), + (oversize), or unreachable.
+                original = bytes([32,0,32,1,32,2,0xa2,0xa0,11])
+                for case, op in (("hold", 0xa1), ("fast", 0xa0), ("trap", 0)):
+                    folder = root / "fallback" / core / ("time-" + case)
+                    folder.mkdir(parents=True)
+                    with ZipFile(BytesIO(weather)) as src, ZipFile(folder/"runtime-v12.nclr", "w") as dst:
+                        for name in src.namelist():
+                            data = src.read(name)
+                            if name == "clock.wasm":
+                                assert data.count(original) == 1
+                                data = data.replace(original, original[:6] + bytes([op]) + original[7:])
+                            dst.writestr(name, data)
             plan = root/"verified-contracts.json"
             plan.write_text(json.dumps(contracts))
             subprocess.run([sys.executable,here/"test-wire.py",sys.argv[4],fixtures],

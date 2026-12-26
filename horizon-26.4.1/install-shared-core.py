@@ -76,6 +76,7 @@ def install(root, core="26.4.1"):
             body = body.replace(b'let partial = f64::from(clock.partial_tick) + delta as f64 * f64::from(clock.rate);', b'let partial = horizon_client::hunger::baseline_rules::clock_step(\n        clock.partial_tick, delta, clock.rate,\n    ).unwrap_or_else(|| f64::from(clock.partial_tick) + delta as f64 * f64::from(clock.rate));')
             body = body.replace(b'let hold = !running && self.clock.still();', b'let still = !running && self.clock.still();\n        let (hold, count_use) = horizon_client::hunger::baseline_rules::level_flags(running, still)\n            .unwrap_or((still, true));')
             body = body.replace(b'if self.use_delay > 0', b'if count_use && self.use_delay > 0')
+            body = body.replace(b'self.world.game_time += 1;', b'self.world.game_time = self.world.game_time.wrapping_add(horizon_client::hunger::baseline_rules::remote_time_delta(running));')
         current = target.read_bytes().replace(b'\r\n', b'\n')
         if current != wrapper and hashlib.sha256(current).hexdigest() != expected['sha256']:
             raise ValueError('review changed native implementation: ' + row['path'])
