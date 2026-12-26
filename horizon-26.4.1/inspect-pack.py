@@ -609,6 +609,14 @@ if __name__ == "__main__":
     if abi in (12,13,14) and "--identity" in sys.argv:
         with ZipFile(io.BytesIO(raw)) as z:
             info = {"core":baseline(z),"abi":abi}
+            features = []
+            for entry, feature in (("food_guest.wasm","food-wasm-v1"), ("clock.wasm","clock-wasm-v1")):
+                if entry in z.namelist():
+                    features.append(feature)
+            if "ingress" in json.loads(z.read("nclr-engine.json")):
+                features.append("chunk-ingress-v1")
+            if features:
+                info["features"] = features
             if abi>=13:
                 info["apis"]=json.loads(z.read("nclr-engine.json"))["apis"]
             print(json.dumps(info))

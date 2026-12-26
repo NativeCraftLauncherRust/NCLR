@@ -33,6 +33,16 @@ function descriptor(version, bytes, abi = 1) {
                 {input:bytes});
             assert(WebAssembly.validate(program),"Invalid extension bytecode");
         }
+        for (const feature of abi.features ?? []) {
+            const entry = {"food-wasm-v1":"food_guest.wasm","clock-wasm-v1":"clock.wasm"}[feature];
+            if (entry) {
+                const bytesOfModule = execFileSync(process.env.PYTHON || "python3",
+                    ["-c","import sys,io,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read(sys.argv[1]))",entry],
+                    {input:bytes});
+                assert(WebAssembly.validate(bytesOfModule), "Invalid " + entry);
+            } else assert.equal(feature,"chunk-ingress-v1");
+            requires.push(feature);
+        }
         return {version,core:abi.core,wireProtocol:abi.core==="26.3"?777:779,modABI:1,runtimeABI:abi.abi,
             requires,...(abi.abi>=13 ? {apis:abi.apis.map(([name,major,minor,event]) =>
                 ({name,major,minor,event}))} : {}),size:bytes.length,sha256:digest(bytes)};
@@ -555,7 +565,7 @@ if (args[0] === "--self-test") {
         if (previous) assert.equal(previous.core,r.core);
         if (previous?.sha256 === r.sha256 && previous.delta) r.delta = previous.delta;
         else publishDelta(dest, previous, r, bytes);
-        const source = prior?.releases.find(p => p.version === upgrades[label]);
+        const source = prior?.releases.find(p => p.version === upgrades[r.version]);
         if (source) {
             assert(compatibleUpgrade(source,r),"Breaking API upgrade");
             r.updates = [...new Set([source.sha256,...(source.updates || [])])]

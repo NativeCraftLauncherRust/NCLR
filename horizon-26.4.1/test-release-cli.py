@@ -1,0 +1,83 @@
+"""Offline CLI integration with disposable signing trust and both Pulley fixtures."""
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from zipfile import ZipFile, ZipInfo
+
+here = Path(__file__).resolve().parent
+fixtures = Path(sys.argv[1]).resolve()
+cores = ("26.3", "26.4.1")
+
+with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
+    root = Path(tmp)
+    tools = root / "tools"
+    tools.mkdir()
+    (root / "ios").mkdir()
+    tables = Path("port/hzr-legacy/protocol/tables.rs")
+    (root/tables).parent.mkdir(parents=True)
+    shutil.copyfile(here.parent/tables,root/tables)
+    for name in ("version-packs.mjs", "inspect-pack.py", "play-ids.json"):
+        shutil.copyfile(here / name, tools / name)
+    subprocess.run(["node", "-e", """
+    const {privateKey,publicKey}=require("node:crypto").generateKeyPairSync("ed25519");
+    const write=require("node:fs").writeFileSync;
+    write("test.pem",privateKey.export({type:"pkcs8",format:"pem"}),{mode:0o600});
+    write("ios/Info-launcher.plist","<key>NCLRCommunityRegistryPublicKey</key><string>"+
+        publicKey.export({format:"jwk"}).x+"</string>");
+    """], cwd=root, check=True)
+
+    def cli(*args, mapping=None, reject=False):
+        env = dict(os.environ, PYTHON=sys.executable, NCLR_AUTO_FROM=json.dumps(mapping or {}),
+                   NCLR_DELTA_FROM=json.dumps(mapping or {}))
+        proc = subprocess.run(["node","tools/version-packs.mjs",*args],cwd=root,env=env,
+                              capture_output=True,text=True)
+        assert (proc.returncode != 0) == reject, proc.stderr
+        return proc.stderr
+
+    def releases(folder):
+        cli("--verify",folder)
+        doc = json.loads((root/folder/"catalog.json").read_bytes())
+        return json.loads(base64.b64decode(doc["payload"]))["releases"]
+
+    def publish(revision, mapping=None, reject=False):
+        pairs = []
+        for core in cores:
+            path = root / f"{core}-{revision}.nclr"
+            with ZipFile(fixtures/core/"runtime-v14.nclr") as src, ZipFile(path,"w") as dst:
+                # A test-only WASM custom section forces a shared full NCD1 block.
+                clock = src.read("clock.wasm")
+                pad = bytes([0,0xb4,0xff,3,0]) + bytes(65459)
+                dst.writestr(ZipInfo("clock.wasm"),clock + pad)
+                for entry in src.namelist():
+                    if entry == "clock.wasm":
+                        continue
+                    data = src.read(entry)
+                    if entry == "nclr-engine.json":
+                        doc = json.loads(data)
+                        doc["ingress"]["overdue_ms"] += revision
+                        data = json.dumps(doc).encode()
+                    dst.writestr(ZipInfo(entry),data)
+            pairs.extend([core+"-r"+str(revision),str(path)])
+        return cli(str(revision),"test.pem","repo",*pairs,mapping=mapping,reject=reject)
+
+    publish(1)
+    first = releases("repo")
+    cli("--export-site","repo","snapshot")
+    publish(2,{c+"-r2":c+"-r1" for c in cores})
+    second = releases("repo")
+    assert len(first) == len(second) == 2
+    for base, target in zip(first,second):
+        assert base["core"] == target["core"]
+        assert target["updates"] == [base["sha256"]]
+        assert target["delta"]["base"] == base["sha256"]
+        assert {"food-wasm-v1","clock-wasm-v1","chunk-ingress-v1"} <= set(target["requires"])
+    publish(3,{"26.3-r3":"26.4.1-r2"},reject=True)
+    assert releases("repo") == second
+    cli("--restore","snapshot","rollback","4","test.pem")
+    assert releases("rollback") == first
+    print("PASS two signed revisions, both delta bases, cross-core refusal and rollback")

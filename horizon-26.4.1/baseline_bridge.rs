@@ -1,6 +1,6 @@
 
 #[unsafe(no_mangle)]
-pub extern "C" fn RUN_BASELINE_abi() -> u32 { 14 }
+pub extern "C" fn RUN_BASELINE_abi() -> u32 { 15 } // Host capability level, package schemas remain 12..14.
 
 #[unsafe(no_mangle)]
 pub extern "C" fn RUN_BASELINE(resources: *const c_char, home: *const c_char, pack: *const c_char) -> i32 {

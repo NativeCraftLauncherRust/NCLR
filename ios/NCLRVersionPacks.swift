@@ -57,6 +57,12 @@ final class NCLRVersionPacks: NSObject {
                     else { return "扩展 API 不兼容" }
                     required.insert("numeric-api-v1")
                 }
+                let extras: Set<String> = ["food-wasm-v1", "clock-wasm-v1", "chunk-ingress-v1"]
+                let requested = extras.intersection(requires)
+                if !requested.isEmpty {
+                    guard (hostABI & 0x7fffffff) >= 15 else { return "需要新版引擎宿主" }
+                    required.formUnion(requested)
+                }
                 guard (hostABI & 0x7fffffff) >= UInt32(runtimeABI), core == (legacy ? "26.3" : "26.4.1"),
                       wireProtocol == (legacy ? 777 : 779), modABI == 1,
                       Set(requires) == required, requires.count == required.count else {
