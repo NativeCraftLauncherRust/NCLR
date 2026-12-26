@@ -83,13 +83,33 @@ fn main() {
     if let Some(dir) = std::env::var_os("NCLR_CANDIDATES") {
         let root = std::path::PathBuf::from(dir);
         for (version, protocol) in [("26.3",777), ("26.4.1",779), ("26.3",777)] {
-            let file = root.join(format!("{version}.nclr"));
+            use sha2::{Digest, Sha256};
+            let raw = std::fs::read(root.join(format!("{version}.nclr"))).unwrap();
+            let installed = root.join("installed").join(format!("{:x}", Sha256::digest(&raw)));
+            std::fs::create_dir_all(&installed).unwrap();
+            let file = installed.join("runtime-v14.nclr");
+            if !file.exists() {
+                std::fs::File::create_new(&file).and_then(|mut f| std::io::Write::write_all(&mut f, &raw)).unwrap();
+            }
+            assert_eq!(std::fs::read(&file).unwrap(), raw);
             assert!(install(if protocol == 777 {779} else {777}, &file).is_err());
             install(protocol, &file).unwrap();
             assert_eq!(baseline_rules::protocol_name(protocol), Some(version));
             let (age, normal, overdue) = baseline_rules::ingress_budget().unwrap();
             assert_eq!((age.as_millis(), normal.as_micros(), overdue.as_micros()),
                 (50, if protocol == 777 {1000} else {1250}, 4000));
+            let wire_api = dynamic_api::bind("ext_protocol@1.0").unwrap();
+            assert_eq!(wire_api(0.,0.,0.,0.,0.), f64::from(protocol));
+            assert_eq!(dynamic_api::bind("ext_cap@1.1").unwrap()(8.,3.,0.,0.,0.), 3.);
+            assert_eq!(dynamic_api::bind_text("ext_upper@1.0").unwrap()("hello").unwrap(), "HELLO");
+            assert_eq!(dynamic_api::bind_text("ext_json@1.0").unwrap()(r#"[{"id":7},"/id"]"#).unwrap(), "7");
+            for (id, event) in [("item","item.use"),("block","block.break"),("entity","entity.attack")] {
+                let read = dynamic_api::bind_text(&format!("ext_{id}@1.0")).unwrap();
+                assert_eq!(read(""), Err(-3));
+                baseline_rules::observe(event, [1,2,3]);
+                let value: serde_json::Value = serde_json::from_str(&read("").unwrap()).unwrap();
+                assert_eq!(value["protocol"], protocol);
+            }
             parity::compare(true);
             clock::compare(true);
             pacing::compare(true);
@@ -98,6 +118,8 @@ fn main() {
             #[cfg(feature = "wire")]
             wire::roundtrip(network::fallback(), protocol, false);
             network::check_and_end(protocol);
+            dynamic_api::clear();
+            assert_eq!(wire_api(0.,0.,0.,0.,0.), 0.);
             println!("PASS unsigned gameplay candidate {version}");
         }
     }
