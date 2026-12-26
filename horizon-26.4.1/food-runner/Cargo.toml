@@ -1,0 +1,13 @@
+[package]
+name = "food-runner"
+version = "0.1.0"
+edition = "2024"
+[workspace]
+[[bin]]
+name = "food-runner"
+path = "main.rs"
+[dependencies]
+wasmparser = "0.261"
+wasmtime = { version = "50", default-features = false, features = ["anyhow", "cranelift", "runtime", "std", "parallel-compilation", "pulley", "threads"] }
+[profile.dev]
+debug = 0
