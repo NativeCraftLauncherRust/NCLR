@@ -235,7 +235,7 @@ final class NCLRVersionPacks: NSObject {
         if FileManager.default.fileExists(atPath: canonical.path) { return canonical }
         return nil
     }
-    private static func verifiedRelease(_ hash: String, hostABI: UInt32) -> (URL, Release)? {
+    private static func verifiedRelease(_ hash: String, hostABI: UInt32) -> (URL, Release, Data)? {
         guard validDigest(hash) else { return nil }
         let dir = root.appendingPathComponent(hash, isDirectory: true)
         guard (try? dir.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
@@ -247,9 +247,9 @@ final class NCLRVersionPacks: NSObject {
               let attrs = try? FileManager.default.attributesOfItem(atPath: path.path),
               attrs[.type] as? FileAttributeType == .typeRegular,
               (attrs[.size] as? NSNumber)?.intValue == release.size,
-              let bytes = try? Data(contentsOf: path, options: .mappedIfSafe),
+              let bytes = try? Data(contentsOf: path, options: .uncached),
               bytes.count == release.size, digest(bytes) == hash else { return nil }
-        return (path, release)
+        return (path, release, bytes)
     }
 
     @objc(verifiedPath:hostABI:)
@@ -260,7 +260,7 @@ final class NCLRVersionPacks: NSObject {
     // One verification yields the path and contract; the engine rechecks the bytes.
     @objc(verifiedLaunchForHash:hostABI:)
     static func verifiedLaunch(forHash hash: String, hostABI: UInt32) -> [String]? {
-        guard let (path, release) = verifiedRelease(hash, hostABI: hostABI) else { return nil }
+        guard let (path, release, _) = verifiedRelease(hash, hostABI: hostABI) else { return nil }
         let contract = CatalogContract(sha256: release.sha256, size: release.size,
                                        wireProtocol: release.wireProtocol,
                                        apis: release.apis ?? [], requires: release.requires)
@@ -312,8 +312,8 @@ final class NCLRVersionPacks: NSObject {
         }
         var result: Data?
         if let patch = release.delta,
-           let path = verifiedPath(patch.base, hostABI: hostABI),
-           let base = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) {
+           let (_, previous, base) = verifiedRelease(patch.base, hostABI: hostABI),
+           previous.core == release.core, previous.wireProtocol == release.wireProtocol {
             do {
                 let bytes = try await fetch(patch.sha256 + ".ncd", maximum: patch.size, automatic: automatic)
                 result = try applyDelta(bytes, base: base, release: release)
@@ -340,11 +340,7 @@ final class NCLRVersionPacks: NSObject {
         let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         return dirs.compactMap { dir -> Release? in
             let hash = dir.lastPathComponent
-            guard validDigest(hash), let data = try? Data(contentsOf: dir.appendingPathComponent("catalog.json")),
-                  let list = try? verify(data),
-                  let item = list.releases.first(where: { $0.sha256 == hash && $0.compatible(with: hostABI) }),
-                  packageURL(dir, item) != nil
-            else { return nil }
+            guard let (_, item, _) = verifiedRelease(hash, hostABI: hostABI) else { return nil }
             return item
         }.sorted { $0.version.localizedStandardCompare($1.version) == .orderedDescending }
     }
