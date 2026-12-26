@@ -189,3 +189,23 @@ pub fn check(dir: &Path) {
     std::fs::remove_dir(root).unwrap();
     println!("PASS native bridge with simulated game entry");
 }
+
+// Contracts come from the CLI after verification with disposable signing trust.
+pub fn check_catalog_launches(plan: &Path) {
+    let rows: Vec<(String, serde_json::Value)> =
+        serde_json::from_slice(&std::fs::read(plan).unwrap()).unwrap();
+    assert_eq!(rows.len(), 6);
+    for (file, contract) in rows {
+        let name = CString::new(file).unwrap();
+        let p = name.as_ptr();
+        let wire = contract["protocol"].as_i64().unwrap() as i32;
+        let json = CString::new(contract.to_string()).unwrap();
+        let wrong = if wire == 777 { 779 } else { 777 };
+        assert_eq!(RUN_BASELINE_verified(p,p,p,wrong,json.as_ptr()),4);
+        assert_eq!(RUN_BASELINE_catalog(p,wire,json.as_ptr()),0);
+        assert_eq!(RUN_BASELINE_verified(p,p,p,wire,json.as_ptr()),17);
+        assert_eq!(baseline_rules::network_session().0,0);
+        assert!(crate::dynamic_api::bind("ext_protocol@1.0").is_none());
+        println!("PASS verified catalog launch {wire} with simulated game entry");
+    }
+}

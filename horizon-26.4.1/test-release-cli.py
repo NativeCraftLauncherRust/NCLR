@@ -69,6 +69,16 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
 
     if len(sys.argv) > 2:
         candidates = Path(sys.argv[2]).resolve()
+        contracts = []
+        def collect(folder, rows):
+            for row in rows:
+                contract = {key:row[key] for key in ("sha256","size","apis","requires")}
+                contract["protocol"] = row["wireProtocol"]
+                installed = root/"installed"/row["sha256"]
+                installed.mkdir(parents=True, exist_ok=True)
+                path = installed/"runtime-v14.nclr"
+                shutil.copyfile(root/folder/(row["sha256"]+".nclr"), path)
+                contracts.append([str(path), contract])
         for rev in (1, 2):
             args = []
             for core in cores:
@@ -87,6 +97,7 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
                 args.extend([core+"-r"+str(rev), str(src)])
             cli(str(rev),"test.pem","small",*args,mapping={c+"-r2":c+"-r1" for c in cores} if rev==2 else {})
             rows = releases("small")
+            collect("small", rows)
             if rev == 1:
                 original = rows
                 cli("--export-site","small","small-site")
@@ -96,7 +107,14 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
                     assert patch.read_bytes().startswith(b"NCD2")
                     print(row["core"], patch.stat().st_size, "of", row["size"])
         cli("--restore","small-site","small-back","3","test.pem")
-        assert releases("small-back") == original
+        restored = releases("small-back")
+        assert restored == original
+        collect("small-back", restored)
+        if "--pulley" in sys.argv[3:]:
+            plan = root/"verified-contracts.json"
+            plan.write_text(json.dumps(contracts))
+            subprocess.run([sys.executable,here/"test-wire.py",sys.argv[4],fixtures],
+                env=dict(os.environ,NCLR_VERIFIED_CONTRACTS=str(plan)),check=True)
     publish(1)
     first = releases("repo")
     cli("--export-site","repo","snapshot")

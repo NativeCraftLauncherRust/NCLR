@@ -76,6 +76,9 @@ mod probe;
 mod launch_environment;
 
 fn main() {
+    if let Some(plan) = std::env::var_os("NCLR_VERIFIED_CONTRACTS") {
+        bridge::check_catalog_launches(std::path::Path::new(&plan));
+    }
     let environments = launch_environment::Environments::new();
     let mut first = None;
     #[cfg(feature = "wire")]
