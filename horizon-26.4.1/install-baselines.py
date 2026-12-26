@@ -10,6 +10,30 @@ INTERACTIONS = {'start': '833249c570d6cb42a508ceae7e267603590f771160937732cf8865
 HERE = Path(__file__).resolve().parent
 
 
+def install_ingress(client):
+    path = client / "game/network/remote/raw_ingress.rs"
+    source = path.read_text(encoding="utf8")
+    if "baseline_rules::ingress_budget()" in source:
+        return
+    edits = [
+        ("        let overdue = r", """        let (max_age, normal_budget, catchup_budget) =
+            horizon_client::hunger::baseline_rules::ingress_budget()
+                .unwrap_or((BACKLOG_LIMIT, CHUNK_PACKETS_PER_FRAME, OVERDUE_CHUNK_PACKETS_PER_FRAME));
+        let overdue = r"""),
+        ("since.elapsed() >= BACKLOG_LIMIT", "since.elapsed() >= max_age"),
+        ("            OVERDUE_CHUNK_PACKETS_PER_FRAME\n        } else {\n            CHUNK_PACKETS_PER_FRAME",
+         "            catchup_budget\n        } else {\n            normal_budget"),
+        ("if backlog_item_overdue(queued_at, Instant::now()) {\n                OVERDUE_CHUNK_PACKETS_PER_FRAME",
+         "if queued_at.elapsed() >= max_age {\n                catchup_budget"),
+        ("#[inline(always)]\nfn backlog_item_overdue", "#[cfg(test)]\n#[inline(always)]\nfn backlog_item_overdue"),
+    ]
+    for before, after in edits:
+        if source.count(before) != 1:
+            raise ValueError("unexpected network ingress: " + before)
+        source = source.replace(before, after)
+    path.write_bytes(source.encode())
+
+
 def install(root, core):
     assert core in ("26.3", "26.4.1")
     modern = core == "26.4.1"
@@ -50,6 +74,7 @@ def install(root, core):
         link.write_bytes(text.encode())
     shutil.copyfile(HERE/"baseline_rules.rs",client/"baseline_rules.rs")
     shutil.copyfile(HERE/"regeneration.rs",client/"regeneration.rs")
+    install_ingress(client)
     path = client/"hunger.rs"
     shutil.copyfile(HERE/"food_tick.inc",client/"food_tick.inc")
     if not modern:

@@ -537,6 +537,12 @@ def baseline(z):
         require(1 <= len(numeric) <= 6 and len(names-numeric)<=5 and
                 (doc["schema"]==14)==bool(names-numeric), "typed API count")
         logic_abi(z.read("api.wasm"),numeric)
+    if "ingress" in doc:
+        policy = doc.pop("ingress")
+        require(type(policy) is dict and set(policy) == {"overdue_ms","frame_us","catchup_us"}
+                and all(type(v) is int for v in policy.values())
+                and 10 <= policy["overdue_ms"] <= 100 and 250 <= policy["frame_us"] <= 2000
+                and policy["frame_us"] <= policy["catchup_us"] <= 6000, "invalid ingress budget")
     require(set(doc) == {"schema","core","protocol","mod_abi","profile_sha256","heal_ticks","food_ticks"}, "engine schema")
     profiles = {
         "26.3": (777,"e40ca94eb0d16d2bc2aaf7ea8220b68eebc84ef87aa7255dbff8b7a371b9168f"),

@@ -1,5 +1,6 @@
 from pathlib import Path
-import runpy,sys
+import runpy,sys,io,json
+from zipfile import ZipFile
 package=runpy.run_path(str(Path(__file__).with_name("release-baselines.py")))["package"]
 dest=Path(sys.argv[2])
 dest.mkdir(exist_ok=True)
@@ -18,8 +19,28 @@ for core, other in [("26.3", "26.4.1"), ("26.4.1", "26.3")]:
             rows.extend([["ext_"+name,1,0,kind] for name,kind in [
                 ("upper","uppercase"), ("json","json.pointer"), ("item","item.use"),
                 ("block","block.break"), ("entity","entity.attack")]])
-        raw = package(core, food_guest=guest, apis=rows, api_wasm=api)
-        (folder / f"runtime-v{abi}.nclr").write_bytes(raw)
+        policy = dict(overdue_ms=50, frame_us=1000 if core == "26.3" else 1250, catchup_us=4000)
+        for bad in [dict(overdue_ms=0),dict(frame_us=0),dict(frame_us=True),dict(catchup_us=500),
+                    dict(catchup_us=6001),dict(unknown=10)]:
+            try:
+                package(core, ingress=policy | bad)
+            except ValueError as exc:
+                assert "invalid ingress budget" in str(exc)
+            else:
+                raise AssertionError(bad)
+        raw = package(core, food_guest=guest, apis=rows, api_wasm=api, ingress=policy)
+        name = f"runtime-v{abi}.nclr"
+        (folder / name).write_bytes(raw)
+        invalid = folder / "invalid"
+        invalid.mkdir(exist_ok=True)
+        with ZipFile(io.BytesIO(raw)) as source, ZipFile(invalid/name,"w") as target:
+            for entry in source.namelist():
+                data = source.read(entry)
+                if entry == "nclr-engine.json":
+                    doc = json.loads(data)
+                    doc["ingress"]["catchup_us"] = 0
+                    data = json.dumps(doc).encode()
+                target.writestr(entry,data)
 
 import subprocess
 subprocess.run(["rustc","--edition=2024","--target=wasm32-unknown-unknown",

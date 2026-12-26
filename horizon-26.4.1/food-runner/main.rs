@@ -55,6 +55,7 @@ fn main() {
             assert!(install(0, &dir.join("new.nclr")).is_err());
             for name in ["new.nclr", "old.nclr", "new.nclr"] {
                 install(protocol, &dir.join(name)).unwrap();
+                assert!(baseline_rules::ingress_budget().is_none());
                 let other = if protocol == 777 { 779 } else { 777 };
                 assert!(install(other, &dir.join("wrong.nclr")).is_err());
                 assert_eq!(step(), (name == "new.nclr").then_some((20, 4., 2., 0, 0.)));
@@ -75,7 +76,14 @@ fn main() {
                 assert_eq!(step(), None);
             }
             for abi in [13, 14] {
-                install(protocol, &dir.join(format!("runtime-v{abi}.nclr"))).unwrap();
+                let name = format!("runtime-v{abi}.nclr");
+                assert!(install(protocol, &dir.join("invalid").join(&name)).is_err());
+                assert!(dynamic_api::bind("ext_cap@1.0").is_none());
+                assert!(baseline_rules::ingress_budget().is_none());
+                install(protocol, &dir.join(name)).unwrap();
+                let (age, normal, overdue) = baseline_rules::ingress_budget().unwrap();
+                assert_eq!((age.as_millis(), normal.as_micros(), overdue.as_micros()),
+                    (50, if protocol == 777 { 1000 } else { 1250 }, 4000));
                 if let Some(previous) = &mut stale { previous.check(0); }
                 if abi == 14 {
                     let mut current = probe::Probe::load(&probe_path);
@@ -103,6 +111,7 @@ fn main() {
                 }
                 baseline_rules::clear();
                 dynamic_api::clear();
+                assert!(baseline_rules::ingress_budget().is_none());
                 if let Some(previous) = &mut stale { previous.check(0); }
                 assert_eq!(cap(8., 3., 0., 0., 0.), 8.);
                 if let Some(call) = upper { assert_eq!(call("abc"), Err(-1)); }

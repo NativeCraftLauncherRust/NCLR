@@ -16,6 +16,33 @@ struct Rules {
     profile_sha256: String,
     heal_ticks: i32,
     food_ticks: i32,
+    #[serde(default)]
+    ingress: Option<Ingress>,
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ingress {
+    overdue_ms: u32,
+    frame_us: u32,
+    catchup_us: u32,
+}
+
+impl Ingress {
+    fn valid(self) -> bool {
+        (10..=100).contains(&self.overdue_ms)
+            && (250..=2000).contains(&self.frame_us)
+            && (self.frame_us..=6000).contains(&self.catchup_us)
+    }
+}
+
+// Snapshot once per network turn. No registry lock during packet processing.
+pub fn ingress_budget() -> Option<(std::time::Duration, std::time::Duration, std::time::Duration)> {
+    use std::time::Duration;
+    let policy = ACTIVE.read().ok()?.as_ref()?.0.ingress?;
+    Some((Duration::from_millis(policy.overdue_ms.into()),
+          Duration::from_micros(policy.frame_us.into()),
+          Duration::from_micros(policy.catchup_us.into())))
 }
 
 type Schedule = Box<dyn Fn([f64; 5]) -> f64 + Send + Sync>;
@@ -139,6 +166,7 @@ where
         || rules.core != expected.0
         || rules.profile_sha256 != expected.1
         || rules.protocol != selected
+        || rules.ingress.is_some_and(|v| !v.valid())
         || rules.mod_abi != 1
         || !(1..=12000).contains(&rules.heal_ticks)
         || !(1..=12000).contains(&rules.food_ticks)
