@@ -18,6 +18,27 @@ for crate in ["horizon-core", "horizon-world"]:
 manifest += '\n[dependencies.xxhash-rust]\nversion="0.8"\nfeatures=["xxh3"]\n[dependencies.flate2]\nversion="1"\n[dependencies.log]\nversion="0.4"\n'
 with tempfile.TemporaryDirectory(dir=horizon.parent) as temp:
     root = Path(temp)
+    # Reuse the pinned generator and its full column hash oracle.
+    bench = (horizon / "crates/horizon-world/examples/first_chunk_bench.rs").read_text()
+    body = bench[bench.index("use horizon_core::"):bench.index("fn main()")]
+    if body.count("Tag::Int(DATA_VERSION)") != 1:
+        raise RuntimeError("unexpected registry builder in first_chunk_bench")
+    body = body.replace("Tag::Int(DATA_VERSION)", "Tag::Int(horizon_world::save_session::version())")
+    probe = root / "world_probe.rs"
+    probe.write_text(body + """
+pub fn generate(path: &Path, version: &str) -> u64 {
+    let stamp: Value = serde_json::from_slice(&fs::read(path.join("horizon-resources.json")).unwrap()).unwrap();
+    assert_eq!(stamp["minecraft"], version);
+    assert_eq!(stamp["data_version"], horizon_world::save_session::version());
+    let run = || run_once(path, 1234, 1, "minecraft:overworld").unwrap();
+    let first = run();
+    assert_eq!(first.column_hashes.len(), 9);
+    assert_eq!(first.column_hashes, run().column_hashes);
+    println!("PASS {version} world {:016x}", first.hash);
+    first.hash
+}
+""")
+    os.environ["NCLR_WORLD_PROBE"] = str(probe)
     (root / "Cargo.toml").write_text(manifest)
     (root / "Cargo.lock").write_bytes((here / "Cargo.lock").read_bytes())
     subprocess.run(["cargo", "run", "--offline", "--manifest-path", str(root/"Cargo.toml"),

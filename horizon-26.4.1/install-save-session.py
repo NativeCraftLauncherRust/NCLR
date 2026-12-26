@@ -20,6 +20,29 @@ def install(root):
     change(world / "lib.rs", "pub mod chunk;", "pub mod save_session;\npub mod chunk;")
     change(client / "baseline_rules.rs", "    horizon_client_render::pack_pacing::replace(pacing);\n    GENERATION.fetch_add",
            "    horizon_world::save_session::bind(save_target);\n    horizon_client_render::pack_pacing::replace(pacing);\n    GENERATION.fetch_add")
+    # 26.3 has distinct source and flowing holders. Keep mod keys appended.
+    fluid = world / "worldgen/fluid_predicate.rs"
+    change(fluid, "fn fluid(name:", """fn holder_mask(kind: FluidKind) -> u8 {
+    if crate::save_session::version() == 5023 {
+        kind.vanilla_index().map_or(0, |index| 1u8 << index)
+    } else {
+        kind.mask()
+    }
+}
+
+fn fluid(name:""")
+    change(fluid, "mask |= fluid(name)?.mask()", "mask |= holder_mask(fluid(name)?)")
+    change(fluid, "bits(kind.mask())", "bits(holder_mask(kind))")
+    for obj in ("state", "value"):
+        change(fluid, f"{obj}.kind().mask()", f"holder_mask({obj}.kind())")
+    change(fluid, ".filter(|kind| !matches!(kind, FluidKind::FlowingWater",
+           ".filter(|kind| crate::save_session::version() == 5023 || !matches!(kind, FluidKind::FlowingWater")
+    change(fluid, "keys.extend(FluidKind::REGISTRY.map(|kind| kind.name().to_owned()));",
+           """if crate::save_session::version() == 5023 {
+            keys.extend(FluidKind::ALL.map(|kind| kind.name().to_owned()));
+        } else {
+            keys.extend(FluidKind::REGISTRY.map(|kind| kind.name().to_owned()));
+        }""")
     chunk = world / "chunk.rs"
     change(chunk, "        WORLD_DATA_VERSION,", "        save_session,")
     change(chunk, "if *version != WORLD_DATA_VERSION {",
