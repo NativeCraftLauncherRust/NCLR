@@ -11,6 +11,10 @@ pub struct Logic {
     hooks: Vec<(String, Hook, std::sync::atomic::AtomicBool)>,
 }
 impl Logic {
+    pub fn clock(bytes: &[u8]) -> Result<Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, String> {
+        let module = Self::load(bytes, &["clock_step".into()])?;
+        Ok(Box::new(move |args| module.checked("clock_step", args, f64::MIN, f64::MAX)))
+    }
     pub fn load(bytes: &[u8], names: &[String]) -> Result<Self, String> {
         if bytes.len() > 65536 || names.is_empty() || names.len() > 6 {
             return Err("invalid logic module size or exports".into());
@@ -58,29 +62,32 @@ impl Logic {
         })
     }
     pub fn call(&self, name: &str, values: [f64; 5], limit: f64) -> f64 {
+        self.checked(name, values, 0., limit).unwrap_or(values[0])
+    }
+    pub fn checked(&self, name: &str, values: [f64; 5], min: f64, limit: f64) -> Option<f64> {
         use std::sync::atomic::Ordering;
         let [base, a, b, c, d] = values;
         let Some((_, hook, disabled)) = self.hooks.iter().find(|(n, _, _)| n == name) else {
-            return base;
+            return None;
         };
         if disabled.load(Ordering::Relaxed) || !values.iter().all(|v| v.is_finite()) {
-            return base;
+            return None;
         }
         let Ok(mut store) = self.store.lock() else {
-            return base;
+            return None;
         };
         if disabled.load(Ordering::Relaxed) {
-            return base;
+            return None;
         }
         match store
             .set_fuel(BUDGET)
             .and_then(|_| hook.call(&mut *store, (base, a, b, c, d)))
         {
-            Ok(n) if (0.0..=limit).contains(&n) => n,
+            Ok(n) if n.is_finite() && (min..=limit).contains(&n) => Some(n),
             _ => {
                 disabled.store(true, Ordering::Relaxed);
                 eprintln!("NCLR: disabled failing version hook {name}");
-                base
+                None
             }
         }
     }

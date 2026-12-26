@@ -31,7 +31,20 @@ def logic():
             + section(10, vec(body)))
 
 
-def package(core, *, food_guest=None, apis=None, api_wasm=None, ingress=None):
+def clock_program():
+    # clock_step(partial_tick, delta, rate, reserved, reserved) -> f64
+    # local.get 0; local.get 1; local.get 2; f64.mul; f64.add
+    def vec(data):
+        return bytes([len(data)]) + data
+    def section(i, data):
+        return bytes([i]) + vec(bytes([1]) + data)
+    code = bytes([0, 32,0, 32,1, 32,2, 0xa2,0xa0, 11])
+    return (bytes.fromhex("0061736d01000000") + section(1, bytes([96,5]+[124]*5+[1,124]))
+            + section(3, bytes([0])) + section(7, vec(b"clock_step")+bytes(2))
+            + section(10, vec(code)))
+
+
+def package(core, *, clock=False, food_guest=None, apis=None, api_wasm=None, ingress=None):
     profile = (HERE/"website/download/engines"/(core+".json")).read_bytes()
     doc = json.loads(profile)
     data = {"schema":12, "core":core, "protocol":doc["protocol"], "mod_abi":1,
@@ -46,6 +59,8 @@ def package(core, *, food_guest=None, apis=None, api_wasm=None, ingress=None):
     buf = io.BytesIO()
     with ZipFile(buf, "w") as archive:
         entries = [("nclr-engine.json",json.dumps(data, sort_keys=True).encode()),("logic.wasm",logic())]
+        if clock:
+            entries.append(("clock.wasm", clock_program()))
         if api_wasm is not None:
             entries.append(("api.wasm", api_wasm))
         if food_guest is not None:
@@ -57,7 +72,7 @@ def package(core, *, food_guest=None, apis=None, api_wasm=None, ingress=None):
             entry.create_system = 0
             archive.writestr(entry,content)
     raw = buf.getvalue()
-    if food_guest is not None or api_wasm is not None or ingress is not None:
+    if clock or food_guest is not None or api_wasm is not None or ingress is not None:
         import runpy
         runpy.run_path(str(HERE / "inspect-pack.py"))["inspect"](raw)
     return raw

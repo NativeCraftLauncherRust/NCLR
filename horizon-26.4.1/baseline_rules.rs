@@ -55,7 +55,7 @@ pub(crate) fn food_step(input:(i32,f32,f32,i32,i32,i32), mode:i32) -> Option<(i3
 }
 pub(crate) fn pack_food_tick(data: &mut horizon_world::food::FoodData, queries: (i32,i32,i32,f32)) -> bool {
     let Ok(slot) = ACTIVE.read() else { return false };
-    let Some((_, _, _, Some(call))) = slot.as_ref() else { return false };
+    let Some((_, _, _, Some(call), _)) = slot.as_ref() else { return false };
     commit_food(data, queries, call)
 }
 
@@ -83,7 +83,15 @@ pub(crate) fn commit_food(data: &mut horizon_world::food::FoodData,
     true
 }
 
-static ACTIVE: RwLock<Option<(Rules, Schedule, Dispatch, Option<Food>)>> = RwLock::new(None);
+pub type Clock = Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>;
+
+pub fn clock_step(partial: f32, delta: i64, rate: f32) -> Option<f64> {
+    let slot = ACTIVE.read().ok()?;
+    let call = slot.as_ref()?.4.as_ref()?;
+    call([partial.into(), delta as f64, rate.into(), 0., 0.])
+}
+
+static ACTIVE: RwLock<Option<(Rules, Schedule, Dispatch, Option<Food>, Option<Clock>)>> = RwLock::new(None);
 
 pub fn native_protocol() -> i32 { horizon_protocol::PROTOCOL_VERSION }
 
@@ -93,11 +101,12 @@ pub fn install<F>(
     register: impl FnOnce(Vec<(String, u16, u16, String)>, &[u8]) -> Result<(), String>,
     dispatch: Dispatch,
     load_food: impl FnOnce(&[u8]) -> Result<Food, String>,
+    load_clock: impl FnOnce(&[u8]) -> Result<Clock, String>,
 ) -> Result<(), String>
 where
     F: Fn([f64; 5]) -> f64 + Send + Sync + 'static,
 {
-    install_selected(horizon_protocol::PROTOCOL_VERSION, path, load, register, dispatch, load_food)
+    install_selected(horizon_protocol::PROTOCOL_VERSION, path, load, register, dispatch, load_food, load_clock)
 }
 
 /// The caller supplies the selected protocol independently of the package.
@@ -109,6 +118,7 @@ pub fn install_selected<F>(
     register: impl FnOnce(Vec<(String, u16, u16, String)>, &[u8]) -> Result<(), String>,
     dispatch: Dispatch,
     load_food: impl FnOnce(&[u8]) -> Result<Food, String>,
+    load_clock: impl FnOnce(&[u8]) -> Result<Clock, String>,
 ) -> Result<(), String>
 where
     F: Fn([f64; 5]) -> f64 + Send + Sync + 'static,
@@ -120,7 +130,8 @@ where
     let typed = path.ends_with("runtime-v14.nclr");
     let extended = typed || path.ends_with("runtime-v13.nclr") || path.ends_with("runtime-v13.hmod");
     let has_food = archive.by_name("food_guest.wasm").is_ok();
-    if archive.len() != 2 + usize::from(extended) + usize::from(has_food) {
+    let has_clock = archive.by_name("clock.wasm").is_ok();
+    if archive.len() != 2 + usize::from(has_clock) + usize::from(extended) + usize::from(has_food) {
         return Err("unexpected engine files".into());
     }
     let mut read = |name: &str| -> Result<Vec<u8>, String> {
@@ -174,6 +185,7 @@ where
         return Err("wrong engine or invalid schedule".into());
     }
     let food = if has_food { Some(load_food(&read("food_guest.wasm")?)?) } else { None };
+    let clock = if has_clock { Some(load_clock(&read("clock.wasm")?)?) } else { None };
     let schedule = load(&read("logic.wasm")?)?;
     let mut slot = ACTIVE.write().map_err(|_| "engine schedule unavailable")?;
     if slot.is_some() {
@@ -182,7 +194,7 @@ where
     if extended {
         register(rules.apis.clone(), &read("api.wasm")?)?;
     }
-    *slot = Some((rules, Box::new(schedule), dispatch, food));
+    *slot = Some((rules, Box::new(schedule), dispatch, food, clock));
     Ok(())
 }
 
@@ -196,7 +208,7 @@ pub(super) fn event(name: &str, amount: f32, tick: i32, food: i32, saturation: f
     let Ok(slot) = ACTIVE.read() else {
         return amount;
     };
-    let Some((r, _, dispatch, _)) = slot.as_ref() else {
+    let Some((r, _, dispatch, _, _)) = slot.as_ref() else {
         return amount;
     };
     if r.schema < 13 {
@@ -216,7 +228,7 @@ pub(super) fn event(name: &str, amount: f32, tick: i32, food: i32, saturation: f
 
 pub(crate) fn observe(name: &str, data: [i32; 3]) {
     if let Ok(slot) = ACTIVE.read() {
-        if let Some((r, _, dispatch, _)) = slot.as_ref() {
+        if let Some((r, _, dispatch, _, _)) = slot.as_ref() {
             if r.schema == 14 {
                 dispatch(
                     name,
@@ -237,7 +249,7 @@ pub(super) fn due(tick: i32, heal: i32, food: i32) -> u8 {
     let Ok(slot) = ACTIVE.read() else {
         return regeneration::due(tick, heal, food, None);
     };
-    let Some((r, schedule, _, _)) = slot.as_ref() else {
+    let Some((r, schedule, _, _, _)) = slot.as_ref() else {
         return regeneration::due(tick, heal, food, None);
     };
     regeneration::due(tick, heal, food, Some((r.heal_ticks, r.food_ticks, &**schedule)))

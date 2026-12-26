@@ -33,6 +33,7 @@ fn install(protocol: i32, path: &std::path::Path) -> Result<(), String> {
             let guest = food_host::FoodModule::load(bytes)?;
             Ok(Box::new(move |input, queries| guest.step(input, queries)))
         },
+        pack_logic::Logic::clock,
     )
 }
 
@@ -40,6 +41,7 @@ fn install(protocol: i32, path: &std::path::Path) -> Result<(), String> {
 mod dynamic_api;
 mod bridge;
 mod parity;
+mod clock;
 mod probe;
 
 fn main() {
@@ -59,6 +61,7 @@ fn main() {
                 let other = if protocol == 777 { 779 } else { 777 };
                 assert!(install(other, &dir.join("wrong.nclr")).is_err());
                 assert_eq!(step(), (name == "new.nclr").then_some((20, 4., 2., 0, 0.)));
+                clock::compare(false);
                 parity::compare(name == "new.nclr");
                 if name == "new.nclr" {
                     for (food, sat, limit) in [(20, 5., 10), (18, 0., 80), (0, 0., 80)] {
@@ -94,6 +97,7 @@ fn main() {
                 assert_eq!(cap(8., 3., 0., 0., 0.), 3.);
                 assert!(dynamic_api::bind("ext_cap@1.2").is_none());
                 assert_eq!(baseline_rules::event("heal", 25., 1, 18, 0.), 20.);
+                clock::compare(true);
                 parity::compare(true);
                 let upper = dynamic_api::bind_text("ext_upper@1.0");
                 assert_eq!(upper.is_some(), abi == 14);

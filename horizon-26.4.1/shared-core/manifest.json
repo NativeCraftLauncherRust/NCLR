@@ -18,7 +18,7 @@
     "path": "crates/horizon-client/src/game/network/remote/client_level_tick.rs",
     "shared": "world_tick.rs",
     "sha256": "5fb4e51ce7fb4332ef34698f2b9797c5b6c4153dabab0865c47d2dae96a475b7",
-    "content_sha256": "5fb4e51ce7fb4332ef34698f2b9797c5b6c4153dabab0865c47d2dae96a475b7"
+    "content_sha256": "14391ef0486b8ad6f3666c18e4a517ac242a29b819db4e94545427a31efaf741"
   },
   {
     "area": "render_pacing",

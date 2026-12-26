@@ -511,6 +511,9 @@ def validate(data):
 def baseline(z):
     extended = "api.wasm" in z.namelist()
     expected = ["logic.wasm","nclr-engine.json"] + (["api.wasm"] if extended else [])
+    if "clock.wasm" in z.namelist():
+        expected.append("clock.wasm")
+        logic_abi(z.read("clock.wasm"), ["clock_step"])
     has_food = "food_guest.wasm" in z.namelist()
     if has_food:
         expected.append("food_guest.wasm")

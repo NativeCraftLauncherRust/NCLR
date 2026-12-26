@@ -22,7 +22,7 @@ pub extern "C" fn RUN_BASELINE_selected(resources: *const c_char, home: *const c
     }, horizon_mod_wasm::dynamic_api::install, horizon_mod_wasm::dynamic_api::dispatch, |bytes| {
         let guest = horizon_mod_wasm::pack_logic::food_host::FoodModule::load(bytes)?;
         Ok(Box::new(move |input, queries| guest.step(input, queries)))
-    });
+    }, horizon_mod_wasm::pack_logic::Logic::clock);
     if let Err(e) = result {
         eprintln!("NCLR engine pack refused: {e}");
         return 4;

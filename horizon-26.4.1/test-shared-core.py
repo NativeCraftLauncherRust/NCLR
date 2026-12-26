@@ -1,5 +1,7 @@
 """Exercise real shared source installation, rejection and idempotence."""
 import json
+import subprocess
+import os
 import runpy
 import tempfile
 from pathlib import Path
@@ -21,7 +23,46 @@ with tempfile.TemporaryDirectory() as td:
         original = (here / 'shared-core' / row['shared']).read_text()
         wrapper = target.read_text().splitlines(keepends=True)
         reconstructed = ''.join(line for line in wrapper if line.startswith('//!')) + shared.read_text()
-        assert reconstructed == original
+        if row['area'] == 'world_tick':
+            assert "baseline_rules::clock_step(" in reconstructed
+            fn = reconstructed.split("pub(in crate::game) ",1)[1].split("\n}",1)[0]+"\n}"
+            test = root / "clock.rs"
+            test.write_text("""
+mod play {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct ClockState { pub total_ticks:i64, pub partial_tick:f32, pub rate:f32 }
+}
+mod horizon_client {
+    pub mod hunger {
+        pub mod baseline_rules {
+            pub fn clock_step(_:f32, delta:i64, _:f32) -> Option<f64> {
+                (delta == 7).then_some(2.25)
+            }
+        }
+    }
+}
+""" + fn + """
+fn main() {
+    let mut clock = play::ClockState { total_ticks: 10, partial_tick: 0., rate: 1. };
+    advance_clock(&mut clock, 7).unwrap();
+    assert_eq!((clock.total_ticks, clock.partial_tick), (12, 0.25));
+    advance_clock(&mut clock, -1).unwrap();
+    assert_eq!((clock.total_ticks, clock.partial_tick), (11, 0.25));
+    for (total,delta) in [(i64::MAX,7), (i64::MIN,-1), (0,i64::MAX)] {
+        clock.total_ticks = total;
+        let original = clock;
+        assert_eq!(advance_clock(&mut clock, delta), None);
+        assert_eq!(clock, original);
+    }
+}
+""", encoding="utf8")
+            exe = root / ("clock.exe" if os.name == "nt" else "clock")
+            subprocess.run(["rustc","--edition=2024",str(test),"-o",str(exe)],check=True)
+            subprocess.run([str(exe)],check=True)
+            print("PASS installed clock dispatch, fallback and overflow atomicity")
+            assert reconstructed.replace('let partial = horizon_client::hunger::baseline_rules::clock_step(\n        clock.partial_tick, delta, clock.rate,\n    ).unwrap_or_else(|| f64::from(clock.partial_tick) + delta as f64 * f64::from(clock.rate));', 'let partial = f64::from(clock.partial_tick) + delta as f64 * f64::from(clock.rate);') == original
+        else:
+            assert reconstructed == original
     # A changed upstream file must leave every earlier destination untouched.
     last = root / rows[-1]['path']
     last.write_text('changed upstream implementation')
