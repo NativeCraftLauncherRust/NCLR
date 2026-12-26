@@ -10,4 +10,14 @@ fn main() {
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("binary_nbt.rs");
     let quota = raw.lines().find(|l| l.starts_with("pub const NETWORK_NBT_QUOTA:")).unwrap();
     fs::write(output, format!("{}\n{quota}\n", binary.replace("//!", "//"))).unwrap();
+    let network = "../../port/hzr-legacy/client/mod.rs";
+    println!("cargo:rerun-if-changed={network}");
+    let raw = fs::read_to_string(network).unwrap();
+    let start = raw.find("use std::{").unwrap();
+    let end = raw.find("pub(crate) fn resolve(").unwrap();
+    fs::write(output_path("network.rs"), &raw[start..end]).unwrap();
+}
+
+fn output_path(name: &str) -> PathBuf {
+    PathBuf::from(env::var_os("OUT_DIR").unwrap()).join(name)
 }

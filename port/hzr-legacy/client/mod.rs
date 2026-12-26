@@ -14,7 +14,8 @@ use std::{
 
 const TTL: Duration = Duration::from_secs(30);
 const CAPACITY: usize = 256;
-type Destination = (String, u16);
+use crate::hunger::baseline_rules::network_session;
+type Destination = (u64, String, u16);
 
 #[derive(Default)]
 struct Cache {
@@ -25,7 +26,7 @@ static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
 
 fn key(address: &str) -> Option<Destination> {
     let (host, port) = servers::parse_address(address)?;
-    Some((host.to_ascii_lowercase(), port))
+    Some((network_session().0, host.to_ascii_lowercase(), port))
 }
 
 impl Cache {
@@ -82,16 +83,24 @@ fn choose(
     manual: Option<i32>,
     probe: impl FnOnce() -> Option<i32>,
 ) -> Result<i32, &'static str> {
+    let session = network_session();
+    // Only use profiles backed by an installed adapter. Local and friend
+    // transports bypass this selector and retain their native protocol.
+    let fallback = if supported(session.1) { session.1 } else { NATIVE };
     if !enabled {
-        return Ok(NATIVE);
+        return Ok(fallback);
     }
     if let Some(p) = manual {
         return supported(p)
             .then_some(p)
             .ok_or("unsupported server protocol");
     }
-    // Some proxies hide their version. One native attempt, never a scan.
-    Ok(probe().filter(|&p| supported(p)).unwrap_or(NATIVE))
+    // The ping can outlive the game that started it.
+    let reported = probe();
+    if network_session() != session {
+        return Err("engine changed during server discovery");
+    }
+    Ok(reported.filter(|&p| supported(p)).unwrap_or(fallback))
 }
 
 pub(crate) fn resolve(

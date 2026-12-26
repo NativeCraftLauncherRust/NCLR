@@ -167,6 +167,18 @@ pub fn clock_step(partial: f32, delta: i64, rate: f32) -> Option<f64> {
 
 static ACTIVE: RwLock<Option<(Rules, Schedule, Dispatch, Option<Food>, Option<Clock>)>> = RwLock::new(None);
 
+// Read under ACTIVE so a protocol and its cache generation always travel together.
+// Zero identifies the built-in client outside a pack session.
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub fn network_session() -> (u64, i32) {
+    if let Ok(slot) = ACTIVE.read() {
+        if let Some(active) = slot.as_ref() {
+            return (GENERATION.load(std::sync::atomic::Ordering::Relaxed), active.0.protocol);
+        }
+    }
+    (0, native_protocol())
+}
+
 pub fn native_protocol() -> i32 { horizon_protocol::PROTOCOL_VERSION }
 
 pub fn install<F>(
@@ -275,6 +287,7 @@ where
         register(rules.apis.clone(), &read("api.wasm")?)?;
     }
     horizon_client_render::pack_pacing::replace(pacing);
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     *slot = Some((rules, Box::new(schedule), dispatch, food, clock));
     Ok(())
 }

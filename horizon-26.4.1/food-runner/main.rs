@@ -51,6 +51,8 @@ mod bridge;
 mod parity;
 mod clock;
 mod pacing;
+mod hunger { pub(crate) use crate::baseline_rules; }
+mod network;
 mod registry;
 mod probe;
 
@@ -94,7 +96,7 @@ fn main() {
                         }
                     }
                 }
-                baseline_rules::clear();
+                network::check_and_end(protocol);
                 assert_eq!(step(), None);
             }
             for abi in [13, 14] {
