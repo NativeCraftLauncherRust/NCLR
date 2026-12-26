@@ -607,6 +607,13 @@ def baseline(z):
                 and all(type(v) is int for v in policy.values())
                 and 10 <= policy["overdue_ms"] <= 100 and 250 <= policy["frame_us"] <= 2000
                 and policy["frame_us"] <= policy["catchup_us"] <= 6000, "invalid ingress budget")
+    if "autosave" in doc:
+        bands = doc.pop("autosave")
+        require(type(bands) is list and 1 <= len(bands) <= 8 and
+                all(type(row) is list and len(row) == 2 and all(type(x) is int for x in row)
+                    and 0 <= row[0] <= 10000 and 60 <= row[1] <= 300 for row in bands)
+                and bands[0][0] == 0 and all(a[0] < b[0] for a,b in zip(bands,bands[1:])),
+                "invalid autosave schedule")
     require(set(doc) == {"schema","core","protocol","mod_abi","profile_sha256","heal_ticks","food_ticks"}, "engine schema")
     profiles = {
         "26.3": (777,"e40ca94eb0d16d2bc2aaf7ea8220b68eebc84ef87aa7255dbff8b7a371b9168f"),

@@ -321,3 +321,15 @@ for core in ("26.3", "26.4.1"):
     else:
         raise AssertionError("weather requires a clock")
 print("PASS old clock, weather extension and missing or unknown hooks on both versions")
+
+for core in ("26.3", "26.4.1"):
+    assert inspect(release["package"](core, autosave=[[0,300],[20,120]])) == 12
+    for bands in ([], [[1,300]], [[0,59]], [[0,301]], [[0,True]], [[0,300],[0,60]],
+                  [[0,300],[10001,120]], [[0,300],[20,120],[10,120]], [[i,120] for i in range(9)]):
+        try:
+            inspect(release["package"](core, autosave=bands))
+        except ValueError as error:
+            assert "autosave" in str(error)
+        else:
+            raise AssertionError(bands)
+print("PASS both autosave policies and malformed schedules")

@@ -14,6 +14,8 @@ struct Rules {
     protocol: i32,
     mod_abi: u32,
     profile_sha256: String,
+    #[serde(default = "default_autosave")]
+    autosave: Vec<[u16; 2]>,
     heal_ticks: i32,
     food_ticks: i32,
     #[serde(default)]
@@ -111,6 +113,24 @@ impl Ingress {
 }
 
 // Snapshot once per network turn. No registry lock during packet processing.
+fn default_autosave() -> Vec<[u16; 2]> { vec![[0, 300]] }
+
+fn valid_autosave(rows: &[[u16; 2]]) -> bool {
+    (1..=8).contains(&rows.len()) && rows[0][0] == 0
+        && rows.windows(2).all(|pair| pair[0][0] < pair[1][0])
+        && rows.iter().all(|&[rate, secs]| rate <= 10000 && (60..=300).contains(&secs))
+}
+
+fn scheduled_ticks(rows: &[[u16; 2]], rate: f32) -> Option<i64> {
+    let row = rows.iter().rev().find(|row| rate >= f32::from(row[0]))?;
+    Some(i64::from((rate * f32::from(row[1])) as i32).max(100))
+}
+
+pub fn autosave_ticks(rate: f32) -> Option<i64> {
+    let slot = ACTIVE.read().ok()?;
+    scheduled_ticks(&slot.as_ref()?.0.autosave, rate)
+}
+
 pub fn ingress_budget() -> Option<(std::time::Duration, std::time::Duration, std::time::Duration)> {
     use std::time::Duration;
     let policy = ACTIVE.read().ok()?.as_ref()?.0.ingress?;
@@ -441,6 +461,7 @@ where
         || !valid_aliases(&rules.aliases)
         || rules.ingress.is_some_and(|v| !v.valid())
         || rules.mod_abi != 1
+        || !valid_autosave(&rules.autosave)
         || !(1..=12000).contains(&rules.heal_ticks)
         || !(1..=12000).contains(&rules.food_ticks)
     {

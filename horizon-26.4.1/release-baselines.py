@@ -111,11 +111,13 @@ def pacing_program(streaks=(30, 180, 120)):
             + (b"" if streaks is None else b"\0" + vec(vec(b"nclr.streak.v1") + bytes(streaks))))
 
 
-def package(core, *, nbt_transforms=None, pacing=False, streaks=(30, 180, 120), clock=False, weather=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None, ingress_wasm=None):
+def package(core, *, autosave=None, nbt_transforms=None, pacing=False, streaks=(30, 180, 120), clock=False, weather=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None, ingress_wasm=None):
     profile = (HERE/"website/download/engines"/(core+".json")).read_bytes()
     doc = json.loads(profile)
     data = {"schema":12, "core":core, "protocol":doc["protocol"], "mod_abi":1,
             "profile_sha256":hashlib.sha256(profile).hexdigest(), "heal_ticks":20, "food_ticks":10}
+    if autosave is not None:
+        data["autosave"] = autosave
     if nbt_transforms is not None:
         data["nbt_transforms"] = nbt_transforms
     if aliases is not None:

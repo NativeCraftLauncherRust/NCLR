@@ -480,6 +480,18 @@ pub(super) fn restart_inventory(options: &mut super::Options, root: &Path, setti
     runpy.run_path(str(HERE / "install-session-overlay.py"))["install"](client)
 
 
+def install_autosave(client):
+    path = client / "game.rs"
+    src = path.read_text(encoding="utf8")
+    old = "    i64::from((rate * 300.0) as i32).max(100)"
+    new = """    horizon_client::hunger::baseline_rules::autosave_ticks(rate)
+        .unwrap_or_else(|| i64::from((rate * 300.0) as i32).max(100))"""
+    if new not in src:
+        if src.count(old) != 1:
+            raise ValueError("review autosave interval")
+        path.write_bytes(src.replace(old, new).encode())
+
+
 def install_weather(client):
     path = client / "game/world/levels.rs"
     src = path.read_text(encoding="utf8")
@@ -553,6 +565,7 @@ def install(root, core):
     runpy.run_path(str(HERE / "install-environment.py"))["install"](client, modern)
     install_aliases(client, modern)
     install_registry(client, modern)
+    install_autosave(client)
     install_weather(client)
     if modern:
         install_login(client)
