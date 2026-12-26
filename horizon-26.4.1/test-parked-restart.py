@@ -40,6 +40,7 @@ mod horizon_client {
 }
 static CALLBACK: AtomicI32 = AtomicI32::new(777);
 fn stage_mobile_callbacks(_: &Startup, packages: &[i32]) -> Option<Box<dyn FnOnce()>> {
+    if MODS.load(Ordering::Acquire) == 2 { return None; }
     let version = packages[0] - 1000;
     Some(Box::new(move || CALLBACK.store(version, Ordering::Release)))
 }
@@ -93,6 +94,16 @@ fn main() {
     MODS.store(1, Ordering::Release);
     assert!(!submit() && parked() && restart_inputs().is_none());
     assert_eq!(STAGES.load(Ordering::Relaxed), 0);
+    MODS.store(0, Ordering::Release);
+    assert!(submit());
+    // Guest initializes after the initial filesystem check and requests a persistent hook.
+    MODS.store(2, Ordering::Release);
+    assert!(wait_in_launcher(&mut Renderer(true)));
+    assert_eq!(nclr_run_baseline_264_resume_status(), -7);
+    assert_eq!(ACTIVE.load(Ordering::Acquire), 777);
+    assert_eq!(CALLBACK.load(Ordering::Acquire), 777);
+    assert_eq!(__private::registered(), 777);
+    assert_eq!(__private::package(), 777);
     MODS.store(0, Ordering::Release);
     assert!(submit() && !submit());
     assert_eq!(nclr_run_baseline_264_resume_status(), 0);

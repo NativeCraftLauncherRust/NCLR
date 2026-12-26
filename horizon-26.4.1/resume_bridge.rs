@@ -28,7 +28,10 @@ pub extern "C" fn nclr_run_baseline_264_resume(resources: *const c_char, home: *
     // transaction and the pack guard together until renderer startup succeeds.
     let launch = startup.launch().clone();
     let stage: ios_launcher::StageRestart = Box::new(move |data, packages| {
-        let callbacks = stage_mobile_callbacks(&launch, &packages)?;
+        let Some(callbacks) = stage_mobile_callbacks(&launch, &packages) else {
+            ios_launcher::reject_restart_callbacks();
+            return None;
+        };
         let inventory = mod_api::__private::stage_inventory(packages.into(), data)?;
         Some(Box::new(move || {
             callbacks();

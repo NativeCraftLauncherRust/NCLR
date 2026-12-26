@@ -8,6 +8,7 @@ struct Pending {
     commit: StageRestart,
 }
 thread_local! {
+    static REJECTED_CALLBACKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PENDING: std::cell::RefCell<Option<Pending>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -15,6 +16,7 @@ pub fn resume_pack(startup: super::Startup, root: std::path::PathBuf, commit: St
     if !parked() || !root.is_absolute() || !root.is_dir() { return false; }
     PENDING.with(|cell| {
         if cell.borrow().is_some() { return false; }
+        REJECTED_CALLBACKS.set(false);
         cell.replace(Some(Pending { options: startup.options, root, commit }));
         if resume() { return true; }
         cell.take();
@@ -26,6 +28,12 @@ pub(crate) fn restart_inputs() -> Option<(super::game::Options, std::path::PathB
     PENDING.with(|cell| cell.take().map(|p| (p.options, p.root, p.commit)))
 }
 
+pub fn reject_restart_callbacks() {
+    REJECTED_CALLBACKS.set(true);
+}
+
 pub fn restart_status() -> i32 {
-    if parked() { -1 } else if playing() { 1 } else { 0 }
+    if parked() {
+        if REJECTED_CALLBACKS.get() { -7 } else { -1 }
+    } else if playing() { 1 } else { 0 }
 }

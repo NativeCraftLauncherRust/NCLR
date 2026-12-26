@@ -28,11 +28,11 @@ pub(crate) mod session_tables {
     }
 
     fn callback_only(mods: &[super::ModEntry]) -> bool {
-        use crate::HookId::{ClientTickPost, ClientTickPre, HudStatusLayout, ToastAdd, PlaySound};
+        use crate::HookId::{ClientTickPost, ClientTickPre, HudStatusLayout, ToastAdd, PlaySound, GuiRenderPost, ItemTooltip};
         mods.iter().all(|entry| {
             let hooks = entry.hooks.subscribed();
             entry.wasm && !hooks.is_empty() && hooks.iter().all(|hook|
-                matches!(hook, Some(ClientTickPost | ClientTickPre | HudStatusLayout | ToastAdd | PlaySound)))
+                matches!(hook, Some(ClientTickPost | ClientTickPre | HudStatusLayout | ToastAdd | PlaySound | GuiRenderPost | ItemTooltip)))
         })
     }
 
@@ -58,11 +58,34 @@ pub(crate) mod session_tables {
             active().hooks.get().is_some_and(|table| callback_only(&table.mods))
         }
 
+        /// Check initialized guest subscriptions without touching the live session.
+        pub fn accepts_callbacks(mods: &[super::ModEntry]) -> bool {
+            callback_only(mods)
+        }
+
         /// Stage only client callbacks. Keep resolved vanilla keys and Parts intact.
         pub fn callbacks(mods: super::Mods) -> Option<Self> {
-            if !Self::can_replace_callbacks() || !callback_only(&mods) { return None; }
+            if !Self::accepts_callbacks(&mods) { return None; }
+            let mut writer = NEXT.try_lock().ok()?;
+            if !Self::can_replace_callbacks() { return None; }
             let inherited = parts()?;
-            let switch = Self::begin()?;
+            // Empty tables have no guest state, disabled listeners or poison entries.
+            // Reuse only with the identical vanilla Parts, never across registrations.
+            if mods.is_empty() {
+                for (index, slot) in TABLES[..*writer].iter().enumerate() {
+                    let same_parts = slot.inherited.get().copied().or_else(|| slot.parts.get())
+                        .is_some_and(|p| std::ptr::eq(p, inherited));
+                    if same_parts && slot.hooks.get().is_some_and(|h| h.mods.is_empty()) {
+                        STAGED.set(Some(index));
+                        return Some(Self { index, _writer: writer });
+                    }
+                }
+            }
+            let index = *writer;
+            TABLES.get(index)?;
+            *writer += 1;
+            STAGED.set(Some(index));
+            let switch = Self { index, _writer: writer };
             active().inherited.set(inherited).ok()?;
             active().hooks.set(super::Installed::new(mods)).ok()?;
             Some(switch)

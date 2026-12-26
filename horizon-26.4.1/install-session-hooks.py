@@ -11,7 +11,7 @@ def install(vocab):
     src = path.read_text(encoding="utf8")
     marker = "// NCLR: resolve listeners from the same table as dispatch."
     digest = hashlib.sha256(src.encode()).hexdigest()
-    if digest in (REVIEWED, "6ffdf0e3946f64725e02dc3a2ace33cae9c9ebce16e285630d08f4f9949e3e2b"):
+    if digest in (REVIEWED, "6ffdf0e3946f64725e02dc3a2ace33cae9c9ebce16e285630d08f4f9949e3e2b", "0e71044f56304d99a6b6d16b859e6d893f22e2f4c003c07b3ffc4c7fe9a2ce34"):
         return
     if digest != ORIGINAL or src.count("LISTENED_BITS") != 4:
         raise ValueError("review Horizon hook cache before preparing the shared host")

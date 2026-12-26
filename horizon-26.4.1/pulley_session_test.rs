@@ -56,6 +56,8 @@ fn nclr_pulley_session_legacy_guests() {
             }
             let path = root.join(format!("fixtures/compat/nclr_legacy_listener-{version}-87f37a.hmod"));
             let package = horizon_mod_package::Package::read(&path).unwrap();
+            let content = horizon_mod_package::Content::read(&path, &package.manifest).unwrap();
+            assert!(horizon_mod_package::selection::session_assets(&package.manifest, &content.files));
             let module = package.wasm(&path).unwrap();
             let manifest = package.manifest;
             assert_eq!(manifest.version, version);
@@ -68,6 +70,11 @@ fn nclr_pulley_session_legacy_guests() {
             let staged = loaded.pending_guests();
             loaded.initialize(&[info]).unwrap();
             assert!(loaded.stopped_modules().is_empty());
+            assert_eq!(loaded.mods.len(), 1);
+            // The second guest also registers persistent renderers. Direct ABI
+            // compatibility does not authorize a callback-only hot switch.
+            assert_eq!(mod_api::runtime::ParkedModSwitch::accepts_callbacks(&loaded.mods),
+                       version == "0.1.0", "restart eligibility for {version}");
             if let Some(old) = &previous { assert!(!old.is_stopped()); }
             loaded.publish();
             drop(staged);

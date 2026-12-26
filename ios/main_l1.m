@@ -1510,7 +1510,7 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link);
 @property(nonatomic, copy) dispatch_block_t didReturn;
 @property(nonatomic, strong) NCLRGameLoading *loading;
 @property(nonatomic, copy) dispatch_block_t packReady;
-@property(nonatomic, copy) void (^restartCompletion)(BOOL);
+@property(nonatomic, copy) void (^restartCompletion)(int);
 @property(nonatomic, copy) NSData *restartIdentity;
 @property(nonatomic, assign) BOOL frameworkSlot;
 - (void)displayTick:(CADisplayLink *)link;
@@ -1525,9 +1525,9 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link);
         Status status = (Status)dlsym(NCLRSharedHost(), "nclr_run_baseline_264_resume_status");
         int state = status();
         if (!state) return;
-        void (^finish)(BOOL) = self.restartCompletion;
+        void (^finish)(int) = self.restartCompletion;
         self.restartCompletion = nil;
-        finish(state > 0);
+        finish(state);
         if (state < 0) return;
     }
     if (self.packReady && horizon_ios_boot_stage(0) >= 11 && (horizon_ios_menu_tasks(0) & (1u << 9))) {
@@ -8759,9 +8759,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
             }
             NCLRPendingEngineLaunch = YES;
             parked.frameworkSlot = target;
-            parked.restartCompletion = ^(BOOL success) {
+            parked.restartCompletion = ^(int state) {
                 NCLRPendingEngineLaunch = NO;
-                if (!success) {
+                if (state < 0) {
+                    if (state == -7) resumeResult = 7;
                     parked.display.paused = YES;
                     parked.frameworkSlot = source;
                     NCLRPauseGameServices();
