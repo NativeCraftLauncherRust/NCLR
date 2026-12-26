@@ -11,6 +11,13 @@ fn main() {
     let quota = raw.lines().find(|l| l.starts_with("pub const NETWORK_NBT_QUOTA:")).unwrap();
     fs::write(output, format!("{}\n{quota}\n", binary.replace("//!", "//"))).unwrap();
     if env::var_os("CARGO_FEATURE_WIRE").is_some() {
+        // WinLibs MCF builds need the GCC emulated TLS runtime after libgcc_eh.
+        if env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-gnu")
+            && let Ok(gcc) = std::process::Command::new("x86_64-w64-mingw32-gcc").arg("-v").output()
+            && String::from_utf8_lossy(&gcc.stderr).contains("Thread model: mcf")
+        {
+            println!("cargo:rustc-link-arg=-lmcfgthread");
+        }
         let store = source.parent().unwrap().join("../../horizon-client/src/chunk_store.rs").canonicalize().unwrap();
         println!("cargo:rerun-if-changed={}", store.display());
         fs::write(output_path("store.rs"), format!("#[path = {:?}] mod chunk_store;", store)).unwrap();
