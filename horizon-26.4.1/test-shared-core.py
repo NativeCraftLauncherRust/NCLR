@@ -98,6 +98,16 @@ mod renderer {
 fn session_policy() {
     let mut t = renderer::Tuning::default();
     t.set(graphics::FrameGeneration::Auto);
+    pack_pacing::replace(Some((Box::new(|args| (args[0] == 4. && args[1] == 119.).then_some(75.)), [7, 9, 12])));
+    assert_eq!(renderer::real_limit(119, Some(0.)), 75);
+    let parked = pack_pacing::take_parked();
+    assert_eq!(renderer::real_limit(119, Some(0.)), 119);
+    pack_pacing::replace(parked);
+    assert_eq!(renderer::real_limit(119, Some(0.)), 75);
+    for bad in [f64::NAN, 59.5, 58., 120.] {
+        pack_pacing::replace(Some((Box::new(move |_| Some(bad)), [7, 9, 12])));
+        assert_eq!(renderer::real_limit(119, Some(0.)), 119);
+    }
     // Force a reduction in an otherwise idle frame, then drop the session.
     pack_pacing::replace(Some((Box::new(|_| Some(1.)), [7, 180, 120])));
     for _ in 0..6 { assert!(!t.observe(false, 60, None, 1., 1.)); }

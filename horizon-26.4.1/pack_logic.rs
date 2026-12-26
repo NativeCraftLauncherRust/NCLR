@@ -14,9 +14,14 @@ impl Logic {
     pub fn pacing(bytes: &[u8]) -> Result<(Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, [u8; 3]), String> {
         // Optional custom section keeps old hosts able to run the same trend export.
         let mut streaks = None;
+        let mut limit = false;
         for part in Parser::new(0).parse_all(bytes) {
-            if let Payload::CustomSection(s) = part.map_err(|e| e.to_string())?
-                && s.name() == "nclr.streak.v1" {
+            let Payload::CustomSection(s) = part.map_err(|e| e.to_string())? else { continue };
+            if s.name() == "nclr.limit.v1" {
+                if limit || !s.data().is_empty() { return Err("invalid frame limit policy".into()); }
+                limit = true;
+            }
+            if s.name() == "nclr.streak.v1" {
                 if streaks.is_some() || s.data().len() != 3 ||
                     !s.data().iter().all(|v| (5..=240).contains(v)) {
                     return Err("invalid frame streak policy".into());
@@ -25,7 +30,13 @@ impl Logic {
             }
         }
         let module = Self::load(bytes, &["frame_trend".into()])?;
-        Ok((Box::new(move |args| module.checked("frame_trend", args, 0., 3.)),
+        Ok((Box::new(move |args: [f64; 5]| {
+            if args[0] == 4. {
+                if !limit { return None; }
+                return module.checked("frame_trend", args, 0., args[1]);
+            }
+            module.checked("frame_trend", args, 0., 3.)
+        }),
             streaks.unwrap_or([30, 180, 120])))
     }
     pub fn ingress(bytes: &[u8]) -> Result<Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, String> {

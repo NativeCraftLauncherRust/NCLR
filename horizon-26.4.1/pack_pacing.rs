@@ -10,6 +10,14 @@ pub fn replace(policy: Option<Policy>) {
     *POLICY.write().unwrap_or_else(|e| e.into_inner()) = policy;
 }
 
+pub fn real_limit(hz: u32, ratio: f32) -> Option<u32> {
+    if hz == 0 || hz > 10000 { return None; }
+    let slot = POLICY.try_read().ok()?;
+    let (call, _) = slot.as_ref()?;
+    let n = call([4., hz.into(), ratio.into(), 0., 0.])?;
+    (n.fract() == 0. && (f64::from(hz / 2)..=f64::from(hz)).contains(&n)).then_some(n as u32)
+}
+
 pub fn decision(active: bool, level: u8, budget: f32, gpu: bool, work: f32, frame: f32) -> Option<(u8, u32)> {
     let flags = u8::from(active) | (u8::from(gpu) << 1);
     let slot = POLICY.try_read().ok()?;

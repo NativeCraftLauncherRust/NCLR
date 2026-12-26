@@ -347,6 +347,7 @@ def logic_abi(data, hooks, *, food=False):
     require(take(8) == b"\0asm\1\0\0\0", "logic header")
     order = [1, 3, 4, 5, 7, 10] if food else [1, 3, 7, 10]
     types, funcs, exports = [], [], set()
+    seen_limit = False
     seen_streak = False
     while stream.tell() < len(data):
         section, size = take(1)[0], uint()
@@ -355,6 +356,9 @@ def logic_abi(data, hooks, *, food=False):
             if hooks == ["frame_trend"]:
                 name = take(uint())
                 require(stream.tell() <= end, "custom section bounds")
+                if name == b"nclr.limit.v1":
+                    require(not seen_limit and stream.tell() == end, "frame limit section")
+                    seen_limit = True
                 if name == b"nclr.streak.v1":
                     require(not seen_streak and end - stream.tell() == 3, "frame streak section")
                     require(all(5 <= n <= 240 for n in take(3)), "frame streak bounds")

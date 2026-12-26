@@ -287,6 +287,19 @@ for core in ("26.3", "26.4.1"):
         assert inspect(data) == 12
 print("PASS both legacy and configurable frame policies and five malformed sections")
 
+limit_marker = b"\x00\x0e\x0dnclr.limit.v1"
+limited = pacing(frame_limit=True)
+assert limited.count(limit_marker) == 1
+api["logic_abi"](limited, ["frame_trend"])
+for bad in (limited + limit_marker, original + b"\x00\x0f\x0dnclr.limit.v1\x01"):
+    try:
+        api["logic_abi"](bad, ["frame_trend"])
+    except ValueError as error:
+        assert "frame limit section" in str(error)
+    else:
+        raise AssertionError("invalid frame limit marker accepted")
+print("PASS optional frame limit marker and duplicate or malformed section refusal")
+
 limits = dict(overdue_ms=50, frame_us=1000, catchup_us=4000)
 for core in ("26.3", "26.4.1"):
     for hook in (None, release["ingress_program"]()):

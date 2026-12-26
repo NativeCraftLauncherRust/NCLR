@@ -16,6 +16,11 @@ TREND = b"""let decision = crate::pack_pacing::decision(active, self.level, budg
 
 
 def render_adapter(body):
+    original = b"    (hz as f32 / (1.0 + ratio)).floor() as u32"
+    if body.count(original) != 1:
+        raise ValueError("unexpected real frame limit")
+    body = body.replace(original, b"""    crate::pack_pacing::real_limit(hz, ratio)
+        .unwrap_or_else(|| (hz as f32 / (1.0 + ratio)).floor() as u32)""")
     for frames in (30, 180, 120):
         guard = f"self.streak >= {frames} =>".encode()
         if body.count(guard) != 1:

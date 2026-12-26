@@ -121,6 +121,17 @@ fn main() {
             assert_eq!(std::fs::read(&file).unwrap(), raw);
             assert!(install(if protocol == 777 {779} else {777}, &file).is_err());
             install(protocol, &file).unwrap();
+            if let Ok(mode) = std::env::var("NCLR_TEST_FRAME_LIMIT") {
+                assert!(matches!(mode.as_str(), "legacy" | "wasm"));
+                for hz in [24u32, 59, 60, 90, 120, 144, 240] {
+                    for share in [0.0f32, 0.125, 0.5, 0.9, 1.0] {
+                        let expected = (hz as f32 / (1.0 + share)).floor() as u32;
+                        assert_eq!(pack_pacing::real_limit(hz, share),
+                            (mode == "wasm").then_some(expected));
+                    }
+                }
+                println!("PASS {version} {mode} frame limit");
+            }
             assert_eq!(baseline_rules::protocol_name(protocol), Some(version));
             let (age, normal, overdue) = baseline_rules::ingress_budget().unwrap();
             assert_eq!((age.as_millis(), normal.as_micros(), overdue.as_micros()),

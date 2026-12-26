@@ -1,0 +1,27 @@
+"""Exercise the actual packaged renderer exports in both unsigned candidates."""
+from pathlib import Path
+import subprocess
+import sys
+import zipfile
+
+for core in ("26.3", "26.4.1"):
+    with zipfile.ZipFile(Path(sys.argv[1]) / (core + ".nclr")) as archive:
+        module = archive.read("pacing.wasm")
+    subprocess.run(["node", "-e", """
+const assert = require("node:assert/strict");
+const mod = new WebAssembly.Module(require("fs").readFileSync(0));
+assert.equal(WebAssembly.Module.customSections(mod, "nclr.limit.v1").length, 1);
+const {frame_trend} = new WebAssembly.Instance(mod).exports;
+const f = Math.fround;
+for (const hz of [1,24,30,59,60,90,120,144,165,240,10000]) {
+    for (let i = 0; i <= 1000; i++) {
+        const share = f(i / 1000);
+        assert.equal(frame_trend(4,hz,share,0,0), Math.floor(f(hz / f(1 + share))));
+    }
+}
+assert.equal(frame_trend(0,1,10,1,1),0);
+assert.equal(frame_trend(1,1,10,20,1),1);
+assert.equal(frame_trend(1,1,10,1,1),2);
+assert.equal(frame_trend(3,1,10,1,1),3);
+"""], input=module, check=True)
+    print("PASS", core, "frame limit and trend")
