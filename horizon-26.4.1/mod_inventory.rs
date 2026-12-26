@@ -51,3 +51,12 @@ pub fn stage_inventory(packages: Arc<[PackageInfo]>, data: RegistrationData) -> 
     let candidate = Inventory { packages: Some(packages), registration: Some(data), pending: true };
     Some(PendingInventory(Some(std::mem::replace(&mut *state, candidate))))
 }
+
+// An unchanged package set still needs the target directory, registry and settings.
+pub fn stage_registration(data: RegistrationData) -> Option<PendingInventory> {
+    let mut state = INVENTORY.write().ok()?;
+    if state.pending || state.registration.is_none() { return None; }
+    let packages = state.packages.clone()?;
+    let candidate = Inventory { packages: Some(packages), registration: Some(data), pending: true };
+    Some(PendingInventory(Some(std::mem::replace(&mut *state, candidate))))
+}

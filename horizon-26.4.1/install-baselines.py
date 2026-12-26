@@ -341,6 +341,40 @@ def install_restart(client):
                 None => (next.options.clone(), next.root.clone(), None),
             };""").replace(old, "options, settings, root, None, Instant::now(),")
         body = body.replace(ready, ready + "\n            if let Some(commit) = commit { commit(); }")
+    mods = client / "game/modding/mods/mod.rs"
+    code = mods.read_text(encoding="utf8")
+    if "fn capture_session_registration(" not in code:
+        start = "    (horizon_engine_slots::platform()?.install_registration_data)(\n"
+        end = "        .with_entity_living(coverage::entity_type_is_living),\n    );\n    Ok(())"
+        marker = "pub(super) fn install_registration_data(root: &Path) -> horizon_client::Result<()> {"
+        if any(code.count(k) != 1 for k in (start, end, marker)):
+            raise ValueError("review changed registration capture")
+        code = code.replace(marker, marker + """
+    (horizon_engine_slots::platform()?.install_registration_data)(capture_session_registration(root)?);
+    Ok(())
+}
+
+pub(super) fn capture_session_registration(root: &Path) -> horizon_client::Result<mod_api::__private::RegistrationData> {""")
+        code = code.replace(start, "    Ok(\n").replace(end, "        .with_entity_living(coverage::entity_type_is_living))")
+    if "let pending_inventory =" not in body:
+        marker = "None => (next.options.clone(), next.root.clone(), None),\n            };"
+        done = "if let Some(commit) = commit { commit(); }"
+        if body.count(marker) != 1 or body.count(done) != 1:
+            raise ValueError("review changed restart transaction")
+        body = body.replace(marker, marker + """
+            let pending_inventory = if commit.is_some() {
+                let Ok(data) = crate::game::mods::capture_session_registration(&root) else {
+                    log::error!("NCLR: cannot capture replacement registration");
+                    return false;
+                };
+                let Some(pending) = mod_api::__private::stage_registration(data) else {
+                    log::error!("NCLR: registration unavailable");
+                    return false;
+                };
+                Some(pending)
+            } else { None };""")
+        body = body.replace(done, "if let Some(pending) = pending_inventory { pending.commit(); }\n            " + done)
+    mods.write_bytes(code.encode())
     shutil.copyfile(HERE / "parked_restart.rs", client / "parked_restart.rs")
     entry.write_bytes(src.encode())
     loading.write_bytes(body.encode())
