@@ -1,20 +1,11 @@
 --- a/crates/horizon-client/src/hunger.rs
 +++ b/crates/horizon-client/src/hunger.rs
-@@ -160,6 +160,17 @@
+@@ -160,6 +160,8 @@
          if self.food_tick_idle(rules) {
              self.health.food.timer = 0;
              return Ok(());
-+        }
-+        if !rules.natural_regeneration && self.health.food.exhaustion > 4.0 {
-+            let mode = match crate::gameplay_knobs::food_difficulty(rules.difficulty) {
-+                Difficulty::Peaceful => 0,
-+                Difficulty::Easy => 1,
-+                Difficulty::Normal => 2,
-+                Difficulty::Hard => 3,
-+            };
-+            if crate::version_rules::food_decay(&mut self.health.food, mode) {
-+                return Ok(());
-+            }
          }
++        use crate::version_rules::pack_food_tick;
++        include!("food_tick.inc");
          self.food_tick_full(context, level, resources, rules)
      }

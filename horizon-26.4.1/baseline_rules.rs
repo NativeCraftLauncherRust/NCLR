@@ -26,6 +26,36 @@ pub(crate) fn food_step(input:(i32,f32,f32,i32,i32,i32), mode:i32) -> Option<(i3
     let call = slot.as_ref()?.3.as_ref()?;
     call(input, (mode,0,0,0.0))
 }
+pub(crate) fn pack_food_tick(data: &mut horizon_world::food::FoodData, queries: (i32,i32,i32,f32)) -> bool {
+    let Ok(slot) = ACTIVE.read() else { return false };
+    let Some((_, _, _, Some(call))) = slot.as_ref() else { return false };
+    commit_food(data, queries, call)
+}
+
+// The guest may advance timers but cannot perform health or mod callbacks.
+// Replay effect ticks exactly once in the native world on the original snapshot.
+pub(crate) fn commit_food(data: &mut horizon_world::food::FoodData,
+    queries: (i32,i32,i32,f32), call: &Food) -> bool {
+    if !(0..=20).contains(&data.food) || !(0..80).contains(&data.timer)
+        || !(0.0..=40.0).contains(&data.exhaustion)
+        || !(0.0..=20.0).contains(&data.saturation) || !queries.3.is_finite() {
+        return false;
+    }
+    let input = (data.food, data.saturation, data.exhaustion, data.timer,
+        data.rules.saturated_regen_min_food, data.rules.natural_regen_min_food);
+    let Some((food, sat, ex, timer, 0.0)) = call(input, queries) else { return false };
+    if !(0..80).contains(&timer) || (timer != 0 && timer != data.timer + 1)
+        || (data.exhaustion <= 4.0 && (food, sat, ex) != (data.food, data.saturation, data.exhaustion))
+        || !(0.max(data.food - 1)..=data.food).contains(&food)
+        || !((data.saturation - 1.0).max(0.0)..=data.saturation).contains(&sat)
+        || !(0.0..=data.exhaustion).contains(&ex)
+        || (data.exhaustion > 4.0 && ex >= data.exhaustion) {
+        return false;
+    }
+    (data.food, data.saturation, data.exhaustion, data.timer) = (food, sat, ex, timer);
+    true
+}
+
 static ACTIVE: RwLock<Option<(Rules, Schedule, Dispatch, Option<Food>)>> = RwLock::new(None);
 
 pub fn native_protocol() -> i32 { horizon_protocol::PROTOCOL_VERSION }

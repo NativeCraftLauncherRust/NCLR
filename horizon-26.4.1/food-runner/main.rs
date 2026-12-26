@@ -8,6 +8,10 @@ mod runtime {
     }
 }
 
+extern crate self as horizon_world;
+#[allow(dead_code)]
+#[path = "../shared-core/world_simulation.rs"]
+pub mod food;
 extern crate self as horizon_protocol;
 pub const PROTOCOL_VERSION: i32 = 779;
 #[path = "../baseline_rules.rs"]
@@ -33,6 +37,7 @@ fn install(protocol: i32, path: &std::path::Path) -> Result<(), String> {
 }
 
 mod bridge;
+mod parity;
 
 fn main() {
     if let Some(dir) = std::env::args_os().nth(2) {
@@ -48,6 +53,19 @@ fn main() {
                 let other = if protocol == 777 { 779 } else { 777 };
                 assert!(install(other, &dir.join("wrong.nclr")).is_err());
                 assert_eq!(step(), (name == "new.nclr").then_some((20, 4., 2., 0, 0.)));
+                parity::compare(name == "new.nclr");
+                if name == "new.nclr" {
+                    for (food, sat, limit) in [(20, 5., 10), (18, 0., 80), (0, 0., 80)] {
+                        let mut data = food::FoodData { food, saturation: sat, exhaustion: 0.,
+                            timer: 0, rules: Default::default() };
+                        for i in 1..=limit {
+                            let committed = baseline_rules::pack_food_tick(&mut data, (3, 1, 1, 10.));
+                            assert_eq!(committed, i < limit);
+                            assert_eq!((data.food, data.saturation, data.exhaustion, data.timer),
+                                (food, sat, 0., i.min(limit - 1)));
+                        }
+                    }
+                }
                 baseline_rules::clear();
                 assert_eq!(step(), None);
             }
