@@ -452,6 +452,7 @@ def install(root, core):
         install_login(client)
         install_restart(client)
         runpy.run_path(str(HERE / "install-session-hooks.py"))["install"](root/"crates/horizon-mod-vocab/src")
+        runpy.run_path(str(HERE / "install-session-tables.py"))["install"](root/"crates/horizon-mod-vocab/src")
         runpy.run_path(str(HERE / "install-mod-report.py"))["install"](wasm)
         runpy.run_path(str(HERE / "install-mod-inventory.py"))["install"](root/"crates/horizon-mod-api/src")
     install_ingress(client)
