@@ -16,6 +16,7 @@ fn load_mobile_mods(
 
 // Resolve and initialize guests before publishing any callbacks or save metadata.
 struct PreparedMobileMods {
+    _pending_guests: horizon_mod_wasm::PendingGuests,
     packages: horizon_mod_package::selection::StartupPackages,
     wasm: horizon_mod_wasm::Loaded,
     mods: mod_api::Mods,
@@ -73,6 +74,7 @@ fn prepare_mobile_mods(
             &[],
             &failed,
         );
+        let pending_guests = wasm.pending_guests();
         let selected: Vec<_> = selection::content_packages_with_snapshot(
             dir,
             &settings.enabled,
@@ -195,6 +197,7 @@ fn prepare_mobile_mods(
             id: m.id.clone(), version: m.version.clone(),
         }).collect();
         return Ok(PreparedMobileMods {
+            _pending_guests: pending_guests,
             packages, wasm, mods: mods.into(), profile: pending, unrecorded, records,
         });
     }

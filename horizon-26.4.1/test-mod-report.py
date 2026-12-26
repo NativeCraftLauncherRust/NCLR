@@ -9,6 +9,7 @@ with tempfile.TemporaryDirectory(dir=root.parent) as folder:
     test = Path(folder)/"report.rs"
     test.write_text(report + """
 type Manifest = u32;
+struct Loaded { modules: Vec<WasmMod> }
 #[derive(Clone, Debug)]
 struct WasmMod(std::sync::Arc<std::sync::atomic::AtomicBool>);
 impl WasmMod {
@@ -26,6 +27,11 @@ fn main() {
             modules: vec![(version, guest.clone())],
             refused: vec![(version.to_string(), version)].into(),
         });
+        let cancelled = WasmMod(Default::default());
+        let staged = Loaded { modules: vec![guest.clone(), cancelled.clone(), cancelled.clone()] };
+        drop(staged.pending_guests());
+        assert!(cancelled.is_stopped());
+        assert!(!guest.is_stopped());
         let active = current_report();
         assert_eq!(active.modules[0].0, version);
         assert_eq!(active.refused[0].1, version);

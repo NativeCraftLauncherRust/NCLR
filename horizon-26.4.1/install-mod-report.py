@@ -1,6 +1,29 @@
 """Replace process-wide mod reports with one coherent, replaceable snapshot."""
 from pathlib import Path
 
+GUARD = """/// Retire unpublished guests on dependency retries or cancelled startup.
+#[must_use]
+pub struct PendingGuests(Vec<WasmMod>);
+
+impl Drop for PendingGuests {
+    fn drop(&mut self) {
+        let active = current_report();
+        for guest in &self.0 {
+            if !guest.is_stopped() && !active.modules.iter().any(|(_, live)| guest.shares_guest_group(live)) {
+                guest.disable();
+            }
+        }
+    }
+}
+
+impl Loaded {
+    pub fn pending_guests(&self) -> PendingGuests {
+        PendingGuests(self.modules.clone())
+    }
+}
+
+"""
+
 PUBLISH = """fn publish_report(report: SessionReport) {
     let next = std::sync::Arc::new(report);
     let retired = NCLR_REPORT.write().unwrap_or_else(|e| e.into_inner()).replace(next.clone());
@@ -29,10 +52,14 @@ def install(wasm):
     }
 """ + marker).encode())
     if "static NCLR_REPORT:" in src:
-        if "shares_guest_group" not in src:
-            start = src.index("fn publish_report(")
-            end = src.index("\n}", start)+2
-            path.write_bytes((src[:start]+PUBLISH+src[end:]).encode())
+        start = src.index("fn publish_report(")
+        end = src.index("\n}", start)+2
+        prefix = src[:start]
+        if "pub struct PendingGuests(" not in prefix:
+            prefix += GUARD
+        updated = prefix + PUBLISH + src[end:]
+        if updated != src:
+            path.write_bytes(updated.encode())
         return
     def edit(old, new):
         nonlocal src
@@ -54,7 +81,7 @@ fn current_report() -> std::sync::Arc<SessionReport> {
     NCLR_REPORT.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
 }
 
-""" + PUBLISH + """
+""" + GUARD + PUBLISH + """
 """)
     edit("""pub fn refused() -> &'static [(String, Refusal)] {
     REFUSED.get().map_or(&[], Vec::as_slice)""", """pub fn refused() -> std::sync::Arc<[(String, Refusal)]> {
