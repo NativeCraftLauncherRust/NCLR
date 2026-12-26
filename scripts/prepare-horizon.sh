@@ -188,6 +188,7 @@ overlays=(
     nclr-tweakeroo-creative-flat-apis
     nclr-stack-size-past-99-api
     fabric-state-26-3
+    nclr-food-sync
 )
 patches=()
 for overlay in "${overlays[@]}"; do
