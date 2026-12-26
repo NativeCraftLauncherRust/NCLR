@@ -373,6 +373,8 @@ fn verify_catalog(bytes: &[u8], manifest: &[u8], rules: &Rules, food: bool, cloc
         (rules.schema >= 13, "numeric-api-v1"),
         (rules.schema >= 14, "text-api-v1"),
         (weather, "weather-wasm-v1"), (ingress_hook, "ingress-wasm-v1"), (food, "food-wasm-v1"), (clock, "clock-wasm-v1"), (pacing, "frame-pacing-v1"),
+        (fields.get("autosave").is_some(), "autosave-v1"),
+        (fields.get("known_core").is_some(), "known-core-v1"),
         (fields.get("aliases").is_some(), "registry-aliases-v1"),
         (fields.get("ingress").is_some(), "chunk-ingress-v1"),
         (fields.get("nbt_transforms").is_some(), "session-nbt-v1"),

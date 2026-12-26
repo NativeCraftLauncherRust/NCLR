@@ -74,9 +74,12 @@ final class NCLRVersionPacks: NSObject {
                     else { return "扩展 API 不兼容" }
                     required.insert("numeric-api-v1")
                 }
-                let extras: Set<String> = ["weather-wasm-v1", "food-wasm-v1", "clock-wasm-v1", "chunk-ingress-v1", "ingress-wasm-v1", "registry-aliases-v1", "frame-pacing-v1", "session-nbt-v1"]
+                let extras: Set<String> = ["autosave-v1", "known-core-v1", "weather-wasm-v1", "food-wasm-v1", "clock-wasm-v1", "chunk-ingress-v1", "ingress-wasm-v1", "registry-aliases-v1", "frame-pacing-v1", "session-nbt-v1"]
                 let requested = extras.intersection(requires)
                 if !requested.isEmpty {
+                    if requested.contains("autosave-v1") || requested.contains("known-core-v1") {
+                        guard abi >= 22 else { return "自动存档或注册表协商需要 ABI 22 宿主" }
+                    }
                     if requested.contains("weather-wasm-v1") {
                         guard requested.contains("clock-wasm-v1"), abi >= 21 else { return "天气模拟需要时钟模块和 ABI 21 宿主" }
                     }

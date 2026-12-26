@@ -32,7 +32,7 @@ int main(void) {
         assert(allowed == (mask == 0));
         assert(nclr_pack_binding_allowed(true, true, true, false, true, false, !!(mask & 1), !!(mask & 2)) == ((mask & 3) == 0));
     }
-    for (unsigned abi = 1; abi <= 21; ++abi) {
+    for (unsigned abi = 1; abi <= 22; ++abi) {
         for (unsigned scope = 0; scope < 4; ++scope) {
             unsigned host = (scope << 30) | abi;
             assert(nclr_catalog_matches(host, 777) ==

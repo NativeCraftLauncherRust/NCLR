@@ -152,7 +152,8 @@ pub fn check(dir: &Path) {
         assert_eq!(RUN_BASELINE(p, p, p), if version == "26.4.1" { expected } else { 4 });
 
         // A verified launch binds protocol and bytes to the authenticated release.
-        let verify = |wire, metadata: *const c_char| RUN_BASELINE_verified(p, p, p, wire, metadata);
+        let resources = fixture_resources(&root, selected);
+        let verify = |wire, metadata: *const c_char| RUN_BASELINE_verified(resources.as_ptr(), p, p, wire, metadata);
         assert_eq!(RUN_BASELINE_verified(p, p, p, selected, std::ptr::null()), 4);
         assert_eq!(RUN_BASELINE_verified(std::ptr::null(), p, p, selected, c), 4);
         assert_eq!(RUN_BASELINE_verified(p, std::ptr::null(), p, selected, c), 4);
@@ -186,6 +187,11 @@ pub fn check(dir: &Path) {
     assert!(!baseline_rules::verified_target(777, 779));
     assert!(!baseline_rules::verified_target(779, 778));
     std::fs::remove_file(path).unwrap();
+    for game in ["26.3", "26.4.1"] {
+        let dir = root.join(format!("resources-{game}"));
+        std::fs::remove_file(dir.join("horizon-resources.json")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
     std::fs::remove_dir(root).unwrap();
     println!("PASS native bridge with simulated game entry");
 }
@@ -212,7 +218,12 @@ pub fn check_catalog_launches(plan: &Path) {
         }
         let bad = CString::new(changed.to_string()).unwrap();
         assert_ne!(RUN_BASELINE_catalog(p,wire,bad.as_ptr()),0);
-        assert_eq!(RUN_BASELINE_verified(p,p,p,wire,json.as_ptr()),17);
+        let root = plan.parent().unwrap();
+        let resources = fixture_resources(root, wire);
+        let mismatch = fixture_resources(root, wrong);
+        assert_eq!(RUN_BASELINE_verified(mismatch.as_ptr(),p,p,wire,json.as_ptr()),4);
+        assert_eq!(baseline_rules::network_session().0,0);
+        assert_eq!(RUN_BASELINE_verified(resources.as_ptr(),p,p,wire,json.as_ptr()),17);
         assert_eq!(baseline_rules::network_session().0,0);
         assert!(crate::dynamic_api::bind("ext_protocol@1.0").is_none());
         println!("PASS verified catalog launch {wire} with simulated game entry");
@@ -276,4 +287,18 @@ pub fn check_catalog_launches(plan: &Path) {
     baseline_rules::clear();
     crate::dynamic_api::clear();
     println!("PASS continuous catalog switch, failed restart, delta and rollback");
+}
+
+fn fixture_resources(root: &Path, wire: i32) -> CString {
+    let (game, data) = match wire {
+        777 => ("26.3", 5023),
+        779 => ("26.4.1", 5141),
+        _ => panic!("unexpected protocol"),
+    };
+    let path = root.join(format!("resources-{game}"));
+    std::fs::create_dir_all(&path).unwrap();
+    let doc = serde_json::json!({"minecraft":game, "data_version":data,
+        "schema":7, "nclr_table_schema":1});
+    std::fs::write(path.join("horizon-resources.json"), doc.to_string()).unwrap();
+    CString::new(path.to_str().unwrap()).unwrap()
 }

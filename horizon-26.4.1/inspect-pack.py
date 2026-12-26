@@ -686,6 +686,11 @@ if __name__ == "__main__":
         with ZipFile(io.BytesIO(raw)) as z:
             info = {"core":baseline(z),"abi":abi}
             features = []
+            manifest = json.loads(z.read("nclr-engine.json"))
+            if "autosave" in manifest:
+                features.append("autosave-v1")
+            if "known_core" in manifest:
+                features.append("known-core-v1")
             if "clock.wasm" in z.namelist() and clock_weather(z.read("clock.wasm")):
                 features.append("weather-wasm-v1")
             for entry, feature in (("food_guest.wasm","food-wasm-v1"), ("clock.wasm","clock-wasm-v1"), ("pacing.wasm","frame-pacing-v1"), ("ingress.wasm","ingress-wasm-v1")):
