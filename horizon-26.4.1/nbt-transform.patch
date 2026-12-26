@@ -48,7 +48,7 @@
  ) -> Result<()> {
      use horizon_world::datafix::{self, schema::Ty};
 +    if folder == Folder::Region {
-+        record.tag = crate::version_rules::transform_chunk_read(record.tag.clone());
++        crate::version_rules::transform_chunk_read(&mut record.tag);
 +    }
      let default = if folder == Folder::Poi { 1945 } else { -1 };
      if number(record.tag.get("DataVersion")).unwrap_or(default) >= i64::from(WORLD_DATA_VERSION) {

@@ -33,6 +33,13 @@ pub fn transform_nbt(scope: &str, name: &str, data: horizon_core::nbt::Tag, writ
     pack_nbt::transform(&session.0.nbt_transforms, scope, name, data, write)
 }
 
+pub fn transform_chunk_read(data: &mut horizon_core::nbt::Tag) {
+    let Ok(slot) = ACTIVE.read() else { return };
+    if let Some(session) = slot.as_ref() {
+        pack_nbt::transform_mut(&session.0.nbt_transforms, "chunk", "root", data, false);
+    }
+}
+
 #[path = "shared-core/registry_snapshot.rs"]
 mod snapshot;
 use std::collections::BTreeMap;

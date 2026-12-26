@@ -55,8 +55,42 @@ def install_ingress(client):
     path.write_bytes(source.encode())
 
 
+def install_saved_data(client, modern):
+    path = client/"save/saved_data.rs"
+    text = path.read_text(encoding="utf8")
+    if "pack_nbt::unpack_saved(" in text and "pack_nbt::pack_saved(" in text:
+        return
+    digest = hashlib.sha256(text.rstrip().encode()).hexdigest()
+    if digest != ("43ebe7f779040b6826817efd7a6b90ca65bb9e36fa3bef0a625b61aa88fe190d" if modern else "f4c18ec65c9bc0ec13f6f0e222a3c69337578c87be53098e050f72e5a0a3df74"):
+        raise ValueError("review changed saved data envelope")
+    read = "crate::version_rules::transform_saved_data_read(name, data)" if modern else 'crate::hunger::baseline_rules::transform_nbt("world_saved_data", name, data, false)'
+    write = "crate::version_rules::transform_saved_data_write(name, data)" if modern else read.replace("false", "true")
+    version = "WORLD_DATA_VERSION" if modern else "DATA_VERSION"
+    begin = text.index("    let mut root = read_saved_dat" if modern else "    let root = read_saved_dat")
+    stop = text.index(".or_else(|| {", begin)
+    text = text[:begin] + "    pack_nbt::unpack_saved(read_saved_dat(&path)?, |data| " + read + ")" + text[stop:]
+    begin = text.index("    let data = " + write)
+    stop = text.index("\n}", begin)
+    text = text[:begin] + ("    write_dat(&saved_data_path(world, name),\n"
+        "        pack_nbt::pack_saved(data, " + version + ", |data| " + write + "))") + text[stop:]
+    text = text.replace("use horizon_core::nbt::JavaString;\n", "").replace("use super::{", "use crate::hunger::baseline_rules::pack_nbt;\nuse super::{", 1)
+    path.write_bytes(text.encode())
+
+
 def install_nbt(client, modern):
     shutil.copyfile(HERE/"pack_nbt.rs", client/"pack_nbt.rs")
+    # Upgrade previously prepared trees too, including the legacy marker path.
+    path = client/"save.rs"
+    src = path.read_text(encoding="utf8")
+    old = ('record.tag = crate::version_rules::transform_chunk_read(record.tag.clone());' if modern else
+           'record.tag = crate::hunger::baseline_rules::transform_nbt("chunk", "root", std::mem::replace(&mut record.tag, Tag::Int(0)), false);')
+    read_hook = ('crate::version_rules' if modern else 'crate::hunger::baseline_rules') + '::transform_chunk_read(&mut record.tag);'
+    if old in src:
+        src = src.replace(old, read_hook)
+        path.write_bytes(src.encode())
+    if modern or '// NCLR session NBT' in src:
+        if src.count(read_hook) != 1:
+            raise ValueError("unexpected chunk read path")
     if modern:
         return
     call = "crate::hunger::baseline_rules::transform_nbt"
@@ -67,7 +101,7 @@ def install_nbt(client, modern):
         "save.rs": [
             ('    }\n    root\n}', '    }\n    root.tag = '+call+'("chunk", "root", root.tag, true);\n    root\n}',3),
             ('    let default = if folder == Folder::Poi { 1945 } else { -1 };',
-             '    if folder == Folder::Region {\n        record.tag = '+call+'("chunk", "root", std::mem::replace(&mut record.tag, Tag::Int(0)), false);\n    }\n    let default = if folder == Folder::Poi { 1945 } else { -1 };',1),
+             '    if folder == Folder::Region {\n        ' + read_hook + '\n    }\n    let default = if folder == Folder::Poi { 1945 } else { -1 };',1),
             ('return Ok(record.tag().map(|tag| BackendChunk::Tag((*tag).clone())));',
              """return record.tag().map(|tag| {
                 let mut root = (*tag).clone();
@@ -238,6 +272,7 @@ def install(root, core):
         with render_lib.open("ab") as f:
             f.write(b"\npub mod pack_pacing;\n")
     install_nbt(client, modern)
+    install_saved_data(client, modern)
     install_aliases(client, modern)
     install_registry(client, modern)
     if modern:

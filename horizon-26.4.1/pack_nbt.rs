@@ -129,12 +129,31 @@ pub fn validate_session(specs: &[NbtTransform]) -> Result<(), String> {
 }
 
 pub fn transform(specs: &[NbtTransform], scope: &str, name: &str, mut data: Tag, write: bool) -> Tag {
+    transform_mut(specs, scope, name, &mut data, write);
+    data
+}
+
+pub fn transform_mut(specs: &[NbtTransform], scope: &str, name: &str, data: &mut Tag, write: bool) {
     if let Some(spec) = specs.iter().find(|t| t.scope == scope && t.name == name) {
         let ops = if write { &spec.write } else { &spec.read };
-        if !ops.is_empty() {
+        // An absent source is a no-op. If none exist, no operation can
+        // produce a later source, so even a large modded chunk needs no copy.
+        if ops.iter().any(|op| {
+            op.from.split('.').try_fold(&*data, |node, key| node.get(key)).is_some()
+        }) {
             // Commit only after the entire sequence succeeds.
-            let _ = apply_nbt_ops(&mut data, ops);
+            let _ = apply_nbt_ops(data, ops);
         }
     }
-    data
+}
+
+// Keep DataVersion outside the guest transform and move large saved-data
+// subtrees instead of cloning them on the legacy path.
+pub fn unpack_saved(root: Tag, transform: impl FnOnce(Tag) -> Tag) -> Option<Tag> {
+    let Tag::Compound(mut map) = root else { return None };
+    map.remove(&JavaString::from("data")).map(transform)
+}
+
+pub fn pack_saved(data: Tag, version: i32, transform: impl FnOnce(Tag) -> Tag) -> Tag {
+    Tag::compound([("data", transform(data)), ("DataVersion", Tag::Int(version))])
 }

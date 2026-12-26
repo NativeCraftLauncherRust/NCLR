@@ -8,14 +8,24 @@ mod runtime {
     }
 }
 
+#[cfg(feature = "wire")]
+pub use horizon_core::nbt;
+#[cfg(feature = "wire")]
+mod region_probe;
+#[cfg(not(feature = "wire"))]
 extern crate self as horizon_core;
+#[cfg(not(feature = "wire"))]
 #[allow(dead_code)]
 pub mod nbt { include!(concat!(env!("OUT_DIR"), "/binary_nbt.rs")); }
 mod save_probe;
 extern crate self as horizon_client_render;
 #[path = "../pack_pacing.rs"]
 pub mod pack_pacing;
+#[cfg(not(feature = "wire"))]
 extern crate self as horizon_world;
+#[cfg(feature = "wire")]
+pub use horizon_world::food;
+#[cfg(not(feature = "wire"))]
 #[allow(dead_code)]
 #[path = "../shared-core/world_simulation.rs"]
 pub mod food;
@@ -131,6 +141,8 @@ fn main() {
                 #[cfg(feature = "wire")]
                 wire::roundtrip(network::fallback(), protocol, true);
                 save_probe::check(protocol,true);
+                #[cfg(feature = "wire")]
+                region_probe::check(protocol, &dir);
                 pacing::compare(true);
                 clock::compare(true);
                 parity::compare(true);

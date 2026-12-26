@@ -53,7 +53,12 @@ fn apply_nbt_transform(scope: &str, name: &str, data: Tag, write: bool) -> Tag {
 
 pub fn transform_saved_data_read(name: &str, data: Tag) -> Tag { apply_nbt_transform("world_saved_data", name, data, false) }
 pub fn transform_saved_data_write(name: &str, data: Tag) -> Tag { apply_nbt_transform("world_saved_data", name, data, true) }
-pub fn transform_chunk_read(data: Tag) -> Tag { apply_nbt_transform("chunk", "root", data, false) }
+pub fn transform_chunk_read(data: &mut Tag) {
+    match ACTIVE.get() {
+        Some(profile) => pack_nbt::transform_mut(&profile.nbt_transforms, "chunk", "root", data, false),
+        None => baseline_rules::transform_chunk_read(data),
+    }
+}
 pub fn transform_chunk_write(data: Tag) -> Tag { apply_nbt_transform("chunk", "root", data, true) }
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]

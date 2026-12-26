@@ -13,6 +13,8 @@ manifest = (here / "Cargo.toml").read_text().replace(
 ).replace('[package]', '[package]\nbuild = ' + json.dumps((here/"build.rs").as_posix()))
 manifest += '\n[features]\ndefault = ["wire"]\nwire = []\n[dependencies.horizon-protocol]\npath = ' + json.dumps(protocol.as_posix()) + '\n'
 manifest += '\n[patch.crates-io.libmimalloc-sys]\npath = ' + json.dumps((horizon/"third_party/libmimalloc-sys").as_posix()) + '\n'
+for crate in ["horizon-core", "horizon-world"]:
+    manifest += f'\n[dependencies.{crate}]\npath = ' + json.dumps((horizon/"crates"/crate).as_posix()) + '\n'
 with tempfile.TemporaryDirectory(dir=horizon.parent) as temp:
     root = Path(temp)
     (root / "Cargo.toml").write_text(manifest)
