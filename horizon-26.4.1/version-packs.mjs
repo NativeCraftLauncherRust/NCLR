@@ -527,6 +527,18 @@ if (args[0] === "--self-test") {
 } else if (args[0] === "--restore") {
     assert.equal(args.length,5,"--restore OLD_EXPORT NEW_EXPORT REVISION SIGNING_PEM");
     restore(args[1],args[2],Number(args[3]),createPrivateKey(readFileSync(args[4])),trustedKey());
+} else if (args[0] === "--apply-delta") {
+    assert.equal(args.length,6,"--apply-delta CATALOG TARGET_SHA256 BASE PATCH OUTPUT");
+    const envelope = readFileSync(args[1]);
+    assert(envelope.length <= 131072);
+    const catalog = check(envelope.toString("utf8"), trustedKey());
+    assert(catalog.schema === 1 && Number.isSafeInteger(catalog.revision) && catalog.revision > 0);
+    const matches = catalog.releases.filter(r => r.sha256 === args[2]);
+    assert.equal(matches.length,1);
+    const release = matches[0];
+    assert(release.delta && release.size > 0 && release.size <= 64*1024*1024);
+    const bytes = applyDelta(readFileSync(args[3]),readFileSync(args[4]),release);
+    writeFileSync(args[5],bytes,{flag:"wx"});
 } else if (args[0] === "--summary") {
     assert.equal(args.length,2);
     const data = readFileSync(args[1]);

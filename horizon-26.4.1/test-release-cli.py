@@ -77,7 +77,21 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
                 installed = root/"installed"/row["sha256"]
                 installed.mkdir(parents=True, exist_ok=True)
                 path = installed/"runtime-v14.nclr"
-                shutil.copyfile(root/folder/(row["sha256"]+".nclr"), path)
+                full = root/folder/(row["sha256"]+".nclr")
+                if row.get("delta"):
+                    base = root/"installed"/row["delta"]["base"]/"runtime-v14.nclr"
+                    patch = root/folder/(row["delta"]["sha256"]+".ncd")
+                    broken = root/"broken.ncd"
+                    broken.write_bytes(patch.read_bytes()[:-1])
+                    args = ["--apply-delta",str(root/folder/"catalog.json"),row["sha256"],str(base)]
+                    cli(*args,str(broken),str(path),reject=True)
+                    assert not path.exists()
+                    cli(*args,str(patch),str(path))
+                    assert path.read_bytes() == full.read_bytes()
+                elif path.exists():
+                    assert path.read_bytes() == full.read_bytes()
+                else:
+                    shutil.copyfile(full, path)
                 contracts.append([str(path), contract])
         for rev in (1, 2):
             args = []
