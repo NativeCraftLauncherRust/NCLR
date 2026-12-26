@@ -24,7 +24,7 @@ fn resolve(rows: &[Binding], name: &str) -> Option<usize> {
         .position(|(n, a, b, _)| n == id && *a == major && *b >= minor)
 }
 
-pub fn install(rows: Vec<Binding>, bytes: &[u8]) -> Result<(), String> {
+fn prepare(rows: Vec<Binding>, bytes: &[u8]) -> Result<Registry, String> {
     if rows.is_empty() || rows.len() > 11 {
         return Err("invalid API count".into());
     }
@@ -54,11 +54,20 @@ pub fn install(rows: Vec<Binding>, bytes: &[u8]) -> Result<(), String> {
     }
     let logic = Logic::load(bytes, &names)?;
     let events = Logic::load(bytes, &names)?;
+    Ok((rows, logic, events, RwLock::new([None; 3])))
+}
+
+pub fn validate(rows: Vec<Binding>, bytes: &[u8]) -> Result<(), String> {
+    prepare(rows, bytes).map(drop)
+}
+
+pub fn install(rows: Vec<Binding>, bytes: &[u8]) -> Result<(), String> {
+    let registry = prepare(rows, bytes)?;
     let mut active = ACTIVE.write().map_err(|_| "API lock")?;
     if active.is_some() {
         return Err("API registry in use".into());
     }
-    *active = Some(Arc::new((rows, logic, events, RwLock::new([None; 3]))));
+    *active = Some(Arc::new(registry));
     Ok(())
 }
 

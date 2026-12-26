@@ -121,7 +121,10 @@ fn main() {
                     stale = Some(current);
                 }
                 let cap = dynamic_api::bind("ext_cap@1.0").unwrap();
+                let other = if protocol == 777 { ("26.4.1", 779) } else { ("26.3", 777) };
+                bridge::check_preflight(&dir.parent().unwrap().join(other.0), other.1, abi);
                 assert_eq!(cap(8., 3., 0., 0., 0.), 3.);
+                assert!(dynamic_api::bind("ext_cap@1.0").is_some());
                 assert!(dynamic_api::bind("ext_cap@1.2").is_none());
                 assert_eq!(baseline_rules::event("heal", 25., 1, 18, 0.), 20.);
                 registry::check(protocol, true);

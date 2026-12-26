@@ -163,6 +163,33 @@ def install_aliases(client, modern):
     save.write_bytes(ticks.encode())
 
 
+# Only replace unmodified bridge tails published by the development branch.
+PREVIOUS_BRIDGES = {
+    "743f7416274f4f737f75865a7bbd002b640b1c51992cb2c5a6f7077f80bd3727",  # 3f06eb45
+    "80e7c5a0aa1fdaca1405652730e422f9be288aa469e32e1cd47735a574566be9",  # 5f457f97
+    "fc54b4dd0e6092458cafdec2adb5e98a566d86f80c4c9daeaa85f3eedc89ca7b",  # 32e1356c
+    "be28b71ddb9f72645b83a5df7dd0e3e6faa55546a5f6caab5506d29ebb0281ca",  # 4a25b2d5
+    "da761073670f68557f9c8c7df0634fa94412a570f559afeabada912704bdba2f",  # dd545364
+    "1fdbb5bfe43303a62cd804cb76aeb4176599d11ed1922e576358db7dd67ba192",  # aa93f383
+}
+
+
+def install_bridge(ios, modern):
+    symbol = "nclr_run_baseline_264" if modern else "nclr_run_baseline_263"
+    existing = ios.read_text(encoding="utf8")
+    bridge = BRIDGE.replace("RUN_BASELINE", symbol)
+    if bridge in existing:
+        return
+    if symbol in existing:
+        abi = existing.find("fn " + symbol + "_abi()")
+        start = existing.rfind("#[unsafe(no_mangle)]", 0, abi)
+        tail = existing[start:].strip().replace(symbol, "RUN_BASELINE")
+        if abi < 0 or start < 0 or hashlib.sha256(tail.encode()).hexdigest() not in PREVIOUS_BRIDGES:
+            raise ValueError("unrecognized baseline bridge, prepare a clean engine checkout")
+        existing = existing[:start]
+    ios.write_bytes((existing + "\n" + bridge).encode())
+
+
 def install(root, core):
     assert core in ("26.3", "26.4.1")
     modern = core == "26.4.1"
@@ -259,14 +286,7 @@ def install(root, core):
             source = prefix+"    nclr_interactions::shared_"+method+"!();"+source[match.end():]
         actions.write_bytes((source+'\n#[path = "interactions.rs"]\nmod nclr_interactions;\n').encode())
     shutil.copyfile(HERE/"interactions.rs",client/"interactions.rs")
-    symbol = "nclr_run_baseline_264" if modern else "nclr_run_baseline_263"
-    existing = ios.read_text(encoding="utf8")
-    bridge = BRIDGE.replace("RUN_BASELINE",symbol)
-    if symbol in existing and bridge not in existing:
-        raise ValueError("stale baseline bridge, prepare a clean engine checkout")
-    if symbol not in existing:
-        with ios.open("ab") as f:
-            f.write(("\n"+bridge).encode())
+    install_bridge(ios, modern)
     # Both prepared clients consume the same reviewed simulation/network/render
     # implementations, preserving each containing module's visibility and imports.
     import runpy

@@ -211,6 +211,25 @@ pub fn install_selected<F>(
 where
     F: Fn([f64; 5]) -> f64 + Send + Sync + 'static,
 {
+    load_selected(selected, path, load, register, dispatch, load_food, load_clock, load_pacing, false)
+}
+
+/// Preflight constructs the same guest modules as launch without publishing
+/// any bindings, schedule, pacing policy or network session.
+pub fn load_selected<F>(
+    selected: i32,
+    path: &std::path::Path,
+    load: impl FnOnce(&[u8]) -> Result<F, String>,
+    register: impl FnOnce(Vec<(String, u16, u16, String)>, &[u8]) -> Result<(), String>,
+    dispatch: Dispatch,
+    load_food: impl FnOnce(&[u8]) -> Result<Food, String>,
+    load_clock: impl FnOnce(&[u8]) -> Result<Clock, String>,
+    load_pacing: impl FnOnce(&[u8]) -> Result<horizon_client_render::pack_pacing::Policy, String>,
+    preflight: bool,
+) -> Result<(), String>
+where
+    F: Fn([f64; 5]) -> f64 + Send + Sync + 'static,
+{
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
     // Engine packages use .nclr. Keep .hmod accepted only for pre-migration
@@ -279,6 +298,12 @@ where
     let clock = if has_clock { Some(load_clock(&read("clock.wasm")?)?) } else { None };
     let pacing = if has_pacing { Some(load_pacing(&read("pacing.wasm")?)?) } else { None };
     let schedule = load(&read("logic.wasm")?)?;
+    if preflight {
+        if extended {
+            register(rules.apis, &read("api.wasm")?)?;
+        }
+        return Ok(());
+    }
     let mut slot = ACTIVE.write().map_err(|_| "engine schedule unavailable")?;
     if slot.is_some() {
         return Err("engine already running".into());

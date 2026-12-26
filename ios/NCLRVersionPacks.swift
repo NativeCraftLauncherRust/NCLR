@@ -179,7 +179,14 @@ final class NCLRVersionPacks: NSObject {
         let tmp = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: tmp, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: tmp) }
-        try pack.write(to: tmp.appendingPathComponent(release.filename))
+        let staged = tmp.appendingPathComponent(release.filename)
+        try pack.write(to: staged)
+        if (12...14).contains(release.runtimeABI) {
+            guard let wire = Int32(exactly: release.wireProtocol),
+                  staged.path.withCString({ nclr_run_baseline_263_preflight($0, wire) }) == 0
+            else { throw Failure.invalid }
+        }
+        try Task.checkCancellation()
         try index.write(to: tmp.appendingPathComponent("catalog.json"))
         if fm.fileExists(atPath: dir.path) {
             _ = try fm.replaceItemAt(dir, withItemAt: tmp)

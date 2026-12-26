@@ -96,6 +96,7 @@ nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
     "${IOS_OBJECTS[@]}" \
     -Xlinker -u -Xlinker _nclr_run_baseline_263 \
     -Xlinker -u -Xlinker _nclr_run_baseline_263_selected \
+    -Xlinker -u -Xlinker _nclr_run_baseline_263_preflight \
     -Xlinker -u -Xlinker _nclr_run_baseline_263_abi "$STATIC_LIB" \
     -o "$APP/$APP_NAME"
 

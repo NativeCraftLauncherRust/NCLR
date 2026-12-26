@@ -56,6 +56,13 @@ for core, other in [("26.3", "26.4.1"), ("26.4.1", "26.3")]:
         raw = package(core, nbt_transforms=transforms, pacing=True, clock=True, aliases=aliases, food_guest=guest, apis=rows, api_wasm=api, ingress=policy)
         name = f"runtime-v{abi}.nclr"
         (folder / name).write_bytes(raw)
+        for bad_entry in ["logic.wasm", "api.wasm", "clock.wasm", "food_guest.wasm", "pacing.wasm"]:
+            broken = folder / bad_entry
+            broken.mkdir(exist_ok=True)
+            with ZipFile(io.BytesIO(raw)) as source, ZipFile(broken/name, "w") as target:
+                assert bad_entry in source.namelist()
+                for entry in source.namelist():
+                    target.writestr(entry, b"invalid" if entry == bad_entry else source.read(entry))
         invalid = folder / "invalid"
         invalid.mkdir(exist_ok=True)
         with ZipFile(io.BytesIO(raw)) as source, ZipFile(invalid/name,"w") as target:
