@@ -1,0 +1,234 @@
+diff --git a/crates/horizon-client/src/game/network/remote/interaction_prediction.rs b/crates/horizon-client/src/game/network/remote/interaction_prediction.rs
+index 1c9125f..694631f 100644
+--- a/crates/horizon-client/src/game/network/remote/interaction_prediction.rs
++++ b/crates/horizon-client/src/game/network/remote/interaction_prediction.rs
+@@ -1,64 +1,46 @@
+ use super::*;
++use horizon_client::fabric_items::runtime::SurfaceUse;
+ use crate::game::remote_vehicles::{EntityPick, PickKind};
+
+ impl Game<'_> {
+-    /// Route a proven main-hand-only surface through the server's hand swap.
+-    /// The local inventory is never predicted. All packets are checked before
+-    /// any of the sequence is sent, so a cancelled hook cannot leave a half
+-    /// swap behind.
+-    fn remote_surface_bridge(
+-        &mut self,
+-        pos: [i32; 3],
+-        face: i32,
+-        cursor: [f32; 3],
+-        inside: bool,
+-        sequence: i32,
+-    ) -> bool {
+-        let Some(r) = self.remote.as_ref() else {
+-            return false;
+-        };
+-        let carried = r.carried.get() != Some(self.selected);
+-        let mut packets = Vec::with_capacity(4 + usize::from(carried));
+-        if carried {
+-            packets.push(S::SetCarriedItem(play::SetCarriedItem {
+-                slot: self.selected as i16,
+-            }));
++    /// The verified handler reads the main hand for either packet hand.
++    /// Finish the click here, even on a rejected packet, without predicting
++    /// inventory changes or falling through to a second block interaction.
++    fn remote_use_surface(&mut self, route: SurfaceUse, hit: &super::super::Hit, name: &str) {
++        let Some(r) = self.remote.as_ref() else { return };
++        let pos = hit.pos;
++        let tick = self.ticks;
++        if route == SurfaceUse::Pending {
++            log::info!("Fabric surface waiting tick={tick} block={name} pos={pos:?}");
++            return;
+         }
+-        let swap = || S::PlayerAction(play::PlayerAction {
+-            action: 7,
+-            pos: [0; 3],
+-            direction: 0,
+-            sequence: 0,
+-        });
+-        packets.push(swap());
+-        packets.push(S::UseItemOn(play::UseItemOn {
+-            hand: 0,
++        let carried = (r.carried.get() != Some(self.selected)).then_some(self.selected as i16);
++        let sequence = self.next_sequence();
++        let packet = play::UseItemOn {
++            hand: hand_id(Hand::Main),
+             pos,
+-            face,
+-            cursor,
+-            inside,
++            face: i32::from(face_direction(hit.face)),
++            cursor: std::array::from_fn(|i| (hit.point[i] - f64::from(pos[i])) as f32),
++            inside: hit.inside,
+             world_border: false,
+             sequence,
+-        }));
+-        packets.push(swap());
+-        if packets
+-            .iter()
+-            .any(|packet| self.client_packet_send_canceled(packet))
+-        {
+-            return false;
+-        }
+-        let Some(r) = self.remote.as_mut() else {
+-            return false;
+         };
+-        if carried {
++        let packets = route.checked_packets(carried, packet, |p| self.client_packet_send_canceled(p));
++        log::info!(
++            "Fabric surface use tick={tick} seq={sequence} block={name} pos={pos:?} route={route:?} hand=0 main={:?} off={:?} queued={} fallback=false",
++            self.held().map(|s| &*s.item), self.offhand.as_ref().map(|s| &*s.item), packets.is_some()
++        );
++        let (Some(packets), Some(r)) = (packets, self.remote.as_mut()) else { return };
++        if carried.is_some() {
+             r.carried.set(Some(self.selected));
+         }
+         for packet in packets {
+             r.session.send(packet);
+         }
+-        r.fabric_runtime
+-            .begin_surface_bridge(pos, u64::from(self.ticks));
+-        true
++        r.use_target = Some(pos);
++        if route == SurfaceUse::SupplyFromOffhand {
++            r.fabric_runtime.begin_surface_bridge(pos, tick);
++        }
+     }
+     /// `Minecraft.startUseItem`'s entity turn for `hand`: Interact goes to
+     /// the server, and whether the click ends there is what this client's
+@@ -388,25 +370,29 @@ impl Game<'_> {
+             };
+             let vanilla_block = block_used && block_answer.is_none();
+             let surface_name = self.block_name(hit.pos);
+-            let surface_bridge = hand == Hand::Main
++            if hand == Hand::Main
+                 && !spectator
+                 && !sneaking
+-                && self.may_build()
+                 && !self.remote_single_hand()
+                 && use_block == TriState::Default
+                 && use_item == TriState::Default
+-                && canceled.is_none()
+                 && vanilla_block
+-                && self.remote.as_ref().is_some_and(|r| {
+-                    r.fabric_runtime.surface_bridge_ready(
+-                        hit.pos,
+-                        &surface_name,
+-                        held.as_ref(),
+-                        self.offhand.as_ref(),
+-                        self.items(),
+-                        u64::from(self.ticks),
+-                    )
+-                });
++                && let Some(r) = self.remote.as_ref()
++                && r.fabric_runtime.claims_surface(&surface_name)
++            {
++                let route = r.fabric_runtime.surface_use(
++                    hit.pos,
++                    &surface_name,
++                    held.as_ref(),
++                    self.offhand.as_ref(),
++                    self.items(),
++                    self.may_build(),
++                );
++                if route != SurfaceUse::Normal {
++                    self.remote_use_surface(route, &hit, &surface_name);
++                    return true;
++                }
++            }
+             let seq = self.next_sequence();
+             if server_block_item && let Some(stack) = &held {
+                 log::info!("Fabric placement request seq={seq} hand={} slot={} item={} item_id={} hit={:?} face={} target={} sneaking={sneaking} item_used={item_used}",
+@@ -418,9 +404,7 @@ impl Game<'_> {
+                 && held.is_some()
+                 && vanilla_block
+                 && self.shelf_hit(&hit).is_some();
+-            let (result, changes) = if surface_bridge {
+-                (InteractionResult::Consume, DryUse::default())
+-            } else if let Some(answer) = block_answer {
++            let (result, changes) = if let Some(answer) = block_answer {
+                 if let Some(result) = crate::game::native_hooks::block_use_result(answer) {
+                     (result, DryUse::default())
+                 } else if hand == Hand::Main {
+@@ -542,47 +526,28 @@ impl Game<'_> {
+                     server.request_placement(seq, hit.pos, hand_id(hand), angles)
+                 })
+             });
+-            let surface_sent = if surface_bridge {
+-                self.remote_surface_bridge(
+-                    hit.pos,
+-                    i32::from(face_direction(hit.face)),
+-                    cursor,
+-                    hit.inside,
+-                    seq,
+-                )
+-            } else {
+-                let packet = S::UseItemOn(play::UseItemOn {
+-                    hand: hand_id(hand),
+-                    pos: hit.pos,
+-                    face: i32::from(face_direction(hit.face)),
+-                    cursor,
+-                    inside: hit.inside,
+-                    world_border: false,
+-                    sequence: seq,
+-                });
+-                if server_block_item {
+-                    // Match send_body's held-slot ordering and respect packet cancellation.
+-                    self.remote_send_carried();
+-                    let queued = self.send_play(packet);
+-                    log::info!("Fabric placement sent seq={seq} queued={queued}");
+-                    if !queued {
+-                        return true;
+-                    }
+-                    if let Some(r) = self.remote.as_mut() {
+-                        r.fabric_placement = Some((seq, hit.pos));
+-                    }
+-                } else {
+-                    self.send(packet);
++            let packet = S::UseItemOn(play::UseItemOn {
++                hand: hand_id(hand),
++                pos: hit.pos,
++                face: i32::from(face_direction(hit.face)),
++                cursor,
++                inside: hit.inside,
++                world_border: false,
++                sequence: seq,
++            });
++            if server_block_item {
++                // Match send_body's held-slot ordering and respect packet cancellation.
++                self.remote_send_carried();
++                let queued = self.send_play(packet);
++                log::info!("Fabric placement sent seq={seq} queued={queued}");
++                if !queued {
++                    return true;
+                 }
+-                true
+-            };
+-            if surface_bridge {
+-                if surface_sent {
+-                    if let Some(r) = self.remote.as_mut() {
+-                        r.use_target = Some(hit.pos);
+-                    }
++                if let Some(r) = self.remote.as_mut() {
++                    r.fabric_placement = Some((seq, hit.pos));
+                 }
+-                return true;
++            } else {
++                self.send(packet);
+             }
+             // MultiPlayerGameMode.performUseItemOn: a spectator's use predicts
+             // nothing and ends the click (CONSUME, no swing); the server opens
+diff --git a/crates/horizon-client/src/game/network/remote/tick.rs b/crates/horizon-client/src/game/network/remote/tick.rs
+index 1dbb711..9ce79d3 100644
+--- a/crates/horizon-client/src/game/network/remote/tick.rs
++++ b/crates/horizon-client/src/game/network/remote/tick.rs
+@@ -74,6 +74,9 @@ impl Game<'_> {
+
+     /// One client tick while connected (Minecraft.tick with a ClientLevel).
+     pub(super) fn tick_remote_body(&mut self) -> Result<()> {
++        if let Some(r) = self.remote.as_mut() {
++            r.fabric_runtime.expire_surface_bridges(self.ticks);
++        }
+         self.tick_remote_level()?;
+         // Its rockets tick after the player (even waiting for chunks), then ParticleEngine.tick.
+         self.tick_own_rockets();

@@ -2,9 +2,12 @@
 //! resource packs supply no class bytes. Connections share immutable class
 //! images, never statics, live menus, decoded payloads or player handles.
 mod blocks;
+pub use blocks::SurfaceUse;
 mod form;
 mod menu;
 mod services;
+#[cfg(test)]
+pub(super) mod surface_tests;
 mod translated;
 pub(super) use services::{Originals, service_index};
 mod wire;

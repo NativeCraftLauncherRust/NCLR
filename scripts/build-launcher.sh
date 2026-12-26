@@ -220,6 +220,7 @@ sources = [
     root / "ios/icons/BrandIconDark.png", root / "ios/NCLRMint.wav",
     root / "ios/icons/NCLRDefaultSteve.png",
     root / "patches/fabric-state-26-3.patch",
+    root / "patches/fabric-surface-use.patch",
     root / "patches/fabric-placement-models.patch", root / "port/hzr-fabric/inheritance.rs",
 ]
 with zipfile.ZipFile(ipa) as archive:

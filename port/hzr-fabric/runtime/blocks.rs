@@ -2,6 +2,7 @@
 //! into the guest heap when a menu actually references a position.
 use super::Session;
 use horizon_core::nbt::{self, Tag};
+use horizon_protocol::packets::play::{self, Serverbound};
 use hzr_java_runtime::{Result, Value, Vm};
 use std::collections::VecDeque;
 
@@ -12,6 +13,55 @@ const LIMITS: nbt::Limits = nbt::Limits {
 };
 const CAPACITY: usize = 64;
 type Pos = [i32; 3];
+
+/// One decision per attempted block use. Only the normal path may fall
+/// through to Item.use or a second hand after the block passes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SurfaceUse {
+    Normal,
+    MainHandOnly,
+    SupplyFromOffhand,
+    Pending,
+}
+
+const SUPPLY_TIMEOUT_TICKS: u64 = 20;
+
+impl SurfaceUse {
+    /// Preflight the entire transaction, including any carried-slot change.
+    /// The caller queues the returned packets in order, without re-running hooks.
+    pub fn checked_packets(
+        self,
+        carried: Option<i16>,
+        hit: play::UseItemOn,
+        mut canceled: impl FnMut(&Serverbound) -> bool,
+    ) -> Option<Vec<Serverbound>> {
+        if hit.hand != 0 || matches!(self, Self::Normal | Self::Pending) {
+            return None;
+        }
+        let swap = || {
+            Serverbound::PlayerAction(play::PlayerAction {
+                action: 7, // SWAP_ITEM_WITH_OFFHAND in the engine protocol
+                pos: [0; 3],
+                direction: 0,
+                sequence: 0,
+            })
+        };
+        let supply = self == Self::SupplyFromOffhand;
+        let mut packets =
+            Vec::with_capacity(1 + usize::from(carried.is_some()) + 2 * usize::from(supply));
+        if let Some(slot) = carried {
+            packets.push(Serverbound::SetCarriedItem(play::SetCarriedItem { slot }));
+        }
+        if supply {
+            packets.push(swap());
+        }
+        packets.push(Serverbound::UseItemOn(hit));
+        if supply {
+            packets.push(swap());
+        }
+        (!packets.iter().any(&mut canceled)).then_some(packets)
+    }
+}
 
 /// The latest server-confirmed contents of a surface block. An absent value
 /// means that the snapshot was incomplete or invalid, so no hand routing is
@@ -101,18 +151,14 @@ impl Session {
         self.surfaces.contains_key(name)
     }
 
-    /// A surface may bridge the two local hands only when bytecode analysis
-    /// proved that its handler reads the main hand and the server most
-    /// recently confirmed an explicit empty slot at this position.
-    pub fn surface_can_bridge(&self, pos: [i32; 3], name: &str) -> bool {
-        self.surfaces
-            .get(name)
-            .is_some_and(|surface| surface.main_hand_only)
-            && self
-                .surface_slots
-                .get(&pos)
-                .is_some_and(|slot| slot.block == name && slot.stack.is_none())
-            && !self.pending_surface.contains_key(&pos)
+    fn main_hand_surface(&self, name: &str) -> bool {
+        self.surfaces.get(name).is_some_and(|s| s.main_hand_only)
+    }
+
+    fn confirmed_empty(&self, pos: Pos, name: &str) -> bool {
+        self.surface_slots
+            .get(&pos)
+            .is_some_and(|slot| slot.block == name && slot.stack.is_none())
     }
 
     fn is_tool(&self, stack: &crate::items::ItemStack, items: &crate::items::Items) -> bool {
@@ -128,29 +174,50 @@ impl Session {
             .is_some_and(|info| info.food.is_some() || info.consumable.is_some())
     }
 
-    /// Check the only safe exchange direction for a main-hand-only handler.
-    /// The client keeps its local inventory untouched and waits for the
-    /// server's authoritative slot updates.
-    pub fn surface_bridge_ready(
+    /// The bytecode proof is independent of inventory NBT. A missing slot
+    /// disables automatic exchange, but never makes a second hand safe.
+    pub fn surface_use(
         &self,
-        pos: [i32; 3],
+        pos: Pos,
         name: &str,
         main: Option<&crate::items::ItemStack>,
         off: Option<&crate::items::ItemStack>,
         items: &crate::items::Items,
-        tick: u64,
-    ) -> bool {
-        self.surface_can_bridge(pos, name)
-            && self
-                .pending_surface
-                .get(&pos)
-                .is_none_or(|started| tick.saturating_sub(*started) >= 20)
+        may_supply: bool,
+    ) -> SurfaceUse {
+        if !self.main_hand_surface(name) {
+            return SurfaceUse::Normal;
+        }
+        if self.pending_surface.contains_key(&pos) {
+            return SurfaceUse::Pending;
+        }
+        if may_supply
+            && self.confirmed_empty(pos, name)
             && main.is_some_and(|stack| self.is_tool(stack, items))
             && off.is_some_and(|stack| Self::is_food(stack, items))
+        {
+            SurfaceUse::SupplyFromOffhand
+        } else {
+            SurfaceUse::MainHandOnly
+        }
     }
 
-    pub fn begin_surface_bridge(&mut self, pos: [i32; 3], tick: u64) {
+    /// Called only after the complete swap/use/swap group was queued.
+    /// Consume the empty-slot evidence immediately. Timing out must never
+    /// convert an old empty snapshot into permission for another swap.
+    pub fn begin_surface_bridge(&mut self, pos: Pos, tick: u64) {
+        self.surface_slots.remove(&pos);
         self.pending_surface.insert(pos, tick);
+    }
+
+    pub fn expire_surface_bridges(&mut self, tick: u64) {
+        self.pending_surface.retain(|pos, started| {
+            let waiting = tick.wrapping_sub(*started) < SUPPLY_TIMEOUT_TICKS;
+            if !waiting {
+                log::info!("Fabric surface timeout tick={tick} pos={pos:?} started={started}");
+            }
+            waiting
+        });
     }
 
     pub fn surface_items(
@@ -168,7 +235,6 @@ impl Session {
     }
 
     pub fn update_block_entity(&mut self, pos: Pos, kind: &str, block: &str, tag: &Tag) {
-        self.pending_surface.remove(&pos);
         self.surface_slots.remove(&pos);
         if self.claims_surface(block)
             && kind.split_once(':').map(|x| x.0) == block.split_once(':').map(|x| x.0)
@@ -176,6 +242,12 @@ impl Session {
             && let Some(stack) = decode_surface_slot(tag)
             && (self.surface_slots.len() < 256 || self.surface_slots.contains_key(&pos))
         {
+            if let Some(started) = self.pending_surface.remove(&pos) {
+                log::info!(
+                    "Fabric surface sync pos={pos:?} block={block} started={started} empty={}",
+                    stack.is_none()
+                );
+            }
             self.surface_slots.insert(
                 pos,
                 Slot {
@@ -243,7 +315,7 @@ mod tests {
             s.update_block_entity(pos, "kitchen:tray", "kitchen:tray", &tag);
         }
         assert_eq!(s.surface_items().count(), 2);
-        assert!(!s.surface_can_bridge([1, 2, 3], "kitchen:tray"));
+        assert!(!s.confirmed_empty([1, 2, 3], "kitchen:tray"));
         assert_eq!(
             s.surface_items().next().unwrap().3.item.as_ref(),
             "garden:pear"
@@ -257,13 +329,13 @@ mod tests {
             &Tag::compound([("Items", Tag::List(vec![]))]),
         );
         assert_eq!(s.surface_items().count(), 0);
-        assert!(s.surface_can_bridge([1, 2, 3], "kitchen:tray"));
+        assert!(s.confirmed_empty([1, 2, 3], "kitchen:tray"));
         s.update_block_entity([1, 2, 3], "foreign:tray", "kitchen:tray", &tag);
         assert_eq!(s.surface_items().count(), 0);
         s.update_block_entity([1, 2, 3], "kitchen:tray", "kitchen:tray", &tag);
         s.clear_level();
         assert_eq!(s.surface_items().count(), 0);
-        assert!(!s.surface_can_bridge([1, 2, 3], "kitchen:tray"));
+        assert!(!s.confirmed_empty([1, 2, 3], "kitchen:tray"));
     }
 
     #[test]

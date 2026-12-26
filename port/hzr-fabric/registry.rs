@@ -766,7 +766,10 @@ mod tests {
                 }
             }
         }
-        let session = runtime::Programs::read(&mods).connect(&mapping.tables);
+        let mut session = runtime::Programs::read(&mods).connect(&mapping.tables);
+        if env::var_os("NCLR_CHECK_SURFACES").is_some() {
+            runtime::surface_tests::check_negotiated(&mut session, &resources);
+        }
         let menus = session.menu_ids().count();
         eprintln!(
             "{} tables, {} vanilla and {} mod states, {menus} negotiated menus",
