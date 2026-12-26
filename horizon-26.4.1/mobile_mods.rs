@@ -243,5 +243,5 @@ fn mobile_session_can_resume(home: &std::path::Path) -> bool {
         Err(_) => return false,
     };
     let selected: Vec<_> = selection::content_packages(home, &settings.enabled, &[]).collect();
-    selection::session_selection(&settings.enabled, &selected)
+    selection::session_selection(home, &settings.enabled, &selected)
 }

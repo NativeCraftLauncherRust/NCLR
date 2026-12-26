@@ -86,6 +86,9 @@ pub fn replace_excluded(next: Vec<String>) -> Vec<String> {
     if 'include!("session_assets.rs");' not in selection.read_text(encoding="utf8"):
         with selection.open("ab") as out:
             out.write(b'\ninclude!("session_assets.rs");\n')
+    previous = "selection::session_selection(&settings.mods.enabled,"
+    if previous in mods.read_text(encoding="utf8"):
+        patch(mods, [(previous, "selection::session_selection(&home, &settings.mods.enabled,")])
     patch(mods, [
         ("        // What every client must have refuses a server package outright, code or content alone.",
          """        if !admit_overlay_content(sources.overlay_session,
@@ -94,5 +97,20 @@ pub fn replace_excluded(next: Vec<String>) -> Vec<String> {
         }
         // What every client must have refuses a server package outright, code or content alone."""),
         ("if !settings.mods.enabled.is_empty() || !mods.selected.is_empty() ||",
-         "if !horizon_mod_package::selection::session_selection(&settings.mods.enabled, &mods.selected) ||"),
+         "if !horizon_mod_package::selection::session_selection(&home, &settings.mods.enabled, &mods.selected) ||"),
+    ])
+    # A hot restart has already promised the full dependency set. A late
+    # refusal must fail the load instead of admitting an incomplete overlay.
+    patch(mods, [
+        ('                log::warn!("Horizon: mod {} content not loaded: {e}", m.id);',
+         """                if sources.overlay_session != 0 {
+                    return Err(format!("NCLR: cannot read selected mod {}: {e}", m.id).into());
+                }
+                log::warn!("Horizon: mod {} content not loaded: {e}", m.id);"""),
+        ('            Err(e) => log::warn!("Horizon: mod {} content not loaded: {e}", m.id),',
+         """            Err(e) if sources.overlay_session != 0 =>
+                return Err(format!("NCLR: cannot admit selected mod {}: {e}", m.id).into()),
+            Err(e) => log::warn!("Horizon: mod {} content not loaded: {e}", m.id),"""),
+        ("Some(refused) if sources.refuse_content(refused) =>",
+         "Some(refused) if sources.overlay_session == 0 && sources.refuse_content(refused) =>"),
     ])
