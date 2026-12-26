@@ -7260,6 +7260,7 @@ static void NCLRFetchProfile(UIViewController *owner, NSString *game) {
     }] resume];
 }
 
+extern int nclr_run_baseline_263_selected(const char *, const char *, const char *, int32_t) __attribute__((weak_import));
 extern int nclr_run_baseline_263(const char *, const char *, const char *) __attribute__((weak_import));
 extern uint32_t nclr_run_baseline_263_abi(void) __attribute__((weak_import));
 static uint32_t NCLRPackABI(void) {
@@ -7995,11 +7996,20 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     if (loading.runtimePath.length) {
         typedef int (*RunPack)(const char *, const char *, const char *);
         const char *packName = loading.runtimePath.lastPathComponent.UTF8String;
-        RunPack run = nclr_pack_uses_baseline_runner(packName)
+        typedef int (*SelectedRun)(const char *, const char *, const char *, int32_t);
+        BOOL baseline = nclr_pack_uses_baseline_runner(packName);
+        SelectedRun selected = baseline ? (SelectedRun)NCLREngineSymbol(
+            "nclr_run_baseline_264_selected", (void *)&nclr_run_baseline_263_selected) : NULL;
+        RunPack run = baseline
             ? (RunPack)NCLREngineSymbol("nclr_run_baseline_264", (void *)&nclr_run_baseline_263)
             : (nclr_pack_uses_version_runner(packName)
                 ? (RunPack)NCLREngineSymbol("nclr_run_version_pack_v1", NULL) : NULL);
-        result = run ? run(resources.UTF8String, game.UTF8String, loading.runtimePath.fileSystemRepresentation) : 4;
+        if (selected) {
+            result = selected(resources.UTF8String, game.UTF8String,
+                              loading.runtimePath.fileSystemRepresentation, sessionSlot ? 779 : 777);
+        } else {
+            result = run ? run(resources.UTF8String, game.UTF8String, loading.runtimePath.fileSystemRepresentation) : 4;
+        }
     } else {
         result = horizon_ios_run(resources.UTF8String, game.UTF8String);
     }

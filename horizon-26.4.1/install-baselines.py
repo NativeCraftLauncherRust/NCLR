@@ -118,7 +118,7 @@ def install(root, core):
     shutil.copyfile(HERE/"interactions.rs",client/"interactions.rs")
     symbol = "nclr_run_baseline_264" if modern else "nclr_run_baseline_263"
     existing = ios.read_text(encoding="utf8")
-    if symbol in existing and "dynamic_api::install" not in existing:
+    if symbol in existing and symbol + "_selected" not in existing:
         raise ValueError("stale baseline bridge, prepare a clean engine checkout")
     if symbol not in existing:
         with ios.open("ab") as f:
@@ -129,34 +129,7 @@ def install(root, core):
     runpy.run_path(str(HERE / "install-shared-core.py"))["install"](root)
 
 
-BRIDGE = """
-#[unsafe(no_mangle)]
-pub extern "C" fn RUN_BASELINE_abi() -> u32 { 14 }
-
-#[unsafe(no_mangle)]
-pub extern "C" fn RUN_BASELINE(resources: *const c_char, home: *const c_char, pack: *const c_char) -> i32 {
-    use horizon_client::hunger::baseline_rules;
-    if pack.is_null() { return 4; }
-    let Ok(text) = unsafe { CStr::from_ptr(pack) }.to_str() else { return 4; };
-    let path = std::path::Path::new(text);
-    if !path.is_absolute() || !(path.ends_with("runtime-v12.nclr") || path.ends_with("runtime-v13.nclr") || path.ends_with("runtime-v14.nclr") || path.ends_with("runtime-v12.hmod") || path.ends_with("runtime-v13.hmod")) { return 4; }
-    let result = baseline_rules::install(path, |bytes| {
-        let module = horizon_mod_wasm::pack_logic::Logic::load(bytes, &["regeneration".into()])?;
-        Ok(move |args| module.call("regeneration", args, 3.0))
-    }, horizon_mod_wasm::dynamic_api::install, horizon_mod_wasm::dynamic_api::dispatch, |bytes| {
-        let guest = horizon_mod_wasm::pack_logic::food_host::FoodModule::load(bytes)?;
-        Ok(Box::new(move |input, queries| guest.step(input, queries)))
-    });
-    if let Err(e) = result {
-        eprintln!("NCLR engine pack refused: {e}");
-        return 4;
-    }
-    let status = horizon_ios_run(resources, home);
-    baseline_rules::clear();
-    horizon_mod_wasm::dynamic_api::clear();
-    status
-}
-"""
+BRIDGE = (HERE / "baseline_bridge.rs").read_text(encoding="utf8")
 
 if __name__ == "__main__":
     install(Path(sys.argv[1]),sys.argv[2])

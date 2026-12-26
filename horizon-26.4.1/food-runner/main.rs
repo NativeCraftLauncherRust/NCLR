@@ -32,9 +32,12 @@ fn install(protocol: i32, path: &std::path::Path) -> Result<(), String> {
     )
 }
 
+mod bridge;
+
 fn main() {
     if let Some(dir) = std::env::args_os().nth(2) {
         let dir = std::path::PathBuf::from(dir);
+        bridge::check(&dir);
         let step = || baseline_rules::food_step((20, 5., 6., 0, 20, 18), 2);
         for (version, protocol) in [("26.3", 777), ("26.4.1", 779), ("26.3", 777)] {
             let dir = dir.join(version);

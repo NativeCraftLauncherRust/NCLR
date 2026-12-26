@@ -28,6 +28,8 @@ pub(crate) fn food_step(input:(i32,f32,f32,i32,i32,i32), mode:i32) -> Option<(i3
 }
 static ACTIVE: RwLock<Option<(Rules, Schedule, Dispatch, Option<Food>)>> = RwLock::new(None);
 
+pub fn native_protocol() -> i32 { horizon_protocol::PROTOCOL_VERSION }
+
 pub fn install<F>(
     path: &std::path::Path,
     load: impl FnOnce(&[u8]) -> Result<F, String>,

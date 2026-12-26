@@ -95,6 +95,7 @@ nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
     -framework UniformTypeIdentifiers \
     "${IOS_OBJECTS[@]}" \
     -Xlinker -u -Xlinker _nclr_run_baseline_263 \
+    -Xlinker -u -Xlinker _nclr_run_baseline_263_selected \
     -Xlinker -u -Xlinker _nclr_run_baseline_263_abi "$STATIC_LIB" \
     -o "$APP/$APP_NAME"
 
@@ -107,6 +108,7 @@ if [ -n "${NCLR_264_STATIC_LIB:-}" ]; then
     test "$(wc -l < "$OUT/engine264.exports" | tr -d ' ')" = 51
     echo _nclr_bind_host >> "$OUT/engine264.exports"
     echo _nclr_run_baseline_264_abi >> "$OUT/engine264.exports"
+    echo _nclr_run_baseline_264_selected >> "$OUT/engine264.exports"
     echo _nclr_run_baseline_264 >> "$OUT/engine264.exports"
     echo _nclr_version_pack_abi >> "$OUT/engine264.exports"
     echo _nclr_run_version_pack_v1 >> "$OUT/engine264.exports"
