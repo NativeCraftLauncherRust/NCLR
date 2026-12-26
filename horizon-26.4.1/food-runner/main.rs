@@ -27,8 +27,8 @@ fn install(protocol: i32, path: &std::path::Path) -> Result<(), String> {
             let logic = pack_logic::Logic::load(bytes, &["regeneration".into()])?;
             Ok(move |args| logic.call("regeneration", args, 3.))
         },
-        |_, _| Err("unexpected extension".into()),
-        |_, args| args[0],
+        dynamic_api::install,
+        dynamic_api::dispatch,
         |bytes| {
             let guest = food_host::FoodModule::load(bytes)?;
             Ok(Box::new(move |input, queries| guest.step(input, queries)))
@@ -36,13 +36,18 @@ fn install(protocol: i32, path: &std::path::Path) -> Result<(), String> {
     )
 }
 
+#[path = "../dynamic_api.rs"]
+mod dynamic_api;
 mod bridge;
 mod parity;
+mod probe;
 
 fn main() {
     if let Some(dir) = std::env::args_os().nth(2) {
         let dir = std::path::PathBuf::from(dir);
         bridge::check(&dir);
+        let mut stale: Option<probe::Probe> = None;
+        let probe_path = dir.join("probe.wasm");
         let step = || baseline_rules::food_step((20, 5., 6., 0, 20, 18), 2);
         for (version, protocol) in [("26.3", 777), ("26.4.1", 779), ("26.3", 777)] {
             let dir = dir.join(version);
@@ -69,6 +74,40 @@ fn main() {
                 baseline_rules::clear();
                 assert_eq!(step(), None);
             }
+            for abi in [13, 14] {
+                install(protocol, &dir.join(format!("runtime-v{abi}.nclr"))).unwrap();
+                if let Some(previous) = &mut stale { previous.check(0); }
+                if abi == 14 {
+                    let mut current = probe::Probe::load(&probe_path);
+                    current.check(1);
+                    stale = Some(current);
+                }
+                let cap = dynamic_api::bind("ext_cap@1.0").unwrap();
+                assert_eq!(cap(8., 3., 0., 0., 0.), 3.);
+                assert!(dynamic_api::bind("ext_cap@1.2").is_none());
+                assert_eq!(baseline_rules::event("heal", 25., 1, 18, 0.), 20.);
+                parity::compare(true);
+                let upper = dynamic_api::bind_text("ext_upper@1.0");
+                assert_eq!(upper.is_some(), abi == 14);
+                if let Some(call) = &upper {
+                    assert_eq!(call("abc").unwrap(), "ABC");
+                    let json = dynamic_api::bind_text("ext_json@1.0").unwrap();
+                    assert_eq!(json(r#"[{"x":7},"/x"]"#).unwrap(), "7");
+                    for (name, event) in [("item","item.use"), ("block","block.break"), ("entity","entity.attack")] {
+                        let read = dynamic_api::bind_text(&format!("ext_{name}@1.0")).unwrap();
+                        assert_eq!(read(""), Err(-3));
+                        baseline_rules::observe(event, [1,2,3]);
+                        let v: serde_json::Value = serde_json::from_str(&read("").unwrap()).unwrap();
+                        assert_eq!(v, serde_json::json!({"event":event,"sequence":1,"protocol":protocol,"data":[1,2,3]}));
+                    }
+                }
+                baseline_rules::clear();
+                dynamic_api::clear();
+                if let Some(previous) = &mut stale { previous.check(0); }
+                assert_eq!(cap(8., 3., 0., 0., 0.), 8.);
+                if let Some(call) = upper { assert_eq!(call("abc"), Err(-1)); }
+            }
+            println!("PASS ABI 13/14 numeric, text and events");
             println!("PASS {version} protocol {protocol}");
         }
         println!("PASS baseline reload and isolation");

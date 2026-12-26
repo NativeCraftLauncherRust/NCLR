@@ -102,7 +102,7 @@ pub fn dispatch(event: &str, mut args: [f64; 5]) -> f64 {
 }
 
 // Required imports refuse linkage if absent. Optional imports return the caller's
-// first argument. Hold the original registry so a stale guest cannot call a new pack.
+// first argument. Weak identity keeps stale imports inert without retaining unloaded WASM stores.
 pub fn bind(
     name: &str,
 ) -> Option<impl Fn(f64, f64, f64, f64, f64) -> f64 + Send + Sync + 'static + use<>> {
@@ -111,7 +111,7 @@ pub fn bind(
     let target = active().and_then(|reg| {
         resolve(&reg.0, name)
             .filter(|&i| numeric(&reg.0[i].3))
-            .map(|i| (reg, i))
+            .map(|i| (Arc::downgrade(&reg), i))
     });
     if target.is_none() && !optional {
         return None;
@@ -120,9 +120,9 @@ pub fn bind(
         let Some((reg, i)) = &target else {
             return base;
         };
-        if !active().is_some_and(|current| Arc::ptr_eq(&current, reg)) {
+        let Some(reg) = active().filter(|current| reg.ptr_eq(&Arc::downgrade(current))) else {
             return base;
-        }
+        };
         reg.1.call(&reg.0[*i].0, [base, a, b, c, d], 1_000_000_000.)
     })
 }
@@ -133,16 +133,14 @@ pub fn bind_text(
     let target = active().and_then(|reg| {
         resolve(&reg.0, name.strip_prefix('?').unwrap_or(name))
             .filter(|&i| !numeric(&reg.0[i].3))
-            .map(|i| (reg, i))
+            .map(|i| (Arc::downgrade(&reg), i))
     });
     if target.is_none() && !name.starts_with('?') {
         return None;
     }
     Some(move |input: &str| {
         let (reg, i) = target.as_ref().ok_or(-1)?;
-        if !active().is_some_and(|current| Arc::ptr_eq(&current, reg)) {
-            return Err(-1);
-        }
+        let reg = active().filter(|current| reg.ptr_eq(&Arc::downgrade(current))).ok_or(-1)?;
         match reg.0[*i].3.as_str() {
             "uppercase" => Ok(input.to_uppercase()),
             "json.pointer" => {

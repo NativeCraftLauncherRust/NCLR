@@ -8,13 +8,7 @@ mod horizon_client {
 }
 mod horizon_mod_wasm {
     pub(crate) use crate::pack_logic;
-    pub mod dynamic_api {
-        pub fn install(_: Vec<(String, u16, u16, String)>, _: &[u8]) -> Result<(), String> {
-            Err("unexpected extension".into())
-        }
-        pub fn dispatch(_: &str, args: [f64; 5]) -> f64 { args[0] }
-        pub fn clear() {}
-    }
+    pub(crate) use crate::dynamic_api;
 }
 fn horizon_ios_run(_: *const c_char, _: *const c_char) -> i32 {
     if baseline_rules::food_step((20, 5., 6., 0, 20, 18), 2).is_some() { 17 } else { 18 }
