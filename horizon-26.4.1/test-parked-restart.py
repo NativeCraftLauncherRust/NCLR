@@ -9,6 +9,7 @@ with tempfile.TemporaryDirectory(dir=root.parents[3]) as tmp:
     path = Path(tmp)/"restart.rs"
     path.write_text("""
 extern crate self as mod_api;
+pub type PackageInfo = i32;
 pub mod __private {
     use std::sync::Arc;
     pub type RegistrationData = i32;
@@ -18,6 +19,7 @@ pub mod __private {
         assert!(set_packages(Arc::from([777])));
         assert!(set_registration(777));
     }
+    pub fn package() -> i32 { INVENTORY.read().unwrap().packages.as_ref().unwrap()[0] }
     pub fn registered() -> i32 { INVENTORY.read().unwrap().registration.unwrap() }
 }
 mod game { pub type Options = i32; }
@@ -56,8 +58,9 @@ impl Host for Renderer {
         assert_eq!(root, std::env::current_dir().unwrap());
         assert_eq!(wire, 779);
         assert!(restart_inputs().is_none());
-        let Some(commit) = commit(wire) else { return false; };
+        let Some(commit) = commit(wire, vec![wire + 1000]) else { return false; };
         assert_eq!(__private::registered(), wire);
+        assert_eq!(__private::package(), wire + 1000);
         if !self.0 { return false; }
         commit();
         true
@@ -87,10 +90,12 @@ fn main() {
     assert_eq!(nclr_run_baseline_264_resume_status(), -1);
     assert_eq!(ACTIVE.load(Ordering::Acquire), 777);
     assert_eq!(__private::registered(), 777);
+    assert_eq!(__private::package(), 777);
     let busy = __private::stage_registration(777).unwrap();
     assert!(submit());
     assert!(wait_in_launcher(&mut Renderer(true)));
     assert_eq!(__private::registered(), 777);
+    assert_eq!(__private::package(), 777);
     assert_eq!(ACTIVE.load(Ordering::Acquire), 777);
     drop(busy);
     assert!(submit());
@@ -99,6 +104,7 @@ fn main() {
     assert_eq!(nclr_run_baseline_264_resume_status(), 1);
     assert_eq!(ACTIVE.load(Ordering::Acquire), 779);
     assert_eq!(__private::registered(), 779);
+    assert_eq!(__private::package(), 1779);
 }
 """)
     exe = path.with_suffix(".exe")

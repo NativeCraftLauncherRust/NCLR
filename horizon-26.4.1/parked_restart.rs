@@ -1,6 +1,6 @@
 // UIKit stages a replacement on the same main thread as the dormant Winit
 // loop. Dropping the completion closure drops the uncommitted pack guard.
-pub type StageRestart = Box<dyn FnOnce(mod_api::__private::RegistrationData) -> Option<Box<dyn FnOnce()>>>;
+pub type StageRestart = Box<dyn FnOnce(mod_api::__private::RegistrationData, Vec<mod_api::PackageInfo>) -> Option<Box<dyn FnOnce()>>>;
 
 struct Pending {
     options: super::game::Options,

@@ -26,8 +26,8 @@ pub extern "C" fn nclr_run_baseline_264_resume(resources: *const c_char, home: *
     if !startup.launch().context.dev_mods.is_empty() || !mobile_session_can_resume(&startup.launch().context.game_dir) { return 4; }
     // Only the iOS host links the authoring runtime. Keep its inventory
     // transaction and the pack guard together until renderer startup succeeds.
-    let stage: ios_launcher::StageRestart = Box::new(move |data| {
-        let inventory = mod_api::__private::stage_registration(data)?;
+    let stage: ios_launcher::StageRestart = Box::new(move |data, packages| {
+        let inventory = mod_api::__private::stage_inventory(packages.into(), data)?;
         Some(Box::new(move || {
             inventory.commit();
             guard.commit();

@@ -392,6 +392,50 @@ pub(super) fn capture_session_registration(root: &Path) -> horizon_client::Resul
         body = body.replace("let pending_inventory = if commit.is_some()", "let commit = if let Some(stage) = commit")
         body = body.replace("mod_api::__private::stage_registration(data)", "stage(data)")
         body = body.replace("            if let Some(pending) = pending_inventory { pending.commit(); }\n", "")
+    if "fn capture_registration_for" not in code:
+        marker = "    let packages = mod_api::__private::loaded_mods();\n    let directory = Game::game_dir();"
+        if code.count(marker) != 1 or code.count("            packages.ids(),") != 1:
+            raise ValueError("review changed registration settings")
+        code = code.replace(marker, """    let packages = mod_api::__private::loaded_mods();
+    capture_registration_for(root, packages.ids())
+}
+
+fn capture_registration_for<'a>(root: &Path, ids: impl Iterator<Item = &'a str>)
+    -> horizon_client::Result<mod_api::__private::RegistrationData> {
+    let directory = Game::game_dir();""").replace("            packages.ids(),", "            ids,")
+        code += """
+// Re-read the destination switches just before renderer boot. Do not reuse
+// the prior inventory or silently drop newly enabled code during a restart.
+pub(super) fn restart_inventory(options: &mut super::Options, root: &Path, settings: &super::Settings)
+    -> horizon_client::Result<(mod_api::__private::RegistrationData, Vec<mod_api::PackageInfo>)> {
+    let home = std::env::current_dir()?.canonicalize()?;
+    let target = options.game_dir.as_ref().ok_or("missing restart directory")?;
+    if target.canonicalize()? != home { return Err("restart directory changed".into()); }
+    let mods = &mut options.mods;
+    let disabled = settings.mods.effective_disabled(&mods.native);
+    mods.capture_code_switches(&disabled);
+    mods.select(&home, &settings.mods.enabled);
+    if !settings.mods.enabled.is_empty() || !mods.selected.is_empty() ||
+        !mod_api::__private::mods().is_empty() {
+        return Err("mod selection changed during restart".into());
+    }
+    let packages = super::api_values::package_inventory(mods.native.packages(), &mods.selected, &[]);
+    let data = capture_registration_for(root, packages.iter().map(|p| p.id()))?;
+    Ok((data, packages))
+}
+"""
+    if "crate::game::mods::restart_inventory(" not in body:
+        body = body.replace("let (options, root, commit) = match ios_launcher::restart_inputs()",
+                            "let (mut options, root, commit) = match ios_launcher::restart_inputs()")
+        body = body.replace("let Ok(data) = crate::game::mods::capture_session_registration(&root)",
+                            "let Ok((data, packages)) = crate::game::mods::restart_inventory(&mut options, &root)")
+        body = body.replace("let Some(pending) = stage(data)", "let Some(pending) = stage(data, packages)")
+    if "restart_inventory(&mut options, &root)" in body:
+        start = body.index("            let pending_answer = commit.as_ref()")
+        line = "            let settings = Settings::load(&Game::options_path());\n"
+        end = body.index(line, start)
+        body = body[:start] + line + body[start:end] + body[end+len(line):]
+        body = body.replace("restart_inventory(&mut options, &root)", "restart_inventory(&mut options, &root, &settings)")
     mods.write_bytes(code.encode())
     shutil.copyfile(HERE / "parked_restart.rs", client / "parked_restart.rs")
     entry.write_bytes(src.encode())
