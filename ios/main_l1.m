@@ -1454,7 +1454,11 @@ extern int horizon_ios_resume_title(void);
 @class NCLRDisplayCadence;
 static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link);
 
-@interface NCLRDisplayCadence : NSObject
+#import "NCLRSessionEnvironment.h"
+@interface NCLRDisplayCadence : NSObject {
+@public
+    NCLRSessionEnvironment launchEnvironment;
+}
 @property(nonatomic, weak) CADisplayLink *display;
 @property(nonatomic, weak) UIWindow *launcher;
 @property(nonatomic, weak) UIWindow *game;
@@ -1467,6 +1471,7 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link);
 @end
 
 @implementation NCLRDisplayCadence
+- (void)dealloc { nclr_session_dispose(&launchEnvironment); }
 - (void)displayTick:(CADisplayLink *)link {
     if (link.paused || link != self.display || self.frameworkSlot != NCLRSlot) return;
     if (self.packReady && horizon_ios_boot_stage(0) >= 11 && (horizon_ios_menu_tasks(0) & (1u << 9))) {
@@ -7745,9 +7750,10 @@ static NSString *NCLRRunningIDs[2];
 #define NCLRRunningInstanceID NCLRRunningIDs[NCLRSlot]
 static NCLRDisplayCadence *NCLRGameSessions[2];
 #define NCLRActiveGame NCLRGameSessions[NCLRSlot]
+static BOOL NCLRPendingEngineLaunch;
 static BOOL NCLRCanSwitchSession(void) {
     NCLRDisplayCadence *current = NCLRActiveGame;
-    return !atomic_load(&NCLRGameRunning) && !NCLRResourcePreparer.shared.preparing &&
+    return !NCLRPendingEngineLaunch && !atomic_load(&NCLRGameRunning) && !NCLRResourcePreparer.shared.preparing &&
         (!current || (current.display.paused && current.game.hidden && horizon_ios_launcher_parked()));
 }
 
@@ -7798,6 +7804,7 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link) {
     launcher.userInteractionEnabled = YES;
     [launcher makeKeyAndVisible];
     game.hidden = YES;
+    nclr_session_detach();
     [NCLRStore.shared captureSharedSettings];
     if (cadence.packReady) { cadence.packReady(); cadence.packReady = nil; }
     if (cadence.didReturn) cadence.didReturn();
@@ -7811,7 +7818,11 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
         !horizon_ios_launcher_parked() || cadence.launcher != launcher || !cadence.display.paused ||
         game.windowScene != launcher.windowScene ||
         launcher.windowScene.activationState != UISceneActivationStateForegroundActive ||
-        !horizon_ios_resume_title()) return NO;
+        !nclr_session_restore(&cadence->launchEnvironment)) return NO;
+    if (!horizon_ios_resume_title()) {
+        nclr_session_detach();
+        return NO;
+    }
     setenv("HORIZON_OLDER_SERVERS", NCLRMoreServerVersionsEnabled() ? "1" : "0", 1);
     NCLRHardwareGameActive = YES;
     NCLRGameAudioActive = YES;
@@ -7993,7 +8004,9 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     setenv("NCLR_PHYSICAL_MIB", physicalMiB, 1);
     setenv("NCLR_LIMIT_MIB", limitMiB, 1);
     int result;
-    if (loading.runtimePath.length) {
+    if (!nclr_session_capture(&cadence->launchEnvironment)) {
+        result = 6;
+    } else if (loading.runtimePath.length) {
         typedef int (*RunPack)(const char *, const char *, const char *);
         const char *packName = loading.runtimePath.lastPathComponent.UTF8String;
         typedef int (*SelectedRun)(const char *, const char *, const char *, int32_t);
@@ -8015,27 +8028,18 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     }
     [cadence.loading dismissLoading];
     cadence.loading = nil;
-    unsetenv("NCLR_PHYSICAL_MIB");
     NCLRGameSessions[sessionSlot] = nil;
     NCLRRunningIDs[sessionSlot] = nil;
     [NCLRStore.shared captureSharedSettings];
     NCLRPauseGameServices();
-    unsetenv("NCLR_LIMIT_MIB");
     NCLRLaunchProbeStop();
     [NSNotificationCenter.defaultCenter removeObserver:background];
     [NSNotificationCenter.defaultCenter removeObserver:foreground];
-    unsetenv("NCLR_SHOW_TOUCH_CURSOR");
-    unsetenv("NCLR_SHARED_CUSTOM_CURSOR");
-    unsetenv("NCLR_VIRTUAL_CURSOR_PNG");
-    unsetenv("NCLR_VIRTUAL_CURSOR_POINTS");
-    unsetenv("NCLR_MENU_CURSOR_PNG");
-    unsetenv("NCLR_MENU_CURSOR_SIZE_POINTS");
-    unsetenv("HORIZON_IOS_TOUCH_CONTROLLER");
     NCLRLog(@"engine returned %d", result);
     [NSNotificationCenter.defaultCenter removeObserver:cadence];
     cadence.display = nil;
     [display invalidate];
-    unsetenv("HORIZON_SESSION_FILE");
+    nclr_session_detach();
     [files removeItemAtPath:sessionPath error:nil];
     launcherWindow.userInteractionEnabled = YES;
     [launcherWindow makeKeyAndVisible];
@@ -8403,6 +8407,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         return;
     }
 
+    if (NCLRPendingEngineLaunch || atomic_load(&NCLRGameRunning)) return;
     NCLRVersion *selectedRuntime = NCLRStore.shared.selected;
     NSString *binding = [NCLRStore.shared.instanceDirectory stringByAppendingPathComponent:@".nclr-version-pack"];
     if ([files destinationOfSymbolicLinkAtPath:binding error:nil] ||
@@ -8470,11 +8475,17 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     NCLRCreateDirectory(game);
     // The engine reads the wasm memory limit from horizon-mods.txt when it loads mods.
     if (!NCLRStoredWasmCap()) NCLRWriteWasmMemoryCap(NCLRWasmMemoryMib());
+    nclr_session_detach();
     NSInteger guestStack = NCLRGuestStackMiB();
     setenv("NCLR_GUEST_STACK_MIB", guestStack == 32 ? "32" : guestStack == 128 ? "128" : "64", 1);
     NCLRLog(@"WASM guest stack=%ld MiB, worker stack=%ld MiB", (long)guestStack, (long)guestStack + 8);
-    NSString *sessionPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"nclr-session.json"];
-    setenv("HORIZON_HOME", game.UTF8String, 1);
+    NSString *sessionPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        (NCLRSlot ? @"nclr-session-264.json" : @"nclr-session-263.json")];
+    if (setenv("HORIZON_HOME", game.fileSystemRepresentation, 1) != 0) {
+        nclr_session_detach();
+        [self showLaunchError:@"无法设置游戏实例目录。"];
+        return;
+    }
     setenv("HORIZON_IOS_TOUCH_CONTROLLER", touchController.UTF8String, 1);
     unsetenv("HORIZON_OFFLINE_SKIN");
     unsetenv("HORIZON_OFFLINE_CAPE");
@@ -8502,12 +8513,13 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         if (!microsoft) session[@"yggdrasil_api"] = account[@"api"];
         NSData *sessionData = [NSJSONSerialization dataWithJSONObject:session options:0 error:nil];
         if (![sessionData writeToFile:sessionPath options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil] ||
-            ![files setAttributes:@{NSFilePosixPermissions: @0600} ofItemAtPath:sessionPath error:nil]) {
+            ![files setAttributes:@{NSFilePosixPermissions: @0600} ofItemAtPath:sessionPath error:nil] ||
+            setenv("HORIZON_SESSION_FILE", sessionPath.fileSystemRepresentation, 1) != 0) {
+            nclr_session_detach();
             [files removeItemAtPath:sessionPath error:nil];
             [self showLaunchError:@"无法建立游戏会话，请检查设备可用空间。"];
             return;
         }
-        setenv("HORIZON_SESSION_FILE", sessionPath.UTF8String, 1);
         unsetenv("HORIZON_PLAYER_NAME");
         NSDictionary *appearance = microsoft ? NCLRReadAppearance(account[@"uuid"]) : nil;
         NSString *skinPath = microsoft ? NCLRTextureCache(account[@"uuid"], @"skin.png") : nil;
@@ -8523,6 +8535,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         }
     }
     if (![NCLRStore.shared prepareGameSettings]) {
+        nclr_session_detach();
         [files removeItemAtPath:sessionPath error:nil];
         [self showLaunchError:@"无法同步实例的游戏设置或资源配置，请检查文件权限和可用空间。"];
         return;
@@ -8539,14 +8552,16 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         [home updateLaunchControlsAnimated:NO];
     };
     self.launchScheduled = YES;
+    NCLRPendingEngineLaunch = YES;
     [loading presentInScene:window.windowScene];
     [loading afterFirstFrame:^{
+        NCLRPendingEngineLaunch = NO;
         self.launchScheduled = NO;
         if (selectedRuntime != NCLRStore.shared.selected || !loading.overlay || !window.windowScene || self.viewIfLoaded.window != window ||
             window.windowScene.activationState != UISceneActivationStateForegroundActive) {
             [loading dismissLoading];
             [NCLRStore.shared captureSharedSettings];
-            unsetenv("HORIZON_SESSION_FILE");
+            nclr_session_detach();
             [files removeItemAtPath:sessionPath error:nil];
             [self updateLaunchControlsAnimated:NO];
             return;
@@ -8558,7 +8573,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                 library.packTrialID = nil;
                 [loading dismissLoading];
                 [library captureSharedSettings];
-                unsetenv("HORIZON_SESSION_FILE");
+                nclr_session_detach();
                 [files removeItemAtPath:sessionPath error:nil];
                 [self showLaunchError:@"无法保存启动记录，已取消启动。"];
                 return;
@@ -8569,7 +8584,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         if (runtimePath.length && library == NCLRStore.shared && library.selected == selectedRuntime &&
             [library.packTrialID isEqual:selectedRuntime.storageID]) {
             library.packTrialID = nil;
-            if (result != 0 && result != 5 && [library rollbackPack]) {
+            if (result != 0 && result != 5 && result != 6 && [library rollbackPack]) {
                 [self refreshCounts];
                 [self updateLaunchControlsAnimated:NO];
                 [self showLaunchError:@"新版本启动失败，已选回原实例。新版本及存档已保留。请检查 nclr-wasm-refusals.txt。"];
@@ -8577,7 +8592,9 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
             }
             [library save];
         }
-        if (result == 5) {
+        if (result == 6) {
+            [self showLaunchError:@"无法保存当前版本的游戏环境，请释放内存后重试。"];
+        } else if (result == 5) {
             [self showLaunchError:@"无法为游戏主线程预留足够的栈空间。请关闭其他应用后重试，或尝试独立安装 NCLR。"];
         } else if (result == 4 && runtimePath.length) {
             [self showLaunchError:@"版本包或模组未能加载，游戏已停止。请检查实例目录中的 nclr-wasm-refusals.txt。"];

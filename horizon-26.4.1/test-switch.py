@@ -30,6 +30,14 @@ instances = (
 symbols = re.findall(r'^            "(\w+)",$', selector, re.M)
 assert len(symbols)==51
 
+with tempfile.TemporaryDirectory() as tmp:
+    binary = Path(tmp)/('session.exe' if os.name == 'nt' else 'session')
+    subprocess.run(['gcc' if os.name == 'nt' else 'cc', '-std=c11', '-Wall', '-Wextra',
+                    '-Werror', '-I', str(repo/'ios'), str(Path(__file__).with_name('test-session-environment.c')),
+                    '-o', str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+    print('PASS session environment isolation (100 restores)')
+
 # This test compiles an Objective-C/Foundation fixture and exercises the iOS
 # selector in cold processes.  It is an Apple-platform test and cannot run on
 # Windows or Linux.  Keep the test discoverable while avoiding a misleading
@@ -145,7 +153,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (root/'test.m').write_text(driver)
     def run(*args):
         subprocess.run(args,cwd=root,check=True,env=dict(os.environ,TESTROOT=tmp))
-    run('clang','-fobjc-arc','-fblocks','test.m','-framework','Foundation','-o',exe)
+    run('clang','-fobjc-arc','-fblocks','-I',repo/'ios','test.m','-framework','Foundation','-o',exe)
     def check(request,expected):
         run(exe,request,expected,repo/'horizon-26.4.1/website/download/engines')
     check('', '26.3')
