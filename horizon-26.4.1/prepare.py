@@ -78,6 +78,7 @@ if __name__=='__main__':
         run(root,'git','apply','--check',str(patch))
     for root,patch in patches:
         run(root,'git','apply','--whitespace=nowarn',str(patch))
+    run(h,'git','apply',str(HERE/'wasm-allocator.patch'))
     install_port(n,h)
     run(h,'git','apply',str(n/'patches/mobile-ui-bridge.patch'))
     ios=h/'crates/horizon-ios/src/lib.rs'
