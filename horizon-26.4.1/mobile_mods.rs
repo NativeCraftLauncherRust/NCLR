@@ -19,6 +19,10 @@ fn load_mobile_mods(
         _ => return Err("Multiple iOS runtime packs".into()),
     };
     if let Some(profile) = pending.as_mut() {
+        profile.bind_food(|bytes| {
+            let guest = horizon_mod_wasm::pack_logic::food_host::FoodModule::load(bytes)?;
+            Ok(move |input, queries| guest.step(input, queries))
+        })?;
         profile.bind_logic(|bytes, names| {
             let logic = horizon_mod_wasm::pack_logic::Logic::load(bytes, names)?;
             Ok(move |name: &str, values: [f64; 5], limit: f64| logic.call(name, values, limit))

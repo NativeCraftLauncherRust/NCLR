@@ -9,7 +9,7 @@ PATCHES += [HERE / f"runtime-v{i}.patch" for i in range(2, 12)]
 PATCHES = [patch for patch in PATCHES if patch.name != "horizon-26.4.1.patch"]
 
 def main():
-    patches = PATCHES + [HERE / "wasm-allocator.patch", HERE / "wasm-protocol.patch", HERE / "saved-tick-aliases.patch", HERE / "nbt-transform.patch"]
+    patches = PATCHES + [HERE / "wasm-allocator.patch", HERE / "food-runtime.patch", HERE / "wasm-protocol.patch", HERE / "saved-tick-aliases.patch", HERE / "nbt-transform.patch"]
     for patch in patches:
         subprocess.run(["git", "apply", "--numstat", str(patch)], cwd=HERE, check=True,
                        stdout=subprocess.DEVNULL)

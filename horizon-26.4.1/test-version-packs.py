@@ -1,4 +1,5 @@
 """Offline package contract checks. No native code, WASM or game is started."""
+import os
 from pathlib import Path
 import io
 import json
@@ -17,7 +18,7 @@ example = (HERE / "runtime-v2.example.json").read_bytes()
 assert validate(example) == 2
 
 
-def sample(profile, entry=entry, logic=None):
+def sample(profile, entry=entry, logic=None, food=None):
     # An in-memory fixture, never exported or signed as a playable version.
     buf = io.BytesIO((fixtures / "87f37a-wasm-smoke.hmod").read_bytes())
     with ZipFile(buf, "r") as old:
@@ -28,6 +29,8 @@ def sample(profile, entry=entry, logic=None):
         z.writestr("mod.wasm", wasm)
         z.writestr("horizon-mod.toml", manifest)
         z.writestr(entry, profile)
+        if food is not None:
+            z.writestr(api["FOOD"], food)
         if logic is not None:
             z.writestr(api["LOGIC"], logic)
     return out.getvalue()
@@ -209,6 +212,16 @@ example11 = (HERE / "runtime-v11.example.json").read_bytes()
 # Fixed identity-function bytes for structural inspection. No compiler or VM.
 identity = bytes.fromhex("0061736d01000000 010a0160057c7c7c7c7c017c 03020100 070801046865616c0000 0a0601040020000b")
 assert inspect(sample(example11, v11, identity)) == 11
+if guest_path := os.environ.get("NCLR_FOOD_GUEST"):
+    guest = Path(guest_path).read_bytes()
+    assert inspect(sample(example11, v11, identity, guest)) == 11
+    for broken in (guest[:-1], guest.replace(b"food_tick", b"food_fail")):
+        try:
+            inspect(sample(example11, v11, identity, broken))
+        except ValueError:
+            continue
+        raise AssertionError("accepted malformed food module")
+    print("PASS packaged food guest, truncated body and missing tick export")
 bad_logic = [(example10,v10,identity),(example11,v11,None),(example11,v10,identity)]
 for names in [[], ["bad"], ["heal","heal"], ["attack"], ["heal","climb"]]:
     bad_logic.append((document(schema=11,logic_hooks=names),v11,identity))
@@ -216,6 +229,8 @@ for invalid_module in [identity[:-1], b"x"*65537, b"not wasm", identity[:8]+b"\x
                        identity.replace(b"\x7c",b"\x7f"), identity+b"\x08\x01\x00",identity+b"\x05\x01\x00",
                        identity.replace(b"heal",b"noop"), identity[:8]]:
     bad_logic.append((example11,v11,invalid_module))
+bad_logic.extend([(example11,v11,identity,b""), (example11,v11,identity,identity),
+                  (example11,v11,identity,bytes(65537)), (example10,v10,None,identity)])
 for args in bad_logic:
     try:
         inspect(sample(*args))

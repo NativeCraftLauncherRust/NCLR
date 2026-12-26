@@ -64,7 +64,7 @@ fn nbt_parent<'a>(root: &'a mut Tag, path: &str) -> Option<(&'a mut Compound, Ja
     let mut node = root;
     for part in parts {
         node = match node {
-            Tag::Compound(map) => map.get_mut(part)?,
+            Tag::Compound(map) => map.get_mut(&JavaString::from(part))?,
             _ => return None,
         };
     }
@@ -332,6 +332,7 @@ struct Profile {
     nbt_transforms: Vec<NbtTransform>,
     names: Vec<String>,
     dispatch: Option<Dispatch>,
+    food: Option<Box<dyn Fn(FoodInput, FoodQueries) -> Option<FoodOutput> + Send + Sync>>,
     render: Option<Render>,
     gameplay: Gameplay,
     protocols: BTreeMap<i32, Protocol>,
@@ -342,6 +343,7 @@ pub struct Pending(
     Bundles,
     u32,
     version_overlays::Algorithms,
+    Vec<u8>,
     Vec<u8>,
 );
 static ACTIVE: OnceLock<Profile> = OnceLock::new();
@@ -354,7 +356,42 @@ pub fn protocol(wire: i32) -> Option<&'static Protocol> {
     ACTIVE.get()?.protocols.get(&wire)
 }
 
+pub type FoodInput = (i32, f32, f32, i32, i32, i32);
+pub type FoodQueries = (i32, i32, i32, f32);
+pub type FoodOutput = (i32, f32, f32, i32, f32);
+
+// Only non-regenerating ticks with no possible starvation callback.
+// Commit all fields together. Otherwise let the native tick run once.
+pub(crate) fn food_decay(data: &mut horizon_world::food::FoodData, mode: i32) -> bool {
+    let Some(call) = ACTIVE.get().and_then(|p| p.food.as_ref()) else { return false };
+    if data.food < 2 || data.food > 20 || !(4.0..=40.0).contains(&data.exhaustion)
+        || data.exhaustion == 4.0 || !(0.0..=20.0).contains(&data.saturation) {
+        return false;
+    }
+    let input = (data.food, data.saturation, data.exhaustion, data.timer,
+        data.rules.saturated_regen_min_food, data.rules.natural_regen_min_food);
+    let Some((food, sat, ex, 0, 0.0)) = call(input, (mode, 0, 0, 0.0)) else { return false };
+    if !(1..=data.food).contains(&food) || !(0.0..=data.saturation).contains(&sat)
+        || !(0.0..data.exhaustion).contains(&ex) {
+        return false;
+    }
+    data.food = food;
+    data.saturation = sat;
+    data.exhaustion = ex;
+    data.timer = 0;
+    true
+}
+
 impl Pending {
+    pub fn bind_food<F>(&mut self, load: impl FnOnce(&[u8]) -> Result<F, String>) -> Result<(), String>
+    where F: Fn(FoodInput, FoodQueries) -> Option<FoodOutput> + Send + Sync + 'static {
+        if !self.6.is_empty() {
+            self.0.food = Some(Box::new(load(&self.6)?));
+            self.6 = Vec::new();
+        }
+        Ok(())
+    }
+
     pub fn bind_logic<F>(
         &mut self,
         load: impl FnOnce(&[u8], &[String]) -> Result<F, String>,
@@ -616,6 +653,7 @@ impl Pending {
                 saved_tick_aliases: doc.saved_tick_aliases,
                 nbt_transforms: doc.nbt_transforms,
                 dispatch: None,
+                food: None,
                 render: doc.render,
                 gameplay: doc.gameplay,
                 protocols,
@@ -624,6 +662,7 @@ impl Pending {
             bundles,
             doc.schema,
             algorithms,
+            Vec::new(),
             Vec::new(),
         ))
     }
@@ -683,10 +722,18 @@ impl Pending {
             ENTRY
         };
         const LOGIC: &str = "assets/nclr_runtime/logic.wasm";
+        const FOOD: &str = "assets/nclr_runtime/food_guest.wasm";
+        let mut food = false;
         let mut modules = 0;
         let mut count = 0;
         for item in archive.file_names() {
             let name = item.map_err(|e| e.to_string())?;
+            if name.eq_ignore_ascii_case(FOOD) {
+                if food || abi != 11 || name.as_ref() != FOOD {
+                    return Err("invalid food module entry".into());
+                }
+                food = true;
+            }
             if name.eq_ignore_ascii_case(LOGIC) {
                 if name.as_ref() != LOGIC {
                     return Err("invalid logic filename".into());
@@ -722,6 +769,13 @@ impl Pending {
             return Err("version profile too large".into());
         }
         let mut pack = Self::parse(&bytes)?;
+        if food {
+            archive.by_name(FOOD).map_err(|e| e.to_string())?.take(65537)
+                .read_to_end(&mut pack.6).map_err(|e| e.to_string())?;
+            if !(8..=65536).contains(&pack.6.len()) {
+                return Err("invalid food module size".into());
+            }
+        }
         if abi == 11 {
             archive
                 .by_name(LOGIC)
@@ -740,6 +794,9 @@ impl Pending {
     }
 
     pub fn activate(self) -> Result<(), String> {
+        if !self.6.is_empty() {
+            return Err("unbound food module".into());
+        }
         if self.3 == 11 && self.0.dispatch.is_none() {
             return Err("missing version logic".into());
         }

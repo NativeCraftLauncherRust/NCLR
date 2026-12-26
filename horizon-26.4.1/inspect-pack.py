@@ -316,7 +316,15 @@ LOGIC = "assets/nclr_runtime/logic.wasm"
 HOOKS = {"heal", "saturation", "exhaustion", "climb", "attack", "food_points"}
 
 
-def logic_abi(data, hooks):
+FOOD = "assets/nclr_runtime/food_guest.wasm"
+FOOD_TYPES = {
+    "food_load": (bytes([127,125,125,127,127,127]), bytes([127])),
+    "food_tick": (bytes([127,127,127,125]), bytes([125])),
+    "food_field": (bytes([127]), bytes([124])),
+}
+
+
+def logic_abi(data, hooks, *, food=False):
     """Structural check only. Wasmtime validates function instructions on admission."""
     stream = io.BytesIO(data)
 
@@ -337,7 +345,7 @@ def logic_abi(data, hooks):
         raise ValueError("invalid LEB")
 
     require(take(8) == b"\0asm\1\0\0\0", "logic header")
-    order = [1, 3, 7, 10]
+    order = [1, 3, 4, 5, 7, 10] if food else [1, 3, 7, 10]
     types, funcs, exports = [], [], set()
     while stream.tell() < len(data):
         section, size = take(1)[0], uint()
@@ -345,6 +353,8 @@ def logic_abi(data, hooks):
         if section == 0:
             take(size)
             continue
+        if food and section == 5 and order[:1] == [4]:
+            order.pop(0)
         require(order and section == order.pop(0), "forbidden or misplaced logic section")
         count = uint()
         require(1 <= count <= 64, "logic count")
@@ -357,19 +367,27 @@ def logic_abi(data, hooks):
         elif section == 3:
             funcs = [uint() for _ in range(count)]
             require(all(i < len(types) for i in funcs), "function index")
+        elif section == 4:
+            require(count == 1 and take(4) == bytes([112,1,1,1]), "food table")
+        elif section == 5:
+            require(count == 1 and uint() == 1 and uint() <= uint() <= 32, "food memory")
         elif section == 7:
             for _ in range(count):
                 name = take(uint()).decode("utf8")
-                require(name in hooks and name not in exports and take(1) == b"\0", "unexpected hook")
+                if food and name == "memory":
+                    require(name not in exports and take(1) == bytes([2]) and uint() == 0, "memory export")
+                    exports.add(name)
+                    continue
+                require(name in hooks and name not in exports and take(1) == bytes([0]), "unexpected hook")
                 i = uint()
-                require(i < len(funcs) and types[funcs[i]] == (b"\x7c"*5, b"\x7c"), "hook signature")
+                require(i < len(funcs) and types[funcs[i]] == (FOOD_TYPES[name] if food else (bytes([124])*5, bytes([124]))), "hook signature")
                 exports.add(name)
         else:
             require(count == len(funcs), "body count")
             for _ in range(count):
                 require(take(uint()).endswith(b"\x0b"), "logic body")
         require(stream.tell() == end, "logic section size")
-    require(not order and exports == set(hooks), "incomplete logic module")
+    require(not order and exports == (set(hooks) | ({"memory"} if food else set())), "incomplete logic module")
 
 
 def validate(data):
@@ -547,6 +565,11 @@ def inspect(data):
         abi = profiles[entry]
         require(not any(n != entry and n.lower().startswith("assets/nclr_runtime/runtime-") for n in names), "unknown ABI")
         require([n for n in names if n.lower() == LOGIC] == ([LOGIC] if abi == 11 else []), "logic entry")
+        for name in names:
+            if name.lower() == FOOD:
+                require(name == FOOD and abi == 11, "food entry")
+                require(z.getinfo(name).file_size <= 65536, "oversize food")
+                logic_abi(z.read(name), FOOD_TYPES, food=True)
         if entry not in names:
             return 1
         require(z.getinfo("horizon-mod.toml").file_size <= LIMIT, "oversize manifest")

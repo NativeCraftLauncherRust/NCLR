@@ -103,6 +103,7 @@ if __name__=='__main__':
     run(h,'git','apply',str(HERE/'saved-tick-aliases.patch'))
     run(h,'git','apply',str(HERE/'nbt-transform.patch'))
     run(h,'git','apply',str(HERE/'wasm-protocol.patch'))
+    run(h,'git','apply',str(HERE/'food-runtime.patch'))
     shutil.copyfile(HERE/'pack_logic.rs',h/'crates/horizon-mod-wasm/src/pack_logic.rs')
     shutil.copyfile(HERE/'food_host.rs',h/'crates/horizon-mod-wasm/src/food_host.rs')
     shutil.copyfile(HERE/'pack_device.rs',h/'crates/horizon-world/src/worldgen/pack_device.rs')
