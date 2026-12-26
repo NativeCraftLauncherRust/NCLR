@@ -14,7 +14,7 @@ struct Loaded { modules: Vec<WasmMod> }
 struct WasmMod(std::sync::Arc<std::sync::atomic::AtomicBool>);
 impl WasmMod {
     fn shares_guest_group(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.0, &other.0) }
-    fn disable(&self) { self.0.store(true, std::sync::atomic::Ordering::Release); }
+    fn retire(&self) { self.0.store(true, std::sync::atomic::Ordering::Release); }
     fn is_stopped(&self) -> bool { self.0.load(std::sync::atomic::Ordering::Acquire) }
 }
 type Refusal = u32;

@@ -9,8 +9,8 @@ impl Drop for PendingGuests {
     fn drop(&mut self) {
         let active = current_report();
         for guest in &self.0 {
-            if !guest.is_stopped() && !active.modules.iter().any(|(_, live)| guest.shares_guest_group(live)) {
-                guest.disable();
+            if !active.modules.iter().any(|(_, live)| guest.shares_guest_group(live)) {
+                guest.retire();
             }
         }
     }
@@ -31,8 +31,8 @@ PUBLISH = """fn publish_report(report: SessionReport) {
     // Shared group members must stay alive while any member is still active.
     if let Some(old) = retired {
         for (_, guest) in &old.modules {
-            if !guest.is_stopped() && !next.modules.iter().any(|(_, live)| guest.shares_guest_group(live)) {
-                guest.disable();
+            if !next.modules.iter().any(|(_, live)| guest.shares_guest_group(live)) {
+                guest.retire();
             }
         }
     }
@@ -51,12 +51,38 @@ def install(wasm):
         Arc::ptr_eq(&self.running, &other.running)
     }
 """ + marker).encode())
+    body = runtime.read_text(encoding="utf8")
+    runtime.with_name("guest_store.rs").write_bytes(Path(__file__).with_name("guest_store.rs").read_bytes())
+    if "group: GuestStore<Group<State>>" not in body:
+        def change(old, new):
+            nonlocal body
+            if body.count(old) != 1:
+                raise ValueError("review WASM store ownership: " + old)
+            body = body.replace(old, new)
+        change("struct Running {", 'include!("guest_store.rs");\nstruct Running {')
+        change("group: Mutex<Group<State>>", "group: GuestStore<Group<State>>")
+        change("group: Mutex::new(group)", "group: GuestStore::new(group)")
+        change(marker, """    pub(crate) fn retire(&self) {
+        self.running.poisoned.store(true, Ordering::Release);
+        self.running.group.retire();
+    }
+""" + marker)
+        change("} else if let Ok(mut group) = self.running.group.try_lock() {",
+               """} else if let Ok(mut group) = self.running.group.try_lock() {
+            if group.retired() { return; }""")
+        change("                if locked.is_some() {", """                if locked.as_ref().is_some_and(|group| group.retired()) {
+                    drop(holder);
+                    return Ok(CallOutcome::Failed("guest session retired".into()));
+                }
+                if locked.is_some() {""")
+        runtime.write_bytes(body.encode())
     if "static NCLR_REPORT:" in src:
         start = src.index("fn publish_report(")
         end = src.index("\n}", start)+2
         prefix = src[:start]
-        if "pub struct PendingGuests(" not in prefix:
-            prefix += GUARD
+        if "pub struct PendingGuests(" in prefix:
+            prefix = prefix[:prefix.index("/// Retire unpublished guests")]
+        prefix += GUARD
         updated = prefix + PUBLISH + src[end:]
         if updated != src:
             path.write_bytes(updated.encode())
