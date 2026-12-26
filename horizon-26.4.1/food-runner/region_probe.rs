@@ -163,6 +163,7 @@ pub fn check(protocol: i32, dir: &Path) {
     let temp = dir.join(format!("region-test-{}", std::process::id()));
     fs::create_dir(&temp).unwrap();
     check_dat(target, &temp);
+    check_bulk(target, &temp.join("bulk"));
     let file = temp.join("r.-1.0.mca");
     let key = format!("old{protocol}");
     let other = if protocol == 777 { "old779" } else { "old777" };
@@ -255,4 +256,40 @@ pub fn check(protocol: i32, dir: &Path) {
     println!(
         "PASS Player, SavedData and Anvil {protocol} four codecs, edited NBT, opaque mod data and neighbor"
     );
+}
+
+fn check_bulk(target: i32, base: &Path) {
+    use horizon_world::datafix::{files, progress::UpgradeProgress};
+    let region = base.join("dimensions/minecraft/overworld/region");
+    fs::create_dir_all(&region).unwrap();
+    let level = base.join("level.dat");
+    let old = Tag::compound([("DataVersion", Tag::Int(5022))]);
+    let root = Tag::compound([("Data", old.clone())]);
+    files::write_dat(&level, &root).unwrap();
+    let player = base.join("players/data/test.dat");
+    files::write_dat(&player, &old).unwrap();
+    let stats = base.join("players/stats/test.json");
+    fs::create_dir_all(stats.parent().unwrap()).unwrap();
+    fs::write(&stats, r#"{"DataVersion":5022,"stats":{}}"#).unwrap();
+    let broken = region.join("broken.mca");
+    fs::write(&broken, b"x").unwrap();
+    let convert = |v| files::upgrade_world_to(base, &UpgradeProgress::new(), v);
+    assert!(convert(target).is_err());
+    assert_eq!(files::read_dat(&level).unwrap().unwrap(), root);
+    fs::remove_file(broken).unwrap();
+    assert!(convert(5024).is_err());
+    assert!(files::data_files_need_upgrade_to(base, target));
+    assert_eq!(convert(target).unwrap(), 5022);
+    let result = files::read_dat(&level).unwrap().unwrap();
+    let data = result.get("Data").unwrap();
+    assert_eq!(version_of(data), Some(target.into()));
+    assert_eq!(data.get("Version").unwrap().get("Id"), Some(&Tag::Int(target)));
+    assert_eq!(version_of(&files::read_dat(&player).unwrap().unwrap()), Some(target.into()));
+    assert!(fs::read_to_string(stats).unwrap().contains(&target.to_string()));
+    assert!(!files::data_files_need_upgrade_to(base, target));
+    if target == 5141 {
+        assert!(convert(5023).is_err());
+        assert_eq!(files::read_dat(&level).unwrap().unwrap(), result);
+    }
+    fs::remove_dir_all(base).unwrap();
 }

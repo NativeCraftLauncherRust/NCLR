@@ -117,6 +117,21 @@ def install_record_upgrade(client, modern):
     if src.count("record_upgrade::upgrade(") != 1 or src.count("mod record_upgrade;") != 1:
         raise ValueError("incomplete region upgrade integration")
     src = install_dat_upgrade(src, modern)
+    if modern and "files::upgrade_world_to(world" not in src:
+        start = src.index("    if version >= i64::from(WORLD_DATA_VERSION)")
+        end = src.index("fn saved_data_version(", start)
+        block = src[start:end]
+        guard = block.index("    // The file fixer still stamps")
+        call = "horizon_world::datafix::files::upgrade_world_with(world, progress)"
+        block = (block[:guard] + "    horizon_world::datafix::files::upgrade_world_to(world, progress, target)"
+                 + block[block.index(call, guard) + len(call):])
+        if block.count("data_files_need_upgrade(world)") != 2 or block.count("i64::from(WORLD_DATA_VERSION)") != 2:
+            raise ValueError("review world conversion checks")
+        block = block.replace("data_files_need_upgrade(world)", "data_files_need_upgrade_to(world, target)")
+        block = block.replace("i64::from(WORLD_DATA_VERSION)", "i64::from(target)")
+        bind = "    let target = crate::hunger::baseline_rules::save_target(WORLD_DATA_VERSION);\n"
+        marker = "pub fn needs_world_upgrade(world: &Path) -> bool {\n"
+        src = src[:start] + bind + block.replace(marker, marker + bind) + src[end:]
     shutil.copyfile(HERE/"shared-core/record_upgrade.rs", client/"save/record_upgrade.rs")
     path.write_bytes(src.encode())
 

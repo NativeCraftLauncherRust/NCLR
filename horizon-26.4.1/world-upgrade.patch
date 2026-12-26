@@ -1,0 +1,240 @@
+--- a/crates/horizon-world/src/datafix/files.rs
++++ b/crates/horizon-world/src/datafix/files.rs
+@@ -678,8 +678,8 @@
+ }
+
+ /// `FileFixerUpper.addVersionsToLevelData`.
+-fn add_versions(data: &mut Tag) {
+-    set(data, "DataVersion", Tag::Int(CURRENT));
++fn add_versions(data: &mut Tag, target: i32) {
++    set(data, "DataVersion", Tag::Int(target));
+     let now = std::time::SystemTime::now()
+         .duration_since(std::time::UNIX_EPOCH)
+         .map_or(0, |d| d.as_millis() as i64);
+@@ -688,8 +688,8 @@
+         data,
+         "Version",
+         Tag::compound([
+-            ("Name", string(VERSION_NAME)),
+-            ("Id", Tag::Int(CURRENT)),
++            ("Name", string(if target == 5023 { "26.3" } else { VERSION_NAME })),
++            ("Id", Tag::Int(target)),
+             ("Snapshot", Tag::Byte(0)),
+             ("Series", string("main")),
+         ]),
+@@ -700,7 +700,7 @@
+ /// needs, then its level.dat at the current version. Returns the DataVersion
+ /// the world had.
+ pub fn fix_world_files(base: &Path) -> io::Result<i32> {
+-    let (loaded, pending) = fix_world_files_deferred(base, &UpgradeProgress::new())?;
++    let (loaded, pending) = fix_world_files_deferred(base, &UpgradeProgress::new(), CURRENT)?;
+     if let Some(data) = pending {
+         write_dat(&base.join("level.dat"), &Tag::compound([("Data", data)]))?;
+     }
+@@ -715,6 +715,7 @@
+ fn fix_world_files_deferred(
+     base: &Path,
+     progress: &UpgradeProgress,
++    target: i32,
+ ) -> io::Result<(i32, Option<Tag>)> {
+     crate::world_storage::require_anvil(base, "upgrade world files")?;
+     let root = read_dat(&base.join("level.dat"))?.ok_or_else(|| invalid("missing level.dat"))?;
+@@ -723,7 +724,10 @@
+         .cloned()
+         .unwrap_or_else(|| Tag::Compound(Compound::new()));
+     let loaded = data_version(&data, -1);
+-    if loaded >= CURRENT {
++    if target != CURRENT && !(4899..=target).contains(&loaded) {
++        return Err(invalid("unsupported source for cross-version file conversion"));
++    }
++    if loaded >= target {
+         return Ok((loaded, None));
+     }
+     let mut from = loaded;
+@@ -737,7 +741,7 @@
+         // one operation here), then each fixer in turn.
+         let applicable: Vec<i32> = FILE_FIXES
+             .into_iter()
+-            .filter(|&version| version > start && version <= CURRENT)
++            .filter(|&version| version > start && version <= target)
+             .collect();
+         progress.set_file_fixing();
+         progress.set_type(UpgradeType::Files);
+@@ -770,8 +774,8 @@
+         let _ = fs::remove_file(base.join("level.dat_old"));
+         let _ = fs::remove_file(base.join("session.lock"));
+     }
+-    update(Ty::Level, &mut data, from, CURRENT);
+-    add_versions(&mut data);
++    update(Ty::Level, &mut data, from, target);
++    add_versions(&mut data, target);
+     Ok((loaded, Some(data)))
+ }
+
+@@ -1369,7 +1373,7 @@
+     Ok(files)
+ }
+
+-fn upgrade_saved_data(data: &Path, progress: &Progress) -> io::Result<()> {
++fn upgrade_saved_data(data: &Path, progress: &Progress, target: i32) -> io::Result<()> {
+     for file in saved_data_files(data)? {
+         progress.check()?;
+         let relative = file
+@@ -1379,9 +1383,11 @@
+             .replace('\\', "/");
+         if let Some(ty) = super::saved_data_type(&relative)
+             && let Some(mut tag) = read_saved_dat(&file)?
++            && data_version(&tag, 1343) < target
+         {
+-            super::update_saved_data(ty, &mut tag);
+-            set(&mut tag, "DataVersion", Tag::Int(CURRENT));
++            let from = data_version(&tag, 1343);
++            update(ty, &mut tag, from, target);
++            set(&mut tag, "DataVersion", Tag::Int(target));
+             write_dat(&file, &tag)?;
+         }
+         progress.progress.increment_finished_operations();
+@@ -1459,10 +1465,14 @@
+             return Ok(());
+         }
+     };
++    if data_version(&tag, -1) >= target {
++        return Ok(());
++    }
+     super::update_player_to(&mut tag, target);
+     write_dat(path, &tag)
+ }
+
++#[cfg(test)]
+ fn upgrade_json(path: &Path, ty: Ty) -> io::Result<()> {
+     upgrade_json_to(path, ty, CURRENT)
+ }
+@@ -1476,6 +1486,9 @@
+         );
+         return Ok(());
+     };
++    if data_version(&json_to_tag(&parsed), 1343) >= to {
++        return Ok(());
++    }
+     let out = upgraded_json(&parsed, ty, to);
+     // Commit through a sibling so a failed write preserves the original (#18771).
+     write_via_temporary(path, out.as_bytes()).map_err(at_path(path))
+@@ -1547,6 +1560,16 @@
+     progress: &UpgradeProgress,
+     cancelable: bool,
+     regions: bool,
++) -> io::Result<()> {
++    upgrade_world_data_to(base, progress, cancelable, regions, CURRENT)
++}
++
++fn upgrade_world_data_to(
++    base: &Path,
++    progress: &UpgradeProgress,
++    cancelable: bool,
++    regions: bool,
++    target: i32,
+ ) -> io::Result<()> {
+     crate::world_storage::require_anvil(base, "upgrade world data")?;
+     let generators = generators(base)?;
+@@ -1590,32 +1613,32 @@
+             .find(|(d, _)| d == id)
+             .map(|(_, g)| g.clone());
+         if regions {
+-            upgrade_regions(&dim.join("region"), &run, Some(CURRENT), |tag| {
+-                super::update_chunk(tag, id, generator.as_deref())
++            upgrade_regions(&dim.join("region"), &run, Some(target), |tag| {
++                super::update_chunk_to(tag, id, generator.as_deref(), target)
+             })?;
+-            upgrade_regions(&dim.join("entities"), &run, Some(CURRENT), |tag| {
+-                super::update_region_tag(Ty::EntityChunk, tag)
++            upgrade_regions(&dim.join("entities"), &run, Some(target), |tag| {
++                super::update_region_tag_to(Ty::EntityChunk, tag, target)
+             })?;
+-            upgrade_regions(&dim.join("poi"), &run, Some(CURRENT), |tag| {
+-                super::update_region_tag(Ty::PoiChunk, tag)
++            upgrade_regions(&dim.join("poi"), &run, Some(target), |tag| {
++                super::update_region_tag_to(Ty::PoiChunk, tag, target)
+             })?;
+         }
+-        upgrade_saved_data(&dim.join("data"), &run)?;
+-    }
+-    upgrade_saved_data(&base.join("data"), &run)?;
++        upgrade_saved_data(&dim.join("data"), &run, target)?;
++    }
++    upgrade_saved_data(&base.join("data"), &run, target)?;
+     for file in players {
+         run.check()?;
+-        upgrade_player_file(&file, CURRENT)?;
++        upgrade_player_file(&file, target)?;
+         progress.increment_finished_operations();
+     }
+     for file in advancements {
+         run.check()?;
+-        upgrade_json(&file, Ty::Advancements)?;
++        upgrade_json_to(&file, Ty::Advancements, target)?;
+         progress.increment_finished_operations();
+     }
+     for file in stats {
+         run.check()?;
+-        upgrade_json(&file, Ty::Stats)?;
++        upgrade_json_to(&file, Ty::Stats, target)?;
+         progress.increment_finished_operations();
+     }
+     Ok(())
+@@ -1707,13 +1730,20 @@
+ /// [`upgrade_world`] reporting to `progress`, which also carries the player's
+ /// cancel (`FileFixerProgressScreen`'s button).
+ pub fn upgrade_world_with(base: &Path, progress: &UpgradeProgress) -> io::Result<i32> {
+-    let (version, pending) = fix_world_files_deferred(base, progress)?;
++    upgrade_world_to(base, progress, CURRENT)
++}
++
++pub fn upgrade_world_to(base: &Path, progress: &UpgradeProgress, target: i32) -> io::Result<i32> {
++    if target != CURRENT && target != 5023 {
++        return Err(invalid("unsupported world conversion target"));
++    }
++    let (version, pending) = fix_world_files_deferred(base, progress, target)?;
+     // A level.dat already at the current version came here for its non-region files alone
+     // (`data_files_need_upgrade`): its region records are upgraded as they are read, as that check
+     // says, and are not all read and written again (a big world's every region file, and a chunk past
+     // the saved-data read limit stopped the world from opening).
+-    let regions = version < CURRENT;
+-    upgrade_world_data_with(base, progress, !progress.is_file_fixing(), regions)?;
++    let regions = version < target;
++    upgrade_world_data_to(base, progress, !progress.is_file_fixing(), regions, target)?;
+     // Stamp the current DataVersion only once everything converted, so a failed
+     // upgrade is retried on the next open.
+     if let Some(data) = pending {
+@@ -1734,9 +1764,13 @@
+ /// level.dat says). Unreadable files do not count, so a current world that
+ /// opens today keeps opening.
+ pub fn data_files_need_upgrade(base: &Path) -> bool {
++    data_files_need_upgrade_to(base, CURRENT)
++}
++
++pub fn data_files_need_upgrade_to(base: &Path, target: i32) -> bool {
+     for file in player_files(&base.join("players/data"), ".dat").unwrap_or_default() {
+         if let Ok(Some(tag)) = read_dat(&file)
+-            && data_version(&tag, -1) < CURRENT
++            && data_version(&tag, -1) < target
+         {
+             return true;
+         }
+@@ -1748,7 +1782,7 @@
+             };
+             let units: Vec<u16> = text.encode_utf16().collect();
+             if let Some(parsed @ Json::Obj(_)) = json::parse_lenient(&units)
+-                && data_version(&json_to_tag(&parsed), 1343) < CURRENT
++                && data_version(&json_to_tag(&parsed), 1343) < target
+             {
+                 return true;
+             }
+@@ -1772,7 +1806,7 @@
+                 .replace('\\', "/");
+             if super::saved_data_type(&relative).is_some()
+                 && let Ok(Some(tag)) = read_saved_dat(&file)
+-                && data_version(&tag, 1343) < CURRENT
++                && data_version(&tag, 1343) < target
+             {
+                 return true;
+             }
