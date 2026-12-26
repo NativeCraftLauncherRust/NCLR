@@ -51,7 +51,9 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
             with ZipFile(fixtures/core/"runtime-v14.nclr") as src, ZipFile(path,"w") as dst:
                 # A test-only WASM custom section forces a shared full NCD1 block.
                 clock = src.read("clock.wasm")
-                pad = bytes([0,0xb4,0xff,3,0]) + bytes(65459)
+                size = 65536 - len(clock) - 4
+                assert 16384 <= size < 65536
+                pad = bytes([0,128 | (size & 127),128 | ((size >> 7) & 127), size >> 14]) + bytes(size)
                 dst.writestr(ZipInfo("clock.wasm"),clock + pad)
                 for entry in src.namelist():
                     if entry == "clock.wasm":

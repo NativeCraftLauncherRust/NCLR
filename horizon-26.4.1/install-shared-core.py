@@ -63,13 +63,17 @@ def install(root, core="26.4.1"):
             body = render_adapter(body)
         if row["area"] == "world_tick":
             body = body.replace(b'let partial = f64::from(clock.partial_tick) + delta as f64 * f64::from(clock.rate);', b'let partial = horizon_client::hunger::baseline_rules::clock_step(\n        clock.partial_tick, delta, clock.rate,\n    ).unwrap_or_else(|| f64::from(clock.partial_tick) + delta as f64 * f64::from(clock.rate));')
+            body = body.replace(b'let hold = !running && self.clock.still();', b'let still = !running && self.clock.still();\n        let (hold, count_use) = horizon_client::hunger::baseline_rules::level_flags(running, still)\n            .unwrap_or((still, true));')
+            body = body.replace(b'if self.use_delay > 0', b'if count_use && self.use_delay > 0')
         current = target.read_bytes().replace(b'\r\n', b'\n')
         if current != wrapper and hashlib.sha256(current).hexdigest() != expected['sha256']:
             raise ValueError('review changed native implementation: ' + row['path'])
         if hashlib.sha256(body).hexdigest() != expected['content_sha256']:
             raise ValueError('shared content digest mismatch: ' + row['area'])
         if shared.exists() and shared.read_bytes().replace(b'\r\n', b'\n') != body and not (
-                row["area"] in ("world_tick", "render_pacing") and shared.read_bytes().replace(b'\r\n', b'\n') == data and current == wrapper):
+                row["area"] in ("world_tick", "render_pacing") and current == wrapper and (
+                    shared.read_bytes().replace(b'\r\n', b'\n') == data or
+                    hashlib.sha256(shared.read_bytes().replace(b'\r\n', b'\n')).hexdigest() == expected.get("previous_sha256"))):
             raise ValueError('conflicting shared implementation: ' + str(shared))
         plan.append((target, shared, wrapper, body))
     for target, shared, wrapper, data in plan:

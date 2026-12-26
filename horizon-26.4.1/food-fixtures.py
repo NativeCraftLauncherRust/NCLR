@@ -67,6 +67,15 @@ for core, other in [("26.3", "26.4.1"), ("26.4.1", "26.3")]:
                     data = json.dumps(doc).encode()
                 target.writestr(entry,data)
 
+# Frozen pre-level_flags module plus a policy override to prove actual guest dispatch.
+(dest / "clock-v1.wasm").write_bytes(bytes.fromhex(
+    "0061736d01000000010a0160057c7c7c7c7c017c03020100070e010a636c6f636b5f7374657000000a0c010a00200020012002a2a00b"))
+import struct
+clock = package.__globals__["clock_program"]()
+assert clock.count(struct.pack("<d", 2.)) == 1
+for name, value in [("override", 0.), ("invalid", 4.)]:
+    (dest / f"clock-{name}.wasm").write_bytes(clock.replace(struct.pack("<d", 2.), struct.pack("<d", value)))
+
 import subprocess
 subprocess.run(["rustc","--edition=2024","--target=wasm32-unknown-unknown",
                 "--crate-type=cdylib","-O","-Cpanic=abort",

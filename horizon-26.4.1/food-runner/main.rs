@@ -57,6 +57,12 @@ mod probe;
 fn main() {
     if let Some(dir) = std::env::args_os().nth(2) {
         let dir = std::path::PathBuf::from(dir);
+        for (name, expected) in [("v1", None), ("override", Some(1.)), ("invalid", None)] {
+            let bytes = std::fs::read(dir.join(format!("clock-{name}.wasm"))).unwrap();
+            let call = pack_logic::Logic::clock(&bytes).unwrap();
+            assert_eq!(call([0., 1., 0., 0., 1.]), expected);
+            assert_eq!(call([0.5, 3., 2., 0., 0.]), Some(6.5));
+        }
         bridge::check(&dir);
         let mut stale: Option<probe::Probe> = None;
         let probe_path = dir.join("probe.wasm");

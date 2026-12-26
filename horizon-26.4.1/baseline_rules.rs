@@ -150,6 +150,15 @@ pub(crate) fn commit_food(data: &mut horizon_world::food::FoodData,
 
 pub type Clock = Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>;
 
+// Internal selector in slot 4 never crosses the guest boundary.
+pub fn level_flags(running: bool, still: bool) -> Option<(bool, bool)> {
+    let slot = ACTIVE.read().ok()?;
+    let call = slot.as_ref()?.4.as_ref()?;
+    let bits = call([running as u8 as f64, still as u8 as f64, 0., 0., 1.])?;
+    if !(0.0..=3.0).contains(&bits) || bits.fract() != 0. { return None; }
+    Some((!running && bits as u8 & 1 != 0, bits as u8 & 2 != 0))
+}
+
 pub fn clock_step(partial: f32, delta: i64, rate: f32) -> Option<f64> {
     let slot = ACTIVE.read().ok()?;
     let call = slot.as_ref()?.4.as_ref()?;

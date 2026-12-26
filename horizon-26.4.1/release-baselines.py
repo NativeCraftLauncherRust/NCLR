@@ -36,12 +36,19 @@ def clock_program():
     # local.get 0; local.get 1; local.get 2; f64.mul; f64.add
     def vec(data):
         return bytes([len(data)]) + data
-    def section(i, data):
-        return bytes([i]) + vec(bytes([1]) + data)
+    def section(i, data, count=1):
+        return bytes([i]) + vec(bytes([count]) + data)
     code = bytes([0, 32,0, 32,1, 32,2, 0xa2,0xa0, 11])
+    # level_flags(running, still, ...): bit 0 holds visual timers while
+    # frozen and still, bit 1 counts down item use even on frozen ticks.
+    # (1 - running) * still + 2
+    import struct
+    flags = (bytes([0, 68]) + struct.pack("<d", 1.) + bytes([32,0,0xa1,32,1,0xa2,68])
+             + struct.pack("<d", 2.) + bytes([0xa0,11]))
     return (bytes.fromhex("0061736d01000000") + section(1, bytes([96,5]+[124]*5+[1,124]))
-            + section(3, bytes([0])) + section(7, vec(b"clock_step")+bytes(2))
-            + section(10, vec(code)))
+            + section(3, bytes(2), 2)
+            + section(7, vec(b"clock_step")+bytes(2)+vec(b"level_flags")+bytes([0,1]), 2)
+            + section(10, vec(code)+vec(flags), 2))
 
 
 def pacing_program():

@@ -529,7 +529,11 @@ def baseline(z):
         logic_abi(z.read("pacing.wasm"), ["frame_trend"])
     if "clock.wasm" in z.namelist():
         expected.append("clock.wasm")
-        logic_abi(z.read("clock.wasm"), ["clock_step"])
+        clock = z.read("clock.wasm")
+        try:
+            logic_abi(clock, ["clock_step", "level_flags"])
+        except ValueError:
+            logic_abi(clock, ["clock_step"])
     has_food = "food_guest.wasm" in z.namelist()
     if has_food:
         expected.append("food_guest.wasm")

@@ -16,8 +16,25 @@ impl Logic {
         Ok(Box::new(move |args| module.checked("frame_trend", args, 0., 3.)))
     }
     pub fn clock(bytes: &[u8]) -> Result<Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, String> {
-        let module = Self::load(bytes, &["clock_step".into()])?;
-        Ok(Box::new(move |args| module.checked("clock_step", args, f64::MIN, f64::MAX)))
+        let mut names = vec!["clock_step".into()];
+        for part in Parser::new(0).parse_all(bytes) {
+            if let Payload::ExportSection(exports) = part.map_err(|e| e.to_string())? {
+                for export in exports {
+                    if export.map_err(|e| e.to_string())?.name == "level_flags" {
+                        names.push("level_flags".into());
+                    }
+                }
+            }
+        }
+        let module = Self::load(bytes, &names)?;
+        Ok(Box::new(move |mut args| {
+            if args[4] == 1. {
+                args[4] = 0.;
+                module.checked("level_flags", args, 0., 3.)
+            } else {
+                module.checked("clock_step", args, f64::MIN, f64::MAX)
+            }
+        }))
     }
     pub fn load(bytes: &[u8], names: &[String]) -> Result<Self, String> {
         if bytes.len() > 65536 || names.is_empty() || names.len() > 6 {

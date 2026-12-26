@@ -1,6 +1,12 @@
 use crate::baseline_rules;
 
 pub fn compare(enabled: bool) {
+    for running in [true, false] {
+        for still in [true, false] {
+            assert_eq!(baseline_rules::level_flags(running, still),
+                       enabled.then_some((!running && still, true)));
+        }
+    }
     for partial in [0.0f32, 0.33333334, 0.99999994] {
         for delta in [i64::MIN, -31, -1, 0, 1, 24000, i64::MAX] {
             for rate in [-2.0f32, 0., 0.001, 1., 2.5] {
