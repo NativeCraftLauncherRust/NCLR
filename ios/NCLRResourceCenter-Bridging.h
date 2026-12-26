@@ -3,3 +3,4 @@
 
 #include <stdint.h>
 extern int32_t nclr_run_baseline_263_preflight(const char * _Nonnull path, int32_t protocol);
+extern int32_t nclr_run_baseline_263_catalog(const char * _Nonnull path, int32_t protocol, const char * _Nonnull metadata);

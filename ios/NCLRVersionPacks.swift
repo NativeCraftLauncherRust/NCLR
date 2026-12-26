@@ -15,6 +15,10 @@ final class NCLRVersionPacks: NSObject {
         let name, event: String
         let major, minor: UInt16
     }
+    private struct CatalogContract: Encodable {
+        let apis: [ExtensionAPI]
+        let requires: [String]
+    }
     struct Release: Codable {
         let apis: [ExtensionAPI]?
         let delta: Delta?
@@ -169,6 +173,19 @@ final class NCLRVersionPacks: NSObject {
         }
         return data
     }
+    private static func checkContract(_ release: Release, path: String) throws {
+        if (12...14).contains(release.runtimeABI) {
+            let contract = CatalogContract(apis: release.apis ?? [], requires: release.requires)
+            let metadata = String(decoding: try JSONEncoder().encode(contract), as: UTF8.self)
+            guard let wire = Int32(exactly: release.wireProtocol) else { throw Failure.invalid }
+            let status = path.withCString { path in
+                metadata.withCString { nclr_run_baseline_263_catalog(path, wire, $0) }
+            }
+            guard status == 0 else { throw Failure.invalid }
+        }
+        try Task.checkCancellation()
+    }
+
     private static func save(_ index: Data, _ pack: Data, _ release: Release) throws {
         guard pack.count == release.size, digest(pack) == release.sha256 else { throw Failure.invalid }
         saveLock.lock()
@@ -181,12 +198,7 @@ final class NCLRVersionPacks: NSObject {
         defer { try? fm.removeItem(at: tmp) }
         let staged = tmp.appendingPathComponent(release.filename)
         try pack.write(to: staged)
-        if (12...14).contains(release.runtimeABI) {
-            guard let wire = Int32(exactly: release.wireProtocol),
-                  staged.path.withCString({ nclr_run_baseline_263_preflight($0, wire) }) == 0
-            else { throw Failure.invalid }
-        }
-        try Task.checkCancellation()
+        try checkContract(release, path: staged.path)
         try index.write(to: tmp.appendingPathComponent("catalog.json"))
         if fm.fileExists(atPath: dir.path) {
             _ = try fm.replaceItemAt(dir, withItemAt: tmp)
@@ -257,7 +269,11 @@ final class NCLRVersionPacks: NSObject {
 
     private static func install(_ release: Release, index: Data, hostABI: UInt32, automatic: Bool = false) async throws {
         guard release.compatible(with: hostABI) else { throw Failure.invalid }
-        if verifiedPath(release.sha256, hostABI: hostABI) != nil { return }
+        if let cached = verifiedPath(release.sha256, hostABI: hostABI) {
+            guard URL(fileURLWithPath: cached).lastPathComponent == release.filename else { throw Failure.invalid }
+            try checkContract(release, path: cached)
+            return
+        }
         var result: Data?
         if let patch = release.delta,
            let path = verifiedPath(patch.base, hostABI: hostABI),
@@ -346,9 +362,10 @@ final class NCLRVersionPacks: NSObject {
                 }
                 let worker = Task.detached(priority: .utility) {
                     try Task.checkCancellation()
-                    guard verifiedPath(hash, hostABI: hostABI) != nil,
+                    guard let previousPath = verifiedPath(hash, hostABI: hostABI),
                           let previous = localReleases(hostABI: hostABI).first(where: { $0.sha256 == hash }),
                           target.canUpgrade(previous) else { throw Failure.invalid }
+                    try checkContract(previous, path: previousPath)
                     try await install(target, index: data, hostABI: hostABI, automatic: true)
                 }
                 try await withTaskCancellationHandler(operation: { try await worker.value },
@@ -434,7 +451,9 @@ final class NCLRVersionPacks: NSObject {
                         let work = Task.detached(priority: .userInitiated) {
                             if let data = signedIndex {
                                 try await install(release, index: data, hostABI: hostABI)
-                            } else if verifiedPath(release.sha256, hostABI: hostABI) == nil {
+                            } else if let path = verifiedPath(release.sha256, hostABI: hostABI) {
+                                try checkContract(release, path: path)
+                            } else {
                                 throw Failure.invalid
                             }
                         }

@@ -12,7 +12,7 @@ pub extern "C" fn RUN_BASELINE_selected(resources: *const c_char, home: *const c
     use horizon_client::hunger::baseline_rules;
     // Native packet codecs still belong to the pinned client.
     if selected != baseline_rules::native_protocol() { return 4; }
-    if RUN_BASELINE_load(pack, selected, false) != 0 { return 4; }
+    if RUN_BASELINE_load(pack, selected, false, None) != 0 { return 4; }
     let status = horizon_ios_run(resources, home);
     baseline_rules::clear();
     horizon_mod_wasm::dynamic_api::clear();
@@ -22,11 +22,20 @@ pub extern "C" fn RUN_BASELINE_selected(resources: *const c_char, home: *const c
 // The statically linked host can validate either pack without entering a game.
 #[unsafe(no_mangle)]
 pub extern "C" fn RUN_BASELINE_preflight(pack: *const c_char, selected: i32) -> i32 {
-    RUN_BASELINE_load(pack, selected, true)
+    RUN_BASELINE_load(pack, selected, true, None)
+}
+
+// Keep the original preflight ABI available to existing callers.
+#[unsafe(no_mangle)]
+pub extern "C" fn RUN_BASELINE_catalog(pack: *const c_char, selected: i32, metadata: *const c_char) -> i32 {
+    if metadata.is_null() { return 4; }
+    let bytes = unsafe { CStr::from_ptr(metadata) }.to_bytes();
+    if bytes.is_empty() || bytes.len() > 8192 { return 4; }
+    RUN_BASELINE_load(pack, selected, true, Some(bytes))
 }
 
 #[allow(non_snake_case)]
-fn RUN_BASELINE_load(pack: *const c_char, selected: i32, preflight: bool) -> i32 {
+fn RUN_BASELINE_load(pack: *const c_char, selected: i32, preflight: bool, metadata: Option<&[u8]>) -> i32 {
     use horizon_client::hunger::baseline_rules;
     if pack.is_null() { return 4; }
     let Ok(text) = unsafe { CStr::from_ptr(pack) }.to_str() else { return 4; };
@@ -42,7 +51,7 @@ fn RUN_BASELINE_load(pack: *const c_char, selected: i32, preflight: bool) -> i32
     }, horizon_mod_wasm::dynamic_api::dispatch, |bytes| {
         let guest = horizon_mod_wasm::pack_logic::food_host::FoodModule::load(bytes)?;
         Ok(Box::new(move |input, queries| guest.step(input, queries)))
-    }, horizon_mod_wasm::pack_logic::Logic::clock, horizon_mod_wasm::pack_logic::Logic::pacing, preflight);
+    }, horizon_mod_wasm::pack_logic::Logic::clock, horizon_mod_wasm::pack_logic::Logic::pacing, preflight, metadata);
     if let Err(e) = result {
         eprintln!("NCLR engine pack refused: {e}");
         return 4;

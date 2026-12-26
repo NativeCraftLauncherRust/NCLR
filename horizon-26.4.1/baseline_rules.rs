@@ -211,7 +211,49 @@ pub fn install_selected<F>(
 where
     F: Fn([f64; 5]) -> f64 + Send + Sync + 'static,
 {
-    load_selected(selected, path, load, register, dispatch, load_food, load_clock, load_pacing, false)
+    load_selected(selected, path, load, register, dispatch, load_food, load_clock, load_pacing, false, None)
+}
+
+#[derive(serde::Deserialize)]
+struct CatalogApi {
+    name: String,
+    major: u16,
+    minor: u16,
+    event: String,
+}
+
+#[derive(serde::Deserialize)]
+struct CatalogContract {
+    apis: Vec<CatalogApi>,
+    requires: Vec<String>,
+}
+
+// Keep this in sync with inspect-pack.py --identity. Compare sets, including
+// cardinality, so a duplicate cannot stand in for a missing declaration.
+fn verify_catalog(bytes: &[u8], manifest: &[u8], rules: &Rules, food: bool, clock: bool,
+                  pacing: bool) -> Result<(), String> {
+    let catalog: CatalogContract = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let fields: serde_json::Value = serde_json::from_slice(manifest).map_err(|e| e.to_string())?;
+    let mut features = vec!["engine-rules-v12", "regeneration-wasm-v1"];
+    for (present, feature) in [
+        (rules.schema >= 13, "numeric-api-v1"),
+        (rules.schema >= 14, "text-api-v1"),
+        (food, "food-wasm-v1"), (clock, "clock-wasm-v1"), (pacing, "frame-pacing-v1"),
+        (fields.get("aliases").is_some(), "registry-aliases-v1"),
+        (fields.get("ingress").is_some(), "chunk-ingress-v1"),
+        (fields.get("nbt_transforms").is_some(), "session-nbt-v1"),
+    ] {
+        if present { features.push(feature); }
+    }
+    if features.len() != catalog.requires.len()
+        || !features.iter().all(|feature| catalog.requires.iter().any(|v| v == feature))
+        || rules.apis.len() != catalog.apis.len()
+        || !rules.apis.iter().all(|(name, major, minor, event)| catalog.apis.iter().any(|api|
+            api.name == *name && api.major == *major && api.minor == *minor && api.event == *event))
+    {
+        return Err("signed API or capability mismatch".into());
+    }
+    Ok(())
 }
 
 /// Preflight constructs the same guest modules as launch without publishing
@@ -226,6 +268,7 @@ pub fn load_selected<F>(
     load_clock: impl FnOnce(&[u8]) -> Result<Clock, String>,
     load_pacing: impl FnOnce(&[u8]) -> Result<horizon_client_render::pack_pacing::Policy, String>,
     preflight: bool,
+    metadata: Option<&[u8]>,
 ) -> Result<(), String>
 where
     F: Fn([f64; 5]) -> f64 + Send + Sync + 'static,
@@ -255,8 +298,11 @@ where
         }
         Ok(bytes)
     };
-    let rules: Rules =
-        serde_json::from_slice(&read("nclr-engine.json")?).map_err(|e| e.to_string())?;
+    let manifest = read("nclr-engine.json")?;
+    let rules: Rules = serde_json::from_slice(&manifest).map_err(|e| e.to_string())?;
+    if let Some(metadata) = metadata {
+        verify_catalog(metadata, &manifest, &rules, has_food, has_clock, has_pacing)?;
+    }
     pack_nbt::validate_session(&rules.nbt_transforms)?;
     let expected = match selected {
         777 => (
