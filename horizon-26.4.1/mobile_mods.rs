@@ -231,7 +231,6 @@ fn mobile_session_can_resume(home: &std::path::Path) -> bool {
     use horizon_client::save::level_mods;
     use horizon_mod_package::{mod_list, selection};
     if !level_mods::loaded().is_some_and(|mods| mods.is_empty())
-        || level_mods::content_mods().is_some_and(|mods| !mods.is_empty())
         || !horizon_mod_wasm::refused().is_empty()
     {
         return false;
@@ -243,8 +242,6 @@ fn mobile_session_can_resume(home: &std::path::Path) -> bool {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => mod_list::ModList::default(),
         Err(_) => return false,
     };
-    if !settings.enabled.is_empty() { return false; }
-    selection::content_packages(
-        home, &settings.enabled, &[],
-    ).next().is_none()
+    let selected: Vec<_> = selection::content_packages(home, &settings.enabled, &[]).collect();
+    selection::session_selection(&settings.enabled, &selected)
 }

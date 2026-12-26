@@ -80,3 +80,19 @@ pub fn replace_excluded(next: Vec<String>) -> Vec<String> {
     std::mem::replace(&mut *LEFT_OUT.write().unwrap_or_else(|e| e.into_inner()), next)
 }"""),
     ])
+
+    selection = client.parents[1] / "horizon-mod-package/src/selection.rs"
+    shutil.copyfile(Path(__file__).with_name("session_assets.rs"), selection.with_name("session_assets.rs"))
+    if 'include!("session_assets.rs");' not in selection.read_text(encoding="utf8"):
+        with selection.open("ab") as out:
+            out.write(b'\ninclude!("session_assets.rs");\n')
+    patch(mods, [
+        ("        // What every client must have refuses a server package outright, code or content alone.",
+         """        if !admit_overlay_content(sources.overlay_session,
+            horizon_mod_package::selection::session_assets(m, &content.files)) {
+            return Err("retired session or incompatible resource package".into());
+        }
+        // What every client must have refuses a server package outright, code or content alone."""),
+        ("if !settings.mods.enabled.is_empty() || !mods.selected.is_empty() ||",
+         "if !horizon_mod_package::selection::session_selection(&settings.mods.enabled, &mods.selected) ||"),
+    ])

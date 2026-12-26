@@ -7773,9 +7773,9 @@ static NSData *NCLRGameIdentity(NSDictionary *account, NSString *token, BOOL sha
                         account[@"uuid"] ?: @"", account[@"name"] ?: @"",
                         account[@"api"] ?: @"", token ?: @""];
     if (shared) {
-        // Installed but disabled packages do not own callbacks. Rust also checks
+        // Client assets can be replaced. Rust checks actual package contents,
         // live dispatch and the target selection before admitting a restart.
-        if (NCLRStore.shared.javaNativeServer || [NCLRReadModSwitches(NCLRModSwitchesPath()).allValues containsObject:@YES]) return nil;
+        if (NCLRStore.shared.javaNativeServer) return nil;
         values = [values subarrayWithRange:NSMakeRange(10, values.count - 10)];
     }
     NSData *data = [NSJSONSerialization dataWithJSONObject:values options:NSJSONWritingSortedKeys error:nil];
@@ -8509,7 +8509,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         ? (replaceInstance ? NCLRActiveGame : NCLRGameSessions[!NCLRSlot]) : nil;
     if (replacementSource && (!runtimePath.length ||
         ![replacementSource.restartIdentity isEqual:restartIdentity])) {
-        [self showLaunchError:@"共享引擎切换需要相同账号和启动配置，且两个实例均未启用模组。"];
+        [self showLaunchError:@"共享引擎切换需要相同账号和启动配置，并关闭 Java 原生服务器。"];
         return;
     }
     if (NCLRSharedHost() && !runtimePath.length) {
@@ -8675,6 +8675,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
             const int source = parked.frameworkSlot;
             NSString *previousDirectory = files.currentDirectoryPath;
             __block NCLRSessionEnvironment candidate = {0};
+            __block int resumeResult = 0;
             void (^failed)(void) = ^{
                 nclr_session_dispose(&candidate);
                 nclr_session_detach();
@@ -8685,7 +8686,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                 if (library == NCLRStore.shared && library.selected == selectedRuntime &&
                     [library.packTrialID isEqual:selectedRuntime.storageID]) {
                     // Only roll back to the instance actually parked by this host.
-                    if ([library.packPreviousID isEqual:NCLRRunningIDs[source]]) {
+                    if (resumeResult != 7 && [library.packPreviousID isEqual:NCLRRunningIDs[source]]) {
                         restored = [library rollbackPack];
                     }
                     if (restored) {
@@ -8696,6 +8697,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                         [library save];
                     }
                 }
+                if (resumeResult == 7) {
+                    [self showLaunchError:@"当前或目标实例的模组不支持热切换，或模组配置有误。请检查模组后重新打开 NCLR。"];
+                    return;
+                }
                 [self showLaunchError:restored ? @"切换失败，已选回原游戏实例。" :
                     @"无法切换版本，原游戏会话已保留。"];
             };
@@ -8705,8 +8710,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                 parked.game.windowScene != window.windowScene || !horizon_ios_launcher_parked() ||
                 ![parked.restartIdentity isEqual:loading.restartIdentity] ||
                 ![files changeCurrentDirectoryPath:game] || !nclr_session_capture(&candidate) ||
-                resume(resources.fileSystemRepresentation, game.fileSystemRepresentation,
-                       runtimePath.fileSystemRepresentation, runtimeProtocol, runtimeContract.UTF8String)) {
+                (resumeResult = resume(resources.fileSystemRepresentation, game.fileSystemRepresentation,
+                       runtimePath.fileSystemRepresentation, runtimeProtocol, runtimeContract.UTF8String)) != 0) {
                 failed();
                 return;
             }

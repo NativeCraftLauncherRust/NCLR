@@ -70,6 +70,10 @@ fn submit() -> bool {
     let dir = CString::new(std::env::current_dir().unwrap().to_str().unwrap()).unwrap();
     let p = dir.as_ptr();
     assert_eq!(nclr_run_baseline_264_resume(p, c".".as_ptr(), p, 779, c"valid".as_ptr()), 4);
+    if MODS.load(Ordering::Acquire) != 0 {
+        assert_eq!(nclr_run_baseline_264_resume(p, p, p, 779, c"valid".as_ptr()), 7);
+        return false;
+    }
     assert_eq!(nclr_run_baseline_264_resume(p, p, p, 779, c"bad".as_ptr()), 4);
     nclr_run_baseline_264_resume(p, p, p, 779, c"valid".as_ptr()) == 0
 }

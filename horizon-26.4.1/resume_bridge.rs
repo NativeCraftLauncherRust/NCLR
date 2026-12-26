@@ -19,11 +19,11 @@ pub extern "C" fn nclr_run_baseline_264_resume(resources: *const c_char, home: *
         return 4;
     }
     // Reject incompatible guests before touching active callbacks or the network generation.
-    if !mobile_session_can_resume(&home) { return 4; }
+    if !mobile_session_can_resume(&home) { return 7; }
     let bytes = unsafe { CStr::from_ptr(metadata) }.to_bytes();
     let Ok(guard) = ParkedPack::stage(pack, selected, bytes) else { return 4 };
     let Ok(startup) = prepare_ios(root.clone(), home) else { return 2 };
-    if !startup.launch().context.dev_mods.is_empty() || !mobile_session_can_resume(&startup.launch().context.game_dir) { return 4; }
+    if !startup.launch().context.dev_mods.is_empty() || !mobile_session_can_resume(&startup.launch().context.game_dir) { return 7; }
     // Only the iOS host links the authoring runtime. Keep its inventory
     // transaction and the pack guard together until renderer startup succeeds.
     let stage: ios_launcher::StageRestart = Box::new(move |data, packages| {

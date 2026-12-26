@@ -30,6 +30,9 @@ pub mod save {
 }
 mod mods {
 """ + overlay + """
+    pub fn admit(session: u64, assets_only: bool) -> bool {
+        admit_overlay_content(session, assets_only)
+    }
     pub fn publish(session: u64, version: u32) -> bool {
         if !record_excluded(session, [version.to_string()]) { return false; }
         publish_overlay(session, true, vec![mod_list_entry(version)], vec![version])
@@ -44,6 +47,12 @@ fn check(version: u32) {
     assert_eq!(*save::level_mods::CONTENT.lock().unwrap(), Some(vec![version]));
 }
 fn main() {
+    if std::env::args().len() > 1 {
+        assert!(mods::admit(0, false));
+        assert!(mods::stage_overlay(&mut 0).is_none());
+        return;
+    }
+    assert!(mods::admit(0, true));
     assert!(mods::publish(0, 777));
     assert!(!mod_list::set_local(vec![]));
     let mut failed = 0;
@@ -56,6 +65,9 @@ fn main() {
     let mut live = 0;
     let trial = mods::stage_overlay(&mut live).unwrap();
     assert_ne!(failed, live);
+    assert!(!mods::admit(failed, true));
+    assert!(!mods::admit(live, false));
+    assert!(mods::admit(live, true));
     trial.commit();
     assert!(mods::publish(live, 779));
     for retired in [failed, 0] {
@@ -70,4 +82,5 @@ fn main() {
     exe = test.with_suffix(".exe")
     subprocess.run(["rustc", "--edition=2024", str(test), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
+    subprocess.run([str(exe), "persistent"], check=True)
 print("PASS handshake and save mod list rollback, stale workers and 777/779/777")

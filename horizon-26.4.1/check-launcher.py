@@ -59,6 +59,7 @@ for guard in (
     'NCLRGameSessions[source] != parked',
     '[library.packPreviousID isEqual:NCLRRunningIDs[source]]',
     'restored = [library rollbackPack];',
+    'resumeResult != 7 && [library.packPreviousID',
     'parked.frameworkSlot = source;',
     'NCLRRunningIDs[source] = nil;',
     'NCLRSharedHost() && !runtimePath.length',
