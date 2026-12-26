@@ -10,6 +10,11 @@ fn main() {
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("binary_nbt.rs");
     let quota = raw.lines().find(|l| l.starts_with("pub const NETWORK_NBT_QUOTA:")).unwrap();
     fs::write(output, format!("{}\n{quota}\n", binary.replace("//!", "//"))).unwrap();
+    if env::var_os("CARGO_FEATURE_WIRE").is_some() {
+        let store = source.parent().unwrap().join("../../horizon-client/src/chunk_store.rs").canonicalize().unwrap();
+        println!("cargo:rerun-if-changed={}", store.display());
+        fs::write(output_path("store.rs"), format!("#[path = {:?}] mod chunk_store;", store)).unwrap();
+    }
     let network = PathBuf::from(file!()).parent().unwrap().join("../../port/hzr-legacy/client/mod.rs");
     println!("cargo:rerun-if-changed={}", network.display());
     let raw = fs::read_to_string(network).unwrap();

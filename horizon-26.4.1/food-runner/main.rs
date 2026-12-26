@@ -12,6 +12,8 @@ mod runtime {
 pub use horizon_core::nbt;
 #[cfg(feature = "wire")]
 mod region_probe;
+#[cfg(feature = "wire")]
+include!(concat!(env!("OUT_DIR"), "/store.rs"));
 #[cfg(not(feature = "wire"))]
 extern crate self as horizon_core;
 #[cfg(not(feature = "wire"))]
@@ -70,7 +72,12 @@ mod wire;
 mod registry;
 mod probe;
 
+#[path = "../shared-core/launch_environment.rs"]
+mod launch_environment;
+
 fn main() {
+    let environments = launch_environment::Environments::new();
+    let mut first = None;
     #[cfg(feature = "wire")]
     horizon_world::save_session::bind(baseline_rules::save_target);
     if let Some(dir) = std::env::args_os().nth(2) {
@@ -85,14 +92,29 @@ fn main() {
         let mut stale: Option<probe::Probe> = None;
         let probe_path = dir.join("probe.wasm");
         let step = || baseline_rules::food_step((20, 5., 6., 0, 20, 18), 2);
+        #[cfg(feature = "wire")]
+        let cache = region_probe::CacheProbe::new();
         for (version, protocol) in [("26.3", 777), ("26.4.1", 779), ("26.3", 777)] {
             let dir = dir.join(version);
             assert!(install(protocol, &dir.join("wrong.nclr")).is_err());
             assert!(install(0, &dir.join("new.nclr")).is_err());
             for name in ["new.nclr", "old.nclr", "new.nclr"] {
                 install(protocol, &dir.join(name)).unwrap();
-                assert!(baseline_rules::ingress_budget().is_none());
+                #[cfg(feature = "wire")]
+                cache.check(protocol);
+                assert_eq!(baseline_rules::protocol_name(protocol), Some(version));
                 let other = if protocol == 777 { 779 } else { 777 };
+                assert_eq!(baseline_rules::protocol_name(other), None);
+                for dedicated in [true, false] {
+                    for tests in [true, false] {
+                        environments.capture(protocol, dedicated, tests, (baseline_rules::game_identity().1, dedicated, tests));
+                        assert_eq!(*environments.get(), (version, dedicated, tests));
+                    }
+                }
+                let previous = first.get_or_insert(environments.get());
+                assert_eq!(**previous, ("26.3", false, false));
+                assert_eq!(std::ptr::eq(*previous, environments.get()), protocol == 777);
+                assert!(baseline_rules::ingress_budget().is_none());
                 assert!(install(other, &dir.join("wrong.nclr")).is_err());
                 assert_eq!(step(), (name == "new.nclr").then_some((20, 4., 2., 0, 0.)));
                 save_probe::check(protocol,false);

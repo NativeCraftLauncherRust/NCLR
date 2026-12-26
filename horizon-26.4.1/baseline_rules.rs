@@ -197,6 +197,19 @@ pub fn save_target(native: i32) -> i32 {
     }
 }
 
+pub fn game_identity() -> (i32, &'static str) {
+    match network_session().1 {
+        777 => (777, "26.3"),
+        779 => (779, "26.4.1"),
+        _ => unreachable!("unsupported baseline protocol"),
+    }
+}
+
+pub fn protocol_name(protocol: i32) -> Option<&'static str> {
+    let (active, name) = game_identity();
+    (protocol == active).then_some(name)
+}
+
 pub fn native_protocol() -> i32 { horizon_protocol::PROTOCOL_VERSION }
 
 pub fn install<F>(

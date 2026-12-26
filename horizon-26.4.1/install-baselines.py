@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import re
+import runpy
 import shutil
 import sys
 
@@ -356,8 +357,8 @@ def install(root, core):
     install_saved_data(client, modern)
     install_record_upgrade(client, modern)
     if modern:
-        import runpy
         runpy.run_path(str(HERE / "install-save-session.py"))["install"](root)
+    runpy.run_path(str(HERE / "install-environment.py"))["install"](client, modern)
     install_aliases(client, modern)
     install_registry(client, modern)
     if modern:
@@ -410,7 +411,6 @@ def install(root, core):
     install_bridge(ios, modern)
     # Both prepared clients consume the same reviewed simulation/network/render
     # implementations, preserving each containing module's visibility and imports.
-    import runpy
     runpy.run_path(str(HERE / "install-shared-core.py"))["install"](root, core)
 
 

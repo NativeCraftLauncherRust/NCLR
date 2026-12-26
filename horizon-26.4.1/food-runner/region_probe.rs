@@ -311,3 +311,36 @@ fn check_bulk(target: i32, base: &Path) {
     }
     fs::remove_dir_all(base).unwrap();
 }
+
+pub struct CacheProbe(std::path::PathBuf);
+
+impl CacheProbe {
+    pub fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("nclr-cache-{}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    pub fn check(&self, protocol: i32) {
+        use crate::chunk_store::{CAP, Entry, Store, digest};
+        let store = Store::open(&self.0, "same.invalid:25565", 42, CAP);
+        let payload = protocol.to_le_bytes().repeat(256);
+        let key = digest(&payload[..3], &payload[3..]);
+        let dim = "minecraft:overworld";
+        let version = self.0.join(format!("v1-{protocol}"));
+        if !version.exists() {
+            assert!(store.held(10).is_empty());
+            store.put(dim, 7, Entry { tags_at: 3, stripped: payload.clone() });
+            store.flush();
+        }
+        assert_eq!(store.get(dim, 7, key).unwrap().stripped, payload);
+        assert!(version.is_dir());
+        assert!(self.0.join("v1-777").is_dir());
+    }
+}
+
+impl Drop for CacheProbe {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
