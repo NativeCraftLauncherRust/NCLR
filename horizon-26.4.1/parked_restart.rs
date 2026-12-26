@@ -23,3 +23,7 @@ pub fn resume_pack(startup: super::Startup, root: std::path::PathBuf, commit: Bo
 pub(crate) fn restart_inputs() -> Option<(super::game::Options, std::path::PathBuf, Box<dyn FnOnce()>)> {
     PENDING.with(|cell| cell.take().map(|p| (p.options, p.root, p.commit)))
 }
+
+pub fn restart_status() -> i32 {
+    if parked() { -1 } else if playing() { 1 } else { 0 }
+}

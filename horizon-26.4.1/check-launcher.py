@@ -55,7 +55,10 @@ for guard in (
     'abi() >= 19 && dlsym(candidate, "nclr_run_baseline_264_verified")',
     'runtimeProtocol != (NCLRSlot ? 779 : 777)',
     'NCLRSharedHost() && NCLRGameSessions[!NCLRSlot]',
-    '!NCLRSlot && NCLRSharedHost() && !runtimePath.length',
+    'NCLRSharedHost() && !runtimePath.length',
+    'parked.restartCompletion = ^(BOOL success)',
+    'NCLRGameSessions[target] = parked;',
+    'resume(resources.fileSystemRepresentation, game.fileSystemRepresentation,',
     '(!NCLRSlot ? 0x40000000u : 0)',
 ):
     if guard not in source:

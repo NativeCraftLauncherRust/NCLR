@@ -56,12 +56,15 @@ fn main() {
     request_return();
     assert!(wait_in_launcher(&mut Renderer(false)));
     assert!(submit() && !submit());
+    assert_eq!(nclr_run_baseline_264_resume_status(), 0);
     assert!(wait_in_launcher(&mut Renderer(false)));
     assert!(parked() && restart_inputs().is_none());
+    assert_eq!(nclr_run_baseline_264_resume_status(), -1);
     assert_eq!(ACTIVE.load(Ordering::Acquire), 777);
     assert!(submit());
     assert!(!wait_in_launcher(&mut Renderer(true)));
     assert!(playing() && !submit());
+    assert_eq!(nclr_run_baseline_264_resume_status(), 1);
     assert_eq!(ACTIVE.load(Ordering::Acquire), 779);
 }
 """)

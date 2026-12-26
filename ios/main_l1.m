@@ -1246,6 +1246,7 @@ extern int horizon_ios_resume_title(void);
 @property(nonatomic, copy) NSString *runtimeContract;
 @property(nonatomic) int32_t runtimeProtocol;
 @property(nonatomic, copy) NSData *gameIdentity;
+@property(nonatomic, copy) NSData *restartIdentity;
 @property(nonatomic, copy) dispatch_block_t didReturn;
 @property(nonatomic, strong) NCLRLoadingWindow *overlay;
 @property(nonatomic, strong) UILabel *status;
@@ -1486,6 +1487,8 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link);
 @property(nonatomic, copy) dispatch_block_t didReturn;
 @property(nonatomic, strong) NCLRGameLoading *loading;
 @property(nonatomic, copy) dispatch_block_t packReady;
+@property(nonatomic, copy) void (^restartCompletion)(BOOL);
+@property(nonatomic, copy) NSData *restartIdentity;
 @property(nonatomic, assign) BOOL frameworkSlot;
 - (void)displayTick:(CADisplayLink *)link;
 @end
@@ -1494,6 +1497,16 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link);
 - (void)dealloc { nclr_session_dispose(&launchEnvironment); }
 - (void)displayTick:(CADisplayLink *)link {
     if (link.paused || link != self.display || self.frameworkSlot != NCLRSlot) return;
+    if (self.restartCompletion) {
+        typedef int (*Status)(void);
+        Status status = (Status)dlsym(NCLRSharedHost(), "nclr_run_baseline_264_resume_status");
+        int state = status();
+        if (!state) return;
+        void (^finish)(BOOL) = self.restartCompletion;
+        self.restartCompletion = nil;
+        finish(state > 0);
+        if (state < 0) return;
+    }
     if (self.packReady && horizon_ios_boot_stage(0) >= 11 && (horizon_ios_menu_tasks(0) & (1u << 9))) {
         self.packReady();
         self.packReady = nil;
@@ -7699,7 +7712,7 @@ static NSArray<SCNMaterial *> *NCLRPlayerMaterials(UIImage *atlas, NSInteger u, 
 
 // The engine holds its login in memory after consuming the one-shot file.
 // Compare the exact login used at cold launch without retaining a second token.
-static NSData *NCLRGameIdentity(NSDictionary *account, NSString *token) {
+static NSData *NCLRGameIdentity(NSDictionary *account, NSString *token, BOOL shared) {
     // Reopening a save under a different set of loaded mods can lose its
     // custom blocks. Compare the launch selection and installed file metadata.
     NSFileManager *files = NSFileManager.defaultManager;
@@ -7759,6 +7772,10 @@ static NSData *NCLRGameIdentity(NSDictionary *account, NSString *token) {
                         account[@"key"] ?: @"", account[@"type"] ?: @"",
                         account[@"uuid"] ?: @"", account[@"name"] ?: @"",
                         account[@"api"] ?: @"", token ?: @""];
+    if (shared) {
+        if (mods.count || NCLRStore.shared.javaNativeServer) return nil;
+        values = [values subarrayWithRange:NSMakeRange(8, values.count - 8)];
+    }
     NSData *data = [NSJSONSerialization dataWithJSONObject:values options:NSJSONWritingSortedKeys error:nil];
     if (!data) return nil;
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
@@ -7833,18 +7850,8 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link) {
     NCLRLog(@"game session dropped: footprint=%.1fMB", NCLRLaunchMemoryNow().footprint_mb);
 }
 
-static BOOL NCLRResumeTitle(UIWindow *launcher) {
-    NCLRDisplayCadence *cadence = NCLRActiveGame;
+static void NCLRRevealGame(UIWindow *launcher, NCLRDisplayCadence *cadence) {
     UIWindow *game = cadence.game;
-    if (!game || !game.hidden || cadence.frameworkSlot != NCLRSlot ||
-        !horizon_ios_launcher_parked() || cadence.launcher != launcher || !cadence.display.paused ||
-        game.windowScene != launcher.windowScene ||
-        launcher.windowScene.activationState != UISceneActivationStateForegroundActive ||
-        !nclr_session_restore(&cadence->launchEnvironment)) return NO;
-    if (!horizon_ios_resume_title()) {
-        nclr_session_detach();
-        return NO;
-    }
     setenv("HORIZON_OLDER_SERVERS", NCLRMoreServerVersionsEnabled() ? "1" : "0", 1);
     NCLRHardwareGameActive = YES;
     NCLRGameAudioActive = YES;
@@ -7862,6 +7869,22 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     cadence.display.paused = NO;
     CFRunLoopWakeUp(CFRunLoopGetMain());
     NCLRLog(@"game restart requested: footprint=%.1fMB", NCLRLaunchMemoryNow().footprint_mb);
+
+}
+
+static BOOL NCLRResumeTitle(UIWindow *launcher) {
+    NCLRDisplayCadence *cadence = NCLRActiveGame;
+    UIWindow *game = cadence.game;
+    if (!game || !game.hidden || cadence.frameworkSlot != NCLRSlot ||
+        !horizon_ios_launcher_parked() || cadence.launcher != launcher || !cadence.display.paused ||
+        game.windowScene != launcher.windowScene ||
+        launcher.windowScene.activationState != UISceneActivationStateForegroundActive ||
+        !nclr_session_restore(&cadence->launchEnvironment)) return NO;
+    if (!horizon_ios_resume_title()) {
+        nclr_session_detach();
+        return NO;
+    }
+    NCLRRevealGame(launcher, cadence);
     return YES;
 }
 
@@ -7891,6 +7914,7 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     cadence.loading = loading;
     cadence.launcher = launcherWindow;
     cadence.gameIdentity = loading.gameIdentity;
+    cadence.restartIdentity = loading.restartIdentity;
     cadence.didReturn = loading.didReturn;
     launcherWindow.userInteractionEnabled = NO;
     [launcherWindow resignKeyWindow];
@@ -8058,8 +8082,8 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     }
     [cadence.loading dismissLoading];
     cadence.loading = nil;
-    NCLRGameSessions[sessionSlot] = nil;
-    NCLRRunningIDs[sessionSlot] = nil;
+    NCLRGameSessions[cadence.frameworkSlot] = nil;
+    NCLRRunningIDs[cadence.frameworkSlot] = nil;
     [NCLRStore.shared captureSharedSettings];
     NCLRPauseGameServices();
     NCLRLaunchProbeStop();
@@ -8474,15 +8498,17 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
             return;
         }
     }
-    if (NCLRSharedHost() && NCLRGameSessions[!NCLRSlot]) {
+    NSData *restartIdentity = NCLRSharedHost() ? NCLRGameIdentity(account, token, YES) : nil;
+    if (NCLRSharedHost() && NCLRGameSessions[!NCLRSlot] &&
+        (!runtimePath.length || ![NCLRGameSessions[!NCLRSlot].restartIdentity isEqual:restartIdentity])) {
         [self showLaunchError:@"另一版本仍占用共享引擎，请返回原版本。"];
         return;
     }
-    if (!NCLRSlot && NCLRSharedHost() && !runtimePath.length) {
-        [self showLaunchError:@"共享引擎需要已校验的 26.3 版本包。"];
+    if (NCLRSharedHost() && !runtimePath.length) {
+        [self showLaunchError:@"共享引擎需要已校验的版本包。"];
         return;
     }
-    NSData *identity = NCLRGameIdentity(account, token);
+    NSData *identity = NCLRGameIdentity(account, token, NO);
     if (NCLRActiveGame) {
         NSString *home = NCLRStore.shared.instanceDirectory;
         if (![NCLRRunningInstanceID isEqual:selectedRuntime.storageID] ||
@@ -8594,6 +8620,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     UIWindow *window = self.view.window;
     NCLRGameLoading *loading = [NCLRGameLoading new];
     loading.gameIdentity = identity;
+    loading.restartIdentity = restartIdentity;
     loading.runtimePath = runtimePath;
     loading.runtimeContract = runtimeContract;
     loading.runtimeProtocol = runtimeProtocol;
@@ -8631,6 +8658,65 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                 [self showLaunchError:@"无法保存启动记录，已取消启动。"];
                 return;
             }
+        }
+        NCLRDisplayCadence *parked = NCLRSharedHost() ? NCLRGameSessions[!NCLRSlot] : nil;
+        if (parked) {
+            typedef int (*Resume)(const char *, const char *, const char *, int32_t, const char *);
+            Resume resume = (Resume)dlsym(NCLRSharedHost(), "nclr_run_baseline_264_resume");
+            const int target = NCLRSlot;
+            NSString *previousDirectory = files.currentDirectoryPath;
+            __block NCLRSessionEnvironment candidate = {0};
+            void (^failed)(void) = ^{
+                nclr_session_dispose(&candidate);
+                nclr_session_detach();
+                [files changeCurrentDirectoryPath:previousDirectory];
+                [files removeItemAtPath:sessionPath error:nil];
+                [loading dismissLoading];
+                [library captureSharedSettings];
+                library.packTrialID = nil;
+                [library save];
+                [self showLaunchError:@"无法切换版本，原游戏会话已保留。"];
+            };
+            if (!resume || !dlsym(NCLRSharedHost(), "nclr_run_baseline_264_resume_status") ||
+                !parked.display.paused || !parked.game.hidden || parked.launcher != window ||
+                parked.game.windowScene != window.windowScene || !horizon_ios_launcher_parked() ||
+                ![parked.restartIdentity isEqual:loading.restartIdentity] ||
+                ![files changeCurrentDirectoryPath:game] || !nclr_session_capture(&candidate) ||
+                resume(resources.fileSystemRepresentation, game.fileSystemRepresentation,
+                       runtimePath.fileSystemRepresentation, runtimeProtocol, runtimeContract.UTF8String)) {
+                failed();
+                return;
+            }
+            NCLRPendingEngineLaunch = YES;
+            parked.frameworkSlot = target;
+            parked.restartCompletion = ^(BOOL success) {
+                NCLRPendingEngineLaunch = NO;
+                if (!success) {
+                    parked.display.paused = YES;
+                    parked.frameworkSlot = !target;
+                    NCLRPauseGameServices();
+                    window.userInteractionEnabled = YES;
+                    [window makeKeyAndVisible];
+                    parked.game.hidden = YES;
+                    failed();
+                    return;
+                }
+                nclr_session_dispose(&parked->launchEnvironment);
+                parked->launchEnvironment = candidate;
+                candidate = (NCLRSessionEnvironment){0};
+                NCLRGameSessions[!target] = nil;
+                NCLRRunningIDs[!target] = nil;
+                NCLRGameSessions[target] = parked;
+                NCLRRunningIDs[target] = selectedRuntime.storageID;
+                parked.gameIdentity = loading.gameIdentity;
+                parked.restartIdentity = loading.restartIdentity;
+                parked.didReturn = loading.didReturn;
+                parked.loading = loading;
+                parked.packReady = ^{ [library confirmPack:selectedRuntime.storageID]; };
+                [files removeItemAtPath:sessionPath error:nil];
+            };
+            NCLRRevealGame(window, parked);
+            return;
         }
         int result = [NCLRGameLaunchCoordinator runFromWindow:window resources:resources
                                                      gameHome:game sessionPath:sessionPath loading:loading];
@@ -14922,7 +15008,7 @@ static void NCLRSwitchSession(UIWindow *window, NSString *game) {
         ![game isEqual:NCLROtherGame] || !NCLRCanSwitchSession()) return;
     NCLRDisplayCadence *other = NCLRGameSessions[!NCLRSlot];
     if (other && (!other.display.paused || !other.game.hidden || other.launcher != window)) return;
-    if ((NCLRSharedHost() && NCLRActiveGame) || ![NCLRStore.shared captureSharedSettings] || !NCLRSelectFramework(game)) {
+    if (![NCLRStore.shared captureSharedSettings] || !NCLRSelectFramework(game)) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"引擎不可用"
             message:@"加载检查失败，保留当前游戏版本。" preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];

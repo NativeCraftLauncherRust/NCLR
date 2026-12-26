@@ -23,3 +23,9 @@ pub extern "C" fn nclr_run_baseline_264_resume(resources: *const c_char, home: *
     let Ok(startup) = prepare_ios(root.clone(), home) else { return 2 };
     if ios_launcher::resume_pack(startup, root, Box::new(move || guard.commit())) { 0 } else { 4 }
 }
+
+#[cfg(target_os = "ios")]
+#[unsafe(no_mangle)]
+pub extern "C" fn nclr_run_baseline_264_resume_status() -> i32 {
+    horizon_client::entry::ios_launcher::restart_status()
+}
