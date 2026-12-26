@@ -5480,6 +5480,8 @@ static uint32_t NCLRPackABIForSelection(BOOL javaNativeServer);
 - (BOOL)updateVersion:(NCLRVersion *)version name:(NSString *)name profile:(NSString *)profile
      sharedResources:(BOOL)sharedResources sharedKeymap:(BOOL)sharedKeymap sharedGameSettings:(BOOL)sharedGameSettings icon:(UIImage *)icon;
 - (BOOL)ownsInstanceDirectory:(NCLRVersion *)version;
+- (BOOL)canBindExistingVersion:(NCLRVersion *)version;
+- (BOOL)bindExistingVersion:(NCLRVersion *)version toPackHash:(NSString *)hash;
 - (BOOL)deleteVersion:(NCLRVersion *)version;
 - (void)moveVersionFrom:(NSUInteger)from to:(NSUInteger)to;
 - (void)reloadMods;
@@ -5754,6 +5756,47 @@ static uint32_t NCLRPackABIForSelection(BOOL javaNativeServer);
                 if (!NCLRRealDirectory(entry)) return NO;
             }
         }
+    }
+    return YES;
+}
+
+- (BOOL)ownsInstanceDirectory:(NCLRVersion *)version {
+    if (!NCLRValidInstanceFolder(version.identifier) || !NCLRRealDirectory(self.versionsDirectory)) return NO;
+    NSString *path = [self.versionsDirectory stringByAppendingPathComponent:version.identifier];
+    NSString *marker = [path stringByAppendingPathComponent:@".nclr-instance-id"];
+    return NCLRRealDirectory(path) &&
+        ![NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:marker error:nil] &&
+        [[NSString stringWithContentsOfFile:marker encoding:NSUTF8StringEncoding error:nil] isEqual:version.storageID];
+}
+
+// Existing native profiles keep their saves and mods. Binding records only the
+// verified package hash; it never touches either data tree.
+- (BOOL)canBindExistingVersion:(NCLRVersion *)version {
+    if (!version || ![self.versions containsObject:version]) return NO;
+    NSString *home = [self.versionsDirectory stringByAppendingPathComponent:version.identifier ?: @""];
+    NSString *binding = [home stringByAppendingPathComponent:@".nclr-version-pack"];
+    return nclr_pack_binding_allowed(true, [self ownsInstanceDirectory:version],
+        [version.loader isEqual:@"Native"], version.javaProfile != nil,
+        [version.gameVersion isEqual:NCLRLinkedGame], version.runtimeHash.length != 0,
+        [NSFileManager.defaultManager fileExistsAtPath:binding],
+        [NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:binding error:nil] != nil);
+}
+
+- (BOOL)bindExistingVersion:(NCLRVersion *)version toPackHash:(NSString *)hash {
+    if (![self canBindExistingVersion:version] || ![hash isKindOfClass:NSString.class] ||
+        !nclr_pack_hash_valid(hash.UTF8String)) return NO;
+    NSString *home = [self.versionsDirectory stringByAppendingPathComponent:version.identifier];
+    NSString *binding = [home stringByAppendingPathComponent:@".nclr-version-pack"];
+    NSString *selected = self.selectedVersion, *trial = self.packTrialID, *previous = self.packPreviousID;
+    if (![hash writeToFile:binding atomically:YES encoding:NSUTF8StringEncoding error:nil]) return NO;
+    version.runtimeHash = hash;
+    if (![self selectVersion:version]) {
+        version.runtimeHash = @"";
+        [NSFileManager.defaultManager removeItemAtPath:binding error:nil];
+        self.selectedVersion = selected;
+        self.packTrialID = trial;
+        self.packPreviousID = previous;
+        return NO;
     }
     return YES;
 }
@@ -6104,15 +6147,6 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
     if (current) [self selectVersion:version];
     else if (editing) [self save];
     return YES;
-}
-
-- (BOOL)ownsInstanceDirectory:(NCLRVersion *)version {
-    if (!NCLRValidInstanceFolder(version.identifier) || !NCLRRealDirectory(self.versionsDirectory)) return NO;
-    NSString *path = [self.versionsDirectory stringByAppendingPathComponent:version.identifier];
-    NSString *marker = [path stringByAppendingPathComponent:@".nclr-instance-id"];
-    return NCLRRealDirectory(path) &&
-        ![NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:marker error:nil] &&
-        [[NSString stringWithContentsOfFile:marker encoding:NSUTF8StringEncoding error:nil] isEqual:version.storageID];
 }
 
 - (BOOL)deleteVersion:(NCLRVersion *)version {
@@ -9016,40 +9050,75 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
             [NCLRVersionPacks setAutoEnabled:![NCLRVersionPacks autoEnabled]];
             [NCLRVersionPacks checkUpdatesFor:store.selected.runtimeHash ?: @"" hostABI:NCLRPackABI()];
         }]];
+    void (^refreshVersions)(void) = ^{
+        [self.pageContent updateValues:@{@"rows":NCLRLauncherVersionRows(NO)}];
+    };
+    void (^createNewInstance)(NSString *, NSString *) = ^(NSString *label, NSString *hash) {
+        NCLRVersion *item = nil;
+        for (NCLRVersion *candidate in store.versions) {
+            if ([candidate.runtimeHash isEqual:hash]) { item = candidate; break; }
+        }
+        BOOL creating = !item;
+        if (creating) {
+            item = [NCLRVersion new];
+            item.storageID = NSUUID.UUID.UUIDString;
+            item.runtimeHash = hash;
+            if (![store updateVersion:item name:[@"NCLR " stringByAppendingString:label]
+                profile:@"native" sharedResources:NO sharedKeymap:NO sharedGameSettings:NO icon:nil]) {
+                [self showInstanceError:@"无法创建独立实例。"]; return;
+            }
+        }
+        NSString *home = [store.versionsDirectory stringByAppendingPathComponent:item.identifier];
+        NSString *binding = [home stringByAppendingPathComponent:@".nclr-version-pack"];
+        NSString *prior = [NSString stringWithContentsOfFile:binding encoding:NSUTF8StringEncoding error:nil];
+        if (![store ownsInstanceDirectory:item] || [NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:binding error:nil] ||
+            (creating ? ([NSFileManager.defaultManager fileExistsAtPath:binding] ||
+               ![hash writeToFile:binding atomically:YES encoding:NSUTF8StringEncoding error:nil]) : ![prior isEqual:hash])) {
+            [self showInstanceError:@"无法核对版本包与实例，请检查实例目录和可用空间。"]; return;
+        }
+        if (creating) [store.versions addObject:item];
+        if (![store selectVersion:item]) {
+            if (creating) [store.versions removeObject:item];
+            [self showInstanceError:@"无法保存选择，原实例已保留。请检查可用空间。"]; return;
+        }
+        refreshVersions();
+    };
     void (^selectPack)(NSString *, NSString *) = ^(NSString *label, NSString *hash) {
-                if (store != NCLRStore.shared || !self.viewIfLoaded.window) return;
-                if (NCLRResourcePreparer.shared.preparing || atomic_load(&NCLRGameRunning)) {
-                    [self showInstanceError:@"请等待游戏或资源准备结束后重试。"];
-                    return;
-                }
-                NCLRVersion *item = nil;
-                for (NCLRVersion *candidate in store.versions) {
-                    if ([candidate.runtimeHash isEqual:hash]) { item = candidate; break; }
-                }
-                BOOL creating = !item;
-                if (creating) {
-                    item = [NCLRVersion new];
-                    item.storageID = NSUUID.UUID.UUIDString;
-                    item.runtimeHash = hash;
-                    if (![store updateVersion:item name:[@"NCLR " stringByAppendingString:label]
-                        profile:@"native" sharedResources:NO sharedKeymap:NO sharedGameSettings:NO icon:nil]) {
-                        [self showInstanceError:@"无法创建独立实例。"]; return;
-                    }
-                }
-                NSString *home = [store.versionsDirectory stringByAppendingPathComponent:item.identifier];
-                NSString *binding = [home stringByAppendingPathComponent:@".nclr-version-pack"];
-                NSString *prior = [NSString stringWithContentsOfFile:binding encoding:NSUTF8StringEncoding error:nil];
-                if (![store ownsInstanceDirectory:item] || [NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:binding error:nil] ||
-                    (creating ? ([NSFileManager.defaultManager fileExistsAtPath:binding] ||
-                       ![hash writeToFile:binding atomically:YES encoding:NSUTF8StringEncoding error:nil]) : ![prior isEqual:hash])) {
-                    [self showInstanceError:@"无法核对版本包与实例，请检查实例目录和可用空间。"]; return;
-                }
-                if (creating) [store.versions addObject:item];
-                if (![store selectVersion:item]) {
-                    if (creating) [store.versions removeObject:item];
-                    [self showInstanceError:@"无法保存选择，原实例已保留。请检查可用空间。"]; return;
-                }
-                [self.pageContent updateValues:@{@"rows":NCLRLauncherVersionRows(NO)}];
+        if (store != NCLRStore.shared || !self.viewIfLoaded.window) return;
+        if (NCLRResourcePreparer.shared.preparing || atomic_load(&NCLRGameRunning)) {
+            [self showInstanceError:@"请等待游戏或资源准备结束后重试。"]; return;
+        }
+        NCLRVersion *legacy = nil;
+        uint32_t hostABI = NCLRPackABI();
+        if (hostABI && [NCLRVersionPacks verifiedPath:hash hostABI:hostABI].length) {
+            for (NCLRVersion *candidate in store.versions) {
+                if ([store canBindExistingVersion:candidate]) { legacy = candidate; break; }
+            }
+        }
+        if (!legacy) { createNewInstance(label, hash); return; }
+        NSString *oldName = legacy.name.length ? legacy.name : legacy.identifier;
+        UIAlertController *choice = [UIAlertController alertControllerWithTitle:@"选择引擎包要使用的实例"
+            message:[NSString stringWithFormat:@"旧实例「%@」尚未绑定引擎包。使用旧实例会保留它的存档与模组；新建实例则不改动旧目录。", oldName]
+            preferredStyle:UIAlertControllerStyleAlert];
+        [choice addAction:[UIAlertAction actionWithTitle:@"使用旧实例" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            if (store != NCLRStore.shared || !self.viewIfLoaded.window) return;
+            if (NCLRResourcePreparer.shared.preparing || atomic_load(&NCLRGameRunning)) {
+                [self showInstanceError:@"请等待游戏或资源准备结束后重试。"]; return;
+            }
+            if (![store bindExistingVersion:legacy toPackHash:hash]) {
+                [self showInstanceError:@"无法绑定旧实例，存档和模组已保留。请检查目录权限与可用空间。"]; return;
+            }
+            refreshVersions();
+        }]];
+        [choice addAction:[UIAlertAction actionWithTitle:@"新建独立实例" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            if (store != NCLRStore.shared || !self.viewIfLoaded.window) return;
+            if (NCLRResourcePreparer.shared.preparing || atomic_load(&NCLRGameRunning)) {
+                [self showInstanceError:@"请等待游戏或资源准备结束后重试。"]; return;
+            }
+            createNewInstance(label, hash);
+        }]];
+        [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:choice animated:YES completion:nil];
     };
     [menu addAction:[UIAlertAction actionWithTitle:@"从 NCLR 官网下载或更新" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *action) {

@@ -20,12 +20,28 @@ instances = (
     + section('static BOOL NCLRValidInstanceFolder(', '@interface NCLRStore : NSObject')
     + """@interface NCLRStore : NSObject
 @property(nonatomic, strong) NCLRVersion *selected;
+@property(nonatomic, strong) NSMutableArray<NCLRVersion *> *versions;
+@property(nonatomic, copy) NSString *selectedVersion;
+@property(nonatomic, copy) NSString *packTrialID;
+@property(nonatomic, copy) NSString *packPreviousID;
+- (BOOL)selectVersion:(NCLRVersion *)version;
+- (BOOL)persistInstances;
 @end
 @implementation NCLRStore
 """
     + section('- (NSString *)versionsDirectory {','- (NSString *)configPath {')
     + section('- (BOOL)prepareDirectoryForVersion:(NCLRVersion *)version {','- (BOOL)prepareRuntimeLinks {')
-    + "@end\n"
+    + """
+- (BOOL)persistInstances { return getenv("TEST_PERSIST_FAIL") == NULL; }
+- (BOOL)selectVersion:(NCLRVersion *)version {
+    if (![self.versions containsObject:version]) return NO;
+    NSString *old = self.selectedVersion;
+    self.selectedVersion = version.identifier;
+    if (![self persistInstances]) { self.selectedVersion = old; return NO; }
+    return YES;
+}
+@end
+"""
 )
 symbols = re.findall(r'^            "(\w+)",$', selector, re.M)
 assert len(symbols)==51
@@ -172,6 +188,43 @@ int main(int argc, char **argv) {
                     v.storageID = NSUUID.UUID.UUIDString;
                     assert(![store prepareDirectoryForVersion:v]);
                 }
+                NCLRStore *bindStore = [NCLRStore new];
+                NCLRVersion *native = [NCLRVersion fromDictionary:@{@"identifier":[@"Legacy" stringByAppendingString:engine], @"name":@"Legacy", @"gameVersion":engine}];
+                native.useSharedResources = native.useSharedKeymap = NO;
+                NCLRVersion *spare = [NCLRVersion fromDictionary:@{@"identifier":[@"Spare" stringByAppendingString:engine], @"name":@"Spare", @"gameVersion":engine}];
+                spare.useSharedResources = spare.useSharedKeymap = NO;
+                bindStore.versions = [@[native, spare] mutableCopy];
+                bindStore.selectedVersion = spare.identifier;
+                bindStore.selected = spare;
+                assert([bindStore prepareDirectoryForVersion:native]);
+                assert([bindStore prepareDirectoryForVersion:spare]);
+                NSString *nativeHome = [bindStore.versionsDirectory stringByAppendingPathComponent:native.identifier];
+                NSString *binding = [nativeHome stringByAppendingPathComponent:@".nclr-version-pack"];
+                NSString *mod = [nativeHome stringByAppendingPathComponent:@"horizon-mods/legacy.jar"];
+                NSString *save = [nativeHome stringByAppendingPathComponent:@"saves/world/level.dat"];
+                [NCLRCreateDirectory([mod stringByDeletingLastPathComponent])];
+                [NCLRCreateDirectory([save stringByDeletingLastPathComponent])];
+                assert([@"mod" writeToFile:mod atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+                assert([@"save" writeToFile:save atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+                NSString *digest = @"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+                assert([bindStore canBindExistingVersion:native]);
+                assert([bindStore canBindExistingVersion:spare]);
+                assert(![bindStore bindExistingVersion:native toPackHash:@"bad"]);
+                assert(![fm fileExistsAtPath:binding] && native.runtimeHash.length == 0);
+                assert([bindStore bindExistingVersion:native toPackHash:digest]);
+                assert([native.runtimeHash isEqual:digest]);
+                assert([bindStore.selectedVersion isEqual:native.identifier]);
+                assert([[NSString stringWithContentsOfFile:binding encoding:NSUTF8StringEncoding error:nil] isEqual:digest]);
+                assert([[NSString stringWithContentsOfFile:mod encoding:NSUTF8StringEncoding error:nil] isEqual:@"mod"]);
+                assert([[NSString stringWithContentsOfFile:save encoding:NSUTF8StringEncoding error:nil] isEqual:@"save"]);
+                assert(![bindStore canBindExistingVersion:native]);
+                setenv("TEST_PERSIST_FAIL", "1", 1);
+                assert(![bindStore bindExistingVersion:spare toPackHash:digest]);
+                unsetenv("TEST_PERSIST_FAIL");
+                assert(spare.runtimeHash.length == 0);
+                assert([bindStore.selectedVersion isEqual:native.identifier]);
+                NSString *spareBinding = [[bindStore.versionsDirectory stringByAppendingPathComponent:spare.identifier] stringByAppendingPathComponent:@".nclr-version-pack"];
+                assert(![fm fileExistsAtPath:spareBinding]);
             }
             assert(homes.count == 4);
             assert(NCLRSelectFramework(@"26.3") && NCLRActiveFramework()==(NCLR_SINGLE_CORE ? original : NULL));

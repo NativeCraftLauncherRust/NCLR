@@ -5,6 +5,24 @@
 #include <stdint.h>
 #include <string.h>
 
+// A downloaded pack can adopt a legacy native instance only when every
+// ownership and compatibility condition is true. Hash is SHA-256 lowercase.
+static inline bool nclr_pack_hash_valid(const char *hash) {
+    if (!hash || strlen(hash) != 64) return false;
+    for (size_t i = 0; i < 64; ++i) {
+        char c = hash[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
+static inline bool nclr_pack_binding_allowed(bool listed, bool owned, bool native_loader,
+    bool java_profile, bool same_game, bool has_runtime_hash, bool binding_exists,
+    bool binding_symlink) {
+    return listed && owned && native_loader && !java_profile && same_game &&
+        !has_runtime_hash && !binding_exists && !binding_symlink;
+}
+
 // Only a successful launch establishes a fallback. Never promote a pending selection.
 static inline const char *nclr_pack_fallback(const char *target, const char *ready, const char *prior) {
     if (!target || !*target || !ready || !*ready) return NULL;

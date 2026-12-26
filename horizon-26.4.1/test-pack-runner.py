@@ -19,7 +19,20 @@ int main(void) {
     assert(!nclr_pack_fallback("A", "A", prior));
     assert(!strcmp(nclr_pack_fallback("C", "C", prior), "A"));
     assert(!strcmp(nclr_pack_fallback("A", "C", prior), "C"));
-    for (unsigned abi = 1; abi <= 20; ++abi) {
+    const char *digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    assert(nclr_pack_hash_valid(digest));
+    assert(!nclr_pack_hash_valid(NULL));
+    assert(!nclr_pack_hash_valid(""));
+    assert(!nclr_pack_hash_valid("0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef"));
+    assert(!nclr_pack_hash_valid("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde"));
+    assert(!nclr_pack_hash_valid("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefg"));
+    for (unsigned mask = 0; mask < 64; ++mask) {
+        bool allowed = nclr_pack_binding_allowed(!(mask & 1), !(mask & 2), !(mask & 4), !!(mask & 8),
+            !(mask & 16), !!(mask & 32), false, false);
+        assert(allowed == (mask == 0));
+        assert(nclr_pack_binding_allowed(true, true, true, false, true, false, !!(mask & 1), !!(mask & 2)) == ((mask & 3) == 0));
+    }
+    for (unsigned abi = 1; abi <= 21; ++abi) {
         for (unsigned scope = 0; scope < 4; ++scope) {
             unsigned host = (scope << 30) | abi;
             assert(nclr_catalog_matches(host, 777) ==
