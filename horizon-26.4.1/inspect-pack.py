@@ -607,6 +607,10 @@ def baseline(z):
                 and all(type(v) is int for v in policy.values())
                 and 10 <= policy["overdue_ms"] <= 100 and 250 <= policy["frame_us"] <= 2000
                 and policy["frame_us"] <= policy["catchup_us"] <= 6000, "invalid ingress budget")
+    if "known_core" in doc:
+        wires = doc.pop("known_core")
+        require(wires in ([], [777], [779], [777,779]) and all(type(w) is int for w in wires),
+                "invalid known core policy")
     if "autosave" in doc:
         bands = doc.pop("autosave")
         require(type(bands) is list and 1 <= len(bands) <= 8 and

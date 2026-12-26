@@ -16,6 +16,8 @@ struct Rules {
     profile_sha256: String,
     #[serde(default = "default_autosave")]
     autosave: Vec<[u16; 2]>,
+    #[serde(default = "default_known_core")]
+    known_core: Vec<i32>,
     heal_ticks: i32,
     food_ticks: i32,
     #[serde(default)]
@@ -253,6 +255,19 @@ pub fn save_target(native: i32) -> i32 {
     }
 }
 
+fn default_known_core() -> Vec<i32> { vec![777, 779] }
+
+// A pack can decline registry elision, never claim a different resource set.
+pub fn negotiated_core() -> Option<&'static str> {
+    let slot = ACTIVE.read().ok()?;
+    let wire = match slot.as_ref() {
+        Some(session) if session.0.known_core.contains(&session.0.protocol) => session.0.protocol,
+        Some(_) => return None,
+        None => native_protocol(),
+    };
+    match wire { 777 => Some("26.3"), 779 => Some("26.4.1"), _ => None }
+}
+
 pub fn game_identity() -> (i32, &'static str) {
     match network_session().1 {
         777 => (777, "26.3"),
@@ -458,6 +473,7 @@ where
         || rules.core != expected.0
         || rules.profile_sha256 != expected.1
         || rules.protocol != selected
+        || !matches!(rules.known_core.as_slice(), [] | [777] | [779] | [777, 779])
         || !valid_aliases(&rules.aliases)
         || rules.ingress.is_some_and(|v| !v.valid())
         || rules.mod_abi != 1

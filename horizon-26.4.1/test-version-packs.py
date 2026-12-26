@@ -333,3 +333,15 @@ for core in ("26.3", "26.4.1"):
         else:
             raise AssertionError(bands)
 print("PASS both autosave policies and malformed schedules")
+
+for core in ("26.3","26.4.1"):
+    for wires in ([], [777], [779], [777,779]):
+        assert inspect(release["package"](core, known_core=wires)) == 12
+    for wires in ([777.0], [777,777], [778], [779,777], "777"):
+        try:
+            inspect(release["package"](core, known_core=wires))
+        except ValueError as error:
+            assert "known core" in str(error)
+        else:
+            raise AssertionError(wires)
+print("PASS known core negotiation policies")
