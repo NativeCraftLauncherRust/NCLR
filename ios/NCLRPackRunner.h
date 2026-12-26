@@ -15,6 +15,11 @@ static inline bool nclr_pack_uses_baseline_runner(const char *name) {
                     !strcmp(name, "runtime-v13.hmod"));
 }
 
+static inline bool nclr_single_launch_allowed(const char *name, bool bound, int slot, int32_t wire) {
+    return bound && nclr_pack_uses_baseline_runner(name) &&
+        ((slot == 0 && wire == 777) || (slot == 1 && wire == 779));
+}
+
 static inline bool nclr_pack_uses_version_runner(const char *name) {
     if (!name) return false;
     if (!strcmp(name, "runtime.nclr")) return true;

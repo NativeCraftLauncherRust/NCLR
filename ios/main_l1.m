@@ -74,8 +74,17 @@ extern int32_t nclr_glass_frame(const uint8_t *, size_t);
 extern int32_t nclr_present_mod_panel(const uint8_t *, size_t, const uint8_t *, size_t);
 typedef int (*NCLRBindHost)(__typeof__(&NCLRAssemblyProgress), __typeof__(&nclr_glass_frame), __typeof__(&nclr_present_mod_panel));
 static NSString *const NCLRNextEngineKey = @"NCLRNextEngine";
+#ifndef NCLR_SINGLE_CORE
+#define NCLR_SINGLE_CORE 0
+#endif
+int32_t nclr_requires_baseline(void) { return NCLR_SINGLE_CORE; }
+
 static NSString *NCLREngineBinary(void) {
+#if NCLR_SINGLE_CORE
+    return NSBundle.mainBundle.executablePath;
+#else
     return [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"Horizon264.framework/Horizon264"];
+#endif
 }
 // Select once. Never unload a Rust runtime with live callbacks, threads or allocations.
 static BOOL NCLRChoosingAtLaunch;
@@ -87,8 +96,13 @@ static void *NCLRLoadFramework(void) {
     static dispatch_once_t once;
     static void *engine;
     dispatch_once(&once, ^{
+#if NCLR_SINGLE_CORE
+        // The launcher supplies the three host callbacks directly at static link time.
+        engine = RTLD_MAIN_ONLY;
+#else
         NSString *path = NCLREngineBinary();
         if (path.length) engine = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
+#endif
         const char *required[] = {
             "nclr_direct_install",
             "nclr_direct_background",
@@ -143,7 +157,7 @@ static void *NCLRLoadFramework(void) {
             "horizon_ios_mod_target_versions",
         };
         for (size_t i=0; engine && i<sizeof(required)/sizeof(required[0]); ++i) {
-            if (!dlsym(engine,required[i])) { dlclose(engine); engine=NULL; }
+            if (!dlsym(engine,required[i])) { if (!NCLR_SINGLE_CORE) dlclose(engine); engine=NULL; }
         }
         if (engine) {
             char *(*info)(void) = (char *(*)(void))dlsym(engine,"horizon_ios_mod_target_versions");
@@ -153,9 +167,11 @@ static void *NCLRLoadFramework(void) {
             if (raw) release(raw);
             id version = json ? [NSJSONSerialization JSONObjectWithData:json options:0 error:nil] : nil;
             if (![version isKindOfClass:NSDictionary.class] || ![version[@"game"] isEqual:@"26.4.1"]) {
-                dlclose(engine); engine=NULL;
+                if (!NCLR_SINGLE_CORE) dlclose(engine);
+                engine=NULL;
             }
         }
+#if !NCLR_SINGLE_CORE
         if (engine) {
             NCLRBindHost bindHost = (NCLRBindHost)dlsym(engine, "nclr_bind_host");
             if (!bindHost || !bindHost(NCLRAssemblyProgress, nclr_glass_frame, nclr_present_mod_panel)) {
@@ -165,8 +181,10 @@ static void *NCLRLoadFramework(void) {
         }
         if (!engine) {
             NSLog(@"NCLR: Horizon 26.4 unavailable, using bundled 26.3");
-
         }
+#else
+        if (!engine) NSLog(@"NCLR: incompatible static host");
+#endif
     });
     return engine;
 }
@@ -205,7 +223,7 @@ static void *NCLRAvailableSharedHost(void) {
     static dispatch_once_t once;
     static void *host;
     dispatch_once(&once, ^{
-        if ([NSProcessInfo.processInfo.arguments containsObject:@"--nclr-dual-host"]) return;
+        if (!NCLR_SINGLE_CORE && [NSProcessInfo.processInfo.arguments containsObject:@"--nclr-dual-host"]) return;
         void *candidate = NCLRLoadFramework();
         if (!candidate) return;
         typedef uint32_t (*HostABI)(void);
@@ -226,13 +244,21 @@ static void *NCLRSharedHost(void) {
     dispatch_once(&once, ^{
         forced = [NSProcessInfo.processInfo.arguments containsObject:@"--nclr-shared-host"];
     });
-    return (forced || atomic_load(&NCLRSharedSelected)) ? NCLRAvailableSharedHost() : NULL;
+    return (NCLR_SINGLE_CORE || forced || atomic_load(&NCLRSharedSelected)) ? NCLRAvailableSharedHost() : NULL;
 }
+#if NCLR_SINGLE_CORE
+extern int32_t nclr_run_baseline_264_verified(const char *, const char *, const char *, int32_t, const char *);
+#else
 extern int32_t nclr_run_baseline_263_catalog(const char *, int32_t, const char *);
+#endif
 int32_t nclr_host_catalog(uint32_t hostABI, const char *path, int32_t wire, const char *metadata) {
     // The download may finish after the user has changed storage scopes.
     if (!nclr_catalog_matches(hostABI, wire)) return 4;
+#if NCLR_SINGLE_CORE
+    if ((hostABI >> 30) == 2) return 4;
+#else
     if ((hostABI >> 30) == 2) return nclr_run_baseline_263_catalog(path, wire, metadata);
+#endif
     void *engine = NCLRLoadFramework();
     typedef int32_t (*Catalog)(const char *, int32_t, const char *);
     Catalog check = engine ? (Catalog)dlsym(engine, "nclr_run_baseline_264_catalog") : NULL;
@@ -7293,6 +7319,14 @@ static BOOL NCLRValidProfile(NSData *data, NSString *version) {
     for (size_t i=0;i<sizeof bytes;i++) [actual appendFormat:@"%02x",bytes[i]];
     return [actual isEqual:expected];
 }
+static BOOL NCLRResourcesMatch(NSString *root, NSString *version) {
+    NSData *bytes = [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@"horizon-resources.json"]];
+    if (!bytes.length || bytes.length > 65536) return NO;
+    id doc = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
+    NSNumber *expected = [version isEqual:@"26.3"] ? @5023 : [version isEqual:@"26.4.1"] ? @5141 : nil;
+    return expected && [doc isKindOfClass:NSDictionary.class] &&
+        [doc[@"minecraft"] isEqual:version] && [doc[@"data_version"] isEqual:expected];
+}
 static NSString *NCLRProfileKey(NSString *version) {
     return [@"NCLR.Profile." stringByAppendingString:version];
 }
@@ -7321,16 +7355,25 @@ static void NCLRFetchProfile(UIViewController *owner, NSString *game) {
     }] resume];
 }
 
+#if !NCLR_SINGLE_CORE
 extern int nclr_run_baseline_263_selected(const char *, const char *, const char *, int32_t) __attribute__((weak_import));
 extern int nclr_run_baseline_263_verified(const char *, const char *, const char *, int32_t, const char *) __attribute__((weak_import));
 extern int nclr_run_baseline_263(const char *, const char *, const char *) __attribute__((weak_import));
 extern uint32_t nclr_run_baseline_263_abi(void) __attribute__((weak_import));
+#endif
 static NCLRDisplayCadence *NCLRGameSessions[2];
 static BOOL NCLRCanStartShared(void) {
     return !NCLRGameSessions[0] && !NCLRGameSessions[1] &&
         !NCLRStore.shared.javaNativeServer && NCLRAvailableSharedHost();
 }
 static uint32_t NCLRPackABI(void) {
+#if NCLR_SINGLE_CORE
+    void *host = NCLRAvailableSharedHost();
+    if (!host) return 0;
+    typedef uint32_t (*LinkedABI)(void);
+    LinkedABI linked = (LinkedABI)dlsym(host, "nclr_run_baseline_264_abi");
+    return (NCLRSlot ? 0 : 0x40000000u) | linked();
+#else
     if (!NCLRSlot && NCLRCanStartShared()) {
         typedef uint32_t (*ABI)(void);
         ABI abi = (ABI)dlsym(NCLRAvailableSharedHost(), "nclr_run_baseline_264_abi");
@@ -7349,6 +7392,7 @@ static uint32_t NCLRPackABI(void) {
     typedef uint32_t (*VersionFn)(void);
     VersionFn version = (VersionFn)NCLREngineSymbol("nclr_version_pack_abi", NULL);
     return version ? version() : 1;
+#endif
 }
 
 static BOOL NCLRHasEngine(NSString *game) {
@@ -8092,6 +8136,16 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     int result;
     if (!nclr_session_capture(&cadence->launchEnvironment)) {
         result = 6;
+#if NCLR_SINGLE_CORE
+    } else {
+        // Never fall back to an unbound native game if a verified launch is incomplete.
+        result = nclr_single_launch_allowed(loading.runtimePath.lastPathComponent.UTF8String,
+                    loading.runtimeContract.length != 0, sessionSlot, loading.runtimeProtocol)
+            ? nclr_run_baseline_264_verified(resources.UTF8String, game.UTF8String,
+                    loading.runtimePath.fileSystemRepresentation, loading.runtimeProtocol,
+                    loading.runtimeContract.UTF8String)
+            : 4;
+#else
     } else if (loading.runtimePath.length) {
         typedef int (*RunPack)(const char *, const char *, const char *);
         const char *packName = loading.runtimePath.lastPathComponent.UTF8String;
@@ -8119,6 +8173,7 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
         }
     } else {
         result = horizon_ios_run(resources.UTF8String, game.UTF8String);
+#endif
     }
     [cadence.loading dismissLoading];
     cadence.loading = nil;
@@ -8158,6 +8213,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 
 @interface NCLRHomeController : NCLRPageController
 @property (nonatomic, copy) void (^onOpenPage)(NSInteger page);
+@property (nonatomic, copy) void (^onChoosePack)(void);
 @property (nonatomic) BOOL appearancePreview;
 @property (nonatomic, strong) UIImage *customBackground;
 @property (nonatomic, strong) UIImage *islandBackground;
@@ -8410,11 +8466,21 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     if (self.launchScheduled || NCLRHardwareGameActive ||
         NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
     if (NCLRStore.shared.javaNativeServer) {
-        [self showLaunchError:@"当前双引擎版本仅支持原生实例。Fabric 实例数据已保留。"];
+        [self showLaunchError:@"当前版本仅支持原生实例。Fabric 实例数据已保留。"];
         return;
     }
     NSString *target = NCLRStore.shared.selected.gameVersion;
     if (![target isEqualToString:NCLRLinkedGame]) { NCLRChooseEngine(self, target); return; }
+#if NCLR_SINGLE_CORE
+    if (!NCLRPackABI()) {
+        [self showLaunchError:@"当前安装包缺少兼容的引擎宿主。"];
+        return;
+    }
+    if (!NCLRStore.shared.selected.runtimeHash.length) {
+        if (self.onChoosePack) self.onChoosePack();
+        return;
+    }
+#endif
     // Unwind the SwiftUI button and UIKit gesture handlers before entering
     // winit's nested run loop, including on hosts with a small main stack.
     self.launchScheduled = YES;
@@ -8471,6 +8537,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 
     NSString *resources = [NCLRDocuments() stringByAppendingPathComponent:[NSString stringWithFormat:@"horizon-client/%@", NCLRLinkedGame]];
     NSFileManager *files = NSFileManager.defaultManager;
+    if (NCLRSharedHost() && !NCLRResourcesMatch(resources, NCLRLinkedGame)) {
+        [self prepareResources];
+        return;
+    }
     NSArray<NSString *> *required = @[@"horizon-resources.json", @"assets/minecraft/sounds.json", @"assets/minecraft/sounds"];
     for (NSString *relative in required) {
         if (![files fileExistsAtPath:[resources stringByAppendingPathComponent:relative]]) {
@@ -8554,6 +8624,12 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         [self showLaunchError:@"共享引擎切换需要相同账号和启动配置，并关闭 Java 原生服务器。"];
         return;
     }
+#if NCLR_SINGLE_CORE
+    if (!NCLRSharedHost() || !nclr_pack_uses_baseline_runner(runtimePath.lastPathComponent.UTF8String)) {
+        [self showLaunchError:@"请先下载或选择与当前版本匹配的引擎包。"];
+        return;
+    }
+#endif
     if (NCLRSharedHost() && !runtimePath.length) {
         [self showLaunchError:@"共享引擎需要已校验的版本包。"];
         return;
@@ -8849,6 +8925,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 @end
 
 @interface NCLRVersionsController : NCLRPageController
+- (void)addVersion;
 @end
 
 @implementation NCLRVersionsController
@@ -8900,7 +8977,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"新建实例"
         message:[NCLRVersionPacks updateStatusFor:NCLRStore.shared.selected.runtimeHash ?: @""]
         preferredStyle:UIAlertControllerStyleAlert];
-    [menu addAction:[UIAlertAction actionWithTitle:@"普通实例" style:UIAlertActionStyleDefault
+    if (!NCLR_SINGLE_CORE) [menu addAction:[UIAlertAction actionWithTitle:@"普通实例" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *action) { [self presentInstanceEditor:nil]; }]];
     NCLRStore *store = NCLRStore.shared;
     [menu addAction:[UIAlertAction actionWithTitle:([NCLRVersionPacks autoEnabled] ? @"关闭自动预下载" : @"开启自动预下载")
@@ -13274,9 +13351,8 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
                 return;
             }
         }
-        if (![[NSFileManager defaultManager] fileExistsAtPath:
-                [out stringByAppendingPathComponent:@"horizon-resources.json"]]) {
-            finish(@"组装完成但资源清单不存在");
+        if (!NCLRResourcesMatch(out, NCLRLinkedGame)) {
+            finish(@"组装后的资源清单与所选游戏版本不匹配，已保留原有资源。");
             return;
         }
         if (![files fileExistsAtPath:[soundRoot stringByAppendingPathComponent:@"sounds.json"]] ||
@@ -13285,12 +13361,12 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
             return;
         }
         NSError *publishError = nil;
-        if ([files fileExistsAtPath:destination] &&
-            ![files removeItemAtPath:destination error:&publishError]) {
-            finish(publishError.localizedDescription);
-            return;
-        }
-        if (![files moveItemAtPath:out toPath:destination error:&publishError]) {
+        BOOL published = [files fileExistsAtPath:destination]
+            ? [files replaceItemAtURL:[NSURL fileURLWithPath:destination isDirectory:YES]
+                      withItemAtURL:[NSURL fileURLWithPath:out isDirectory:YES]
+                     backupItemName:nil options:0 resultingItemURL:nil error:&publishError]
+            : [files moveItemAtPath:out toPath:destination error:&publishError];
+        if (!published) {
             finish(publishError.localizedDescription);
             return;
         }
@@ -13840,6 +13916,14 @@ static CIContext *NCLRTransitionCIContext(void) {
     if ([controller isKindOfClass:NCLRHomeController.class]) {
         __weak typeof(self) weakSelf = self;
         ((NCLRHomeController *)controller).onOpenPage = ^(NSInteger target) { [weakSelf showPage:target]; };
+        ((NCLRHomeController *)controller).onChoosePack = ^{
+            [weakSelf showPage:1];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UIViewController *page = weakSelf.currentPageController;
+                if ([page isKindOfClass:NCLRVersionsController.class] && page.viewIfLoaded.window &&
+                    !page.presentedViewController) [(NCLRVersionsController *)page addVersion];
+            });
+        };
     }
     if ([controller isKindOfClass:[NCLRPageController class]]) {
         __weak typeof(self) weakSelf = self;

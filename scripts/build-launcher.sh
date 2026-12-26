@@ -45,7 +45,7 @@ bash ios/build.sh
 IPA="$DIST_DIR/$IPA_NAME"
 
 MANIFEST="$DIST_DIR/${IPA_NAME%.ipa}.manifest.json"
-python3 - "$ROOT" "$MAIN_SOURCE" "$IPA" "$MANIFEST" "$BUILD_NUMBER" "$PROFILE" "$IOS_TARGET" <<'PY'
+python3 - "$ROOT" "$MAIN_SOURCE" "$IPA" "$MANIFEST" "$BUILD_NUMBER" "$PROFILE" "$IOS_TARGET" "${NCLR_SINGLE_CORE:-0}" <<'PY'
 import hashlib
 import json
 import subprocess
@@ -61,6 +61,7 @@ output = Path(sys.argv[4])
 build_number = sys.argv[5]
 profile = sys.argv[6]
 ios_target = sys.argv[7]
+single_core = sys.argv[8] == "1"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
@@ -83,7 +84,7 @@ sources = [
     root / "port/hzr-community/src/registry.rs", root / "port/hzr-community/src/package.rs",
     root / "ios/NCLRAccountSheets.swift", root / "ios/NCLRAccountSheets.h",
     root / "ios/NCLRAuthSession.m", root / "ios/NCLRAuthSession.h",
-    root / "scripts/ios-swift-support.sh", root / "ios/build.sh",
+    root / "scripts/ios-swift-support.sh", root / "ios/build.sh", root / "ios/engine-link.sh",
     root / "ios/NCLRTouchpad.m", root / "ios/NCLRTouchpad.h",
     root / "scripts/prepare-horizon.sh", root / "patches/nclr-engine-2da1c007.patch",
     root / "patches/nclr-ios-launch-diagnostics.patch",
@@ -159,7 +160,15 @@ sources = [
     root / "ios/icons/BrandIconDark.png", root / "ios/NCLRMint.wav",
     root / "ios/icons/NCLRDefaultSteve.png",
 ]
+if single_core:
+    sources.extend(root / name for name in (
+        "ios/NCLRPackRunner.h", "horizon-26.4.1/prepare.py",
+        "horizon-26.4.1/install-save-session.py", "horizon-26.4.1/resource_identity.rs",
+        "horizon-26.4.1/baseline_bridge.rs", "horizon-26.4.1/baseline_rules.rs",
+    ))
 with zipfile.ZipFile(ipa) as archive:
+    if single_core and any("/Frameworks/Horizon264.framework/" in name for name in archive.namelist()):
+        raise SystemExit("unexpected second engine in single-core archive")
     names = [name for name in archive.namelist() if name.startswith("Payload/") and name.endswith(".app/nclr-build.json")]
     if len(names) != 1:
         raise SystemExit("expected one engine build identity in IPA")
@@ -167,6 +176,7 @@ with zipfile.ZipFile(ipa) as archive:
 manifest = {
     "wasm_runtime_check": json.loads(output.read_text())["wasm_runtime_check"],
     "engine": engine_build,
+    "single_core": single_core,
     "ipa": ipa.name,
     "sha256": digest,
     "source": str(source.relative_to(root)),

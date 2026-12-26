@@ -5,6 +5,7 @@
 # This script builds the complete launcher or a custom engine-linked entrypoint.
 #
 # Inputs:
+#   NCLR_SINGLE_CORE  1 links only the prepared 26.4.1 archive and requires a verified pack
 #   HORIZON_DIR       checkout of horizon-rust/horizon with horizon-ios added
 #   CARGO_TARGET_DIR  cargo target directory (default: $HORIZON_DIR/target)
 #   APP_NAME          app/executable name (default: NCLR)
@@ -60,8 +61,15 @@ if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
     bash "$ROOT/scripts/check-launcher-source.sh" "$MAIN_SOURCE"
 fi
 
+# In single-core mode TARGET_DIR belongs to the prepared modern checkout.
+source "$ROOT/ios/engine-link.sh"
+nclr_engine_link "$MAIN_SOURCE"
 STATIC_LIB="$TARGET_DIR/$RUST_TARGET/$PROFILE/libhorizon_ios.a"
 test -f "$STATIC_LIB"
+if [[ "${NCLR_SINGLE_CORE:-0}" == 1 ]]; then
+    # Reject a wrong checkout or archive before replacing any output.
+    xcrun nm -gjU "$STATIC_LIB" | nclr_verify_archive
+fi
 HORIZON_DIR="$HORIZON_DIR" CARGO_TARGET_DIR="$TARGET_DIR" \
     bash "$ROOT/scripts/verify-wasm-std.sh" "$WASM_STD_DIR" ${STD_ARGS[@]+"${STD_ARGS[@]}"}
 
@@ -94,13 +102,13 @@ nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
     -framework ImageIO \
     -framework UniformTypeIdentifiers \
     "${IOS_OBJECTS[@]}" \
-    -Xlinker -u -Xlinker _nclr_run_baseline_263 \
-    -Xlinker -u -Xlinker _nclr_run_baseline_263_selected \
-    -Xlinker -u -Xlinker _nclr_run_baseline_263_verified \
-    -Xlinker -u -Xlinker _nclr_run_baseline_263_preflight \
-    -Xlinker -u -Xlinker _nclr_run_baseline_263_catalog \
-    -Xlinker -u -Xlinker _nclr_run_baseline_263_abi "$STATIC_LIB" \
+    "${ENGINE_LINK[@]}" "$STATIC_LIB" \
     -o "$APP/$APP_NAME"
+
+if [[ "${NCLR_SINGLE_CORE:-0}" == 1 ]]; then
+    xcrun nm -gjU "$APP/$APP_NAME" > "$OUT/single-core.actual"
+    nclr_verify_single_core "$OUT/single-core.actual"
+fi
 
 # Optional second engine, linked and signed before the app bundle is sealed.
 if [ -n "${NCLR_264_STATIC_LIB:-}" ]; then

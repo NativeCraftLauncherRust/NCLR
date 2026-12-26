@@ -49,6 +49,7 @@ nclr_uses_touchpad_layout() {
 nclr_compile_ios_sources() {
     local source="$1"
     local objects="$2"
+    local single="${NCLR_SINGLE_CORE:-0}"
     mkdir -p "$objects"
 
     xcrun --sdk "$SDK_NAME" clang -target "$IOS_TARGET" -isysroot "$SDK" \
@@ -123,7 +124,7 @@ nclr_compile_ios_sources() {
     xcrun --sdk "$SDK_NAME" clang \
         -target "$IOS_TARGET" -isysroot "$SDK" \
         -fobjc-arc -O2 -I "$ROOT/ios" \
-        -c "$source" -o "$objects/main.o"
+        -DNCLR_SINGLE_CORE="$single" -c "$source" -o "$objects/main.o"
 }
 
 nclr_stage_touchpad_resources() {

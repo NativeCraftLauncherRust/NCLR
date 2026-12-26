@@ -94,6 +94,7 @@ final class NCLRVersionPacks: NSObject {
                 }
                 return nil
             }
+            if nclr_requires_baseline() != 0 { return "单核心宿主需要运行时 v12 至 v14 的引擎包" }
             if legacy { return "需要 26.4.1 核心" }
             if core != "26.4.1" { return "需要核心 \(core)" }
             if wireProtocol != 779 { return "协议 \(wireProtocol) 不支持" }

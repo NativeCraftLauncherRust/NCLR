@@ -30,6 +30,24 @@ instances = (
 symbols = re.findall(r'^            "(\w+)",$', selector, re.M)
 assert len(symbols)==51
 
+# Preprocess both production branches even on hosts without UIKit. Headers
+# are intentionally excluded. This checks routing, not Apple SDK compilation.
+plain = re.sub(r"^#(?:import|include) .*", "", src, flags=re.M)
+for mode in (0, 1):
+    output = subprocess.check_output(["gcc" if os.name == "nt" else "cc", "-E", "-P", "-x", "c",
+                                      f"-DNCLR_SINGLE_CORE={mode}", "-"], input=plain.encode()).decode()
+    if mode:
+        assert "nclr_run_baseline_263" not in output
+        assert "Horizon264.framework" not in output and "dlopen(" not in output
+        assert "engine = RTLD_MAIN_ONLY;" in output
+        assert "nclr_run_baseline_264_verified(resources.UTF8String" in output
+        assert "result = horizon_ios_run(" not in output
+        assert "nclr_single_launch_allowed(" in output
+    else:
+        assert "nclr_run_baseline_263_catalog(path, wire, metadata)" in output
+        assert "Horizon264.framework" in output and "dlopen(" in output
+print("PASS single and legacy launcher preprocessor routing")
+
 with tempfile.TemporaryDirectory() as tmp:
     binary = Path(tmp)/('session.exe' if os.name == 'nt' else 'session')
     subprocess.run(['gcc' if os.name == 'nt' else 'cc', '-std=c11', '-Wall', '-Wextra',
@@ -53,6 +71,9 @@ driver = r'''
 #include <stdatomic.h>
 static NSString *testRoot(void) { return [NSString stringWithUTF8String:getenv("TESTROOT")]; }
 static int progress;
+#if !NCLR_SINGLE_CORE
+int32_t nclr_run_baseline_263_catalog(const char *p,int32_t w,const char *m){return w;}
+#endif
 void NCLRAssemblyProgress(int d,int t){progress=d+t;}
 int32_t nclr_glass_frame(const uint8_t *b,size_t n){return (int)n;}
 int32_t nclr_present_mod_panel(const uint8_t *i,size_t n,const uint8_t *b,size_t l){return (int)(n+l);}
@@ -70,6 +91,14 @@ int main(int argc, char **argv) {
         assert([NCLRLinkedGame isEqual:expected]);
         BOOL modern=[expected isEqual:@"26.4.1"];
         assert([NCLRDocuments() hasSuffix:@"NCLR-26.4.1"]==modern);
+#if NCLR_SINGLE_CORE
+        assert(NCLRActiveFramework() == RTLD_MAIN_ONLY);
+        assert(NCLRAvailableSharedHost() == RTLD_MAIN_ONLY);
+        assert(nclr_host_catalog(0x40000014u,"p",777,"m")==777);
+        assert(nclr_host_catalog(20,"p",779,"m")==779);
+        assert(nclr_host_catalog(0x40000014u,"p",779,"m")==4);
+        assert(nclr_host_catalog(0x80000014u,"p",777,"m")==4);
+#endif
         if (modern) {
             int (*probe)(void)=dlsym(NCLRActiveFramework(),"test_callbacks");
             assert(probe && probe()==9 && progress==7);
@@ -81,6 +110,11 @@ int main(int argc, char **argv) {
         for (NSString *v in @[@"26.3",@"26.4.1"]) {
             NSData *data=[NSData dataWithContentsOfFile:[NSString stringWithFormat:@"%@/%@.json",[NSString stringWithUTF8String:argv[3]],v]];
             assert(NCLRValidProfile(data,v));
+            NSDictionary *resource = @{@"minecraft":v, @"data_version":[v isEqual:@"26.3"] ? @5023 : @5141};
+            NSString *manifest = [testRoot() stringByAppendingPathComponent:@"horizon-resources.json"];
+            assert([[NSJSONSerialization dataWithJSONObject:resource options:0 error:nil] writeToFile:manifest atomically:YES]);
+            assert(NCLRResourcesMatch(testRoot(),v));
+            assert(!NCLRResourcesMatch(testRoot(),[v isEqual:@"26.3"] ? @"26.4.1" : @"26.3"));
             assert(!NCLRValidProfile(data,[v isEqual:@"26.3"]?@"26.4.1":@"26.3"));
         }
         if (modern) {
@@ -133,7 +167,7 @@ int main(int argc, char **argv) {
                 }
             }
             assert(homes.count == 4);
-            assert(NCLRSelectFramework(@"26.3") && !NCLRActiveFramework());
+            assert(NCLRSelectFramework(@"26.3") && NCLRActiveFramework()==(NCLR_SINGLE_CORE ? original : NULL));
             assert([NCLRLinkedGame isEqual:@"26.3"]);
             assert(![NCLRDocuments() hasSuffix:@"NCLR-26.4.1"]);
             assert(NCLRSelectFramework(@"26.4.1") && NCLRActiveFramework()==original);
@@ -173,6 +207,48 @@ with tempfile.TemporaryDirectory() as tmp:
         run('clang','-dynamiclib','-I',repo/'ios','fixture.c','-o',lib)
         check('26.4.1','26.4.1' if mode=='valid' else '26.3')
     check('26.3','26.3')
+
+    # A single executable must select both isolated homes with no framework present.
+    lib.unlink()
+    static = code.replace('#include "engine_host.c"', """
+#include <stdint.h>
+void NCLRAssemblyProgress(int,int);
+int32_t nclr_glass_frame(const uint8_t *,size_t);
+int32_t nclr_present_mod_panel(const uint8_t *,size_t,const uint8_t *,size_t);
+uint32_t nclr_run_baseline_264_abi(void){return 20;}
+int32_t nclr_run_baseline_264_catalog(const char *p,int32_t w,const char *m){return w;}
+void nclr_run_baseline_264(void){}
+void nclr_run_baseline_264_verified(void){}
+void nclr_run_baseline_264_resume(void){}
+void nclr_run_baseline_264_resume_status(void){}
+""")
+    (root/'static.c').write_text(static)
+    run('clang','-DNCLR_SINGLE_CORE=1','-fobjc-arc','-fblocks','-I',repo/'ios','test.m',
+        'static.c','-Wl,-export_dynamic','-framework','Foundation','-o',exe)
+    for version in ('26.3','26.4.1'):
+        check(version,version)
+
+    # The executable reports 26.4.1 even when the selected game is 26.3.
+    downloads = (repo/'ios/NCLRDownloadCenter.swift').read_text()
+    warning = downloads[downloads.index('private func modVersionWarning('):downloads.index('private func compatibilityDescription(')]
+    (root/'warning.swift').write_text("""
+import Foundation
+struct NCLRResourceVersion {
+    let gameVersions: [String]
+    var apiVersion: String? = "0.2"
+    var nclrVersions: [String] = []
+}
+func NCLRModTargetVersions() -> [String: Any] { ["game":"26.4.1", "api":"0.2"] }
+""" + warning + """
+for game in ["26.3", "26.4.1", "26.3"] {
+    let target = NCLRResourceVersion(gameVersions:[game])
+    precondition(modVersionWarning(target, currentGame:game) == nil)
+    precondition(modVersionWarning(target, currentGame:game == "26.3" ? "26.4.1" : "26.3") != nil)
+    let wrongAPI = NCLRResourceVersion(gameVersions:[game], apiVersion:"0.1")
+    precondition(modVersionWarning(wrongAPI, currentGame:game) != nil)
+}
+""")
+    run('swift', 'warning.swift')
 
     # Run the production download scope calculation without UIKit or network access.
     swift = (repo/'ios/NCLRDownloadCenter.swift').read_text()

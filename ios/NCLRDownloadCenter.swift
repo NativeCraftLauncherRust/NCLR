@@ -2773,7 +2773,7 @@ private struct NCLRResourceDetailView: View {
             }
             .font(.caption).foregroundStyle(.secondary)
             if resource.kind == .mods {
-                if let warning = modVersionWarning(version) {
+                if let warning = modVersionWarning(version, currentGame: model.gameVersion) {
                     Text(warning).font(.caption).foregroundStyle(.orange)
                 }
             } else {
@@ -2888,7 +2888,7 @@ private struct NCLRVersionPickerView: View {
                 Text("\(version.version) · \(sizeText)")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if resource.kind == .mods {
-                    if let warning = modVersionWarning(version) {
+                    if let warning = modVersionWarning(version, currentGame: model.gameVersion) {
                         Text(warning).font(.caption).foregroundStyle(.orange)
                     }
                 } else {
@@ -2941,16 +2941,13 @@ private func safeAttributedString(_ markdown: String) -> AttributedString {
     return value
 }
 
-private let modTargetVersions = NCLRModTargetVersions()
-
-private func modVersionWarning(_ version: NCLRResourceVersion) -> String? {
+private func modVersionWarning(_ version: NCLRResourceVersion, currentGame: String) -> String? {
     let nclr = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-    let game = modTargetVersions["game"] as? String
-    let api = modTargetVersions["api"] as? String
+    let api = NCLRModTargetVersions()["api"] as? String
     let apiMismatch = api.map { current in
         version.apiVersion.map { $0 != current } ?? false
     } ?? false
-    let gameMismatch = game.map { !version.gameVersions.isEmpty && !version.gameVersions.contains($0) } ?? false
+    let gameMismatch = !version.gameVersions.isEmpty && !version.gameVersions.contains(currentGame)
     let nclrMismatch = nclr.map { !version.nclrVersions.isEmpty && !version.nclrVersions.contains($0) } ?? false
     return apiMismatch || gameMismatch || nclrMismatch ? "版本不一致，可能不兼容" : nil
 }

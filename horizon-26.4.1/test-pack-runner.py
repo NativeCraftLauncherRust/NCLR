@@ -27,6 +27,13 @@ int main(void) {
         assert(nclr_pack_uses_baseline_runner(baseline[i]));
         assert(!nclr_pack_uses_version_runner(baseline[i]));
         assert(nclr_shared_candidate(baseline[i]) == (i < 3));
+        for (int slot = 0; slot <= 1; slot++) {
+            int wire = slot ? 779 : 777;
+            assert(nclr_single_launch_allowed(baseline[i], true, slot, wire));
+            assert(!nclr_single_launch_allowed(baseline[i], false, slot, wire));
+            assert(!nclr_single_launch_allowed(baseline[i], true, !slot, wire));
+            assert(!nclr_single_launch_allowed(baseline[i], true, slot, 778));
+        }
     }
     assert(nclr_pack_uses_version_runner("runtime.nclr"));
     for (int abi = 2; abi <= 11; ++abi) {
@@ -34,12 +41,14 @@ int main(void) {
         __builtin_snprintf(name, sizeof name, "runtime-v%d.nclr", abi);
         assert(nclr_pack_uses_version_runner(name));
         assert(!nclr_shared_candidate(name));
+        assert(!nclr_single_launch_allowed(name, true, 1, 779));
         assert(!nclr_pack_uses_baseline_runner(name));
     }
     const char *invalid[] = {0, "runtime-v1.nclr", "runtime-v02.nclr",
         "runtime-vx.nclr", "runtime-v15.hmod", "runtime-v15.nclr",
         "../runtime-v12.nclr", "runtime-v12.nclr.bak", "runtime-v.nclr"};
     for (unsigned i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
+        assert(!nclr_single_launch_allowed(invalid[i], true, 0, 777));
         assert(!nclr_pack_uses_baseline_runner(invalid[i]));
         assert(!nclr_pack_uses_version_runner(invalid[i]));
     }

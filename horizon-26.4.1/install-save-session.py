@@ -29,6 +29,18 @@ def install(root):
     change(files, "if version >= CURRENT {",
            "let target = crate::save_session::version();\n    if version >= target {")
     change(files, "upgraded_json(&parsed, ty, CURRENT)", "upgraded_json(&parsed, ty, target)")
+    # Assembly precedes pack activation. Use JAR metadata there and the admitted
+    # session at render time. Do not derive the target from the binary's version.
+    jar = root / "crates/hzr-fetch/src/jar.rs"
+    shutil.copyfile(Path(__file__).with_name("resource_identity.rs"), jar.with_name("resource_identity.rs"))
+    change(jar, 'use std::path::Path;', 'use std::path::Path;\ninclude!("resource_identity.rs");')
+    device = root / "crates/hzr-device/src/lib.rs"
+    change(device, '    let manifest = serde_json::json!({\n        "schema": 7,\n        "minecraft": "26.4.1",\n        "data_version": 5141,',
+           '    let (game, data_version) = jar::resource_identity(client_jar)?;\n    let manifest = serde_json::json!({\n        "schema": 7,\n        "minecraft": game,\n        "data_version": data_version,')
+    assets = root / "crates/horizon-client-render/src/assets.rs"
+    change(assets, '    DATA_VERSION,', '    save_session,')
+    change(assets, 'manifest.data_version != i64::from(DATA_VERSION)',
+           'manifest.data_version != i64::from(save_session::version())')
     target = "horizon_world::save_session::version()"
     save = client / "save.rs"
     change(save, "Tag::Int(WORLD_DATA_VERSION)", f"Tag::Int({target})", 11)
