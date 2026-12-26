@@ -212,7 +212,13 @@ fn mobile_session_can_resume(startup: &horizon_client::entry::Startup) -> bool {
         return false;
     }
     let context = &startup.launch().context;
-    let settings = mod_list::ModList::load(&context.game_dir);
+    // A malformed or unreadable mod list must not silently disable a required guest.
+    let settings = match std::fs::read_to_string(context.game_dir.join(mod_list::FILE)) {
+        Ok(text) => mod_list::ModList::parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => mod_list::ModList::default(),
+        Err(_) => return false,
+    };
+    if !settings.enabled.is_empty() { return false; }
     context.dev_mods.is_empty() && selection::content_packages(
         &context.game_dir, &settings.enabled, &context.dev_mods,
     ).next().is_none()

@@ -7773,8 +7773,10 @@ static NSData *NCLRGameIdentity(NSDictionary *account, NSString *token, BOOL sha
                         account[@"uuid"] ?: @"", account[@"name"] ?: @"",
                         account[@"api"] ?: @"", token ?: @""];
     if (shared) {
-        if (mods.count || NCLRStore.shared.javaNativeServer) return nil;
-        values = [values subarrayWithRange:NSMakeRange(8, values.count - 8)];
+        // Installed but disabled packages do not own callbacks. Rust also checks
+        // live dispatch and the target selection before admitting a restart.
+        if (NCLRStore.shared.javaNativeServer || [NCLRReadModSwitches(NCLRModSwitchesPath()).allValues containsObject:@YES]) return nil;
+        values = [values subarrayWithRange:NSMakeRange(10, values.count - 10)];
     }
     NSData *data = [NSJSONSerialization dataWithJSONObject:values options:NSJSONWritingSortedKeys error:nil];
     if (!data) return nil;
