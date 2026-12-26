@@ -281,6 +281,7 @@ def install_aliases(client, modern):
 
 # Only replace unmodified bridge tails published by the development branch.
 PREVIOUS_BRIDGES = {
+    "7ae827b6331de46b1f011ef682fd5fa04f344b3edd86006502e884bb22bd0c13",  # 94ebb969
     "396785563a4dd21b7ee8289957b9a2c2f70b552c2bf00b0419a8e65345cc0901",  # d4911544
     "743f7416274f4f737f75865a7bbd002b640b1c51992cb2c5a6f7077f80bd3727",  # 3f06eb45
     "80e7c5a0aa1fdaca1405652730e422f9be288aa469e32e1cd47735a574566be9",  # 5f457f97

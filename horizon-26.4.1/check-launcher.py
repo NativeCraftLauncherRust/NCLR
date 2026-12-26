@@ -28,7 +28,7 @@ selectors = set(re.findall(r'@objc\(([\w:]+)\)', swift)) - {'NCLRVersionPacks'}
 declared = set()
 for method in re.findall(r'^\+ \([^)]+\)([^;]+);', header, re.M):
     declared.add(''.join(re.findall(r'\b\w+:', method)) or method.strip())
-if selectors != declared or len(selectors) != 7:
+if selectors != declared or len(selectors) != 8:
     raise SystemExit(f'Version pack bridge mismatch: {selectors ^ declared}')
 # Conflicting dispatch macros can silently bind a callback to another entry.
 for name in required:
@@ -42,7 +42,7 @@ if source.count('cadence != NCLRActiveGame || !atomic_load(&NCLRGameRunning)') !
     raise SystemExit('Background and foreground observers must both check session ownership')
 for name in ("nclr_run_baseline_263","nclr_run_baseline_264"):
     if any(symbol not in source or "_"+symbol not in (ios/"build.sh").read_text(encoding="utf8")
-           for symbol in (name,name+"_abi",name+"_selected")):
+           for symbol in (name,name+"_abi",name+"_selected",name+"_verified")):
         raise SystemExit("Missing baseline bridge: "+name)
-print('Checked 7 version pack selectors and session isolation guards')
+print('Checked 8 version pack selectors and session isolation guards')
 print('Checked 51 engine symbols and both pinned profiles')

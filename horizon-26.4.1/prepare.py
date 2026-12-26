@@ -25,6 +25,10 @@ def install_port(n,h):
         if src.name=='hzr-p2p':
             text=text.replace('=0.2.189','0.2.190')
         p.write_bytes(text.encode())
+    # hzr-export-world reuses the runtime registry validator from this layout.
+    shared = h/'horizon-26.4.1/shared-core/registry_snapshot.rs'
+    shared.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(HERE/'shared-core/registry_snapshot.rs', shared)
     p=h/'crates/hzr-download/src/main.rs'
     p.write_bytes(p.read_text(encoding='utf8').replace('let mut version = "26.3"', 'let mut version = "26.4.1"').encode())
     p=h/'crates/hzr-device/src/lib.rs'

@@ -96,6 +96,7 @@ nclr_compile_ios_sources "$MAIN_SOURCE" "$OUT/Objects"
     "${IOS_OBJECTS[@]}" \
     -Xlinker -u -Xlinker _nclr_run_baseline_263 \
     -Xlinker -u -Xlinker _nclr_run_baseline_263_selected \
+    -Xlinker -u -Xlinker _nclr_run_baseline_263_verified \
     -Xlinker -u -Xlinker _nclr_run_baseline_263_preflight \
     -Xlinker -u -Xlinker _nclr_run_baseline_263_catalog \
     -Xlinker -u -Xlinker _nclr_run_baseline_263_abi "$STATIC_LIB" \
@@ -111,6 +112,7 @@ if [ -n "${NCLR_264_STATIC_LIB:-}" ]; then
     echo _nclr_bind_host >> "$OUT/engine264.exports"
     echo _nclr_run_baseline_264_abi >> "$OUT/engine264.exports"
     echo _nclr_run_baseline_264_selected >> "$OUT/engine264.exports"
+    echo _nclr_run_baseline_264_verified >> "$OUT/engine264.exports"
     echo _nclr_run_baseline_264 >> "$OUT/engine264.exports"
     echo _nclr_version_pack_abi >> "$OUT/engine264.exports"
     echo _nclr_run_version_pack_v1 >> "$OUT/engine264.exports"

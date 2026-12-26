@@ -41,6 +41,10 @@ for crate in hzr-p2p hzr-pack hzr-fetch hzr-device hzr-download hzr-community hz
     cp -R "$ROOT/port/$crate" "$HORIZON_DIR/crates/$crate"
 done
 
+# The world-table exporter shares the runtime registry validator.
+mkdir -p "$HORIZON_DIR/horizon-26.4.1/shared-core"
+cp "$ROOT/horizon-26.4.1/shared-core/registry_snapshot.rs" "$HORIZON_DIR/horizon-26.4.1/shared-core/registry_snapshot.rs"
+
 # The patched winit carries the UIScene adoption and the late-start path that
 # lets the launcher call UIApplicationMain first and start the engine on tap.
 rm -rf "$HORIZON_DIR/third_party/winit"

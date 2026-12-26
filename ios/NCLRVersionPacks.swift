@@ -16,8 +16,15 @@ final class NCLRVersionPacks: NSObject {
         let major, minor: UInt16
     }
     private struct CatalogContract: Encodable {
+        let sha256: String
+        let size: Int
+        let wireProtocol: Int
         let apis: [ExtensionAPI]
         let requires: [String]
+        enum CodingKeys: String, CodingKey {
+            case sha256, size, apis, requires
+            case wireProtocol = "protocol"
+        }
     }
     struct Release: Codable {
         let apis: [ExtensionAPI]?
@@ -175,7 +182,9 @@ final class NCLRVersionPacks: NSObject {
     }
     private static func checkContract(_ release: Release, path: String) throws {
         if (12...14).contains(release.runtimeABI) {
-            let contract = CatalogContract(apis: release.apis ?? [], requires: release.requires)
+            let contract = CatalogContract(sha256: release.sha256, size: release.size,
+                                           wireProtocol: release.wireProtocol,
+                                           apis: release.apis ?? [], requires: release.requires)
             let metadata = String(decoding: try JSONEncoder().encode(contract), as: UTF8.self)
             guard let wire = Int32(exactly: release.wireProtocol) else { throw Failure.invalid }
             let status = path.withCString { path in
@@ -220,8 +229,7 @@ final class NCLRVersionPacks: NSObject {
         if FileManager.default.fileExists(atPath: canonical.path) { return canonical }
         return nil
     }
-    @objc(verifiedPath:hostABI:)
-    static func verifiedPath(_ hash: String, hostABI: UInt32) -> String? {
+    private static func verifiedRelease(_ hash: String, hostABI: UInt32) -> (URL, Release)? {
         guard validDigest(hash) else { return nil }
         let dir = root.appendingPathComponent(hash, isDirectory: true)
         guard (try? dir.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
@@ -235,7 +243,24 @@ final class NCLRVersionPacks: NSObject {
               (attrs[.size] as? NSNumber)?.intValue == release.size,
               let bytes = try? Data(contentsOf: path, options: .mappedIfSafe),
               bytes.count == release.size, digest(bytes) == hash else { return nil }
-        return path.path
+        return (path, release)
+    }
+
+    @objc(verifiedPath:hostABI:)
+    static func verifiedPath(_ hash: String, hostABI: UInt32) -> String? {
+        verifiedRelease(hash, hostABI: hostABI)?.0.path
+    }
+
+    // One verification yields the path and contract; the engine rechecks the bytes.
+    @objc(verifiedLaunchForHash:hostABI:)
+    static func verifiedLaunch(forHash hash: String, hostABI: UInt32) -> [String]? {
+        guard let (path, release) = verifiedRelease(hash, hostABI: hostABI) else { return nil }
+        let contract = CatalogContract(sha256: release.sha256, size: release.size,
+                                       wireProtocol: release.wireProtocol,
+                                       apis: release.apis ?? [], requires: release.requires)
+        guard let bytes = try? JSONEncoder().encode(contract),
+              let metadata = String(data: bytes, encoding: .utf8) else { return nil }
+        return [path.path, metadata]
     }
 
 

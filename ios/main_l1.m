@@ -1225,6 +1225,8 @@ extern int horizon_ios_resume_title(void);
 
 @interface NCLRGameLoading : UIViewController
 @property(nonatomic, copy) NSString *runtimePath;
+@property(nonatomic, copy) NSString *runtimeContract;
+@property(nonatomic) int32_t runtimeProtocol;
 @property(nonatomic, copy) NSData *gameIdentity;
 @property(nonatomic, copy) dispatch_block_t didReturn;
 @property(nonatomic, strong) NCLRLoadingWindow *overlay;
@@ -7266,6 +7268,7 @@ static void NCLRFetchProfile(UIViewController *owner, NSString *game) {
 }
 
 extern int nclr_run_baseline_263_selected(const char *, const char *, const char *, int32_t) __attribute__((weak_import));
+extern int nclr_run_baseline_263_verified(const char *, const char *, const char *, int32_t, const char *) __attribute__((weak_import));
 extern int nclr_run_baseline_263(const char *, const char *, const char *) __attribute__((weak_import));
 extern uint32_t nclr_run_baseline_263_abi(void) __attribute__((weak_import));
 static uint32_t NCLRPackABI(void) {
@@ -8010,14 +8013,22 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
         typedef int (*RunPack)(const char *, const char *, const char *);
         const char *packName = loading.runtimePath.lastPathComponent.UTF8String;
         typedef int (*SelectedRun)(const char *, const char *, const char *, int32_t);
+        typedef int (*VerifiedRun)(const char *, const char *, const char *, int32_t, const char *);
         BOOL baseline = nclr_pack_uses_baseline_runner(packName);
         SelectedRun selected = baseline ? (SelectedRun)NCLREngineSymbol(
             "nclr_run_baseline_264_selected", (void *)&nclr_run_baseline_263_selected) : NULL;
+        VerifiedRun verified = baseline ? (VerifiedRun)NCLREngineSymbol(
+            "nclr_run_baseline_264_verified", (void *)&nclr_run_baseline_263_verified) : NULL;
         RunPack run = baseline
             ? (RunPack)NCLREngineSymbol("nclr_run_baseline_264", (void *)&nclr_run_baseline_263)
             : (nclr_pack_uses_version_runner(packName)
                 ? (RunPack)NCLREngineSymbol("nclr_run_version_pack_v1", NULL) : NULL);
-        if (selected) {
+        if (verified && loading.runtimeContract.length) {
+            int32_t wire = loading.runtimeProtocol ? loading.runtimeProtocol : (sessionSlot ? 779 : 777);
+            result = verified(resources.UTF8String, game.UTF8String,
+                              loading.runtimePath.fileSystemRepresentation, wire,
+                              loading.runtimeContract.UTF8String);
+        } else if (selected) {
             result = selected(resources.UTF8String, game.UTF8String,
                               loading.runtimePath.fileSystemRepresentation, sessionSlot ? 779 : 777);
         } else {
@@ -8423,8 +8434,21 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         }
     }
     NSString *runtimePath = nil;
+    NSString *runtimeContract = nil;
+    int32_t runtimeProtocol = 0;
     if (selectedRuntime.runtimeHash.length) {
-        if (!NCLRPackABI() || !(runtimePath = [NCLRVersionPacks verifiedPath:selectedRuntime.runtimeHash hostABI:NCLRPackABI()])) {
+        uint32_t packABI = NCLRPackABI();
+        NSArray<NSString *> *verifiedLaunch = packABI ? [NCLRVersionPacks verifiedLaunchForHash:selectedRuntime.runtimeHash hostABI:packABI] : nil;
+        if (verifiedLaunch.count == 2) {
+            runtimePath = verifiedLaunch[0];
+            runtimeContract = verifiedLaunch[1];
+        }
+        NSDictionary *contract = runtimeContract.length ? [NSJSONSerialization JSONObjectWithData:[runtimeContract dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
+        if ([contract isKindOfClass:NSDictionary.class] && [contract[@"protocol"] isKindOfClass:NSNumber.class]) {
+            runtimeProtocol = [contract[@"protocol"] intValue];
+        }
+        if (!packABI || !runtimePath.length || !runtimeContract.length ||
+            (runtimeProtocol != 777 && runtimeProtocol != 779)) {
             BOOL restored = [NCLRStore.shared rollbackPack];
             [self refreshCounts];
             [self showLaunchError:restored ? @"版本包校验失败，已选回原实例。" : @"版本包缺失、损坏或与当前核心不兼容。请重新下载对应版本包。"];
@@ -8544,6 +8568,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     NCLRGameLoading *loading = [NCLRGameLoading new];
     loading.gameIdentity = identity;
     loading.runtimePath = runtimePath;
+    loading.runtimeContract = runtimeContract;
+    loading.runtimeProtocol = runtimeProtocol;
     __weak typeof(self) weakHome = self;
     loading.didReturn = ^{
         NCLRHomeController *home = weakHome;

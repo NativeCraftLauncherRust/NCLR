@@ -1,6 +1,6 @@
 
 #[unsafe(no_mangle)]
-pub extern "C" fn RUN_BASELINE_abi() -> u32 { 18 } // Host capability level, package schemas remain 12..14.
+pub extern "C" fn RUN_BASELINE_abi() -> u32 { 19 } // Host capability level, package schemas remain 12..14.
 
 #[unsafe(no_mangle)]
 pub extern "C" fn RUN_BASELINE(resources: *const c_char, home: *const c_char, pack: *const c_char) -> i32 {
@@ -10,9 +10,32 @@ pub extern "C" fn RUN_BASELINE(resources: *const c_char, home: *const c_char, pa
 #[unsafe(no_mangle)]
 pub extern "C" fn RUN_BASELINE_selected(resources: *const c_char, home: *const c_char, pack: *const c_char, selected: i32) -> i32 {
     use horizon_client::hunger::baseline_rules;
-    // Native packet codecs still belong to the pinned client.
+    // Keep unbound ABI 18 launches restricted to their original core.
     if selected != baseline_rules::native_protocol() { return 4; }
-    if RUN_BASELINE_load(pack, selected, false, None) != 0 { return 4; }
+    RUN_BASELINE_start(resources, home, pack, selected, None)
+}
+
+// The launcher passes the contract derived from the authenticated catalog.
+// Only the modern client has the reverse LAN adapter and both disk codecs.
+#[unsafe(no_mangle)]
+pub extern "C" fn RUN_BASELINE_verified(resources: *const c_char, home: *const c_char,
+    pack: *const c_char, selected: i32, metadata: *const c_char) -> i32 {
+    let native = horizon_client::hunger::baseline_rules::native_protocol();
+    if metadata.is_null() || !horizon_client::hunger::baseline_rules::verified_target(native, selected) {
+        return 4;
+    }
+    let bytes = unsafe { CStr::from_ptr(metadata) }.to_bytes();
+    if bytes.is_empty() || bytes.len() > 8192 { return 4; }
+    RUN_BASELINE_start(resources, home, pack, selected, Some(bytes))
+}
+
+#[allow(non_snake_case)]
+fn RUN_BASELINE_start(resources: *const c_char, home: *const c_char, pack: *const c_char,
+    selected: i32, metadata: Option<&[u8]>) -> i32 {
+    use horizon_client::hunger::baseline_rules;
+    if resources.is_null() || home.is_null() || RUN_BASELINE_load(pack, selected, false, metadata) != 0 {
+        return 4;
+    }
     let status = horizon_ios_run(resources, home);
     baseline_rules::clear();
     horizon_mod_wasm::dynamic_api::clear();

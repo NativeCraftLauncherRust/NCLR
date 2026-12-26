@@ -205,6 +205,10 @@ pub fn game_identity() -> (i32, &'static str) {
     }
 }
 
+pub fn verified_target(native: i32, selected: i32) -> bool {
+    selected == native || (native == 779 && selected == 777)
+}
+
 pub fn protocol_name(protocol: i32) -> Option<&'static str> {
     let (active, name) = game_identity();
     (protocol == active).then_some(name)
@@ -254,7 +258,14 @@ struct CatalogApi {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CatalogContract {
+    #[serde(default)]
+    sha256: Option<String>,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default)]
+    protocol: Option<i32>,
     apis: Vec<CatalogApi>,
     requires: Vec<String>,
 }
@@ -304,8 +315,35 @@ pub fn load_selected<F>(
 where
     F: Fn([f64; 5]) -> f64 + Send + Sync + 'static,
 {
+    // Read once so promotion or replacement cannot change the bytes after validation.
+    use sha2::{Digest, Sha256};
+    const LIMIT: u64 = 64 * 1024 * 1024;
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let info = file.metadata().map_err(|e| e.to_string())?;
+    if !info.is_file() || !(1..=LIMIT).contains(&info.len()) {
+        return Err("invalid engine package size".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(info.len() + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 != info.len() {
+        return Err("engine changed while loading".into());
+    }
+    if let Some(raw) = metadata {
+        let contract: CatalogContract = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
+        match (contract.sha256.as_deref(), contract.size, contract.protocol) {
+            (Some(hash), Some(size), Some(protocol)) => {
+                if protocol != selected {
+                    return Err("engine protocol does not match signed release".into());
+                }
+                if size != info.len() || hash != format!("{:x}", Sha256::digest(&bytes)) {
+                    return Err("engine does not match signed release".into());
+                }
+            }
+            (None, None, None) if preflight => {} // ABI 18 catalog preflight
+            _ => return Err("incomplete signed release binding".into()),
+        }
+    }
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
     // Engine packages use .nclr. Keep .hmod accepted only for pre-migration
     // caches and old release objects so existing installations can recover.
     let typed = path.ends_with("runtime-v14.nclr");
