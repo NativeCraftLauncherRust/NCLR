@@ -38,6 +38,22 @@ pub fn install<F>(
 where
     F: Fn([f64; 5]) -> f64 + Send + Sync + 'static,
 {
+    install_selected(horizon_protocol::PROTOCOL_VERSION, path, load, register, dispatch, load_food)
+}
+
+/// The caller supplies the selected protocol independently of the package.
+/// Switching the baseline does not switch the native network transport.
+pub fn install_selected<F>(
+    selected: i32,
+    path: &std::path::Path,
+    load: impl FnOnce(&[u8]) -> Result<F, String>,
+    register: impl FnOnce(Vec<(String, u16, u16, String)>, &[u8]) -> Result<(), String>,
+    dispatch: Dispatch,
+    load_food: impl FnOnce(&[u8]) -> Result<Food, String>,
+) -> Result<(), String>
+where
+    F: Fn([f64; 5]) -> f64 + Send + Sync + 'static,
+{
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
     // Engine packages use .nclr. Keep .hmod accepted only for pre-migration
@@ -63,7 +79,7 @@ where
     };
     let rules: Rules =
         serde_json::from_slice(&read("nclr-engine.json")?).map_err(|e| e.to_string())?;
-    let expected = match horizon_protocol::PROTOCOL_VERSION {
+    let expected = match selected {
         777 => (
             "26.3",
             "e40ca94eb0d16d2bc2aaf7ea8220b68eebc84ef87aa7255dbff8b7a371b9168f",
@@ -90,7 +106,7 @@ where
                 .any(|row| !matches!(row.3.as_str(), "" | "heal" | "exhaustion"))
         || rules.core != expected.0
         || rules.profile_sha256 != expected.1
-        || rules.protocol != horizon_protocol::PROTOCOL_VERSION
+        || rules.protocol != selected
         || rules.mod_abi != 1
         || !(1..=12000).contains(&rules.heal_ticks)
         || !(1..=12000).contains(&rules.food_ticks)

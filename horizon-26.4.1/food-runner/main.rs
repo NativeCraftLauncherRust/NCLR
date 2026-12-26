@@ -9,14 +9,15 @@ mod runtime {
 }
 
 extern crate self as horizon_protocol;
-pub const PROTOCOL_VERSION: i32 = if cfg!(feature = "legacy") { 777 } else { 779 };
+pub const PROTOCOL_VERSION: i32 = 779;
 #[path = "../baseline_rules.rs"]
 mod baseline_rules;
 #[path = "../pack_logic.rs"]
 mod pack_logic;
 
-fn install(path: &std::path::Path) -> Result<(), String> {
-    baseline_rules::install(
+fn install(protocol: i32, path: &std::path::Path) -> Result<(), String> {
+    baseline_rules::install_selected(
+        protocol,
         path,
         |bytes| {
             let logic = pack_logic::Logic::load(bytes, &["regeneration".into()])?;
@@ -35,13 +36,19 @@ fn main() {
     if let Some(dir) = std::env::args_os().nth(2) {
         let dir = std::path::PathBuf::from(dir);
         let step = || baseline_rules::food_step((20, 5., 6., 0, 20, 18), 2);
-        assert!(install(&dir.join("wrong.nclr")).is_err());
-        for name in ["new.nclr", "old.nclr", "new.nclr"] {
-            install(&dir.join(name)).unwrap();
-            assert!(install(&dir.join("old.nclr")).is_err());
-            assert_eq!(step(), (name == "new.nclr").then_some((20, 4., 2., 0, 0.)));
-            baseline_rules::clear();
-            assert_eq!(step(), None);
+        for (version, protocol) in [("26.3", 777), ("26.4.1", 779), ("26.3", 777)] {
+            let dir = dir.join(version);
+            assert!(install(protocol, &dir.join("wrong.nclr")).is_err());
+            assert!(install(0, &dir.join("new.nclr")).is_err());
+            for name in ["new.nclr", "old.nclr", "new.nclr"] {
+                install(protocol, &dir.join(name)).unwrap();
+                let other = if protocol == 777 { 779 } else { 777 };
+                assert!(install(other, &dir.join("wrong.nclr")).is_err());
+                assert_eq!(step(), (name == "new.nclr").then_some((20, 4., 2., 0, 0.)));
+                baseline_rules::clear();
+                assert_eq!(step(), None);
+            }
+            println!("PASS {version} protocol {protocol}");
         }
         println!("PASS baseline reload and isolation");
     }
