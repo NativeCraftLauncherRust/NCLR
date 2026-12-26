@@ -202,7 +202,7 @@ fn prepare_mobile_mods(
 
 // Consult the live host too: a directory scan alone cannot see a guest
 // that was deleted after launch but still owns registered callbacks.
-fn mobile_session_can_resume(startup: &horizon_client::entry::Startup) -> bool {
+fn mobile_session_can_resume(home: &std::path::Path) -> bool {
     use horizon_client::save::level_mods;
     use horizon_mod_package::{mod_list, selection};
     if !level_mods::loaded().is_some_and(|mods| mods.is_empty())
@@ -211,15 +211,14 @@ fn mobile_session_can_resume(startup: &horizon_client::entry::Startup) -> bool {
     {
         return false;
     }
-    let context = &startup.launch().context;
     // A malformed or unreadable mod list must not silently disable a required guest.
-    let settings = match std::fs::read_to_string(context.game_dir.join(mod_list::FILE)) {
+    let settings = match std::fs::read_to_string(home.join(mod_list::FILE)) {
         Ok(text) => mod_list::ModList::parse(&text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => mod_list::ModList::default(),
         Err(_) => return false,
     };
     if !settings.enabled.is_empty() { return false; }
-    context.dev_mods.is_empty() && selection::content_packages(
-        &context.game_dir, &settings.enabled, &context.dev_mods,
+    selection::content_packages(
+        home, &settings.enabled, &[],
     ).next().is_none()
 }

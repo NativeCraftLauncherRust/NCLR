@@ -9,22 +9,26 @@ with tempfile.TemporaryDirectory(dir=root.parents[3]) as tmp:
     path = Path(tmp)/"restart.rs"
     path.write_text("""
 mod game { pub type Options = i32; }
-pub struct Startup { options: game::Options }
+pub struct Startup { options: game::Options, context: Context }
+struct Context { game_dir: std::path::PathBuf, dev_mods: Vec<String> }
+impl Startup { fn launch(&self) -> &Self { self } }
 """ + machine + Path(__file__).with_name("resume_bridge.rs").read_text().replace('#[cfg(target_os = "ios")]', '') + """
 use std::ffi::{CStr, CString, c_char};
 mod horizon_client {
     pub mod entry {
         pub use crate::ios_launcher;
         pub fn prepare_ios(_: std::path::PathBuf, _: std::path::PathBuf) -> Result<crate::Startup, ()> {
-            Ok(crate::Startup { options: 779 })
+            Ok(crate::Startup { options: 779, context: crate::Context { game_dir: std::env::current_dir().unwrap(), dev_mods: vec![] } })
         }
     }
 }
 static MODS: AtomicI32 = AtomicI32::new(0);
-fn mobile_session_can_resume(_: &Startup) -> bool { MODS.load(Ordering::Acquire) == 0 }
+fn mobile_session_can_resume(_: &std::path::Path) -> bool { MODS.load(Ordering::Acquire) == 0 }
+static STAGES: AtomicI32 = AtomicI32::new(0);
 struct ParkedPack;
 impl ParkedPack {
     fn stage(_: *const c_char, wire: i32, contract: &[u8]) -> Result<Self, ()> {
+        STAGES.fetch_add(1, Ordering::Relaxed);
         if wire == 779 && contract == b"valid" { Ok(Self) } else { Err(()) }
     }
     fn commit(self) { ACTIVE.store(779, Ordering::Release); }
@@ -59,6 +63,7 @@ fn main() {
     assert!(wait_in_launcher(&mut Renderer(false)));
     MODS.store(1, Ordering::Release);
     assert!(!submit() && parked() && restart_inputs().is_none());
+    assert_eq!(STAGES.load(Ordering::Relaxed), 0);
     MODS.store(0, Ordering::Release);
     assert!(submit() && !submit());
     assert_eq!(nclr_run_baseline_264_resume_status(), 0);

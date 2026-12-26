@@ -18,10 +18,12 @@ pub extern "C" fn nclr_run_baseline_264_resume(resources: *const c_char, home: *
         home.canonicalize().ok() != Some(cwd) {
         return 4;
     }
+    // Reject incompatible guests before touching active callbacks or the network generation.
+    if !mobile_session_can_resume(&home) { return 4; }
     let bytes = unsafe { CStr::from_ptr(metadata) }.to_bytes();
     let Ok(guard) = ParkedPack::stage(pack, selected, bytes) else { return 4 };
     let Ok(startup) = prepare_ios(root.clone(), home) else { return 2 };
-    if !mobile_session_can_resume(&startup) { return 4; }
+    if !startup.launch().context.dev_mods.is_empty() || !mobile_session_can_resume(&startup.launch().context.game_dir) { return 4; }
     if ios_launcher::resume_pack(startup, root, Box::new(move || guard.commit())) { 0 } else { 4 }
 }
 
