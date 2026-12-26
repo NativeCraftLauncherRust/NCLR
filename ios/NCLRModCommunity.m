@@ -731,11 +731,13 @@ static UITableViewCell *CommunityCell(NSString *title, NSString *detail, BOOL ac
     if (row.section == 0) {
         NSNumber *revision = self.catalog[@"revision"];
         NSArray *warnings = self.catalog[@"warnings"];
+        NSArray *registryIssues = self.catalog[@"registryIssues"];
         NSMutableArray *lines = [NSMutableArray array];
         if (self.status.length) [lines addObject:self.status];
         if (revision) [lines addObject:[NSString stringWithFormat:@"已验证修订 %@ · Minecraft %@ · API %@",
             revision, self.catalog[@"game"], self.catalog[@"api"]]];
         if (warnings.count) [lines addObject:[NSString stringWithFormat:@"%lu 个本地模组版本已撤销。", (unsigned long)warnings.count]];
+        if (registryIssues.count) [lines addObject:[NSString stringWithFormat:@"%lu 个注册表条目已隔离，不影响其他模组。", (unsigned long)registryIssues.count]];
         if (!self.items.count && !self.updating && revision) [lines addObject:@"没有符合条件的项目。可以清除筛选或更改搜索词。"];
         return CommunityCell(@"NCLR Mods", [lines componentsJoinedByString:@"\n"], NO);
     }
