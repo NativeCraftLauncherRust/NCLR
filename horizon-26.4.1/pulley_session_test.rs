@@ -1,0 +1,93 @@
+// Run in a separate test process because the production report is process-wide.
+#[test]
+#[ignore = "run alone with release-verifier and --ignored"]
+fn nclr_pulley_session() {
+    crate::test_stack::on_guest_stack(|| {
+        fn guest_for(version: u32) -> WasmMod {
+            module(&format!("i32.const 512 i32.const {version} i32.store i64.const 2199023255556"))
+        }
+        fn publish(guest: &WasmMod, version: u32) {
+            let manifest = horizon_mod_package::Manifest::parse(&format!(
+                "id='test'\nname='Test'\nversion='{version}'\napi='0.2'\nside='client'\ncapabilities=['registries']"
+            )).unwrap();
+            crate::publish_report(crate::SessionReport {
+                modules: vec![(manifest, guest.clone())],
+                ..Default::default()
+            });
+        }
+        let mut active = guest_for(777);
+        publish(&active, 777);
+        for (old, next) in [(777, 779), (779, 777)] {
+            assert_eq!(call(&active), Some(old));
+            let cancelled = guest_for(next);
+            let pending = crate::PendingGuests(vec![cancelled.clone()]);
+            assert_eq!(call(&cancelled), Some(next));
+            drop(pending);
+            assert!(cancelled.is_stopped());
+            assert_eq!(call(&cancelled), None);
+            assert_eq!(call(&active), Some(old));
+            let replacement = guest_for(next);
+            let pending = crate::PendingGuests(vec![replacement.clone()]);
+            publish(&replacement, next);
+            drop(pending);
+            assert!(active.is_stopped());
+            assert_eq!(call(&active), None);
+            assert_eq!(call(&replacement), Some(next));
+            active = replacement;
+        }
+        crate::publish_report(Default::default());
+        assert_eq!(call(&active), None);
+    });
+}
+
+#[cfg(feature = "release-verifier")]
+#[test]
+#[ignore = "requires the NCLR ABI1 fixture directory"]
+fn nclr_pulley_session_legacy_guests() {
+    crate::test_stack::on_guest_stack(|| {
+        let root = std::path::PathBuf::from(std::env::var_os("NCLR_FIXTURE_ROOT").unwrap());
+        let mut inventory = crate::standard_library::Inventory::read(
+            &root.join("ios/wasm-std"), &root.join("ios/horizon-wasm-std.wasm"));
+        let mut previous: Option<WasmMod> = None;
+        for version in ["0.1.0", "0.2.0", "0.1.0"] {
+            let path = root.join(format!("fixtures/compat/nclr_legacy_listener-{version}-87f37a.hmod"));
+            let package = horizon_mod_package::Package::read(&path).unwrap();
+            let module = package.wasm(&path).unwrap();
+            let manifest = package.manifest;
+            assert_eq!(manifest.version, version);
+            let info = mod_api::PackageInfo::new(
+                manifest.id.clone(), manifest.version.clone(), mod_api::PackageKind::Code,
+                manifest.side, vec![manifest.id.clone()], Vec::new());
+            let loaded = inventory.load_packages(vec![crate::WasmPackage { manifest, module }]);
+            assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
+            assert_eq!(loaded.modules.len(), 1);
+            let staged = loaded.pending_guests();
+            loaded.initialize(&[info]).unwrap();
+            assert!(loaded.stopped_modules().is_empty());
+            if let Some(old) = &previous { assert!(!old.is_stopped()); }
+            loaded.publish();
+            drop(staged);
+            if let Some(old) = previous.take() { assert!(old.is_stopped()); }
+            let report = crate::current_report();
+            assert_eq!(report.modules[0].0.version, version);
+            assert!(!report.modules[0].1.is_stopped());
+            if version == "0.1.0" {
+                use mod_api::Hooks as _;
+                let host = mod_api::testing::FakeHost::new();
+                let mut title = mod_api::Text::literal("session");
+                let mut description = None;
+                let mut event = mod_api::ToastAddEvent {
+                    kind: mod_api::ToastKind::Mod,
+                    title: &mut title,
+                    description: &mut description,
+                    cancelled: false,
+                };
+                assert_eq!(report.modules[0].1.toast_add(&host, &mut event), mod_api::Flow::Cancel);
+                assert!(event.title.plain().contains("NCLR87-TOAST"));
+            }
+            previous = Some(loaded.modules[0].clone());
+        }
+        crate::publish_report(Default::default());
+        assert!(previous.unwrap().is_stopped());
+    });
+}

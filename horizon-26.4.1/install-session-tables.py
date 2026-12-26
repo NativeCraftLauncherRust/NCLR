@@ -2,7 +2,7 @@
 import hashlib
 from pathlib import Path
 
-PINS = {'runtime.rs': ('4044b8deb2642ed8b49b75d31bb3e562f7a712cd19b0d0d597d5f695c06e1936', 'ffbc4b84bacf71c60b65d89c7a340d9144df763b5b7e1aaa5f4e41a7cefd16ca'), 'parts/shared.rs': ('a844be1b09a813f8af828a7eb82a642d4803545d98292de8a4b453f9096397d8', '3490866dc7a5f8c9f8078f0c5adbabeffca5d84a75cbe61fdafd925484211a67'), 'parts/registration_access.rs': ('c0c0a1e798ff679a759901d509264b206b1c715d67b3a6ac01199554bfd52b78', '81e29d65e58cd906bbcb0e93e5be6cf8532ccb065bf8a8b6d86747b66ea5a55b')}
+PINS = {'runtime.rs': ('4044b8deb2642ed8b49b75d31bb3e562f7a712cd19b0d0d597d5f695c06e1936', '6ffdf0e3946f64725e02dc3a2ace33cae9c9ebce16e285630d08f4f9949e3e2b'), 'parts/shared.rs': ('a844be1b09a813f8af828a7eb82a642d4803545d98292de8a4b453f9096397d8', '3490866dc7a5f8c9f8078f0c5adbabeffca5d84a75cbe61fdafd925484211a67'), 'parts/registration_access.rs': ('c0c0a1e798ff679a759901d509264b206b1c715d67b3a6ac01199554bfd52b78', '81e29d65e58cd906bbcb0e93e5be6cf8532ccb065bf8a8b6d86747b66ea5a55b')}
 
 def install(vocab):
     for name, (before, after) in PINS.items():

@@ -1,7 +1,7 @@
 mod parts {
     pub struct Installed(pub u32);
 }
-pub enum HookId { ClientTickPost, ClientTickPre, HudStatusLayout, Register }
+pub enum HookId { ClientTickPost, ClientTickPre, HudStatusLayout, ToastAdd, PlaySound, Register }
 pub struct Hooks(&'static [Option<HookId>]);
 impl Hooks { fn subscribed(&self) -> &[Option<HookId>] { self.0 } }
 pub struct ModEntry { wasm: bool, hooks: Hooks }
@@ -38,7 +38,7 @@ fn staged_tables_are_private_until_commit() {
     install(779);
     drop(cancelled);
     assert_eq!(pair(), (777, 777));
-    let guest = || vec![ModEntry { wasm: true, hooks: Hooks(&[Some(HookId::ClientTickPost)]) }];
+    let guest = || vec![ModEntry { wasm: true, hooks: Hooks(&[Some(HookId::ToastAdd), Some(HookId::PlaySound)]) }];
     assert!(ParkedModSwitch::callbacks(vec![ModEntry {
         wasm: true, hooks: Hooks(&[Some(HookId::Register)])
     }]).is_none());
