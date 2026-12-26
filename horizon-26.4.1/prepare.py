@@ -102,6 +102,7 @@ if __name__=='__main__':
     run(h,'git','apply',str(HERE/'runtime-v11.patch'))
     run(h,'git','apply',str(HERE/'saved-tick-aliases.patch'))
     run(h,'git','apply',str(HERE/'nbt-transform.patch'))
+    run(h,'git','apply',str(HERE/'wasm-protocol.patch'))
     shutil.copyfile(HERE/'pack_logic.rs',h/'crates/horizon-mod-wasm/src/pack_logic.rs')
     shutil.copyfile(HERE/'pack_device.rs',h/'crates/horizon-world/src/worldgen/pack_device.rs')
     shutil.copyfile(HERE/'pack_programs.rs',h/'crates/horizon-world/src/worldgen/pack_programs.rs')
