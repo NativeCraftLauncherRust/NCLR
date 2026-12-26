@@ -440,6 +440,7 @@ pub(super) fn restart_inventory(options: &mut super::Options, root: &Path, setti
     shutil.copyfile(HERE / "parked_restart.rs", client / "parked_restart.rs")
     entry.write_bytes(src.encode())
     loading.write_bytes(body.encode())
+    runpy.run_path(str(HERE / "install-session-overlay.py"))["install"](client)
 
 
 def install(root, core):
