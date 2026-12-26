@@ -189,16 +189,16 @@ fn registry_file_names_accept_unicode_but_not_paths() {
     let mut client = Client::open(settings(&temp)).unwrap();
     let mut entry = project(CONTENT, &bytes);
     entry["versions"][0]["file"]["name"] = json!("../最终之剑.hmod");
-    assert!(
-        client
-            .accept(snapshot(1, vec![entry], vec![]))
-            .unwrap_err()
-            .contains("invalid metadata")
-    );
+    client.accept(snapshot(1, vec![entry], vec![])).unwrap();
+    assert!(client.snapshot.as_ref().unwrap().projects.is_empty());
+    assert_eq!(client.snapshot.as_ref().unwrap().quarantined.len(), 1);
+    assert!(client.snapshot.as_ref().unwrap().quarantined[0]
+        .reason
+        .contains("file.name"));
 }
 
 #[test]
-fn registry_accepts_large_packages_up_to_64_mib_and_rejects_over_limit() {
+fn registry_accepts_large_packages_up_to_limit_and_isolates_oversized() {
     let bytes = package::test_archive(CONTENT);
     let mut entry = project(CONTENT, &bytes);
 
@@ -218,15 +218,88 @@ fn registry_accepts_large_packages_up_to_64_mib_and_rejects_over_limit() {
         .unwrap();
     assert_eq!(boundary.snapshot.as_ref().unwrap().revision, 1);
 
-    // One byte over the cap keeps the last valid snapshot.
+    // One byte over the cap quarantines only that release and still accepts
+    // the newer signed revision.
     entry["versions"][0]["file"]["size"] = json!(registry::MAX_PACKAGE + 1);
-    assert!(
-        boundary
-            .accept(snapshot(2, vec![entry], vec![]))
-            .unwrap_err()
-            .contains("file.size=67108865 bytes, expected 1..=67108864")
-    );
-    assert_eq!(boundary.snapshot.as_ref().unwrap().revision, 1);
+    boundary
+        .accept(snapshot(2, vec![entry], vec![]))
+        .unwrap();
+    let snapshot = boundary.snapshot.as_ref().unwrap();
+    assert_eq!(snapshot.revision, 2);
+    assert!(snapshot.projects.is_empty());
+    assert!(snapshot.quarantined[0]
+        .reason
+        .contains("file.size=67108865"));
+}
+
+#[test]
+fn one_bad_release_does_not_block_other_projects() {
+    let bytes = package::test_archive(CONTENT);
+    let mut good = project(CONTENT, &bytes);
+    good["id"] = json!("good-controls");
+    good["internalId"] = json!("good_controller");
+    good["versions"][0]["file"]["id"] = json!("good-file");
+    good["versions"][0]["file"]["url"] = json!("https://nclauncher.top/files/good-file");
+
+    let mut bad = project(CONTENT, &bytes);
+    bad["id"] = json!("bad-controls");
+    bad["internalId"] = json!("bad_controller");
+    bad["versions"][0]["file"]["id"] = json!("bad-file");
+    bad["versions"][0]["file"]["url"] = json!("https://nclauncher.top/files/bad-file");
+    bad["versions"][0]["file"]["name"] = json!("tacz(7).hmod");
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut client = Client::open(settings(&temp)).unwrap();
+    client
+        .accept(snapshot(1, vec![good, bad], vec![]))
+        .unwrap();
+    let snapshot = client.snapshot.as_ref().unwrap();
+    assert_eq!(snapshot.projects.len(), 1);
+    assert_eq!(snapshot.projects[0].id, "good-controls");
+    assert!(snapshot.quarantined.iter().any(|entry| {
+        entry.project_id == "bad-controls" && entry.reason.contains("file.name")
+    }));
+}
+
+#[test]
+fn replaced_release_is_isolated_without_blocking_other_projects() {
+    let bytes = package::test_archive(CONTENT);
+    let stable = || {
+        let mut entry = project(CONTENT, &bytes);
+        entry["id"] = json!("stable-controls");
+        entry["internalId"] = json!("stable_controller");
+        entry["versions"][0]["file"]["id"] = json!("stable-file");
+        entry["versions"][0]["file"]["url"] = json!("https://nclauncher.top/files/stable-file");
+        entry
+    };
+    let other = || {
+        let mut entry = project(CONTENT, &bytes);
+        entry["id"] = json!("other-controls");
+        entry["internalId"] = json!("other_controller");
+        entry["versions"][0]["file"]["id"] = json!("other-file");
+        entry["versions"][0]["file"]["url"] = json!("https://nclauncher.top/files/other-file");
+        entry
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let mut client = Client::open(settings(&temp)).unwrap();
+    client
+        .accept(snapshot(1, vec![stable(), other()], vec![]))
+        .unwrap();
+
+    let mut replaced = stable();
+    replaced["versions"][0]["file"]["sha256"] = json!("b".repeat(64));
+    client
+        .accept(snapshot(2, vec![replaced, other()], vec![]))
+        .unwrap();
+    let snapshot = client.snapshot.as_ref().unwrap();
+    assert_eq!(snapshot.projects.len(), 1);
+    assert_eq!(snapshot.projects[0].id, "other-controls");
+    assert!(snapshot.quarantined.iter().any(|entry| {
+        entry.project_id == "stable-controls"
+            && entry.version.as_deref() == Some("1.0.0")
+            && entry.reason.contains("removed or replaced")
+    }));
 }
 
 #[test]

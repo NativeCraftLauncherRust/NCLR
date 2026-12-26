@@ -2,6 +2,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::signature::{ED25519, UnparsedPublicKey};
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use url::{Host, Url};
@@ -92,11 +93,11 @@ pub struct Wire {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Catalog {
+struct RawCatalog {
     schema_version: u32,
     revision: u64,
-    categories: Vec<Category>,
-    mods: Vec<Project>,
+    categories: Vec<Value>,
+    mods: Vec<Value>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -258,8 +259,35 @@ pub struct Snapshot {
     pub categories: Vec<Category>,
     pub projects: Vec<Project>,
     pub revoked: Vec<Revocation>,
+    pub quarantined: Vec<Quarantine>,
     positions: HashMap<String, usize>,
+    history: History,
     digest: [u8; 32],
+}
+
+/// One malformed catalog entry that was isolated without discarding the rest
+/// of the signed snapshot.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Quarantine {
+    pub project_id: String,
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    pub reason: String,
+}
+
+#[derive(Clone)]
+struct Fingerprint {
+    sha256: String,
+    size: u64,
+    file_id: String,
+}
+
+#[derive(Clone, Default)]
+struct History {
+    projects: HashMap<String, String>,
+    releases: HashMap<(String, String), Fingerprint>,
 }
 
 impl Trust {
@@ -301,7 +329,7 @@ impl Trust {
         let (root, digest) = self.verify_root(&wire.envelope, previous)?;
         root.catalog_json.verify(&wire.catalog)?;
         root.revocations.verify(&wire.revocations)?;
-        let catalog: Catalog = serde_json::from_str(&wire.catalog).map_err(message)?;
+        let catalog: RawCatalog = serde_json::from_str(&wire.catalog).map_err(message)?;
         let revocations: Revocations = serde_json::from_str(&wire.revocations).map_err(message)?;
         if catalog.schema_version != root.schema_version
             || catalog.revision != root.revision
@@ -309,7 +337,7 @@ impl Trust {
         {
             return Err("Registry artifact schema or revision mismatch.".into());
         }
-        validate_catalog(&catalog, &root.mods, root.schema_version, &self.root_url)?;
+        let checked = validate_catalog(catalog, &root.mods, root.schema_version, &self.root_url);
         let mut revoked = HashSet::new();
         for item in &revocations.revocations {
             if !project_id(&item.project_id)
@@ -335,38 +363,101 @@ impl Trust {
             if previous.revoked.iter().any(|item| !current.contains(item)) {
                 return Err("The Registry removed or changed an existing revocation.".into());
             }
-            let current: HashMap<_, _> = catalog
-                .mods
-                .iter()
-                .map(|project| (project.id.as_str(), project))
-                .collect();
-            for old in &previous.projects {
-                let project = current
-                    .get(old.id.as_str())
-                    .ok_or_else(|| format!("The Registry removed published project {}.", old.id))?;
-                if project.internal_id != old.internal_id {
-                    return Err(format!(
-                        "The Registry changed the internal ID of {}.",
-                        project.id
-                    ));
-                }
-                for prior in &old.versions {
-                    let unchanged = project.release(&prior.version).is_some_and(|release| {
-                        prior.file.sha256 == release.file.sha256
-                            && prior.file.size == release.file.size
-                            && prior.file.id == release.file.id
+        }
+        let old_history = previous.map(|snapshot| &snapshot.history);
+        let mut history = old_history.cloned().unwrap_or_default();
+        let mut quarantined = checked.quarantined;
+        let mut projects = Vec::new();
+        let mut present = HashSet::new();
+        let mut seen_releases = HashSet::new();
+        for mut project in checked.projects {
+            present.insert(project.id.clone());
+            for release in &project.versions {
+                seen_releases.insert((project.id.clone(), release.version.clone()));
+            }
+            if let Some(prior) = old_history.and_then(|history| history.projects.get(&project.id)) {
+                if prior != &project.internal_id {
+                    quarantined.push(Quarantine {
+                        project_id: project.id.clone(),
+                        name: Some(project.name.clone()),
+                        version: None,
+                        reason: format!("The Registry changed the internal ID of {}.", project.id),
                     });
-                    if !unchanged {
-                        return Err(format!(
+                    continue;
+                }
+            }
+            let had_versions = !project.versions.is_empty();
+            project.versions.retain(|release| {
+                let key = (project.id.clone(), release.version.clone());
+                let replaced = old_history
+                    .and_then(|history| history.releases.get(&key))
+                    .is_some_and(|prior| {
+                        prior.sha256 != release.file.sha256
+                            || prior.size != release.file.size
+                            || prior.file_id != release.file.id
+                    });
+                if replaced {
+                    quarantined.push(Quarantine {
+                        project_id: project.id.clone(),
+                        name: Some(project.name.clone()),
+                        version: Some(release.version.clone()),
+                        reason: format!(
                             "The Registry removed or replaced {} {}.",
-                            project.id, prior.version
-                        ));
-                    }
+                            project.id, release.version
+                        ),
+                    });
+                }
+                !replaced
+            });
+            if had_versions && project.versions.is_empty() {
+                continue;
+            }
+            history
+                .projects
+                .entry(project.id.clone())
+                .or_insert_with(|| project.internal_id.clone());
+            for release in &project.versions {
+                history
+                    .releases
+                    .entry((project.id.clone(), release.version.clone()))
+                    .or_insert_with(|| Fingerprint {
+                        sha256: release.file.sha256.clone(),
+                        size: release.file.size,
+                        file_id: release.file.id.clone(),
+                    });
+            }
+            projects.push(project);
+        }
+        if let Some(previous) = old_history {
+            for id in previous.releases.keys() {
+                if !seen_releases.contains(id)
+                    && !quarantined.iter().any(|entry| {
+                        entry.project_id == id.0 && entry.version.as_deref() == Some(id.1.as_str())
+                    })
+                {
+                    quarantined.push(Quarantine {
+                        project_id: id.0.clone(),
+                        name: projects
+                            .iter()
+                            .find(|project| project.id == id.0)
+                            .map(|project| project.name.clone()),
+                        version: Some(id.1.clone()),
+                        reason: format!("The Registry is missing {} {}.", id.0, id.1),
+                    });
+                }
+            }
+            for (id, _) in &previous.projects {
+                if !present.contains(id) {
+                    quarantined.push(Quarantine {
+                        project_id: id.clone(),
+                        name: None,
+                        version: None,
+                        reason: format!("The Registry is missing {id}."),
+                    });
                 }
             }
         }
-        let positions = catalog
-            .mods
+        let positions = projects
             .iter()
             .enumerate()
             .map(|(index, project)| (project.id.clone(), index))
@@ -375,10 +466,12 @@ impl Trust {
             schema_version: root.schema_version,
             revision: root.revision,
             generated_at: root.generated_at,
-            categories: catalog.categories,
-            projects: catalog.mods,
+            categories: checked.categories,
+            projects,
             revoked: revocations.revocations,
+            quarantined,
             positions,
+            history,
             digest,
         })
     }
@@ -459,120 +552,245 @@ impl Project {
     }
 }
 
+struct ValidatedCatalog {
+    categories: Vec<Category>,
+    projects: Vec<Project>,
+    quarantined: Vec<Quarantine>,
+}
+
+fn invalid_release(
+    release: &Release,
+    schema_version: u32,
+    root_url: &Url,
+    duplicate_version: bool,
+    duplicate_file: bool,
+) -> Option<String> {
+    let asset = &release.file;
+    let detail = if !valid_version(&release.version) {
+        Some("version".to_owned())
+    } else if duplicate_version {
+        Some("duplicate version".to_owned())
+    } else if duplicate_file {
+        Some("duplicate file.id".to_owned())
+    } else if !(1..=MAX_PACKAGE).contains(&asset.size) {
+        Some(format!(
+            "file.size={} bytes, expected 1..={MAX_PACKAGE}",
+            asset.size
+        ))
+    } else if !hex(&asset.sha256, 64) {
+        Some("file.sha256".to_owned())
+    } else if !safe_file_name(&asset.name) {
+        Some("file.name".to_owned())
+    } else if !trusted_asset_url(&asset.url, &asset.id, schema_version, root_url) {
+        Some("file.url".to_owned())
+    } else if asset.mirrors.len() > 8 {
+        Some("file.mirrors count".to_owned())
+    } else if asset
+        .mirrors
+        .iter()
+        .any(|m| m.sha256 != asset.sha256 || https(&m.url).is_none())
+    {
+        Some("file.mirrors".to_owned())
+    } else if release.wasm.as_ref().is_some_and(|wasm| {
+        !hex(&wasm.sha512, 128)
+            || wasm.toolchain.is_empty()
+            || !matches!(wasm.side.as_str(), "client" | "server" | "both")
+            || wasm
+                .linked
+                .iter()
+                .any(|(id, hash)| !internal_id(id) || !hex(hash, 128))
+    }) {
+        Some("wasm".to_owned())
+    } else if release
+        .dependencies
+        .iter()
+        .chain(&release.conflicts)
+        .any(|relation| {
+            let has_valid_target = match relation.project_id.as_deref() {
+                Some(id) => project_id(id),
+                None => schema_version == 2 && relation.internal_id.is_some(),
+            };
+            !has_valid_target
+                || relation
+                    .internal_id
+                    .as_deref()
+                    .is_some_and(|id| !internal_id(id))
+                || !valid_side(relation.side.as_deref())
+        })
+    {
+        Some("relation".to_owned())
+    } else {
+        None
+    };
+    detail
+}
+
 fn validate_catalog(
-    catalog: &Catalog,
+    catalog: RawCatalog,
     descriptors: &HashMap<String, Descriptor>,
     schema_version: u32,
     root_url: &Url,
-) -> Result<(), String> {
-    let mut ids = HashSet::new();
-    let mut internal = HashSet::new();
-    let mut files = HashSet::new();
-    let mut categories = HashSet::new();
-    if catalog
-        .categories
-        .iter()
-        .any(|c| !project_id(&c.id) || !categories.insert(&c.id))
-    {
-        return Err("The Registry has an invalid or duplicate category ID.".into());
-    }
-    for project in &catalog.mods {
-        if !project_id(&project.id)
-            || !internal_id(&project.internal_id)
-            || !ids.insert(&project.id)
-            || !internal.insert(&project.internal_id)
-            || !descriptors.contains_key(&project.id)
-        {
-            return Err("The Registry has an invalid, duplicate or unindexed project.".into());
+) -> ValidatedCatalog {
+    let mut quarantined = Vec::new();
+
+    // Parse and validate each entry independently. A bad release must not make
+    // the surrounding catalog unusable for unrelated projects.
+    let mut categories = Vec::new();
+    let mut category_counts: HashMap<String, usize> = HashMap::new();
+    for value in catalog.categories {
+        if let Ok(category) = serde_json::from_value::<Category>(value) {
+            if project_id(&category.id) {
+                *category_counts.entry(category.id.clone()).or_default() += 1;
+                categories.push(category);
+            }
         }
-        if project
+    }
+    categories.retain(|category| category_counts.get(&category.id) == Some(&1));
+    let known_categories: HashSet<&str> = categories.iter().map(|c| c.id.as_str()).collect();
+
+    struct ParsedProject {
+        raw_id: Option<String>,
+        raw_name: Option<String>,
+        project: Result<Project, String>,
+    }
+    let mut parsed = Vec::new();
+    let mut id_counts: HashMap<String, usize> = HashMap::new();
+    let mut internal_counts: HashMap<String, usize> = HashMap::new();
+    for value in catalog.mods {
+        let raw_id = value
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let raw_internal = value
+            .get("internalId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let raw_name = value
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if let Some(id) = &raw_id {
+            if project_id(id) {
+                *id_counts.entry(id.clone()).or_default() += 1;
+            }
+        }
+        if let Some(id) = &raw_internal {
+            if internal_id(id) {
+                *internal_counts.entry(id.clone()).or_default() += 1;
+            }
+        }
+        parsed.push(ParsedProject {
+            raw_id,
+            raw_name,
+            project: serde_json::from_value::<Project>(value).map_err(message),
+        });
+    }
+
+    // Duplicate version and asset IDs are ambiguous. Quarantine every involved
+    // release instead of guessing which one is authoritative.
+    let mut asset_counts: HashMap<String, usize> = HashMap::new();
+    let mut version_counts: Vec<HashMap<String, usize>> =
+        (0..parsed.len()).map(|_| HashMap::new()).collect();
+    for (index, item) in parsed.iter().enumerate() {
+        if let Ok(project) = &item.project {
+            for release in &project.versions {
+                *asset_counts.entry(release.file.id.clone()).or_default() += 1;
+                *version_counts[index]
+                    .entry(release.version.clone())
+                    .or_default() += 1;
+            }
+        }
+    }
+
+    let mut projects = Vec::new();
+    for (index, item) in parsed.into_iter().enumerate() {
+        let fallback_id = item.raw_id.clone().unwrap_or_else(|| "unknown".into());
+        let mut project = match item.project {
+            Ok(project) => project,
+            Err(_) => {
+                quarantined.push(Quarantine {
+                    project_id: fallback_id,
+                    name: item.raw_name,
+                    version: None,
+                    reason: "invalid project metadata".into(),
+                });
+                continue;
+            }
+        };
+        let issue = if !project_id(&project.id) {
+            Some("invalid project ID")
+        } else if !internal_id(&project.internal_id) {
+            Some("invalid internal ID")
+        } else if id_counts.get(&project.id) != Some(&1)
+            || internal_counts.get(&project.internal_id) != Some(&1)
+        {
+            Some("duplicate project ID")
+        } else if !descriptors.contains_key(&project.id) {
+            Some("unindexed project")
+        } else if project
             .category
-            .as_ref()
-            .is_some_and(|category| !categories.contains(category))
+            .as_deref()
+            .is_some_and(|category| !known_categories.contains(category))
             || project
                 .categories
                 .iter()
-                .any(|category| !categories.contains(category))
+                .any(|category| !known_categories.contains(category.as_str()))
         {
-            return Err("The Registry project references an unknown category.".into());
+            Some("unknown category")
+        } else {
+            None
+        };
+        if let Some(reason) = issue {
+            quarantined.push(Quarantine {
+                project_id: project.id,
+                name: Some(project.name),
+                version: None,
+                reason: reason.into(),
+            });
+            continue;
         }
-        let mut versions = HashSet::new();
-        for release in &project.versions {
-            let asset = &release.file;
-            let invalid = if !valid_version(&release.version) {
-                Some("version")
-            } else if !versions.insert(&release.version) {
-                Some("duplicate version")
-            } else if !files.insert(&asset.id) {
-                Some("duplicate file.id")
-            } else if !(1..=MAX_PACKAGE).contains(&asset.size) {
-                Some("file.size")
-            } else if !hex(&asset.sha256, 64) {
-                Some("file.sha256")
-            } else if !safe_file_name(&asset.name) {
-                Some("file.name")
-            } else if !trusted_asset_url(&asset.url, &asset.id, schema_version, root_url) {
-                Some("file.url")
-            } else if asset.mirrors.len() > 8 {
-                Some("file.mirrors count")
-            } else if asset
-                .mirrors
-                .iter()
-                .any(|m| m.sha256 != asset.sha256 || https(&m.url).is_none())
-            {
-                Some("file.mirrors")
-            } else if release.wasm.as_ref().is_some_and(|wasm| {
-                !hex(&wasm.sha512, 128)
-                    || wasm.toolchain.is_empty()
-                    || !matches!(wasm.side.as_str(), "client" | "server" | "both")
-                    || wasm
-                        .linked
-                        .iter()
-                        .any(|(id, hash)| !internal_id(id) || !hex(hash, 128))
-            }) {
-                Some("wasm")
+
+        let had_versions = !project.versions.is_empty();
+        let mut versions = Vec::new();
+        for release in std::mem::take(&mut project.versions) {
+            let duplicate_version = version_counts[index]
+                .get(&release.version)
+                .copied()
+                .unwrap_or(0)
+                > 1;
+            let duplicate_file = asset_counts
+                .get(&release.file.id)
+                .copied()
+                .unwrap_or(0)
+                > 1;
+            if let Some(detail) = invalid_release(
+                &release,
+                schema_version,
+                root_url,
+                duplicate_version,
+                duplicate_file,
+            ) {
+                quarantined.push(Quarantine {
+                    project_id: project.id.clone(),
+                    name: Some(project.name.clone()),
+                    version: Some(release.version),
+                    reason: format!("invalid metadata: {detail}"),
+                });
             } else {
-                None
-            };
-            if let Some(field) = invalid {
-                let detail = if field == "file.size" {
-                    format!("file.size={} bytes, expected 1..={MAX_PACKAGE}", asset.size)
-                } else {
-                    field.to_owned()
-                };
-                return Err(format!(
-                    "The Registry has invalid metadata for {} {}: {detail}.",
-                    project.id, release.version
-                ));
-            }
-            if release
-                .dependencies
-                .iter()
-                .chain(&release.conflicts)
-                .any(|relation| {
-                    let has_valid_target = match relation.project_id.as_deref() {
-                        Some(id) => project_id(id),
-                        None => schema_version == 2 && relation.internal_id.is_some(),
-                    };
-                    !has_valid_target
-                        || relation
-                            .internal_id
-                            .as_deref()
-                            .is_some_and(|id| !internal_id(id))
-                        || !valid_side(relation.side.as_deref())
-                })
-            {
-                return Err(format!(
-                    "The Registry has an invalid relation for {} {}.",
-                    project.id, release.version
-                ));
+                versions.push(release);
             }
         }
+        project.versions = versions;
+        if had_versions && project.versions.is_empty() {
+            continue;
+        }
+        projects.push(project);
     }
-    if descriptors.len() != ids.len() {
-        return Err("The Registry catalog and mod descriptors disagree.".into());
+    ValidatedCatalog {
+        categories,
+        projects,
+        quarantined,
     }
-    Ok(())
 }
 
 fn trusted_asset_url(value: &str, file_id: &str, schema_version: u32, root_url: &Url) -> bool {

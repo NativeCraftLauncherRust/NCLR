@@ -303,6 +303,7 @@ impl Client {
             "projects": results, "categories": snapshot.categories,
             "game": horizon_core::VANILLA_VERSION, "api": manifest::API,
             "hasMore": projects.len() > offset.saturating_add(PAGE_SIZE), "warnings": self.warnings(),
+            "registryIssues": snapshot.quarantined,
         })
     }
 
