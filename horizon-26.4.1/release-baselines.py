@@ -40,7 +40,7 @@ def package(core, *, food_guest=None):
     with ZipFile(buf, "w") as archive:
         entries = [("nclr-engine.json",json.dumps(data, sort_keys=True).encode()),("logic.wasm",logic())]
         if food_guest is not None:
-            if core != "26.4.1":
+            if core not in ("26.3", "26.4.1"):
                 raise ValueError("unsupported food core")
             entries.append(("food_guest.wasm", food_guest))
         for name, content in entries:

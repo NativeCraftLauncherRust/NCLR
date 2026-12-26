@@ -9,7 +9,7 @@ mod runtime {
 }
 
 extern crate self as horizon_protocol;
-pub const PROTOCOL_VERSION: i32 = 779;
+pub const PROTOCOL_VERSION: i32 = if cfg!(feature = "legacy") { 777 } else { 779 };
 #[path = "../baseline_rules.rs"]
 mod baseline_rules;
 #[path = "../pack_logic.rs"]

@@ -45,8 +45,7 @@ where
     let typed = path.ends_with("runtime-v14.nclr");
     let extended = typed || path.ends_with("runtime-v13.nclr") || path.ends_with("runtime-v13.hmod");
     let has_food = archive.by_name("food_guest.wasm").is_ok();
-    if (has_food && horizon_protocol::PROTOCOL_VERSION != 779)
-        || archive.len() != 2 + usize::from(extended) + usize::from(has_food) {
+    if archive.len() != 2 + usize::from(extended) + usize::from(has_food) {
         return Err("unexpected engine files".into());
     }
     let mut read = |name: &str| -> Result<Vec<u8>, String> {

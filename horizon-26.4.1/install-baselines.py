@@ -51,6 +51,40 @@ def install(root, core):
     shutil.copyfile(HERE/"baseline_rules.rs",client/"baseline_rules.rs")
     shutil.copyfile(HERE/"regeneration.rs",client/"regeneration.rs")
     path = client/"hunger.rs"
+    if not modern:
+        src = path.read_text(encoding="utf8")
+        anchor = "        self.food_tick_full(context, level, resources, rules)"
+        if "baseline_rules::food_step(" not in src:
+            if src.count(anchor) != 1:
+                raise ValueError("unexpected 26.3 food tick")
+            bridge = """        // No heal or starvation callbacks are possible on this branch.
+        let data = &mut self.health.food;
+        if !rules.natural_regeneration && (2..=20).contains(&data.food)
+            && data.exhaustion > 4.0 && data.exhaustion <= 40.0
+            && (0.0..=20.0).contains(&data.saturation)
+        {
+            let mode = match crate::gameplay_knobs::food_difficulty(rules.difficulty) {
+                Difficulty::Peaceful => 0,
+                Difficulty::Easy => 1,
+                Difficulty::Normal => 2,
+                Difficulty::Hard => 3,
+            };
+            let input = (data.food, data.saturation, data.exhaustion, data.timer, 20, 18);
+            if let Some((food, sat, ex, 0, 0.0)) = baseline_rules::food_step(input, mode) {
+                if (1..=data.food).contains(&food) && (0.0..=data.saturation).contains(&sat)
+                    && (0.0..data.exhaustion).contains(&ex)
+                {
+                    data.food = food;
+                    data.saturation = sat;
+                    data.exhaustion = ex;
+                    data.timer = 0;
+                    return Ok(());
+                }
+            }
+        }
+"""
+            path.write_bytes(src.replace(anchor, bridge + anchor).encode())
+
     src = path.read_text(encoding="utf8")
     if "pub mod baseline_rules;" not in src:
         heal, food = ("pack.heal_ticks.unwrap_or(20)", "pack.food_ticks.unwrap_or(10)") if modern else ("20","10")

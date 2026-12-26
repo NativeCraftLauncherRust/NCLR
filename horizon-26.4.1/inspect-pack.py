@@ -518,7 +518,7 @@ def baseline(z):
     require(all(i.file_size <= 65536 and i.compress_type == 0 for i in z.infolist()), "engine size")
     doc = json.loads(z.read("nclr-engine.json"), object_pairs_hook=unique)
     if has_food:
-        require(doc.get("core") == "26.4.1", "unsupported food core")
+        require(doc.get("core") in ("26.3", "26.4.1"), "unsupported food core")
         logic_abi(z.read("food_guest.wasm"), FOOD_TYPES, food=True)
     if extended:
         rows = doc.pop("apis", None)
