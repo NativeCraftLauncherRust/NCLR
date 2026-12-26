@@ -291,33 +291,20 @@ final class NCLRVersionPacks: NSObject {
     private static func applyDelta(_ patch: Data, base: Data, release: Release) throws -> Data {
         guard let descriptor = release.delta, patch.count == descriptor.size,
               digest(patch) == descriptor.sha256, digest(base) == descriptor.base,
-              patch.count >= 4 else { throw Failure.invalid }
-        let block: Int
-        if patch.starts(with: "NCD1".utf8) {
-            block = 65536
-        } else if patch.starts(with: "NCD2".utf8), release.size <= 65536, base.count <= 65536 {
-            block = 128
-        } else { throw Failure.invalid }
-        var result = Data()
-        result.reserveCapacity(release.size)
-        var i = 4
-        while i < patch.count {
-            try Task.checkCancellation()
-            guard patch.count - i >= 5, result.count < release.size else { throw Failure.invalid }
-            let op = patch[i]
-            let n = patch[(i+1)..<(i+5)].reduce(0) { ($0 << 8) | Int($1) }
-            i += 5
-            let length = min(block, release.size - result.count)
-            if op == 1 {
-                guard length == block, n < base.count / block else { throw Failure.invalid }
-                result.append(base[(n*block)..<((n+1)*block)])
-            } else {
-                guard op == 0, n == length, n <= patch.count - i else { throw Failure.invalid }
-                result.append(patch[i..<(i+n)])
-                i += n
+              (1...limit).contains(release.size) else { throw Failure.invalid }
+        try Task.checkCancellation()
+        var result = Data(count: release.size)
+        let decoded = result.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+            patch.withUnsafeBytes { (delta: UnsafeRawBufferPointer) in
+                base.withUnsafeBytes { (old: UnsafeRawBufferPointer) in
+                    nclr_delta_decode(delta.bindMemory(to: UInt8.self).baseAddress, delta.count,
+                                      old.bindMemory(to: UInt8.self).baseAddress, old.count,
+                                      out.bindMemory(to: UInt8.self).baseAddress, out.count)
+                }
             }
         }
-        guard result.count == release.size, digest(result) == release.sha256 else { throw Failure.invalid }
+        try Task.checkCancellation()
+        guard decoded, digest(result) == release.sha256 else { throw Failure.invalid }
         return result
     }
 
@@ -471,7 +458,8 @@ final class NCLRVersionPacks: NSObject {
                     let (data, list) = try await remoteCatalog()
                     index = data
                     items = list.releases.sorted { $0.compatible(with: hostABI) && !$1.compatible(with: hostABI) }
-                    note = "目录 #\(list.revision) · 版本包依赖对应的内置核心。新包使用独立实例。增量失败会自动下载完整包。"
+                    let game = (hostABI >> 30) == 0 ? "26.4.1" : "26.3"
+                    note = "目录 #\(list.revision) · \(game)。新包使用独立实例。增量失败会自动下载完整包。"
                 } catch {
                     note = "官网目录不可用或校验失败，当前仅显示本地版本。"
                 }

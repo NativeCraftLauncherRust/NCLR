@@ -1,5 +1,7 @@
 """Offline CLI integration with disposable signing trust and both Pulley fixtures."""
 import base64
+import hashlib
+import shlex
 import json
 import os
 from pathlib import Path
@@ -31,6 +33,65 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
     write("ios/Info-launcher.plist","<key>NCLRCommunityRegistryPublicKey</key><string>"+
         publicKey.export({format:"jwk"}).x+"</string>");
     """], cwd=root, check=True)
+
+    decoder = root / "decode.exe"
+    subprocess.run(shlex.split(os.environ.get("CC", "cc")) + [
+        "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(here.parent / "ios"),
+        str(here / "test-delta.c"), "-o", str(decoder)], check=True)
+
+    swift_decoder = root / "swift-decoder"
+    if sys.platform == "darwin":
+        ios = here.parent / "ios"
+        swift = (ios / "NCLRVersionPacks.swift").read_text(encoding="utf8")
+        def section(start, end):
+            pos = swift.index(start)
+            return swift[pos:swift.index(end, pos)]
+        fixture = """import Foundation
+import CryptoKit
+enum Client {
+""" + section("    struct Delta:", "        func canUpgrade") + "    }\n" + section(
+            "    enum Failure:", "    private static let endpoint") + section(
+            "    private static let limit", "    private static let saveLock") + section(
+            "    private static func digest(", "    private static func validDigest(") + section(
+            "    private static func applyDelta(", "    private static func install(") + """
+    static func check() throws {
+        func read(_ i: Int) throws -> Data {
+            try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[i]))
+        }
+        let release = try JSONDecoder().decode(Release.self, from: read(1))
+        let base = try read(2), patch = try read(3), full = try read(4)
+        let result = try applyDelta(patch, base: base, release: release)
+        precondition(result == full)
+        var corrupt = patch
+        corrupt[0] ^= 1
+        precondition((try? applyDelta(corrupt, base: base, release: release)) == nil)
+        var other = base
+        other[0] ^= 1
+        precondition((try? applyDelta(patch, base: other, release: release)) == nil)
+    }
+}
+try Client.check()
+"""
+        (root / "client.swift").write_text(fixture, encoding="utf8")
+        subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-import-objc-header",
+                        ios / "NCLRDelta.h", root / "client.swift", "-o", swift_decoder], check=True)
+    else:
+        print("SKIP Swift/C delta integration (macOS CryptoKit required)")
+
+    def client_delta(row, base, patch, full, magic):
+        descriptor = row["delta"]
+        for source, digest in ((base, descriptor["base"]), (patch, descriptor["sha256"]), (full, row["sha256"])):
+            assert hashlib.sha256(source.read_bytes()).hexdigest() == digest
+        assert patch.read_bytes().startswith(magic)
+        assert patch.stat().st_size == descriptor["size"]
+        result = subprocess.check_output([decoder, base, patch, str(row["size"])])
+        assert result == full.read_bytes()
+        if sys.platform == "darwin":
+            metadata = root / "release.json"
+            metadata.write_text(json.dumps(row), encoding="utf8")
+            subprocess.run([swift_decoder, metadata, base, patch, full], check=True)
+        print("PASS iOS decoder", magic.decode(), row["core"], len(result))
+        return result
 
     def cli(*args, mapping=None, reject=False):
         env = dict(os.environ, PYTHON=sys.executable, NCLR_AUTO_FROM=json.dumps(mapping or {}),
@@ -82,12 +143,16 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
                 if row.get("delta"):
                     base = root/"installed"/row["delta"]["base"]/"runtime-v14.nclr"
                     patch = root/folder/(row["delta"]["sha256"]+".ncd")
+                    decoded = client_delta(row, base, patch, full, b"NCD2")
                     broken = root/"broken.ncd"
                     broken.write_bytes(patch.read_bytes()[:-1])
                     args = ["--apply-delta",str(root/folder/"catalog.json"),row["sha256"],str(base)]
                     cli(*args,str(broken),str(path),reject=True)
                     assert not path.exists()
-                    cli(*args,str(patch),str(path))
+                    cli(*args,str(patch),str(root/"reference.nclr"))
+                    assert (root/"reference.nclr").read_bytes() == decoded
+                    (root/"reference.nclr").unlink()
+                    path.write_bytes(decoded)
                     assert path.read_bytes() == full.read_bytes()
                 elif path.exists():
                     assert path.read_bytes() == full.read_bytes()
@@ -177,6 +242,9 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
         assert base["core"] == target["core"]
         assert target["updates"] == [base["sha256"]]
         assert target["delta"]["base"] == base["sha256"]
+        client_delta(target, root/"snapshot"/(base["sha256"]+".nclr"),
+                     root/"repo"/(target["delta"]["sha256"]+".ncd"),
+                     root/"repo"/(target["sha256"]+".nclr"), b"NCD1")
         assert {"food-wasm-v1","clock-wasm-v1","chunk-ingress-v1","registry-aliases-v1","frame-pacing-v1","session-nbt-v1"} <= set(target["requires"])
     publish(3,{"26.3-r3":"26.4.1-r2"},reject=True)
     assert releases("repo") == second

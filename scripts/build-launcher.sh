@@ -74,7 +74,7 @@ sources = [
     root / "ios/NCLRLauncherPageContent.swift", root / "ios/NCLRLauncherPageContent.h",
     root / "ios/NCLRDownloadCenter.swift", root / "ios/NCLRDownloadCenter.h", root / "ios/NCLRVersionPacks.swift",
     root / "ios/NCLRModCommunity.m", root / "ios/NCLRModCommunity.h",
-    root / "ios/NCLRResourceCenter-Bridging.h", root / "ios/NCLRAnimatedCursor.h",
+    root / "ios/NCLRDelta.h", root / "ios/NCLRResourceCenter-Bridging.h", root / "ios/NCLRAnimatedCursor.h",
     root / "ios/NCLRResourceDownloader.m", root / "ios/NCLRResourceDownloader.h",
     root / "ios/Info-launcher.plist", root / "ios/NCLRG.icon/icon.json",
     root / "port/horizon-ios/Cargo.toml", root / "port/horizon-ios/src/lib.rs",
