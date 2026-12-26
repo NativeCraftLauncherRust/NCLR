@@ -19,7 +19,9 @@ extern crate self as horizon_world;
 #[allow(dead_code)]
 #[path = "../shared-core/world_simulation.rs"]
 pub mod food;
+#[cfg(not(feature = "wire"))]
 extern crate self as horizon_protocol;
+#[cfg(not(feature = "wire"))]
 pub const PROTOCOL_VERSION: i32 = 779;
 #[path = "../baseline_rules.rs"]
 mod baseline_rules;
@@ -53,6 +55,8 @@ mod clock;
 mod pacing;
 mod hunger { pub(crate) use crate::baseline_rules; }
 mod network;
+#[cfg(feature = "wire")]
+mod wire;
 mod registry;
 mod probe;
 
@@ -96,6 +100,8 @@ fn main() {
                         }
                     }
                 }
+                #[cfg(feature = "wire")]
+                wire::roundtrip(network::fallback(), protocol);
                 network::check_and_end(protocol);
                 assert_eq!(step(), None);
             }

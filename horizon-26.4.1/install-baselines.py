@@ -10,6 +10,27 @@ INTERACTIONS = {'start': '833249c570d6cb42a508ceae7e267603590f771160937732cf8865
 HERE = Path(__file__).resolve().parent
 
 
+def install_login(client):
+    path = client / "net.rs"
+    src = path.read_text(encoding="utf8")
+    edits = [
+        ("mod known_packs;", "mod known_packs;\nmod pack_login;"),
+        ("use horizon_protocol::buf::{Codec, Reader, Writer};", "use horizon_protocol::buf::{Reader, Writer};"),
+        ("""let profile = login::GameProfile::read(&mut r).map_err(e)?;
+                    let _session = r.uuid().map_err(e)?;""",
+         "let (profile, _session) = pack_login::legacy_finished(&payload).map_err(e)?;"),
+    ]
+    if "mod pack_login;" not in src:
+        for old, new in edits:
+            if src.count(old) != 1:
+                raise ValueError("unexpected modern login path: " + old)
+            src = src.replace(old, new)
+    if any(src.count(new) != 1 for _, new in edits):
+        raise ValueError("incomplete legacy login integration")
+    shutil.copyfile(HERE/"pack_login.rs", client/"net/pack_login.rs")
+    path.write_bytes(src.encode())
+
+
 def install_ingress(client):
     path = client / "game/network/remote/raw_ingress.rs"
     source = path.read_text(encoding="utf8")
@@ -155,6 +176,8 @@ def install(root, core):
             f.write(b"\npub mod pack_pacing;\n")
     install_nbt(client, modern)
     install_aliases(client, modern)
+    if modern:
+        install_login(client)
     install_ingress(client)
     path = client/"hunger.rs"
     shutil.copyfile(HERE/"food_tick.inc",client/"food_tick.inc")

@@ -10,8 +10,8 @@ fn main() {
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("binary_nbt.rs");
     let quota = raw.lines().find(|l| l.starts_with("pub const NETWORK_NBT_QUOTA:")).unwrap();
     fs::write(output, format!("{}\n{quota}\n", binary.replace("//!", "//"))).unwrap();
-    let network = "../../port/hzr-legacy/client/mod.rs";
-    println!("cargo:rerun-if-changed={network}");
+    let network = PathBuf::from(file!()).parent().unwrap().join("../../port/hzr-legacy/client/mod.rs");
+    println!("cargo:rerun-if-changed={}", network.display());
     let raw = fs::read_to_string(network).unwrap();
     let start = raw.find("use std::{").unwrap();
     let end = raw.find("pub(crate) fn resolve(").unwrap();

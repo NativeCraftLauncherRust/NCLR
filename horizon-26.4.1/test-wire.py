@@ -1,0 +1,21 @@
+"""Run the Pulley pack suite with the prepared modern Horizon network stack."""
+import json, os, subprocess, sys, tempfile
+from pathlib import Path
+
+if len(sys.argv) != 3 or not Path(sys.argv[2]).is_dir():
+    raise SystemExit("usage: test-wire.py food_guest.wasm food-fixtures")
+here = Path(__file__).resolve().parent / "food-runner"
+horizon = Path(os.environ["HORIZON_DIR"]).resolve()
+protocol = horizon / "crates/horizon-protocol"
+assert 'version 779)' in (protocol / "Cargo.toml").read_text()
+manifest = (here / "Cargo.toml").read_text().replace(
+    'path = "main.rs"', 'path = ' + json.dumps((here/"main.rs").as_posix())
+).replace('[package]', '[package]\nbuild = ' + json.dumps((here/"build.rs").as_posix()))
+manifest += '\n[features]\ndefault = ["wire"]\nwire = []\n[dependencies.horizon-protocol]\npath = ' + json.dumps(protocol.as_posix()) + '\n'
+manifest += '\n[patch.crates-io.libmimalloc-sys]\npath = ' + json.dumps((horizon/"third_party/libmimalloc-sys").as_posix()) + '\n'
+with tempfile.TemporaryDirectory(dir=horizon.parent) as temp:
+    root = Path(temp)
+    (root / "Cargo.toml").write_text(manifest)
+    (root / "Cargo.lock").write_bytes((here / "Cargo.lock").read_bytes())
+    subprocess.run(["cargo", "run", "--offline", "--manifest-path", str(root/"Cargo.toml"),
+                    "--", *sys.argv[1:]], check=True)

@@ -1,7 +1,20 @@
 // Compile the production resolver/cache with a deterministic address parser
-// and a two-adapter capability set. No sockets or live servers in this test.
+// and either a two-adapter fixture or the prepared Horizon protocol stack.
+#[cfg(not(feature = "wire"))]
 const NATIVE: i32 = 779;
-fn supported(protocol: i32) -> bool { matches!(protocol, 777 | 779) }
+#[cfg(feature = "wire")]
+use horizon_protocol::{PROTOCOL_VERSION as NATIVE, adapter::pre_config::supported};
+#[cfg(feature = "wire")]
+pub fn fallback() -> i32 {
+    choose(true, None, || None).unwrap()
+}
+#[cfg(not(feature = "wire"))]
+fn supported(protocol: i32) -> bool {
+    matches!(protocol, 777 | 779)
+}
+#[cfg(feature = "wire")]
+use horizon_protocol::servers;
+#[cfg(not(feature = "wire"))]
 mod servers {
     pub fn parse_address(address: &str) -> Option<(&str, u16)> {
         Some((address, 25565))
@@ -24,10 +37,13 @@ pub fn check_and_end(protocol: i32) {
     report(address, ticket, other.into());
     assert_eq!(reported(address), Some(other));
     let late = begin("late.invalid");
-    assert!(choose(true, None, || {
-        crate::baseline_rules::clear();
-        Some(other)
-    }).is_err());
+    assert!(
+        choose(true, None, || {
+            crate::baseline_rules::clear();
+            Some(other)
+        })
+        .is_err()
+    );
     assert_eq!(reported(address), None);
     let next = begin("late.invalid");
     report("late.invalid", late, other.into());
