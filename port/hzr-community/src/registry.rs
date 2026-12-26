@@ -656,7 +656,7 @@ fn validate_catalog(
     let mut parsed = Vec::new();
     let mut id_counts: HashMap<String, usize> = HashMap::new();
     let mut internal_counts: HashMap<String, usize> = HashMap::new();
-    for value in catalog.mods {
+    for mut value in catalog.mods {
         let raw_id = value
             .get("id")
             .and_then(Value::as_str)
@@ -679,10 +679,38 @@ fn validate_catalog(
                 *internal_counts.entry(id.clone()).or_default() += 1;
             }
         }
+        // Decode releases separately so a type error cannot hide sibling versions.
+        let releases = value.get_mut("versions").and_then(Value::as_array_mut)
+            .map(std::mem::take);
+        let project = serde_json::from_value::<Project>(value).map_err(message);
+        let mut project = match project {
+            Ok(project) => project,
+            Err(error) => {
+                parsed.push(ParsedProject { raw_id, raw_name, project: Err(error) });
+                continue;
+            }
+        };
+        let releases = releases.unwrap_or_default();
+        let had_releases = !releases.is_empty();
+        for raw in releases {
+            let version = raw.get("version").and_then(Value::as_str).map(str::to_owned);
+            match serde_json::from_value::<Release>(raw) {
+                Ok(release) => project.versions.push(release),
+                Err(_) => quarantined.push(Quarantine {
+                    project_id: project.id.clone(),
+                    name: Some(project.name.clone()),
+                    version,
+                    reason: "invalid release metadata".into(),
+                }),
+            }
+        }
+        if had_releases && project.versions.is_empty() {
+            continue;
+        }
         parsed.push(ParsedProject {
             raw_id,
             raw_name,
-            project: serde_json::from_value::<Project>(value).map_err(message),
+            project: Ok(project),
         });
     }
 

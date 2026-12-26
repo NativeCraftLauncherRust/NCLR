@@ -229,7 +229,25 @@ fn registry_accepts_large_packages_up_to_limit_and_isolates_oversized() {
     assert!(snapshot.projects.is_empty());
     assert!(snapshot.quarantined[0]
         .reason
-        .contains("file.size=67108865"));
+        .contains(&format!("file.size={}", registry::MAX_PACKAGE + 1)));
+}
+
+#[test]
+fn malformed_release_keeps_valid_sibling() {
+    let bytes = package::test_archive(CONTENT);
+    let mut entry = project(CONTENT, &bytes);
+    let mut bad = entry["versions"][0].clone();
+    bad["version"] = json!("1.0.1");
+    bad["file"]["size"] = json!("invalid");
+    entry["versions"].as_array_mut().unwrap().push(bad);
+    let temp = tempfile::tempdir().unwrap();
+    let mut client = Client::open(settings(&temp)).unwrap();
+    client.accept(snapshot(1, vec![entry], vec![])).unwrap();
+    let current = client.snapshot.as_ref().unwrap();
+    assert_eq!(current.projects[0].versions.len(), 1);
+    assert_eq!(current.projects[0].versions[0].version, "1.0.0");
+    assert_eq!(current.quarantined.len(), 1);
+    assert_eq!(current.quarantined[0].version.as_deref(), Some("1.0.1"));
 }
 
 #[test]
@@ -503,7 +521,10 @@ fn signed_relations_can_reference_local_mods_without_a_project_id() {
     assert!(client.execute(plan()).unwrap_err().contains("incompatible mod local_mod"));
 
     entry["versions"][0]["conflicts"][0]["internalId"] = Value::Null;
-    assert!(client.accept(snapshot(5, vec![entry], vec![revoked])).unwrap_err().contains("invalid relation"));
+    client.accept(snapshot(5, vec![entry], vec![revoked])).unwrap();
+    let current = client.snapshot.as_ref().unwrap();
+    assert!(current.projects.is_empty());
+    assert!(current.quarantined.iter().any(|q| q.reason.contains("relation")));
 }
 
 #[test]
