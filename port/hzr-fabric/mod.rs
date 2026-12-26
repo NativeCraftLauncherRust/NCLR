@@ -353,7 +353,17 @@ fn convert_generic(
         None
     };
     let mut sources = nested::archives(jar, &children, MAX_ENTRIES)?;
+    let mut mixins = BTreeMap::new();
+    let mut mixin_budget = 2 * 1024 * 1024;
+    let mut complete = profile == JavaProfile::V1_21_1;
     for (source, jar) in sources.iter_mut().enumerate() {
+        if complete {
+            if let Some(index) = local_states::mixins(jar, &mut mixin_budget) {
+                mixins.extend(index);
+            } else {
+                complete = false;
+            }
+        }
         for index in 0..jar.len() {
             let entry = jar.by_index_raw(index).map_err(|e| e.to_string())?;
             if entry.is_dir() {
@@ -520,6 +530,16 @@ fn convert_generic(
         expanded += source.len() as u64;
         out.start_file(format!("assets/{id}{}", semantic::ORIGIN), opts).map_err(|e| e.to_string())?;
         out.write_all(&source).map_err(|e| e.to_string())?;
+        // A complete empty index excludes server-only and undeclared mixins.
+        // Asset-only archives have no candidate classes or runtime metadata.
+        if complete && class_count > 0 {
+            let bytes = serde_json::to_vec(&mixins).map_err(|e| e.to_string())?;
+            if bytes.len() <= 512*1024 {
+                expanded += bytes.len() as u64;
+                out.start_file(format!("assets/{id}{}",local_states::MIXINS),opts).map_err(|e|e.to_string())?;
+                out.write_all(&bytes).map_err(|e|e.to_string())?;
+            }
+        }
         expanded += data.len() as u64;
         out.start_file(mod_protocol::path(&id), opts)
             .map_err(|e| e.to_string())?;
@@ -1089,6 +1109,7 @@ pub use adapt::adapt;
 mod assets;
 pub(crate) mod behavior;
 mod layouts;
+mod local_states;
 #[cfg(not(target_arch = "wasm32"))]
 mod nested;
 mod registry;

@@ -211,6 +211,15 @@ pub(crate) struct StateOrders {
     pub(super) declared: BTreeMap<String, super::layouts::Domains>,
 }
 
+fn integer_order(values: &[String]) -> bool {
+    let Some(lo) = values.first().and_then(|s| s.parse::<u32>().ok()) else {
+        return false;
+    };
+    values.iter().enumerate().all(|(i, v)| {
+        lo.checked_add(i as u32).is_some_and(|n| n.to_string() == *v)
+    })
+}
+
 impl StateOrders {
     pub(crate) fn observe<'a>(&mut self, properties: impl Iterator<Item = (&'a str, &'a str)>) {
         let mut groups: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -236,6 +245,19 @@ impl StateOrders {
                 })
                 .or_insert(order);
         }
+    }
+
+    /// A value set seen in conflicting Java orders provides no evidence.
+    /// Only contiguous, canonical integer intervals have a numeric fallback.
+    pub(super) fn unknown_enum<'a>(&self, block: &str, properties: &'a Properties) -> Option<&'a str> {
+        if self.declared.contains_key(block) {
+            return None;
+        }
+        properties.iter().find_map(|(key, property)| {
+            let StateProperty::Enum { values } = property else { return None };
+            (!integer_order(values) && self.enums.get(values).is_none_or(Vec::is_empty))
+                .then_some(key.as_str())
+        })
     }
 
     /// Index the actual local rows by Java StateDefinition ordinal. The
@@ -272,6 +294,7 @@ impl StateOrders {
                 let values = declared.get(key)?;
                 let local = property.values();
                 if local.len() != values.len()
+                    || values.iter().collect::<BTreeSet<_>>().len() != values.len()
                     || !values.iter().all(|s| local.contains(&s.as_str()))
                 {
                     return None;
@@ -280,7 +303,7 @@ impl StateOrders {
             } else {
                 match property {
                     StateProperty::Boolean => vec!["true", "false"],
-                    StateProperty::Enum { values } if values.first()?.parse::<i32>().is_ok() => {
+                    StateProperty::Enum { values } if integer_order(values) => {
                         property.values()
                     }
                     StateProperty::Enum { values } => {
@@ -298,9 +321,10 @@ impl StateOrders {
             }
             order.push((key, values));
         }
+        first.checked_add(count as u32).filter(|&end| end <= crate::mod_content::MAX_STATES)?;
         let mut ids = vec![u32::MAX; count];
         for (offset, row) in rows.enumerate() {
-            if row.len() != order.len() {
+            if offset >= count || row.len() != order.len() {
                 return None;
             }
             let mut index = 0;

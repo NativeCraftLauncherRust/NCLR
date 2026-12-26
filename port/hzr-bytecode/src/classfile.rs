@@ -135,13 +135,13 @@ impl<'a> Reader<'a> {
 
 /// Parse a class file.
 pub fn parse(bytes: &[u8]) -> Result<ClassFile, Error> {
-    parse_inner(bytes, false, None)
+    parse_inner(bytes, false, None, None)
 }
 
 /// For bounded metadata scans of arbitrary imported JARs. Limit repeated
 /// name/descriptor expansion as well as the caller's cap on class bytes.
 pub fn parse_limited(bytes: &[u8]) -> Result<ClassFile, Error> {
-    parse_inner(bytes, true, None)
+    parse_inner(bytes, true, None, None)
 }
 
 /// Information only needed by the callback interpreter. Ordinary resource
@@ -168,7 +168,7 @@ pub fn parse_executable(bytes: &[u8]) -> Result<(ClassFile, Execution), Error> {
         return Err(Error("class size limit".into()));
     }
     let mut info = Execution::default();
-    let class = parse_inner(bytes, true, Some(&mut info))?;
+    let class = parse_inner(bytes, true, Some(&mut info), None)?;
     Ok((class, info))
 }
 
@@ -201,10 +201,76 @@ fn modified_utf8(bytes: &[u8]) -> Result<String, Error> {
     String::from_utf16(&units).map_err(|_| Error("unpaired UTF-16 surrogate".into()))
 }
 
+/// Only the static state analyser needs annotations. Keep normal loading and
+/// execution independent of optional metadata on untrusted classes.
+#[derive(Default)]
+pub struct Annotations {
+    pub class: Vec<Annotation>,
+    pub methods: HashMap<usize, Vec<Annotation>>,
+    budget: usize,
+}
+#[derive(Debug)]
+pub struct Annotation {
+    pub kind: String,
+    pub values: HashMap<String, Vec<String>>,
+}
+
+pub fn parse_annotated(bytes: &[u8]) -> Result<(ClassFile, Annotations), Error> {
+    let mut annotations = Annotations { budget: 32768, ..Default::default() };
+    let class = parse_inner(bytes, true, None, Some(&mut annotations))?;
+    Ok((class, annotations))
+}
+
+fn read_annotations(bytes: &[u8], pool: &[Constant], budget: &mut usize) -> Result<Vec<Annotation>, Error> {
+    fn spend(n: usize, budget: &mut usize) -> Result<(), Error> {
+        *budget = budget.checked_sub(n).ok_or_else(|| Error("annotation budget".into()))?;
+        Ok(())
+    }
+    fn text(r: &mut Reader, pool: &[Constant], budget: &mut usize) -> Result<String,Error> {
+        let Some(Constant::Utf8(s)) = pool.get(r.u2()? as usize) else {
+            return Err(Error("invalid annotation reference".into()))
+        };
+        spend(s.len() + 1, budget)?;
+        Ok(s.clone())
+    }
+    fn value(r: &mut Reader, pool: &[Constant], depth: usize, budget: &mut usize, out: &mut Vec<String>) -> Result<(),Error> {
+        if depth > 12 { return Err(Error("annotation nesting limit".into())); }
+        spend(1,budget)?;
+        match r.u1()? {
+            b'[' => for _ in 0..r.u2()? { value(r,pool,depth+1,budget,out)?; },
+            b'@' => {
+                let nested = annotation(r,pool,depth+1,budget)?;
+                for (_,values) in nested.values {out.extend(values);}
+            },
+            b's' | b'c' => out.push(text(r,pool,budget)?),
+            b'e' => r.skip(4)?,
+            b'B'|b'C'|b'D'|b'F'|b'I'|b'J'|b'S'|b'Z' => r.skip(2)?,
+            _ => return Err(Error("unknown annotation value type".into())),
+        }
+        Ok(())
+    }
+    fn annotation(r: &mut Reader, pool: &[Constant], depth: usize, budget: &mut usize) -> Result<Annotation,Error> {
+        let kind = text(r,pool,budget)?;
+        let mut values = HashMap::new();
+        for _ in 0..r.u2()? {
+            let key = text(r,pool,budget)?;
+            let mut list = vec![];
+            value(r,pool,depth+1,budget,&mut list)?;
+            if values.insert(key,list).is_some() {return Err(Error("duplicate annotation key".into()))}
+        }
+        Ok(Annotation{kind,values})
+    }
+    let mut r=Reader{bytes,at:0};
+    let list=(0..r.u2()?).map(|_|annotation(&mut r,pool,0,budget)).collect::<Result<_,_>>()?;
+    if r.at!=bytes.len() {return Err(Error("trailing annotations".into()))}
+    Ok(list)
+}
+
 fn parse_inner(
     bytes: &[u8],
     limited: bool,
     mut exec: Option<&mut Execution>,
+    mut annotations: Option<&mut Annotations>,
 ) -> Result<ClassFile, Error> {
     let mut reader = Reader { bytes, at: 0 };
     if reader.u4()? != 0xCAFE_BABE {
@@ -349,6 +415,7 @@ fn parse_inner(
             exec.as_deref_mut(),
             false,
             fields.len(),
+            None,
         )?);
     }
 
@@ -364,16 +431,22 @@ fn parse_inner(
             exec.as_deref_mut(),
             true,
             methods.len(),
+            annotations.as_deref_mut(),
         )?);
     }
 
-    // Class-level attributes: only BootstrapMethods matters here.
+    // Static scans can opt in to class and method annotation metadata.
     let mut bootstraps = Vec::new();
     let attribute_count = reader.u2()? as usize;
     for _ in 0..attribute_count {
         let name_index = reader.u2()? as usize;
         let length = reader.u4()? as usize;
         let body = reader.take(length)?;
+        if let Some(a) = annotations.as_deref_mut().filter(|_| matches!(constants.get(name_index), Some(Constant::Utf8(s))
+                if matches!(s.as_str(),"RuntimeInvisibleAnnotations" | "RuntimeVisibleAnnotations")))
+        {
+            a.class.extend(read_annotations(body, &constants, &mut a.budget)?);
+        }
         let is_bootstrap = matches!(
             constants.get(name_index),
             Some(Constant::Utf8(text)) if text == "BootstrapMethods"
@@ -426,6 +499,7 @@ fn read_member(
     mut exec: Option<&mut Execution>,
     method: bool,
     index: usize,
+    mut annotations: Option<&mut Annotations>,
 ) -> Result<Member, Error> {
     let access = reader.u2()?;
     let name_index = reader.u2()? as usize;
@@ -436,6 +510,11 @@ fn read_member(
         let name_index = reader.u2()? as usize;
         let length = reader.u4()? as usize;
         let body = reader.take(length)?;
+        if let Some(a) = annotations.as_deref_mut().filter(|_| matches!(constants.get(name_index), Some(Constant::Utf8(s))
+                if matches!(s.as_str(),"RuntimeInvisibleAnnotations" | "RuntimeVisibleAnnotations")))
+        {
+            a.methods.entry(index).or_default().extend(read_annotations(body, constants, &mut a.budget)?);
+        }
         let is_code =
             matches!(constants.get(name_index), Some(Constant::Utf8(text)) if text == "Code");
         if let Some(info) = &mut exec {

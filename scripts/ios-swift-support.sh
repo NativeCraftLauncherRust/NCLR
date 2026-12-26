@@ -162,7 +162,7 @@ nclr_verify_fabric_binary() {
     local symbol
     for symbol in _horizon_ios_convert_fabric_item _horizon_ios_set_java_native_profile \
         _horizon_ios_fabric_codec_upgrade _horizon_ios_java_mod_directory \
-        _horizon_ios_fabric_semantic '_OBJC_CLASS_$_NCLRSemanticReview'; do
+        _horizon_ios_validate_fabric_report _horizon_ios_fabric_semantic '_OBJC_CLASS_$_NCLRSemanticReview'; do
         grep -Fq "$symbol" "$symbols" || { echo "Missing Fabric symbol $symbol" >&2; return 1; }
     done
     LC_ALL=C strings -a "$executable" | python3 -c '
@@ -178,8 +178,10 @@ expected = {
     # runtime lambda path still retains this diagnostic marker, so use it for
     # the artifact check instead of depending on an optimizer-sensitive string.
     b"lambda target", b"invalid player inventory",
-    b"jar content with derived assets v8", b"Fabric state layouts:",
-    b"/nclr/state_report.json", b"/nclr/state_declaration.json", b"Nested JAR entry limit exceeded",
+    b"jar content with verified state catalog v9", b"Fabric catalog bound:", b"Fabric state layouts:",
+    b"/nclr/state_declaration.json", b"/nclr/state_report.json", b"Nested JAR entry limit exceeded",
+    b"Fabric local state plan:", b"fabric-state-catalog-v2:", b"state_layout", b"fabric.semantic.states",
+    b"layout_feedback", b"validation_feedback", b"optional_properties", b"/nclr/fabric_runtime/mixins.json",
     b"fabric_screens.json", b"static container screens v2",
     b"fabric-screen-handler-api-v1:open_screen", b"fabric_source.json", b"choices.json",
     b"fabric.semantic.inspect", b"/chat/completions", b"fabric.semantic.report",

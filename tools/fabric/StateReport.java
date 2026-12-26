@@ -26,12 +26,40 @@ public final class StateReport implements ClientModInitializer {
         return p.method_11899() + "=" + values;
     }
 
+    private static void settings(TreeSet<String> symbols, String id, class_4970.class_2251 settings) throws Exception {
+        for (var f : class_4970.class_2251.class.getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers()) || !f.getType().getName().startsWith("net.minecraft.")) continue;
+            f.setAccessible(true);
+            var value = f.get(settings);
+            if (value == null) continue;
+            for (var k : f.getType().getDeclaredFields()) {
+                if (k.getType() != f.getType() || !Modifier.isStatic(k.getModifiers()) || !Modifier.isFinal(k.getModifiers())) continue;
+                k.setAccessible(true);
+                if (k.get(null) == value) symbols.add("setting " + id + " " + f.getName() + " " +
+                    f.getType().getName().replace('.', '/') + "." + k.getName());
+            }
+        }
+    }
+
     public static void export(Path path, boolean vanilla) throws Exception {
         var lines = new ArrayList<String>();
         var fields = new TreeSet<String>();
         var inherited = new TreeSet<String>();
         var classes = new TreeMap<String,String>();
         var domainsByClass = new TreeMap<String,String>();
+        // A version ABI contains class and field identities, never a mod
+        // layout, a state ordinal, or a report from a modded installation.
+        var symbols = new TreeSet<String>();
+        var shared = new java.util.IdentityHashMap<Object,String>();
+        if (vanilla) {
+            for (var f : class_2741.class.getDeclaredFields()) {
+                if (!Modifier.isStatic(f.getModifiers()) || !class_2769.class.isAssignableFrom(f.getType())) continue;
+                f.setAccessible(true);
+                var prop = (class_2769) f.get(null);
+                shared.put(prop, f.getName());
+                symbols.add("property " + f.getName() + " " + prop.method_11899() + " " + prop.method_11898().size());
+            }
+        }
         int raw = 0;
         for (var b : class_7923.field_41175) {
             var id = class_7923.field_41175.method_10221(b);
@@ -39,6 +67,14 @@ public final class StateReport implements ClientModInitializer {
             var domains = new StringJoiner(" ");
             for (var p : definition.method_11659()) domains.add(property(p));
             if (vanilla) {
+                String type = b.getClass().getName().replace('.', '/');
+                if (!type.startsWith("net/minecraft/") || !id.toString().startsWith("minecraft:"))
+                    throw new IllegalArgumentException("Generate the ABI using an unmodified game");
+                symbols.add("instance " + id + " " + type);
+                for (var prop : definition.method_11659()) {
+                    if (shared.containsKey(prop)) symbols.add("uses " + type + " " + shared.get(prop));
+                }
+                settings(symbols, id.toString(), b.method_54095());
                 domainsByClass.merge(b.getClass().getName(), domains.toString(),
                     (a, c) -> a.equals(c) ? a : "?");
                 for (Class<?> c = b.getClass(); c != null && class_2248.class.isAssignableFrom(c);
@@ -51,6 +87,8 @@ public final class StateReport implements ClientModInitializer {
                         if (!Modifier.isStatic(f.getModifiers()) || !class_2769.class.isAssignableFrom(f.getType())) continue;
                         f.setAccessible(true);
                         var value = (class_2769) f.get(null);
+                        if (shared.containsKey(value)) symbols.add("alias " + c.getName().replace('.', '/') +
+                            "." + f.getName() + " " + shared.get(value));
                         if (value != null) inherited.add(c.getName() + "." + f.getName() + " " + property(value));
                     }
                 }
@@ -123,6 +161,37 @@ public final class StateReport implements ClientModInitializer {
                     if (simple) abi.add("factory " + node.name + " " + m.name + " " + m.desc + " " + type.desc);
                 }
             }
+            // Track only actual super-builder calls. A method override can
+            // replace the parent's definition completely.
+            for (String cls : classes.keySet()) {
+                var body = new ClassNode();
+                try (var in = class_2248.class.getResourceAsStream("/" + cls.replace('.', '/') + ".class")) {
+                    new ClassReader(in).accept(body, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                }
+                for (var m : body.methods) if (m.name.equals("method_9515"))
+                    for (var op : m.instructions) if (op instanceof MethodInsnNode call &&
+                            call.getOpcode() == Opcodes.INVOKESPECIAL && call.name.equals(m.name) && call.desc.equals(m.desc))
+                        symbols.add("super " + body.name);
+            }
+            for (var f : class_2246.class.getDeclaredFields()) {
+                if (!Modifier.isStatic(f.getModifiers()) || !class_2248.class.isAssignableFrom(f.getType())) continue;
+                f.setAccessible(true);
+                var block = (class_2248) f.get(null);
+                if (block != null) symbols.add("prototype " + f.getName() + " " + class_7923.field_41175.method_10221(block));
+            }
+            settings(symbols, "*", class_4970.class_2251.method_9637());
+            // Only store the vanilla symbol bindings. The app reads state
+            // domains at run time from the installed base game.
+            var groups = new TreeMap<String,TreeSet<String>>();
+            var output = new TreeSet<String>();
+            for (var row : symbols) {
+                String[] parts = row.split(" ", 3);
+                if (parts[0].equals("instance") || parts[0].equals("setting")) {
+                    groups.computeIfAbsent(parts[0] + " " + parts[2], k -> new TreeSet<>()).add(parts[1]);
+                } else output.add(row);
+            }
+            groups.forEach((key, ids) -> output.add(key + " " + String.join(" ", ids)));
+            Files.write(path.resolveSibling("vanilla-symbols-1.21.1.txt"), output);
             Files.write(path.resolveSibling("vanilla-classes-1.21.1.txt"), abi);
         }
         Files.write(path, lines);

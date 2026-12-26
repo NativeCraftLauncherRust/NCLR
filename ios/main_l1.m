@@ -69,6 +69,8 @@ static void NCLRInviteAction(uint32_t number, bool share) {
 
 extern char *horizon_ios_java_mod_directory(void);
 extern void horizon_ios_set_java_native_profile(const char *profile);
+extern char *horizon_ios_validate_fabric_report(const char *home, const char *profile,
+                                              const char *path, const char *resources);
 extern char *horizon_ios_convert_fabric_item(const char *input, const char *output, uint8_t *duck);
 extern uint8_t horizon_ios_fabric_codec_upgrade(const char *installed, const char *converted);
 extern void nclr_community_free(char *result);
@@ -4052,7 +4054,8 @@ static NSDictionary<NSString *, NSNumber *> *NCLRReadModSwitches(NSString *path)
 }
 
 // A nil value removes the selected switches in one atomic rewrite.
-static BOOL NCLRUpdateModSwitches(NSSet<NSString *> *identifiers, NSNumber *enabled) {
+static BOOL NCLRUpdateModSwitches(NSSet<NSString *> *identifiers, NSNumber *enabled,
+                                  NSSet<NSString *> *disable) {
     if (!identifiers.count) return YES;
     NSString *path = NCLRModSwitchesPath();
     NSError *error = nil;
@@ -4066,13 +4069,18 @@ static BOOL NCLRUpdateModSwitches(NSSet<NSString *> *identifiers, NSNumber *enab
     for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
         if ([line hasPrefix:@"mod."]) {
             NSRange colon = [line rangeOfString:@":"];
-            if (colon.location != NSNotFound &&
-                [identifiers containsObject:[line substringWithRange:NSMakeRange(4, colon.location - 4)]]) continue;
+            if (colon.location != NSNotFound) {
+                NSString *key = [line substringWithRange:NSMakeRange(4, colon.location - 4)];
+                if ([identifiers containsObject:key] || [disable containsObject:key]) continue;
+            }
         }
         [lines addObject:line];
     }
     if (enabled) {
         if (lines.count && lines.lastObject.length == 0) [lines removeLastObject];
+        for (NSString *identifier in disable) {
+            [lines addObject:[NSString stringWithFormat:@"mod.%@:false", identifier]];
+        }
         for (NSString *identifier in identifiers) {
             [lines addObject:[NSString stringWithFormat:@"mod.%@:%@", identifier, enabled.boolValue ? @"true" : @"false"]];
         }
@@ -4218,6 +4226,16 @@ static BOOL NCLRUpdateModSwitches(NSSet<NSString *> *identifiers, NSNumber *enab
 }
 @end
 
+static NSString *NCLRReportError(NSString *path, NSString *home, NSString *profile) {
+    NSString *resources = [NCLRDocuments() stringByAppendingPathComponent:@"horizon-client/26.3"];
+    char *failure = horizon_ios_validate_fabric_report(home.fileSystemRepresentation, profile.UTF8String,
+        path.fileSystemRepresentation, resources.fileSystemRepresentation);
+    if (!failure) return nil;
+    NSString *message = [NSString stringWithUTF8String:failure];
+    nclr_community_free(failure);
+    return message ?: @"无法校验状态报告";
+}
+
 @interface NCLRMod : NSObject
 @property (nonatomic, copy) NSNumber *fileNumber;
 @property (nonatomic, copy) NSString *name;
@@ -4226,6 +4244,7 @@ static BOOL NCLRUpdateModSwitches(NSSet<NSString *> *identifiers, NSNumber *enab
 @property (nonatomic, assign) BOOL enabled;
 @property (nonatomic, assign) BOOL versionMismatch;
 @property (nonatomic, assign) BOOL jarProfile;
+@property (nonatomic, assign) BOOL stateReport;
 @property (nonatomic, copy) NSString *identifier;
 @end
 
@@ -5849,6 +5868,7 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
             mod.fileNumber = attributes[NSFileSystemFileNumber];
             mod.size = [attributes[NSFileSize] unsignedLongLongValue];
             mod.jarProfile = converted;
+            mod.stateReport = [info[@"stateReport"] boolValue];
             mod.identifier = NCLRString(info[@"id"]) ?: file.stringByDeletingPathExtension;
             mod.versionMismatch = [info[@"versionMismatch"] boolValue];
             NSNumber *state = switches[mod.identifier];
@@ -5901,6 +5921,13 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
             if (error) *error = [NSString stringWithUTF8String:failure];
             nclr_community_free(failure);
             return nil;
+        }
+        if (report) {
+            NSString *issue = NCLRReportError(temporary, NCLRInstanceHome(), self.javaNativeProfile);
+            if (issue) {
+                if (error) *error = issue;
+                return nil;
+            }
         }
         NSDictionary *converted = NCLRLocalModInfo(temporary);
         NSString *identifier = NCLRString(converted[@"id"]);
@@ -5986,7 +6013,26 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
     NSDictionary *info = NCLRLocalModInfo(url.path);
     BOOL converted = [info[@"jarProfile"] boolValue];
     NSString *folder = converted ? NCLRModListDirectory() : self.modsDirectory;
-    NSString *destination = [folder stringByAppendingPathComponent:url.lastPathComponent];
+    BOOL report = [info[@"stateReport"] boolValue];
+    NSString *filename = report ? [info[@"id"] stringByAppendingPathExtension:@"hmod"] : url.lastPathComponent;
+    NSString *destination = [folder stringByAppendingPathComponent:filename];
+    if (report) {
+        NSString *issue = NCLRReportError(url.path, NCLRInstanceHome(), self.javaNativeProfile);
+        if (issue) {
+            if (scoped) [url stopAccessingSecurityScopedResource];
+            if (error) *error = issue;
+            return nil;
+        }
+        // Reuse a previously imported package even if its filename predates canonical naming.
+        for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:nil]) {
+            if (![name.pathExtension.lowercaseString isEqual:@"hmod"]) continue;
+            NSString *path = [folder stringByAppendingPathComponent:name];
+            if ([NCLRLocalModInfo(path)[@"id"] isEqual:info[@"id"]]) {
+                destination = path;
+                break;
+            }
+        }
+    }
     if (converted && ![info[@"jarVersion"] isEqual:self.javaNativeProfile]) {
         if (scoped) [url stopAccessingSecurityScopedResource];
         if (error) *error = [NSString stringWithFormat:@"请先选择 Fabric%@ 实例。", info[@"jarVersion"]];
@@ -6044,14 +6090,24 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
         [self.mods removeObjectsInArray:removed];
         // An ordinary HMOD and a converted JAR can share an identifier.
         for (NCLRMod *remaining in self.mods) [identifiers removeObject:remaining.identifier];
-        if (!NCLRUpdateModSwitches(identifiers, nil)) [failures addObject:@"无法更新模组启用配置"];
+        if (!NCLRUpdateModSwitches(identifiers, nil, nil)) [failures addObject:@"无法更新模组启用配置"];
     }
     return failures;
 }
 
 - (void)setMod:(NCLRMod *)mod enabled:(BOOL)enabled {
-    if ([self.mods containsObject:mod] && NCLRUpdateModSwitches([NSSet setWithObject:mod.identifier], @(enabled))) {
+    if (![self.mods containsObject:mod]) return;
+    NSMutableSet *disable = [NSMutableSet set];
+    if (enabled && mod.stateReport) {
+        for (NCLRMod *other in self.mods) {
+            if (other.stateReport && ![other.identifier isEqual:mod.identifier]) [disable addObject:other.identifier];
+        }
+    }
+    if (NCLRUpdateModSwitches([NSSet setWithObject:mod.identifier], @(enabled), disable)) {
         mod.enabled = enabled;
+        for (NCLRMod *other in self.mods) {
+            if ([disable containsObject:other.identifier]) other.enabled = NO;
+        }
     }
 }
 @end
@@ -8418,6 +8474,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 
 @interface NCLRModsController : NCLRPageController <UIDocumentPickerDelegate>
 @property (nonatomic, copy) NSSet<NSString *> *versionWarnings;
+@property (nonatomic, copy) NSString *importKind;
+@property (nonatomic, copy) NSString *importHome;
+@property (nonatomic, copy) NSString *importProfile;
+- (void)importModOfKind:(NSString *)kind;
 @end
 
 @implementation NCLRModsController
@@ -8459,8 +8519,17 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 - (void)showConversionReport:(NSArray<NSString *> *)failures {
     NSString *profile = NCLRStore.shared.javaNativeProfile;
     if (!profile.length || self.presentedViewController) return;
-    UIViewController *controller = [NCLRSemanticReview controllerWithHome:NCLRInstanceHome()
-        profile:profile failures:failures];
+    NSString *home = NCLRInstanceHome();
+    __weak typeof(self) weakSelf = self;
+    UIViewController *controller = [NCLRSemanticReview controllerWithHome:home
+        profile:profile failures:failures action:^(NSString *kind) {
+            if (![@[@"report", @"jar"] containsObject:kind] || [NCLRSemanticReview isBusyForHome:home]) return;
+            [weakSelf dismissViewControllerAnimated:YES completion:^{
+                if ([home isEqual:NCLRInstanceHome()] && [profile isEqual:NCLRStore.shared.javaNativeProfile]) {
+                    [weakSelf importModOfKind:kind];
+                }
+            }];
+        }];
     [self presentViewController:controller animated:YES completion:nil];
 }
 
@@ -8471,13 +8540,19 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                             mod.path.stringByDeletingLastPathComponent.lastPathComponent, mod.name, mod.size / 1024];
         BOOL warning = mod.versionMismatch || [self.versionWarnings containsObject:mod.identifier];
         NSString *title = mod.jarProfile ? [mod.name.stringByDeletingPathExtension stringByAppendingString:@" · JAR"] : mod.name;
+        if (mod.stateReport) title = @"Fabric 方块状态报告";
         [rows addObject:@{@"id": mod.path, @"title": title, @"detail": detail,
                           @"warning": @(warning), @"index": @(index), @"enabled": @(mod.enabled)}];
     }];
     return rows;
 }
 
-- (void)importMod {
+- (void)importMod { [self importModOfKind:@"all"]; }
+
+- (void)importModOfKind:(NSString *)kind {
+    self.importKind = kind;
+    self.importHome = NCLRInstanceHome();
+    self.importProfile = NCLRStore.shared.javaNativeProfile ?: @"";
     UTType *hmod = [UTType typeWithFilenameExtension:@"hmod"];
     if (!hmod) return;
     UTType *jar = NCLRStore.shared.javaNativeServer ? [UTType typeWithFilenameExtension:@"jar"] : nil;
@@ -8485,10 +8560,12 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         ? [UTType typeWithFilenameExtension:@"tsv"] : nil;
     UTType *declaration = jar ? [UTType typeWithFilenameExtension:@"json"] : nil;
     NSArray<UTType *> *types = jar ? (table ? @[hmod, jar, table, declaration] : @[hmod, jar, declaration]) : @[hmod];
+    if ([kind isEqual:@"report"] && declaration) types = table ? @[hmod, table, declaration] : @[hmod, declaration];
+    if ([kind isEqual:@"jar"] && jar) types = @[jar];
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
         initForOpeningContentTypes:types asCopy:YES];
     picker.delegate = self;
-    picker.allowsMultipleSelection = YES;
+    picker.allowsMultipleSelection = ![kind isEqual:@"report"];
     [self presentViewController:picker animated:YES completion:nil];
 }
 
@@ -8511,20 +8588,54 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     }
 }
 
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    if ([self.importKind isEqual:@"all"]) return;
+    [controller dismissViewControllerAnimated:YES completion:^{ [self showConversionReport:@[]]; }];
+}
+
 - (void)importModFiles:(NSArray<NSURL *> *)urls {
-    // Keep the selected version fixed while the batch is being converted.
-    BOOL analyze = NCLRStore.shared.javaNativeServer && [urls indexOfObjectPassingTest:
-        ^BOOL(NSURL *url, NSUInteger idx, BOOL *stop) {
-            return [@[@"jar", @"tsv", @"json"] containsObject:url.pathExtension.lowercaseString];
-        }] != NSNotFound;
+    if (![self.importHome isEqual:NCLRInstanceHome()] ||
+        ![self.importProfile isEqual:(NCLRStore.shared.javaNativeProfile ?: @"")]) return;
+    NSString *kind = self.importKind;
+    BOOL java = NCLRStore.shared.javaNativeServer;
     UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"正在导入模组"
         message:nil preferredStyle:UIAlertControllerStyleAlert];
     [self presentViewController:progress animated:YES completion:^{
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             NSMutableDictionary<NSString *, NSString *> *installed = [NSMutableDictionary dictionary];
             NSMutableArray<NSString *> *failures = [NSMutableArray array];
-            NSUInteger index = 0;
+            NSMutableArray<NSURL *> *ordinary = [NSMutableArray array];
+            NSMutableArray<NSURL *> *reports = [NSMutableArray array];
+            BOOL analyze = ![kind isEqual:@"all"];
             for (NSURL *url in urls) {
+                NSString *ext = url.pathExtension.lowercaseString;
+                BOOL report = [ext isEqual:@"json"] || [ext isEqual:@"tsv"] ||
+                    ([ext isEqual:@"hmod"] && [NCLRLocalModInfo(url.path)[@"stateReport"] boolValue]);
+                if (([kind isEqual:@"report"] && !report) || ([kind isEqual:@"jar"] && ![ext isEqual:@"jar"])) {
+                    [failures addObject:[kind isEqual:@"report"] ? @"请选择 JSON 状态声明、状态报告 HMOD 或 nclr-states.tsv。" : @"请选择原始 JAR。"];
+                    continue;
+                }
+                analyze |= java && (report || [ext isEqual:@"jar"]);
+                [(report ? reports : ordinary) addObject:url];
+            }
+            if (reports.count > 1) {
+                [failures addObject:@"一次只可导入一份状态声明或报告。已保留当前报告。"];
+                [reports removeAllObjects];
+            }
+            NSUInteger index = 0;
+            for (NSURL *url in [ordinary arrayByAddingObjectsFromArray:reports]) {
+                // A report must see the newly imported JARs even when selected first.
+                if (url == reports.firstObject && installed.count) {
+                    NSMutableSet *ids = [NSMutableSet set];
+                    for (NSString *path in installed) {
+                        NSDictionary *info = NCLRLocalModInfo(path);
+                        if ([info[@"jarProfile"] boolValue] && info[@"id"]) [ids addObject:info[@"id"]];
+                    }
+                    if (!NCLRUpdateModSwitches(ids, @YES, nil)) {
+                        [failures addObject:@"无法启用新模组，已保留当前状态报告。"];
+                        continue;
+                    }
+                }
                 @autoreleasepool {
                     NSString *status = [NSString stringWithFormat:@"%lu / %lu\n%@",
                         (unsigned long)++index, (unsigned long)urls.count, url.lastPathComponent];
@@ -8558,7 +8669,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
             if (!installed[mod.path]) continue;
             [NCLRStore.shared setMod:mod enabled:YES];
             [installed removeObjectForKey:mod.path];
-            imported++;
+            if (mod.enabled) imported++;
+            else [failures addObject:[mod.name stringByAppendingString:@" · 无法启用，请检查模组配置"]];
         }
         for (NSString *file in installed.allValues) {
             [failures addObject:[file stringByAppendingString:@" · 无法读取导入的模组"]];
@@ -8641,7 +8753,28 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 
 - (void)setModAtIndex:(NSInteger)index enabled:(BOOL)enabled {
     if (index < 0 || index >= (NSInteger)NCLRStore.shared.mods.count) return;
-    [NCLRStore.shared setMod:NCLRStore.shared.mods[index] enabled:enabled];
+    NCLRMod *mod = NCLRStore.shared.mods[index];
+    if (enabled && mod.stateReport) {
+        NSString *home = NCLRInstanceHome();
+        NSString *profile = NCLRStore.shared.javaNativeProfile;
+        UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"正在核对状态报告"
+            message:nil preferredStyle:UIAlertControllerStyleAlert];
+        [self presentViewController:progress animated:YES completion:^{
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                NSString *issue = NCLRReportError(mod.path, home, profile);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [progress dismissViewControllerAnimated:YES completion:^{
+                        if (![home isEqual:NCLRInstanceHome()] || ![profile isEqual:NCLRStore.shared.javaNativeProfile]) return;
+                        if (!issue) [NCLRStore.shared setMod:mod enabled:YES];
+                        [self.pageContent updateValues:@{@"rows": [self modRows]}];
+                        [self showConversionReport:issue ? @[issue] : @[]];
+                    }];
+                });
+            });
+        }];
+        return;
+    }
+    [NCLRStore.shared setMod:mod enabled:enabled];
     [self.pageContent updateValues:@{@"rows": [self modRows]}];
 }
 @end

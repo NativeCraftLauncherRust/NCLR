@@ -100,9 +100,41 @@ pub unsafe extern "C" fn horizon_ios_fabric_semantic(
         let request = text(request).ok_or("无效的请求")?;
         horizon_client_lib::fabric_items::semantic::request(home.as_ref(), &profile, &request)
     })();
-    CString::new(result.unwrap_or_else(|e| serde_json::json!({"error":e}).to_string()))
+    CString::new(result.unwrap_or_else(|e| {
+        if let Some(reason) = e.strip_prefix("state_layout:") {
+            serde_json::json!({"error":"属性顺序、条件或引用与当前本机证据不符，已保留先前布局。","layout_feedback":reason}).to_string()
+        } else {
+            serde_json::json!({"error":e}).to_string()
+        }
+    }))
         .expect("JSON escapes NUL")
         .into_raw()
+}
+
+/// Validate a staged report without publishing files or altering switches.
+///
+/// # Safety
+/// All four strings must be NUL-terminated UTF-8. Free errors with nclr_community_free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn horizon_ios_validate_fabric_report(
+    home: *const c_char,
+    profile: *const c_char,
+    path: *const c_char,
+    resources: *const c_char,
+) -> *mut c_char {
+    let validate = || -> Result<(), String> {
+        let home = text(home).ok_or("无效的游戏目录")?;
+        let version = text(profile).ok_or("无效的版本")?;
+        let path = text(path).ok_or("无效的报告路径")?;
+        let resources = text(resources).ok_or("无效的资源目录")?;
+        horizon_client_lib::fabric_items::semantic::validate_state_report(
+            home.as_ref(), &version, path.as_ref(), resources.as_ref(),
+        )
+    };
+    match validate() {
+        Ok(()) => std::ptr::null_mut(),
+        Err(error) => CString::new(error.replace('\0', "?")).unwrap().into_raw(),
+    }
 }
 
 /// Convert a user-selected Fabric archive to a content-only package.
@@ -174,6 +206,9 @@ pub unsafe extern "C" fn horizon_ios_local_mod_info(path: *const c_char) -> *mut
         CString::new(
             serde_json::json!({
                 "id": manifest.id, "versionMismatch": version_mismatch,
+                "stateReport": horizon_client_lib::fabric_items::semantic::is_state_report(
+                    path.as_ref(), &manifest.id
+                ),
                 "jarProfile": horizon_mod_package::mod_list::jar_profile(&manifest),
                 "jarVersion": horizon_mod_package::mod_list::jar_version(&manifest).map(|p| p.version()),
             })

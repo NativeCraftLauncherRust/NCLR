@@ -237,36 +237,9 @@ impl Scan {
             .constants
             .iter()
             .any(|v| matches!(v, Constant::Utf8(s) if s=="java/util/ServiceLoader"));
-        if c.constants
-            .iter()
-            .any(|v| matches!(v, Constant::Utf8(s) if s=="Lorg/spongepowered/asm/mixin/Mixin;"))
-        {
+        if crate::block_states::is_mixin(&c) {
             self.result.mixins += 1;
-            // A builder hook or a replacement property can change vanilla
-            // ordinals too. Do not assert the base table is a wire proof.
-            let touches_builder = c.methods.iter().any(|m| {
-                m.descriptor
-                    .contains("Lnet/minecraft/class_2689$class_2690;")
-                    || m.descriptor
-                        .contains("Lnet/minecraft/world/level/block/state/StateDefinition$Builder;")
-            });
-            let writes_property = c
-                .methods
-                .iter()
-                .filter_map(ops)
-                .flatten()
-                .filter(|op| op.code == 0xb3)
-                .filter_map(|op| field(&c, op))
-                .any(|(_, _, ty)| {
-                    matches!(
-                        ty.as_str(),
-                        "Lnet/minecraft/class_2754;"
-                            | "Lnet/minecraft/class_2758;"
-                            | "Lnet/minecraft/class_2746;"
-                            | "Lnet/minecraft/class_2753;"
-                    ) || ty.starts_with("Lnet/minecraft/world/level/block/state/properties/")
-                });
-            if touches_builder || writes_property {
+            if crate::block_states::changes_states(&c) {
                 self.result.state_mixins.insert(c.name.clone());
             }
         }

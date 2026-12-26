@@ -48,7 +48,7 @@ pub(super) fn binary_name(name: &str) -> bool {
 pub(super) fn generated_path(path: &str) -> bool {
     matches!(
         path,
-        "entrypoints.json" | "classes.json" | "analysis.json" | "services.json"
+        "entrypoints.json" | "classes.json" | "analysis.json" | "services.json" | "mixins.json"
     ) || path
         .strip_prefix("classes/")
         .and_then(|p| p.strip_suffix(".class"))

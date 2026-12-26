@@ -24,6 +24,11 @@ def brand(engine):
     if not (languages / "en_us.json").is_file():
         raise FileNotFoundError(languages)
     for path in languages.glob("*.json"):
+        # macOS stores resource forks beside files as AppleDouble entries on
+        # filesystems that do not preserve extended attributes. They are not
+        # language resources and begin with binary metadata rather than JSON.
+        if path.name.startswith("._"):
+            continue
         original = json.loads(path.read_bytes())
         branded = {key: display(key, value) for key, value in original.items()}
         if branded != original:

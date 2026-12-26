@@ -9,9 +9,26 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod behavior;
 #[path = "block_states/bind.rs"]
 mod bind;
+#[path = "block_states/hooks.rs"]
+pub mod hooks;
 type Op = (u8, usize);
 type Field = (String, String, String);
 type Domain = (String, Vec<String>);
+
+pub struct LayoutEvidence {
+    pub registration_class: String,
+    pub hierarchy: Vec<String>,
+    pub fields: Vec<PropertyEvidence>,
+}
+
+pub struct PropertyEvidence {
+    pub owner: String,
+    pub field: String,
+    pub descriptor: String,
+    pub declaration: Option<String>,
+    pub property: Option<String>,
+    pub values: Vec<String>,
+}
 
 #[derive(PartialEq)]
 enum Declaration {
@@ -22,6 +39,9 @@ enum Declaration {
 
 #[derive(Default)]
 pub struct Scan {
+    /// Classes that can add an axis or replace its property after registration.
+    pub state_hooks: BTreeSet<String>,
+    hooks: hooks::Index,
     behavior: behavior::Index,
     vanilla: BTreeMap<String, Domain>,
     domains: BTreeMap<String, BTreeSet<Vec<String>>>,
@@ -362,6 +382,14 @@ fn definition(c: &ClassFile) -> Option<(bool, Vec<Field>)> {
             ops = tail;
             continue;
         }
+        // Follow forwarded builders in the hook graph, preserving this
+        // class's own property declarations independently.
+        if let [(0x2b,_),(0xb8,call),tail @ ..] = ops {
+            if classfile::method_ref(&c.constants,*call).is_some_and(|(_,_,desc)|desc=="(Lnet/minecraft/class_2689$class_2690;)V") {
+                ops=tail;
+                continue;
+            }
+        }
         let [(0x2b, _), tail @ ..] = ops else {
             return None;
         };
@@ -407,6 +435,39 @@ fn definition(c: &ClassFile) -> Option<(bool, Vec<Field>)> {
     Some((inherits, fields))
 }
 
+pub(crate) fn is_mixin(c: &ClassFile) -> bool {
+    c.constants.iter().any(|v| matches!(v, Constant::Utf8(s)
+        if s == "Lorg/spongepowered/asm/mixin/Mixin;"))
+}
+
+// A model selector cannot represent extra states injected into vanilla blocks.
+// Require bytecode evidence of a property write or builder mutation. A method
+// receiving a builder for observation alone is not a mutation.
+pub(crate) fn changes_states(c: &ClassFile) -> bool {
+    c.methods.iter().filter_map(|m| m.code.as_ref())
+        .filter_map(|code| crate::flow::decode(code, &[]).ok())
+        .flat_map(|body| body.ops)
+        .any(|op| match op.code {
+            0xb3 => classfile::field_ref(&c.constants, op.arg as usize)
+                .is_some_and(|(_, _, ty)| matches!(ty.as_str(),
+                    "Lnet/minecraft/class_2754;" | "Lnet/minecraft/class_2758;"
+                    | "Lnet/minecraft/class_2746;" | "Lnet/minecraft/class_2753;"
+                    | "Lnet/minecraft/class_2769;")
+                    || ty.starts_with("Lnet/minecraft/world/level/block/state/properties/")),
+            0xb6..=0xb9 => classfile::method_ref(&c.constants, op.arg as usize)
+                .is_some_and(|(owner, _, desc)| matches!(owner.as_str(),
+                    "net/minecraft/class_2689$class_2690"
+                    | "net/minecraft/world/level/block/state/StateDefinition$Builder")
+                    && desc.starts_with("([L")),
+            _ => false,
+        })
+}
+
+pub fn state_hook(bytes: &[u8]) -> bool {
+    bytes.len() <= 256 * 1024
+        && classfile::parse_limited(bytes).is_ok_and(|c| is_mixin(&c) && changes_states(&c))
+}
+
 impl Scan {
     pub fn new(vanilla: BTreeMap<String, Domain>) -> Self {
         Self {
@@ -416,6 +477,8 @@ impl Scan {
     }
 
     pub fn merge(&mut self, other: Self) {
+        self.state_hooks.extend(other.state_hooks);
+        self.hooks.merge(other.hooks);
         self.behavior.merge(other.behavior);
         self.inherits.extend(other.inherits);
         self.overrides.extend(other.overrides);
@@ -460,6 +523,7 @@ impl Scan {
                 names.insert(name.to_owned());
             }
         };
+        self.hooks.dependencies(&mut add);
         for binder in self.binders.values() {
             binder.candidates().for_each(&mut add);
         }
@@ -491,6 +555,12 @@ impl Scan {
         let c = classfile::parse_limited(bytes).map_err(|e| e.to_string())?;
         if c.name != binary {
             return Err("class index name mismatch".into());
+        }
+        let metadata = if is_mixin(&c) {
+            classfile::parse_annotated(bytes).ok().map(|(_,a)|a)
+        } else { None };
+        if self.hooks.scan(&c, owner, metadata.as_ref()) || (is_mixin(&c) && changes_states(&c)) {
+            self.state_hooks.insert(c.name.clone());
         }
         insert(
             &mut self.parents,
@@ -731,6 +801,58 @@ impl Scan {
         hints: &BTreeMap<String, Vec<String>>,
     ) -> Option<BTreeMap<String, Vec<String>>> {
         self.layout_inner(owner, id, Some(hints))
+    }
+
+    /// Explain the statically indexed registration and property declarations
+    /// for an unresolved block. This is bounded, local evidence for semantic
+    /// review. It does not execute Java or select a wire order.
+    pub fn layout_evidence(&self, owner: &str, id: &str) -> Option<LayoutEvidence> {
+        let class = self.registered_class(owner, id)?.to_owned();
+        let mut hierarchy = Vec::new();
+        let mut fields = Vec::new();
+        let mut current = class.as_str();
+        let mut seen = BTreeSet::new();
+        for _ in 0..32 {
+            if !seen.insert(current.to_owned()) { break; }
+            hierarchy.push(current.to_owned());
+            if let Some(Some(definitions)) = self.definitions.get(current) {
+                for root in definitions {
+                    let mut evidence = PropertyEvidence {
+                        owner: root.0.clone(), field: root.1.clone(), descriptor: root.2.clone(),
+                        declaration: None, property: None, values: Vec::new(),
+                    };
+                    if let Some(Some(declaration)) = self.properties.get(root) {
+                        match declaration {
+                            Declaration::Alias(target) => {
+                                evidence.declaration = Some(format!("{}.{}", target.0, target.1));
+                                if let Some((key, values)) = self.vanilla.get(&target.1)
+                                    .or_else(|| self.observed.get(target).and_then(Option::as_ref))
+                                {
+                                    evidence.property = Some(key.clone());
+                                    evidence.values = values.clone();
+                                }
+                            }
+                            Declaration::Values((key, values)) => {
+                                evidence.declaration = Some("literal_domain".into());
+                                evidence.property = Some(key.clone());
+                                evidence.values = values.clone();
+                            }
+                            Declaration::Enum(key, enum_class) => {
+                                evidence.declaration = Some(format!("enum:{enum_class}"));
+                                evidence.property = Some(key.clone());
+                                evidence.values = self.enums.get(enum_class).and_then(Option::as_ref)
+                                    .cloned().unwrap_or_default();
+                            }
+                        }
+                    }
+                    fields.push(evidence);
+                }
+            }
+            if !self.inherits.contains(current) { break; }
+            let Some(parent) = self.parent(current) else { break };
+            current = parent;
+        }
+        Some(LayoutEvidence { registration_class: class, hierarchy, fields })
     }
 
     fn registered_class(&self, owner: &str, id: &str) -> Option<&str> {

@@ -258,7 +258,10 @@ fn resolve_tables(
         normalize_direct(&mut tables, local, &mut map.counts)?;
         if let Some(blocks) = tables.get(BLOCKS) {
             let start = FabricRegistry::Block.bases().1 as usize;
-            catalog.layout.verify(&blocks.names[start..], &mut map.counts).map_err(invalid)?;
+            catalog
+                .layout
+                .verify(&blocks.names[start..], &mut map.counts)
+                .map_err(invalid)?;
         }
     } else {
         catalog.layout.verify_prefix(&mut map.counts).map_err(invalid)?;
@@ -309,7 +312,9 @@ fn resolve_tables(
                 // The server orders blocks by registry ID. Each contributes
                 // a complete run of state IDs, in Java property order.
                 let states = catalog.blocks.get(entry).ok_or_else(|| {
-                    if catalog.namespaces.contains(ns) {
+                    if let Some(reason) = catalog.unresolved.get(entry) {
+                        invalid(format!("方块 {entry} 无法映射，{reason}。请在模组转换中应用该方块的 AI 状态布局，并核对客户端与服务器的模组版本和配置"))
+                    } else if catalog.namespaces.contains(ns) {
                         invalid(format!("已加载 {ns}，但未能从资源解析方块 {entry} 的状态"))
                     } else {
                         invalid(format!("缺少方块 {entry}，请核对已启用的 JAR"))
@@ -329,9 +334,14 @@ fn resolve_tables(
                 {
                     return Err(invalid(format!("方块 {entry} 的本地状态映射无效")));
                 }
-                let target = &mut map.states
-                    .get_or_insert_with(|| (catalog.vanilla_states, Vec::new())).1;
-                catalog.layout.append(entry, states, target).map_err(invalid)?;
+                let target = &mut map
+                    .states
+                    .get_or_insert_with(|| (catalog.vanilla_states, Vec::new()))
+                    .1;
+                catalog
+                    .layout
+                    .append(entry, states, target)
+                    .map_err(invalid)?;
             } else if key == ITEMS {
                 if !catalog.items.contains(entry) && ids.and_then(|i| i.id(entry)).is_none() {
                     return Err(invalid(format!(
@@ -434,7 +444,9 @@ impl Handshake {
 
     pub(crate) fn direct_counts(&self) -> Option<FabricCounts> {
         match &self.registry {
-            RegistrySync::Verified(mapping) if self.direct.is_some() => Some(mapping.counts.clone()),
+            RegistrySync::Verified(mapping) if self.direct.is_some() => {
+                Some(mapping.counts.clone())
+            }
             _ => None,
         }
     }
@@ -506,7 +518,10 @@ impl Handshake {
         if self.catalog.is_none() {
             self.catalog = Some(match std::fs::read(root.join(Catalog::FILE)) {
                 Ok(bytes) => {
-                    serde_json::from_slice(&bytes).map_err(|_| invalid("本地 JAR 清单损坏"))?
+                    let catalog: Catalog = serde_json::from_slice(&bytes)
+                        .map_err(|_| invalid("本地 JAR 清单损坏，请重启并重新生成资源"))?;
+                    catalog.check_states().map_err(invalid)?;
+                    catalog
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Catalog::default(),
                 Err(e) => return Err(invalid(e)),
@@ -626,7 +641,7 @@ mod tests {
     #[test]
     #[ignore = "requires NCLR_CAPTURE_HOME, NCLR_CAPTURE and NCLR_REGISTRIES"]
     fn replay_direct_state_capture() {
-        use super::super::{Layouts, StateOrders, runtime, semantic};
+        use super::super::{Layouts, runtime, semantic};
         use horizon_mod_package::mod_list::JavaProfile;
         use std::{env, fs, path::PathBuf};
 
@@ -636,48 +651,47 @@ mod tests {
         let local = Builtin::load(&file("NCLR_REGISTRIES")).unwrap();
         let profile = JavaProfile::V1_21_1;
         let mods = semantic::load_fixture(&profile.directory(&home), profile);
-        let resources = env::var_os("NCLR_CAPTURE_BASE").map(PathBuf::from)
+        let resources = env::var_os("NCLR_CAPTURE_BASE")
+            .map(PathBuf::from)
             .unwrap_or_else(|| file("NCLR_REGISTRIES").parent().unwrap().to_owned());
         let layouts = Layouts::read_for_base(&mods, profile, &resources).unwrap();
-        assert!(layouts.has_report());
+        let (catalog, models) =
+            crate::mod_content::fabric_plan_for_test(&resources, &mods, &layouts).unwrap();
+        eprintln!(
+            "Production plan: {} blocks, {} unresolved, {} local model rows",
+            catalog.blocks.len(),
+            catalog.unresolved.len(),
+            models.len()
+        );
+        assert!(!catalog.blocks.is_empty() && catalog.blocks.values().all(|ids| !ids.is_empty()));
+        let tmp = env::temp_dir().join(format!("nclr-plan-{}", std::process::id()));
+        fs::create_dir(&tmp).unwrap();
+        let file = tmp.join(Catalog::FILE);
+        fs::write(&file, serde_json::to_vec(&catalog).unwrap()).unwrap();
+        assert!(Catalog::cache_valid(&tmp, &mods));
+        let mut handshake = Handshake::default();
+        let catalog = handshake.catalog(&tmp).unwrap();
+        let mut broken = serde_json::to_value(&catalog).unwrap();
+        *broken["blocks"]
+            .as_object_mut()
+            .unwrap()
+            .values_mut()
+            .next()
+            .unwrap() = serde_json::json!([]);
+        fs::write(&file, broken.to_string()).unwrap();
+        assert!(!Catalog::cache_valid(&tmp, &mods));
+        assert!(Handshake::default().catalog(&tmp).is_err());
+        fs::remove_file(&file).unwrap();
+        fs::remove_dir(&tmp).unwrap();
+        let bytes = fs::read(capture.join("mod.bin")).unwrap();
+        if env::var_os("NCLR_EXPECT_LOCAL").is_some() {
+            assert!(!layouts.has_report());
+        }
         let vanilla = fs::read_to_string(capture.join("van-rows.tsv")).unwrap();
         let vanilla: Vec<_> = vanilla.lines().collect();
-        let (wire_prefix, pinned_prefix) = FabricRegistry::State.bases();
+        let (wire_prefix, _) = FabricRegistry::State.bases();
         assert_eq!(vanilla.len(), wire_prefix as usize);
-        let mut catalog = Catalog::new(&mods, pinned_prefix as u32);
-        let mut orders = StateOrders::default();
-        layouts.apply(&mut catalog, &mut orders);
-        let mut models = Vec::new();
-        for block in mods.iter().flat_map(|m| &m.content.blocks) {
-            let block = layouts.block(&block.id).unwrap_or(block);
-            let mut rows = vec![vec![]];
-            for (k, property) in &block.state_properties {
-                rows = rows
-                    .into_iter()
-                    .flat_map(|row| {
-                        property.values().into_iter().map(move |v| {
-                            let mut next = row.clone();
-                            next.push((k.clone(), v.to_owned()));
-                            next
-                        })
-                    })
-                    .collect();
-            }
-            let start = catalog.vanilla_states + models.len() as u32;
-            let ids = orders.wire_ids_for(
-                &block.id,
-                &block.state_properties,
-                start,
-                rows.iter().map(Vec::as_slice),
-            );
-            catalog
-                .blocks
-                .insert(block.id.clone(), ids.unwrap_or_default());
-            models.extend(rows.into_iter().map(|r| (&block.id, r)));
-        }
-        let catalog: Catalog = serde_json::from_slice(&serde_json::to_vec(&catalog).unwrap()).unwrap();
-        let bytes = fs::read(capture.join("mod.bin")).unwrap();
-        let mapping = resolve_tables(&bytes, &local, &catalog, true).unwrap();
+        let mapping = resolve_tables(&bytes, &local, catalog, true).unwrap();
         let (start, ids) = mapping.states.unwrap();
         let layout = serde_json::to_value(&catalog.layout).unwrap();
         let prefix = layout["vanilla"].as_array().unwrap();
@@ -702,7 +716,7 @@ mod tests {
                 }
             } else {
                 let (id, values) = &models[(ids[i - prefix.len()] - start) as usize];
-                assert_eq!(block, *id);
+                assert_eq!(block, id);
                 for (k, v) in values {
                     assert!(
                         props.split(',').any(|p| p == format!("{k}={v}")),
@@ -1003,7 +1017,13 @@ mod tests {
             let (wire, pinned) = FabricRegistry::for_key(key).unwrap().bases();
             let mut names: Vec<_> = wire_paths(key)
                 .unwrap()
-                .map(|p| if p.contains(':') { p.to_owned() } else { format!("minecraft:{p}") })
+                .map(|p| {
+                    if p.contains(':') {
+                        p.to_owned()
+                    } else {
+                        format!("minecraft:{p}")
+                    }
+                })
                 .collect();
             assert_eq!(names.len(), wire as usize);
             names.extend(["demo:second".to_owned(), "demo:first".to_owned()]);

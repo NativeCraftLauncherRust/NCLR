@@ -1,0 +1,80 @@
+diff --git a/crates/horizon-client/src/mod_content.rs b/crates/horizon-client/src/mod_content.rs
+index 2a447a6..d8ffc57 100644
+--- a/crates/horizon-client/src/mod_content.rs
++++ b/crates/horizon-client/src/mod_content.rs
+@@ -1449,4 +1449,18 @@ mod light_rows;
+ use entity_sounds::mod_entity_row;
+ 
++/// Expose the actual planner and its allocated model rows for capture replay.
++#[cfg(test)]
++pub(crate) fn fabric_plan_for_test(
++    base: &Path, mods: &[ContentMod], layouts: &crate::fabric_items::Layouts,
++) -> Result<(crate::fabric_items::Catalog, Vec<(String, Vec<(String, String)>)>)> {
++    let plan = Plan::of_mods(base, mods, layouts)?;
++    let mut models = Vec::new();
++    for block in &plan.blocks {
++        assert_eq!(block.rename.first as usize, plan.states + models.len());
++        models.extend(block.state_combinations().map(|(_, row)| (block.decl.id.clone(), row.to_vec())));
++    }
++    Ok((plan.fabric, models))
++}
++
+ impl<'a> Plan<'a> {
+     #[cfg(test)]
+@@ -2005,5 +2019,5 @@ impl<'a> Plan<'a> {
+         if blocks
+             .iter()
+-            .any(|b| !b.decl.state_properties.is_empty() && fabric.blocks.contains_key(&b.decl.id))
++            .any(|b| !b.decl.state_properties.is_empty() && fabric.owns_block(&b.decl.id))
+             && let Some(J::Arr(rows)) = facts.get("states")
+         {
+@@ -2030,16 +2044,7 @@ impl<'a> Plan<'a> {
+             }
+         }
+-        for block in &blocks {
+-            if let Some(ids) = fabric.blocks.get_mut(&block.decl.id) {
+-                *ids = orders
+-                    .wire_ids_for(
+-                        &block.decl.id,
+-                        &block.decl.state_properties,
+-                        block.rename.first,
+-                        block.state_combinations().map(|(_, combo)| combo),
+-                    )
+-                    .unwrap_or_default();
+-            }
+-        }
++        fabric.bind_states(&orders, blocks.iter().map(|block| {
++            (block.decl, block.rename.first, block.state_combinations().map(|(_, combo)| combo))
++        }))?;
+         Ok(Plan {
+             fabric,
+@@ -2667,5 +2672,5 @@ impl<'a> Plan<'a> {
+                     .iter()
+                     .map(|b| b.decl.id.clone())
+-                    .filter(|name| !self.fabric.blocks.contains_key(name));
++                    .filter(|name| !self.fabric.owns_block(name));
+                 let mut registries = vec![
+                     ("minecraft:item", new_items.collect::<Vec<_>>()),
+@@ -4254,4 +4259,5 @@ fn stamp(
+     if mods.iter().any(|m| m.content.jar_assets_only) {
+         parts.push(crate::fabric_items::semantic::behavior_stamp(mods));
++        parts.push(crate::fabric_items::semantic::catalog_stamp(mods)?);
+     }
+     let base = std::path::absolute(base)?;
+@@ -4270,5 +4276,5 @@ fn stamp(
+         }
+         if m.content.jar_assets_only {
+-            parts.push("jar content with derived assets v8".to_owned());
++            parts.push("jar content with verified state catalog v9".to_owned());
+             parts.push("static container screens v2".to_owned());
+             parts.push("fabric model templates v1".to_owned());
+diff --git a/crates/horizon-client/src/mod_content/load_conditions.rs b/crates/horizon-client/src/mod_content/load_conditions.rs
+index c3fa4ba..388638b 100644
+--- a/crates/horizon-client/src/mod_content/load_conditions.rs
++++ b/crates/horizon-client/src/mod_content/load_conditions.rs
+@@ -641,4 +641,5 @@ pub fn resource_root_with_conditions(
+     let _preparing = retain_root(&out);
+     if fs::read(out.join(STAMP)).is_ok_and(|s| s == stamp.as_bytes())
++        && crate::fabric_items::Catalog::cache_valid(&out, mods)
+         && fs::read(out.join(horizon_mod_package::enabled::MARKER)).is_ok_and(|bytes| {
+             serde_json::from_slice::<horizon_mod_package::enabled::EnabledMods>(&bytes)

@@ -15,7 +15,7 @@ pub const MAX_REVOCATIONS: usize = 16 << 20;
 /// 64 MiB accommodates real texture-heavy mods such as TaCZ 0.1.27
 /// (45,839,926 bytes), while the expanded archive stays bounded by
 /// `MAX_EXPANDED` in `package.rs`.
-pub const MAX_PACKAGE: u64 = 64 << 20;
+pub const MAX_PACKAGE: u64 = 512 << 20;
 pub const MAX_REVISION: u64 = (1 << 53) - 1;
 
 #[derive(Deserialize)]

@@ -1,37 +1,17 @@
 diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+index 2bf6ec730bc68481a13fcd6de8f4b776333478b9..f731ce73101dd62d10ab298df821f5e24d655826 100644
 --- a/abi/nclr-wire-contract.json
 +++ b/abi/nclr-wire-contract.json
-@@ -58,7 +58,7 @@
-     "crates/horizon-mod-api-gen/src/surface/wire_forms.rs": "c657e56ec23889c4d1ecdcfd4aa2dbcf7a3319d140cca2b4482787056c062ae6",
-     "crates/horizon-mod-api-gen/src/wire/append.rs": "699b60fbf2231b7a182f0ee27b6a17ac7a1854d07403e321ef5aad1c0423d2d0",
-     "crates/horizon-mod-api-gen/src/wire/borrowed.rs": "886d570ad909aad2e890d4d52c82147e63919aeda2a0e142ac7b29bc0578fcca",
+@@ -61 +61 @@
 -    "crates/horizon-mod-api-gen/src/wire/calls.rs": "cd1b636bac6c4076f074ce235ea2ef68b60ade01afaf94c6485223e1b82e3b2c",
 +    "crates/horizon-mod-api-gen/src/wire/calls.rs": "ff7ec23df45691f17820ac21540bff7da0871e47beee4759c747804924d5bf2c",
-     "crates/horizon-mod-api-gen/src/wire/host.rs": "ac7c43cd1d43218bf610396c069a7850c2833fca1cf230bb98991192356151fb",
-     "abi/nclr-call-adapters.json": "30c293fb450132417cd35946ce98937b3b9ee9a18603da3611458741df71096e",
-     "crates/horizon-mod-wasm/src/calls.rs": "9cd315c892569e0cd09680169c0b218a558dd53ea77a7fa0795e4b3f641d090a",
-@@ -1491,7 +1491,7 @@
-     "crates/horizon-mod-vocab/src/host/projectiles.rs": "aaff884413ea780be343ce34ecf0b91a27db04a12b69c66c7961394cea9b1055",
-     "crates/horizon-mod-vocab/src/host/raids.rs": "90740fb77da2601b13bd0ad1d6ced2e0e06fa95333b69340a00b07c323a4ecf2",
-     "crates/horizon-mod-vocab/src/host/recipe_properties.rs": "e4489fa0c9176767ef2ee2be97831f3a06d80e9e0b5e1056be2cb3faf7802f3f",
+@@ -1494 +1494 @@
 -    "crates/horizon-mod-vocab/src/host/recipes.rs": "0c907b72f87aaf8b115bd5966dc14d7518ca954f577a8375e5fab85ee64a41b9",
 +    "crates/horizon-mod-vocab/src/host/recipes.rs": "272acbeff43bae2028f663e181ed9728403706626558b48c555d4e89c7f9483a",
-     "crates/horizon-mod-vocab/src/host/recording.rs": "0edc81274dc3aa94bbc2e29d23861cc521c082efcbf84bdc1e1b11bbdcb27a2b",
-     "crates/horizon-mod-vocab/src/host/recordings.rs": "8af9e5766a5127590bf1dbe6a3f96b8a499047f143a089735f8c8bc3d899468b",
-     "crates/horizon-mod-vocab/src/host/replay.rs": "041d359f93416214f6b1b815413b3f7004c2c462149c64ccb35d3adf9969ef66",
-@@ -1754,7 +1754,7 @@
-     "crates/horizon-mod-vocab/src/hooks/placement_input.rs": "064f21b385718ab146b588cec7354832302c08dd57c15c7979bfa3a77098b977",
-     "crates/horizon-mod-vocab/src/hooks/placement_target_input.rs": "7cc28ecabd237eba52fbabbdfeccabda9f8b0abb15755f9c599106215a5c60bb"
-   },
+@@ -1757 +1757 @@
 -  "generated_host_sha256": "e69bfacf88b9009494bf05226088886695a061c8066c215103901a2eb5ff539e",
 +  "generated_host_sha256": "4748abf53d3ba1dfadfdcb64de10e1fafcd9beb0ba9bd8363f8f8ee6371f97ba",
-   "imports": [
-     {
-       "id": 0,
-@@ -12225,6 +12225,21 @@
-       "id": 2093,
-       "owner": "ClientHost",
-       "method": "preview_placement_at"
+@@ -12227,0 +12228,15 @@
 +    },
 +    {
 +      "id": 2094,
@@ -47,77 +27,20 @@ diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
 +      "id": 2096,
 +      "owner": "ClientHost",
 +      "method": "recipe_fluids"
-     }
-   ],
-   "exports": [
-diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
---- a/crates/horizon-mod-api-gen/src/wire/calls.rs
-+++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
-@@ -1645,4 +1645,7 @@
-     ("BackendMut", "mob_break_block"),
-     ("BackendMut", "mob_stop_breaking_block"),
-     ("ClientHost", "preview_placement_at"),
-+    ("ClientHost", "panel_search_rect"),
-+    ("ClientHost", "recipe_catalysts"),
-+    ("ClientHost", "recipe_fluids"),
- ];
-diff --git a/crates/horizon-mod-vocab/src/host/recipes.rs b/crates/horizon-mod-vocab/src/host/recipes.rs
---- a/crates/horizon-mod-vocab/src/host/recipes.rs
-+++ b/crates/horizon-mod-vocab/src/host/recipes.rs
-@@ -111,6 +111,25 @@
-     #[access(WorldOnly)]
-     fn panel_search(&mut self, mod_id: &str, text: &str);
-     /// Side: client.
-+    /// The search box rectangle `[x, y, width, height]` of the panel this mod
-+    /// last showed, in GUI pixels, or None while no panel is showing. A recipe
-+    /// viewer can draw syntax highlighting and completion popups over its own
-+    /// search box on every screen, not only on screens it draws itself.
-+    #[access(WorldOnly)]
-+    fn panel_search_rect(&self) -> Option<[f32; 4]>;
-+    /// Side: client.
-+    /// The workstation block ids that can run recipes of `kind` (the
-+    /// catalyst), in the game's own order; empty when the engine has no such
-+    /// mapping. A viewer uses these to show and switch between catalysts.
-+    #[access(WorldOnly)]
-+    fn recipe_catalysts(&self, kind: &str) -> Vec<String>;
-+    /// Side: client.
-+    /// Fluid candidate ids per input slot of a recipe file (`recipe_json`), in
-+    /// slot order; empty for item slots. The engine resolves fluid tags so a
-+    /// viewer can draw the stack directly with `DrawContext::fluid`.
-+    #[access(WorldOnly)]
-+    fn recipe_fluids(&self, recipe_json: &str) -> Vec<Vec<String>>;
-+    /// Side: client.
-     /// Places a recipe in the open screen's grid as a click in the recipe
-     /// book does (`ServerboundPlaceRecipePacket`): the inventory's grid or a
-     /// crafting table's. `all` places as many as the items allow, as with
 diff --git a/crates/horizon-client/src/game/interface/hud.rs b/crates/horizon-client/src/game/interface/hud.rs
+index c712633234519b1e1aa0b053b975c7e02180a7af..3b94b567b86dab3808a4231e9d29d2d25864c952 100644
 --- a/crates/horizon-client/src/game/interface/hud.rs
 +++ b/crates/horizon-client/src/game/interface/hud.rs
-@@ -46,6 +46,7 @@
-         batch
-     }
-     pub(super) fn hud_into(&mut self, size: [u32; 2], batch: &mut HudBatch) {
+@@ -48,0 +49 @@ impl Game<'_> {
 +        self.panel.search_rect = None;
-         // Off a world (title, options, Win, a prompt before joining) the HUD shows nothing to
-         // keep clear of; `hud_layers_into` fills it in once the world's HUD draws.
-         let gui = Self::gui_metrics(size, self.settings.gui_scale_inputs());
 diff --git a/crates/horizon-client/src/game/modding/native_panel.rs b/crates/horizon-client/src/game/modding/native_panel.rs
+index 0169d08bfd957af04a464031740de06c3faaebd4..def9613fcd493aea4ba113997a0c2e759fb58c1a 100644
 --- a/crates/horizon-client/src/game/modding/native_panel.rs
 +++ b/crates/horizon-client/src/game/modding/native_panel.rs
-@@ -76,6 +76,8 @@
-     stacks: Vec<Option<ItemStack>>,
-     page: usize,
-     pub(super) search: Option<EditBox>,
+@@ -78,0 +79,2 @@ pub(super) struct Panel {
 +    /// Search box rectangle of the last drawn panel, for `panel_search_rect`.
 +    pub(super) search_rect: Option<[f32; 4]>,
-     /// The search text the mod last heard.
-     sent: String,
-     /// Only while dispatching Search: an empty reply still needs an editable field.
-@@ -364,6 +366,73 @@
-     /// current owner may set it; the owning mod hears `panel_event Search(text)` on the next draw.
-     pub(in crate::game) fn panel_search(&mut self, mod_id: &str, text: &str) {
-         self.panel.set_search(mod_id, text);
-+    }
+@@ -367,0 +370,65 @@ impl Game<'_> {
 +    /// `RecipesClientHost::panel_search_rect`: the search box of the panel
 +    /// last drawn this frame, so a mod can decorate its own search field.
 +    pub(in crate::game) fn panel_search_rect(&self) -> Option<[f32; 4]> {
@@ -136,8 +59,6 @@ diff --git a/crates/horizon-client/src/game/modding/native_panel.rs b/crates/hor
 +            "minecraft:stonecutting" => &["minecraft:stonecutter"][..],
 +            "minecraft:smithing" => &["minecraft:smithing_table"][..],
 +            "minecraft:brewing" => &["minecraft:brewing_stand"][..],
-+            "farmersdelight:cooking" => &["farmersdelight:cooking_pot"][..],
-+            "farmersdelight:cutting" => &["farmersdelight:cutting_board"][..],
 +            _ => &[][..],
 +        } {
 +            result.push((*block).to_owned());
@@ -184,14 +105,38 @@ diff --git a/crates/horizon-client/src/game/modding/native_panel.rs b/crates/hor
 +            }
 +        }
 +        slots
-     }
-     /// Shows these recipes in mod `mod_id`'s panel instead of its items
-     /// (`RecipesClientHost::panel_recipes`), as `native_panel_recipes` does
-@@ -704,6 +773,7 @@
-         self.browser_searched();
-         self.browser_sync()?;
-         let layout = self.browser_layout(batch)?;
++    }
+@@ -706,0 +774 @@ impl Game<'_> {
 +        self.panel.search_rect = Some(layout.search);
-         let cursor = self.cursor.pixel();
-         if self.panel.recipes.is_some() {
-             self.draw_browser_recipes(batch, &layout);
+diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
+index 1c3e60c4895e9a63a1a919763196dd59186626a5..9c2ffa988b4b91c7a38c504e8d0d8b1eac786df1 100644
+--- a/crates/horizon-mod-api-gen/src/wire/calls.rs
++++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
+@@ -1647,0 +1648,3 @@ pub(super) const APPENDED_IMPORTS: &[(&str, &str)] = &[
++    ("ClientHost", "panel_search_rect"),
++    ("ClientHost", "recipe_catalysts"),
++    ("ClientHost", "recipe_fluids"),
+diff --git a/crates/horizon-mod-vocab/src/host/recipes.rs b/crates/horizon-mod-vocab/src/host/recipes.rs
+index 467d5adc2e841999dc92ef28b4e40d72f8c0e78d..2a7c1d94b8ba0c0539241dbebb60133fd95c84ad 100644
+--- a/crates/horizon-mod-vocab/src/host/recipes.rs
++++ b/crates/horizon-mod-vocab/src/host/recipes.rs
+@@ -113,0 +114,19 @@ pub trait RecipesClientHost {
++    /// The search box rectangle `[x, y, width, height]` of the panel this mod
++    /// last showed, in GUI pixels, or None while no panel is showing. A recipe
++    /// viewer can draw syntax highlighting and completion popups over its own
++    /// search box on every screen, not only on screens it draws itself.
++    #[access(WorldOnly)]
++    fn panel_search_rect(&self) -> Option<[f32; 4]>;
++    /// Side: client.
++    /// The workstation block ids that can run recipes of `kind` (the
++    /// catalyst), in the game's own order; empty when the engine has no such
++    /// mapping. A viewer uses these to show and switch between catalysts.
++    #[access(WorldOnly)]
++    fn recipe_catalysts(&self, kind: &str) -> Vec<String>;
++    /// Side: client.
++    /// Fluid candidate ids per input slot of a recipe file (`recipe_json`), in
++    /// slot order; empty for item slots. The engine resolves fluid tags so a
++    /// viewer can draw the stack directly with `DrawContext::fluid`.
++    #[access(WorldOnly)]
++    fn recipe_fluids(&self, recipe_json: &str) -> Vec<Vec<String>>;
++    /// Side: client.

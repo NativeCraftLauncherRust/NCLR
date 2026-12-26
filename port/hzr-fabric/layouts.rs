@@ -1,11 +1,11 @@
 //! Reconcile a local Java state definition with a model's selectors. A server
 //! only numbers blocks. State IDs are the concatenation of their state spaces.
-use super::{behavior, registry, state_decl, states, Catalog, StateOrders};
+use super::{Catalog, StateOrders, behavior, registry, state_decl, states};
 use crate::mod_content::ContentMod;
 use horizon_mod_package::content::Block;
 use horizon_protocol::adapter::{
-    ids::{FabricCounts, FabricRegistry, Remap},
     ServerVersion,
+    ids::{FabricCounts, FabricRegistry, Remap},
 };
 use hzr_export_models::block_states::Scan;
 use serde::{Deserialize, Serialize};
@@ -187,6 +187,12 @@ impl VanillaStates {
     }
 
     #[cfg(test)]
+    fn baseline_mapping(&self) -> Result<Vec<i32>, String> {
+        let count = i32::try_from(self.rows.len()).map_err(|_| "原版状态数量超限")?;
+        Ok((0..count).collect())
+    }
+
+    #[cfg(test)]
     fn test_embedded() -> Self {
         let (fields, rows) = TEST_VANILLA.split_once("\n\n").unwrap();
         let mut result = Self::default();
@@ -210,6 +216,8 @@ impl VanillaStates {
 struct Report {
     blocks: BTreeMap<String, Domains>,
     protocol: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sources: Vec<String>,
 }
 
 // A user may supply the trusted Java client's StateReport TSV directly.
@@ -218,7 +226,7 @@ struct Report {
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn package_report(bytes: &[u8]) -> Result<(String, Vec<u8>), String> {
     use std::io::{Cursor, Write};
-    use zip::{write::SimpleFileOptions, ZipWriter};
+    use zip::{ZipWriter, write::SimpleFileOptions};
     if bytes.len() > 2 << 20 {
         return Err("状态表文件不能超过 2 MiB".into());
     }
@@ -260,8 +268,10 @@ pub(super) fn package_report(bytes: &[u8]) -> Result<(String, Vec<u8>), String> 
     let report = Report {
         blocks,
         protocol: 767,
+        sources: vec![],
     };
     report.validate()?;
+    report.check_prefix()?;
     let data = serde_json::to_vec(&report).map_err(|e| e.to_string())?;
     if data.len() > 1 << 20 {
         return Err("状态声明超过 1 MiB".into());
@@ -311,19 +321,67 @@ pub(super) struct Mapping {
     // table (26684) or the pinned 26.3 table (35723).
     #[serde(default = "default_pinned")]
     pinned: usize,
+    #[serde(default)]
+    state_hook: Option<String>,
+    #[serde(default)]
+    generated: bool,
+    #[serde(default)]
+    unresolved_hooks: BTreeMap<String, String>,
 }
 
 impl Mapping {
+    pub(super) fn prefix_len(&self) -> usize {
+        self.vanilla.len()
+    }
+
+    pub(super) fn check_blocks(&self, blocks: &BTreeMap<String, Vec<u32>>) -> Result<(), String> {
+        for id in self.expected.iter().chain(self.projection.keys()) {
+            if let Some(indices) = self.projection.get(id) {
+                let n = blocks.get(id).map_or(0, Vec::len);
+                if indices.is_empty()
+                    || indices.len() > states::MAX_STATES_PER_BLOCK
+                    || indices.iter().any(|&v| usize::from(v) >= n)
+                {
+                    return Err(format!("状态报告中的 {id} 投影无效"));
+                }
+            }
+            if !blocks.contains_key(id) {
+                return Err(format!(
+                    "状态报告中的 {id} 缺少可验证的本地状态，请核对已启用的 JAR"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn verify(&self, names: &[String], counts: &mut FabricCounts) -> Result<(), String> {
         self.verify_names(names)?;
         self.verify_prefix(counts)
     }
 
     pub(super) fn verify_names(&self, names: &[String]) -> Result<(), String> {
+        if !self.unresolved_hooks.is_empty() {
+            let active: BTreeSet<_> = names.iter().collect();
+            if let Some((_, reason)) = self
+                .unresolved_hooks
+                .iter()
+                .find(|(id, _)| id.starts_with("minecraft:") || active.contains(*id))
+            {
+                return Err(reason.clone());
+            }
+        }
         if self.vanilla.is_empty() {
+            if let Some(owner) = &self.state_hook {
+                log::warn!(
+                    "Fabric state baseline is unavailable for {owner}; continuing with the native adapter and retaining the state-hook warning"
+                );
+            }
             return Ok(());
         }
-        if names.len() != self.expected.len() || names.iter().any(|b| !self.expected.contains(b)) {
+        if !self.generated
+            && (names.len() != self.expected.len()
+                || names.iter().any(|b| !self.expected.contains(b)))
+        {
             let detail = names
                 .iter()
                 .find(|b| !self.expected.contains(*b))
@@ -450,6 +508,7 @@ fn project(wire: &Domains, model: &Domains) -> Option<Vec<u16>> {
         .then(|| indices.into_iter().map(|n| n as u16).collect())
 }
 
+#[cfg(test)]
 fn vanilla_property(token: &str) -> (String, Vec<String>) {
     let (key, values) = token.split_once('=').unwrap();
     (
@@ -459,9 +518,54 @@ fn vanilla_property(token: &str) -> (String, Vec<String>) {
 }
 
 impl Report {
+    fn check_prefix(&self) -> Result<(), String> {
+        let mut vanilla = self
+            .blocks
+            .keys()
+            .filter(|k| k.starts_with("minecraft:"))
+            .count();
+        for path in registry::wire_paths("minecraft:block").ok_or("缺少协议方块名")? {
+            if !self.blocks.contains_key(&format!("minecraft:{path}")) {
+                return Err(format!(
+                    "状态报告缺少原版方块 minecraft:{path}，请导入完整的 1.21.1 导出文件"
+                ));
+            }
+            vanilla -= 1;
+        }
+        if vanilla != 0 {
+            return Err("状态报告包含其他版本的原版方块".into());
+        }
+        Ok(())
+    }
+
+    fn check_sources(&self, mods: &[ContentMod]) -> Result<(), String> {
+        if self.sources.is_empty() {
+            return Ok(());
+        }
+        let mut hashes: Vec<_> = mods
+            .iter()
+            .filter(|m| m.content.jar_profile && !is_report(m))
+            .map(super::semantic::source_hash)
+            .collect();
+        hashes.sort_unstable();
+        if hashes != self.sources {
+            return Err("状态报告与已启用的原始 JAR 指纹不匹配，请核对模组版本并重新导出".into());
+        }
+        Ok(())
+    }
+
     fn validate(&self) -> Result<(), String> {
         if self.protocol != 767 || self.blocks.len() > 65536 {
             return Err("无效的 1.21.1 方块状态报告".into());
+        }
+        if self.sources.len() > 1024
+            || self.sources.windows(2).any(|w| w[0] >= w[1])
+            || self
+                .sources
+                .iter()
+                .any(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err("状态报告的 JAR 指纹无效".into());
         }
         let mut total = 0usize;
         for (id, props) in &self.blocks {
@@ -604,6 +708,33 @@ fn resource_domains(b: &Block) -> Domains {
         .collect()
 }
 
+pub(super) fn is_report(m: &ContentMod) -> bool {
+    m.content.files.iter().any(|p| p.ends_with(REPORT))
+}
+
+fn read_report(m: &ContentMod) -> Result<Report, String> {
+    let file = format!("assets/{}{REPORT}", m.id);
+    if !m.content.jar_assets_only
+        || m.content.files.as_slice() != [file.as_str()]
+        || !m.content.blocks.is_empty()
+        || !m.content.items.is_empty()
+    {
+        return Err("状态报告只能包含一份本包的状态声明".into());
+    }
+    let data = m.content.file(&file)?;
+    if data.len() > 1 << 20 {
+        return Err("方块状态报告过大".into());
+    }
+    let hash = format!("{:x}", Sha256::digest(&data));
+    if m.id != format!("state_report_{}", &hash[..12]) {
+        return Err("方块状态报告的包标识或内容不符".into());
+    }
+    let report: Report = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+    report.validate()?;
+    report.check_prefix()?;
+    Ok(report)
+}
+
 #[derive(Default)]
 pub(crate) struct Layouts {
     blocks: BTreeMap<String, Block>,
@@ -611,10 +742,14 @@ pub(crate) struct Layouts {
     mapping: Mapping,
     report: bool,
     declaration: bool,
+    pub(super) local: super::local_states::Local,
     pub(super) behavior: behavior::Tables,
 }
 
 impl Layouts {
+    pub(super) fn prefix_len(&self) -> usize {
+        self.mapping.prefix_len()
+    }
     pub(super) fn has_report(&self) -> bool {
         self.report
     }
@@ -622,10 +757,14 @@ impl Layouts {
     pub(super) fn has_declaration(&self) -> bool {
         self.declaration
     }
+    pub(super) fn has_state_hooks(&self) -> bool {
+        self.mapping.state_hook.is_some()
+    }
 
     pub(super) fn declared(&self, id: &str) -> bool {
         self.orders.contains_key(id)
     }
+
     pub(crate) fn extra(&self, id: &str) -> Option<&behavior::Extra> {
         self.behavior.extras.get(id)
     }
@@ -772,28 +911,23 @@ impl Layouts {
         }
         let jars = || mods.iter().filter(|m| m.content.jar_assets_only);
         let mut report = None;
-        for m in jars() {
-            let file = format!("assets/{}{REPORT}", m.id);
-            if m.content.files.binary_search(&file).is_err() {
-                continue;
-            }
+        for m in jars().filter(|m| is_report(m)) {
             if report.is_some() {
                 return Err("只能启用一份 Fabric 方块状态报告".into());
             }
-            let data = m.content.file(&file)?;
-            if data.len() > 1 << 20 {
-                return Err("方块状态报告过大".into());
-            }
-            let hash = format!("{:x}", Sha256::digest(&data));
-            if m.id != format!("state_report_{}", &hash[..12])
-                || m.content.files.len() != 1
-                || !m.content.blocks.is_empty()
-                || !m.content.items.is_empty()
+            let parsed = read_report(m)?;
+            parsed.check_sources(mods)?;
+            let ids: BTreeSet<_> = jars()
+                .flat_map(|m| &m.content.blocks)
+                .map(|b| b.id.as_str())
+                .collect();
+            if let Some(id) = parsed
+                .blocks
+                .keys()
+                .find(|id| !id.starts_with("minecraft:") && !ids.contains(id.as_str()))
             {
-                return Err("方块状态报告的包标识或内容不符".into());
+                return Err(format!("状态报告与已启用的方块集合不符，缺少 {id}"));
             }
-            let parsed: Report = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
-            parsed.validate()?;
             if let Some(vanilla) = vanilla {
                 result.mapping = parsed.mapping(vanilla)?;
             }
@@ -835,10 +969,15 @@ impl Layouts {
         // block's resource domains below, so no compiled vanilla state table
         // is needed here.
         let mut scan = Scan::default();
+        let approved = super::semantic::StateChoices::load(mods, profile);
+        if let Some(folder) = jars().next().and_then(|m| m.content.source().parent()) {
+            scan.configure_states(super::local_states::config(folder));
+        }
         if let Some(vanilla) = vanilla {
             for domains in vanilla.blocks.values() {
                 scan.observe_domains(domains);
             }
+            scan.link_properties();
         }
         // An exported state report contains no geometry or light values.
         // Always analyze local code, but never replace its wire order.
@@ -854,6 +993,13 @@ impl Layouts {
                 let Some(root) = super::mod_protocol::read_import(m).into_iter().next() else {
                     continue;
                 };
+                let file = format!("assets/{}{}", m.id, super::local_states::MIXINS);
+                if let Ok(bytes) = m.content.file(&file)
+                    && bytes.len() <= 512 * 1024
+                    && let Ok(index) = serde_json::from_slice(&bytes)
+                {
+                    scan.mixin_configs(&root.id, index);
+                }
                 if m.content.blocks.is_empty() && m.content.items.is_empty() {
                     libraries.push((m, root.id));
                     continue;
@@ -868,6 +1014,34 @@ impl Layouts {
                 );
                 if n > 0 {
                     result.behavior.recovered.insert(m.id.clone(), n);
+                }
+            }
+            // A library can modify a vanilla property without providing its
+            // own block models. Do not consume the registration analysis budget.
+            if report.is_none() {
+                // Inspect all state-related libraries, even if an earlier JAR
+                // already contributed a hook. Do not index unrelated methods.
+                let mut budget = 128 * 1024 * 1024;
+                for (m, owner) in &libraries {
+                    let mut part = Scan::default();
+                    let read = super::runtime::visit_analysis(
+                        m,
+                        owner,
+                        &mut budget,
+                        None,
+                        |name, bytes| {
+                            if bytes
+                                .windows(b"asm/mixin/Mixin".len())
+                                .any(|s| s == b"asm/mixin/Mixin")
+                            {
+                                let _ = part.scan(owner, name, bytes);
+                            }
+                            Ok(())
+                        },
+                    );
+                    if read.is_ok() {
+                        scan.merge(part);
+                    }
                 }
             }
             // Do not spend the class budget on unrelated code from libraries
@@ -897,7 +1071,39 @@ impl Layouts {
                 }
             }
         }
+        if report.is_none() {
+            result.mapping.state_hook = scan.state_hooks.first().cloned();
+            if let Some(hook) = &result.mapping.state_hook {
+                log::warn!("Fabric state hooks need connection validation: {hook}");
+            }
+        }
         scan.resolve();
+        if report.is_none() && !result.declaration && profile == horizon_mod_package::mod_list::JavaProfile::V1_21_1
+            && let Some(vanilla) = vanilla
+        {
+            let mut local = Report {
+                protocol: 767,
+                sources: vec![],
+                blocks: BTreeMap::new(),
+            };
+            for (id, base) in &vanilla.blocks {
+                let layout =
+                    result
+                        .local
+                        .resolve(&scan, "minecraft", id, base.clone(), base, &approved);
+                local.blocks.insert(id.clone(), layout);
+            }
+            let hook = result.mapping.state_hook.take();
+            result.mapping = local.mapping(vanilla)?;
+            result.mapping.generated = true;
+            result.mapping.state_hook = hook;
+            log::info!(
+                "Fabric local state plan: {} vanilla blocks, {} wire states, {} edits",
+                local.blocks.len(),
+                result.mapping.prefix_len(),
+                result.local.changes
+            );
+        }
         if report.is_none() {
             for m in jars().filter(|m| !m.content.blocks.is_empty()) {
                 let metadata = super::mod_protocol::read_import(m);
@@ -918,7 +1124,7 @@ impl Layouts {
             let mut domains = BTreeMap::new();
             let mut full = 0;
             for b in &m.content.blocks {
-                let layout = if let Some(report) = &report {
+                let mut layout = if let Some(report) = &report {
                     report.blocks.get(&b.id).cloned()
                 } else {
                     let base = scan.layout(namespace, &b.id).or_else(|| {
@@ -936,7 +1142,75 @@ impl Layouts {
                         (None, base) => base,
                     }
                 };
+                if report.is_none() && layout.is_none() {
+                    let mut value = scan.layout_evidence(namespace, &b.id)
+                        .map(|evidence| serde_json::json!({
+                            "registration_class": evidence.registration_class,
+                            "hierarchy": evidence.hierarchy,
+                            "fields": evidence.fields.into_iter().map(|field| serde_json::json!({
+                                "owner": field.owner,
+                                "field": field.field,
+                                "descriptor": field.descriptor,
+                                "declaration": field.declaration,
+                                "property": field.property,
+                                "values": field.values,
+                            })).collect::<Vec<_>>(),
+                            "evidence_refs": [format!("block-properties:{}", b.id)],
+                            "property_domains_source": "imported_block_model"
+                        }))
+                        .unwrap_or_else(|| serde_json::json!({
+                            "registration_class": "",
+                            "hierarchy": [],
+                            "fields": [],
+                            "evidence_refs": [format!("block-properties:{}", b.id)],
+                            "property_domains_source": "imported_block_model"
+                        }));
+                    if let Some((ns, path)) = b.id.split_once(':') {
+                        let resource_path = format!("assets/{ns}/blockstates/{path}.json");
+                        if let Ok(bytes) = reader.read(&resource_path) {
+                            if bytes.len() <= 16 * 1024
+                                && let Ok(text) = std::str::from_utf8(&bytes)
+                                && let Some(object) = value.as_object_mut()
+                            {
+                                if let Some(refs) = object
+                                    .get_mut("evidence_refs")
+                                    .and_then(serde_json::Value::as_array_mut)
+                                {
+                                    refs.push(serde_json::Value::String(format!(
+                                        "resource:{resource_path}"
+                                    )));
+                                }
+                                object.insert(
+                                    "resource_evidence".into(),
+                                    serde_json::Value::String(text.to_owned()),
+                                );
+                            }
+                        }
+                    }
+                    if let Some(input) = super::semantic::state_layout_input(b, &value) {
+                        if let Some(accepted) = approved.checked(&b.id, &input) {
+                            result.local.applied.insert(b.id.clone());
+                            layout = Some(accepted);
+                        }
+                        result
+                            .local
+                            .proposals
+                            .insert(b.id.clone(), (namespace.clone(), input));
+                    }
+                }
                 if let Some(layout) = layout {
+                    let layout = if report.is_none() {
+                        result.local.resolve(
+                            &scan,
+                            namespace,
+                            &b.id,
+                            layout,
+                            &resource_domains(b),
+                            &approved,
+                        )
+                    } else {
+                        layout
+                    };
                     full += size(&layout)
                         .ok_or_else(|| format!("Invalid Fabric state space for {}", b.id))?;
                     domains.insert(&b.id, layout);
@@ -999,6 +1273,10 @@ impl Layouts {
                 result.blocks.insert(b.id.clone(), block);
             }
         }
+        result
+            .mapping
+            .unresolved_hooks
+            .clone_from(&result.local.unresolved);
         result.behavior.items(mods, &scan.item_bindings());
         log::info!(
             "Fabric state layouts: {} blocks, {} vanilla states, {} projections",
@@ -1135,6 +1413,20 @@ mod tests {
     #[test]
     fn reported_prefix_is_total_and_server_controls_extension_order() {
         let vanilla = VanillaStates::test_embedded();
+        let baseline = Mapping {
+            generated: true,
+            vanilla: vanilla.baseline_mapping().unwrap(),
+            ..Mapping::default()
+        };
+        assert_eq!(
+            baseline.vanilla,
+            (0..vanilla.rows.len() as i32).collect::<Vec<_>>()
+        );
+        assert!(
+            baseline
+                .verify(&["demo:x".into()], &mut FabricCounts::default())
+                .is_ok()
+        );
         let mut blocks = vanilla.blocks.clone();
         blocks.insert("minecraft:stone".into(), domains(&["hidden=true,false"]));
         for id in ["demo:x", "sample:y"] {
@@ -1147,21 +1439,24 @@ mod tests {
             .sum();
         let mut report = Report {
             protocol: 767,
+            sources: vec![],
             blocks,
         };
         let m = report.mapping(&vanilla).unwrap();
         assert_eq!(m.vanilla.len(), reported_vanilla_states);
         assert_eq!(&m.vanilla[..4], &[0, 1, 1, 2]);
         let mut counts = FabricCounts::default();
-        assert!(m
-            .verify(&["sample:y".to_string(), "demo:x".to_string()], &mut counts)
-            .is_ok());
-        assert!(m
-            .verify(
+        assert!(
+            m.verify(&["sample:y".to_string(), "demo:x".to_string()], &mut counts)
+                .is_ok()
+        );
+        assert!(
+            m.verify(
                 &["different:y".to_string(), "demo:x".to_string()],
                 &mut counts
             )
-            .is_err());
+            .is_err()
+        );
         assert!(m.verify(&["demo:x".to_string()], &mut counts).is_err());
         report.blocks.remove("minecraft:air");
         assert!(report.mapping(&vanilla).is_err());
@@ -1179,6 +1474,7 @@ mod tests {
         .unwrap();
         let report = Report {
             protocol: 767,
+            sources: vec![],
             blocks: [
                 ("minecraft:air".into(), Domains::new()),
                 ("minecraft:stone".into(), domains(&["powered=false,true"])),

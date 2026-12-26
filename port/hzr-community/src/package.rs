@@ -16,7 +16,7 @@ use std::{
 use tempfile::NamedTempFile;
 
 const MAX_ENTRIES: usize = 8192;
-const MAX_EXPANDED: u64 = 256 << 20;
+const MAX_EXPANDED: u64 = 2 << 30;
 const MAX_MANIFEST: u64 = 1 << 20;
 const MAX_LOCAL_PACKAGE: u64 = 256 << 20;
 const MAX_INSTALLED: usize = 256;

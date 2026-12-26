@@ -640,3 +640,693 @@
 +            ("horizon:food_sync", [false, false, false, true]),
              ("horizon:menu_extra", [true, true, false, true]),
              ("horizon:anvil_cost", [false, false, false, true]),
+--- a/crates/horizon-mod-api-gen/dispatch-tests/src/fixtures/shared.rs
++++ b/crates/horizon-mod-api-gen/dispatch-tests/src/fixtures/shared.rs
+@@ -113,7 +113,24 @@
+ impl ClientHost for TestHost {}
+ #[allow(dead_code)]
+ mod generated {
++    pub struct MobProjectile;
++    pub struct LivingModelTransform;
+     pub(super) mod mod_api {
++        #[derive(Clone, Copy, Debug)]
++        pub struct EntityRenderAction;
++        #[derive(Clone, Copy, Debug)]
++        pub struct WasmGoalAnswer;
++        #[derive(Clone, Copy, Debug)]
++        pub struct BlockEntityRenderPart;
++        #[derive(Clone, Copy, Debug)]
++        pub struct CameraOverlayKind;
++        #[derive(Clone, Copy, Debug)]
++        pub struct FlatWorldPreset;
++        #[derive(Clone, Copy, Debug)]
++        pub struct WasmGoalOp;
++        #[derive(Clone, Copy, Debug)]
++        pub struct MobRef;
++
+         pub struct Block {
+             pub id: String,
+         }
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback.rs
+@@ -24,6 +24,7 @@
+     group: u8,
+     subscribed: &'static [Option<mod_api::HookId>],
+     listeners: &'static [mod_api::Listener],
++    layout_mismatch: bool,
+     corrupt: bool,
+ }
+ impl std::fmt::Debug for WasmMod {
+@@ -93,6 +94,8 @@
+     }
+ }
+ impl WasmMod {
++    fn id(&self) -> &str { "loopback" }
++    fn legacy_wire(&self) -> bool { false }
+     // The synchronous loopback has no competing guest-store owner.
+     fn call_payload<R>(
+         &self,
+@@ -278,6 +281,7 @@
+             subscribed: &[],
+             listeners: &[],
+             group: 0,
++            layout_mismatch: false,
+             corrupt: false,
+         },
+     };
+@@ -299,6 +303,7 @@
+             subscribed: &[],
+             listeners: &[],
+             group: 0,
++            layout_mismatch: false,
+             corrupt: true,
+         },
+     };
+@@ -587,6 +592,7 @@
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     let stack = mod_api::ItemStack::new(REGISTERED_ITEM.get().unwrap(), 1).unwrap();
+@@ -651,6 +657,7 @@
+                 group: 0,
+                 subscribed: &[Some(mod_api::HookId::RegisterJsonAnimationTypes)],
+                 listeners: &[],
++                layout_mismatch: false,
+                 corrupt: false,
+             }),
+         ),
+@@ -693,6 +700,7 @@
+             group: 0,
+             subscribed: &[],
+             listeners: &[],
++            layout_mismatch: false,
+             corrupt: false,
+         }),
+     )];
+@@ -722,6 +730,7 @@
+             group: 0,
+             subscribed: &[Some(mod_api::HookId::ApplyEffectTick)],
+             listeners: &[],
++            layout_mismatch: false,
+             corrupt: false,
+         }),
+     )];
+@@ -795,6 +804,7 @@
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     let mob = mod_api::MobRender {
+@@ -857,6 +867,7 @@
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     let actor: mod_api::GameRuleActor = mod_api::GameRuleActor {
+@@ -888,6 +899,7 @@
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     let original = mod_api::ItemStack::new(REGISTERED_ITEM.get().unwrap(), 5).unwrap();
+@@ -924,6 +936,7 @@
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     let item =
+@@ -954,6 +967,7 @@
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     let original = mod_api::ItemStack::new(REGISTERED_ITEM.get().unwrap(), 8).unwrap();
+@@ -1095,6 +1109,7 @@
+         subscribed: &[],
+         listeners: &[],
+         group: 0,
++        layout_mismatch: false,
+         corrupt: false,
+     }
+     .loot_drops(
+@@ -1134,6 +1149,7 @@
+         subscribed: &[],
+         listeners: &[],
+         group: 0,
++        layout_mismatch: false,
+         corrupt: false,
+     }
+     .item_fished(&mut World, &mut event);
+@@ -1150,6 +1166,7 @@
+         subscribed: &[],
+         listeners: &[],
+         group: 0,
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     install_counter();
+@@ -1193,6 +1210,7 @@
+             subscribed: &[],
+             listeners: &[],
+             group: 0,
++            layout_mismatch: false,
+             corrupt: false,
+         }),
+     )];
+@@ -1232,6 +1250,7 @@
+             subscribed: &[],
+             listeners: &[],
+             group: 0,
++            layout_mismatch: false,
+             corrupt: false,
+         },
+     };
+@@ -1271,6 +1290,7 @@
+         subscribed: &[],
+         listeners: &[],
+         group: 0,
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     cx.module = &module;
+@@ -1523,6 +1543,7 @@
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     let mut cx = Box::new(boundary::Cx::default());
+@@ -1654,6 +1675,7 @@
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     cx.module = &module;
+@@ -1680,6 +1702,7 @@
+         group: 1,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     cx.module = &other_module;
+@@ -1761,6 +1784,7 @@
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     cx.module = &module;
+@@ -1841,6 +1865,7 @@
+         subscribed: &[],
+         listeners: &[],
+         group: 0,
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     let mut event = mod_api::LivingJumpPowerEvent {
+@@ -1855,6 +1880,7 @@
+         subscribed: &[],
+         listeners: &[],
+         group: 0,
++        layout_mismatch: false,
+         corrupt: true,
+     };
+     event.entity = 42;
+@@ -1965,6 +1991,7 @@
+         group: 1,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     first.module = &first_module;
+@@ -1973,6 +2000,7 @@
+         group: 2,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: true,
+     };
+     second.module = &second_module;
+@@ -1998,6 +2026,7 @@
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     let metadata: Vec<(String, i32, bool)> = module
+@@ -2052,6 +2081,7 @@
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     let mob = mod_api::MobRender {
+@@ -2333,6 +2363,7 @@
+             group: 0,
+             subscribed: &[],
+             listeners: &[],
++            layout_mismatch: false,
+             corrupt: false,
+         },
+     };
+@@ -2362,6 +2393,7 @@
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
++        layout_mismatch: false,
+         corrupt: false,
+     };
+     for uuid in [12, 13] {
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/block_debris.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/block_debris.rs
+@@ -42,6 +42,7 @@
+     let proxy = WasmHandler {
+         index,
+         module: WasmMod {
++            layout_mismatch: false,
+             group: 0,
+             subscribed: &[],
+             listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/block_entity_on_load.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/block_entity_on_load.rs
+@@ -55,6 +55,7 @@
+             let proxy = WasmHandler {
+                 index,
+                 module: WasmMod {
++                    layout_mismatch: false,
+                     group: 0,
+                     subscribed: &[],
+                     listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/chat_menu_respawn.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/chat_menu_respawn.rs
+@@ -82,6 +82,7 @@
+     let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+     install_counter();
+     let module = WasmMod {
++        layout_mismatch: false,
+         subscribed: &[],
+         listeners: &[],
+         group: 0,
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/client_export.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/client_export.rs
+@@ -131,6 +131,7 @@
+     }
+
+     let module = WasmMod {
++        layout_mismatch: false,
+         group: 0,
+         subscribed: &[Some(mod_api::HookId::ExportEnded)],
+         listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/container_loot_filled.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/container_loot_filled.rs
+@@ -40,6 +40,7 @@
+         drops: &mut drops,
+     };
+     WasmMod {
++        layout_mismatch: false,
+         subscribed: &[],
+         listeners: &[],
+         group: 0,
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/crafting_recipe_kinds.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/crafting_recipe_kinds.rs
+@@ -50,6 +50,7 @@
+     }
+     assert_eq!(out.error(), None);
+     let module = WasmMod {
++        layout_mismatch: false,
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
+@@ -197,6 +198,7 @@
+         }
+         assert_eq!(out.error(), None);
+         let module = WasmMod {
++            layout_mismatch: false,
+             group: 0,
+             subscribed: &[],
+             listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/entity_layers.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/entity_layers.rs
+@@ -112,6 +112,7 @@
+     for guest in [false, true] {
+         let hooks: Box<dyn Hooks> = if guest {
+             Box::new(WasmMod {
++                layout_mismatch: false,
+                 group: 0,
+                 subscribed: &[Some(mod_api::HookId::RegisterEntityLayers)],
+                 listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/entity_move.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/entity_move.rs
+@@ -91,6 +91,7 @@
+     mod_api::__private::initialize().unwrap();
+     let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+     let module = WasmMod {
++        layout_mismatch: false,
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
+@@ -185,6 +186,7 @@
+         mod_api::ModEntry::new(
+             "wire_test",
+             Box::new(WasmMod {
++                layout_mismatch: false,
+                 group: 0,
+                 subscribed: &[Some(mod_api::HookId::EntityMove)],
+                 listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/entity_render_state_modifiers.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/entity_render_state_modifiers.rs
+@@ -50,6 +50,7 @@
+     for guest in [false, true] {
+         let hooks: Box<dyn Hooks> = if guest {
+             Box::new(WasmMod {
++                layout_mismatch: false,
+                 group: 0,
+                 subscribed: &[Some(mod_api::HookId::RegisterEntityRenderStateModifiers)],
+                 listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/entity_renderers.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/entity_renderers.rs
+@@ -69,6 +69,7 @@
+     for guest in [false, true] {
+         let hooks: Box<dyn Hooks> = if guest {
+             Box::new(WasmMod {
++                layout_mismatch: false,
+                 group: 0,
+                 subscribed: &[Some(mod_api::HookId::RegisterEntityRenderers)],
+                 listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/entity_selectors.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/entity_selectors.rs
+@@ -32,6 +32,7 @@
+     }
+     assert_eq!(out.error(), None);
+     let module = WasmMod {
++        layout_mismatch: false,
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/experience_orb_merge.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/experience_orb_merge.rs
+@@ -39,6 +39,7 @@
+     mod_api::impl_server_host_areas!(World);
+     install_counter();
+     let module = WasmMod {
++        layout_mismatch: false,
+         subscribed: &[],
+         listeners: &[],
+         group: 0,
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/fluid_face_parts.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/fluid_face_parts.rs
+@@ -75,6 +75,7 @@
+         let proxy = WasmHandler {
+             index,
+             module: WasmMod {
++                layout_mismatch: false,
+                 group: 0,
+                 subscribed: &[],
+                 listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/friction.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/friction.rs
+@@ -27,6 +27,7 @@
+     let proxy = WasmHandler {
+         index,
+         module: WasmMod {
++            layout_mismatch: false,
+             group: 0,
+             subscribed: &[],
+             listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/item_drop_state.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/item_drop_state.rs
+@@ -44,6 +44,7 @@
+         state_drop(Some(THROWER), Some(TARGET), true, -32768),
+     ];
+     WasmMod {
++        layout_mismatch: false,
+         subscribed: &[],
+         listeners: &[],
+         group: 0,
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/load_conditions.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/load_conditions.rs
+@@ -30,6 +30,7 @@
+     for guest in [false, true] {
+         let hooks: Box<dyn Hooks> = if guest {
+             Box::new(WasmMod {
++                layout_mismatch: false,
+                 group: 0,
+                 subscribed: &[Some(mod_api::HookId::RegisterLoadConditions)],
+                 listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/loading_warnings.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/loading_warnings.rs
+@@ -5,6 +5,7 @@
+     let mods = [mod_api::ModEntry::new(
+         "wire_test",
+         Box::new(WasmMod {
++            layout_mismatch: false,
+             group: 0,
+             subscribed: &[],
+             listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/loot_query.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/loot_query.rs
+@@ -14,6 +14,7 @@
+ fn queried_parameters_reach_wasm_mod_condition() {
+     install_counter();
+     let module = WasmMod {
++        layout_mismatch: false,
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/loot_tags_wire.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/loot_tags_wire.rs
+@@ -25,6 +25,7 @@
+     let mods = [mod_api::ModEntry::new(
+         "wire_test",
+         Box::new(WasmMod {
++            layout_mismatch: false,
+             group: 0,
+             subscribed: &[
+                 Some(mod_api::HookId::LootFunction),
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/menu_slot_context.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/menu_slot_context.rs
+@@ -32,6 +32,7 @@
+     let proxy = WasmHandler {
+         index: guest::add_handler(vec![guest::view::<dyn MenuPart>(Arc::new(Part))]),
+         module: WasmMod {
++            layout_mismatch: false,
+             group: 0,
+             subscribed: &[],
+             listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/menu_slot_rules.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/menu_slot_rules.rs
+@@ -27,6 +27,7 @@
+             wasm_asks.clone(),
+         )))]),
+         module: WasmMod {
++            layout_mismatch: false,
+             group: 0,
+             subscribed: &[],
+             listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/menu_transfer.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/menu_transfer.rs
+@@ -43,6 +43,7 @@
+             Press,
+         ))]),
+         module: WasmMod {
++            layout_mismatch: false,
+             group: 0,
+             subscribed: &[],
+             listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/on_block_state_change.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/on_block_state_change.rs
+@@ -27,6 +27,7 @@
+         let proxy = WasmHandler {
+             index,
+             module: WasmMod {
++                layout_mismatch: false,
+                 group: 0,
+                 subscribed: &[],
+                 listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/part_state.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/part_state.rs
+@@ -187,6 +187,7 @@
+     let proxy = WasmHandler {
+         index,
+         module: WasmMod {
++            layout_mismatch: false,
+             group: 0,
+             subscribed: &[],
+             listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/pipeline_textures.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/pipeline_textures.rs
+@@ -113,6 +113,7 @@
+     for guest in [false, true] {
+         let hooks: Box<dyn Hooks> = if guest {
+             Box::new(WasmMod {
++                layout_mismatch: false,
+                 group: 0,
+                 subscribed: &[Some(mod_api::HookId::RegisterRenderPipelines)],
+                 listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/piston_push_reaction.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/piston_push_reaction.rs
+@@ -37,6 +37,7 @@
+         let proxy = WasmHandler {
+             index,
+             module: WasmMod {
++                layout_mismatch: false,
+                 group: 0,
+                 subscribed: &[],
+                 listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/play_break_sound.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/play_break_sound.rs
+@@ -32,6 +32,7 @@
+     let proxy = WasmHandler {
+         index,
+         module: WasmMod {
++            layout_mismatch: false,
+             group: 0,
+             subscribed: &[],
+             listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/play_hit_sound.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/play_hit_sound.rs
+@@ -34,6 +34,7 @@
+     let proxy = WasmHandler {
+         index,
+         module: WasmMod {
++            layout_mismatch: false,
+             group: 0,
+             subscribed: &[],
+             listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/prepared_equip.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/prepared_equip.rs
+@@ -126,6 +126,7 @@
+             FeetOnly(count, true),
+         ))]),
+         module: WasmMod {
++            layout_mismatch: false,
+             group,
+             subscribed: &[],
+             listeners: &[],
+@@ -273,6 +274,7 @@
+         let mods = [mod_api::ModEntry::new(
+             "wire_test",
+             Box::new(WasmMod {
++                layout_mismatch: false,
+                 group: 0,
+                 subscribed: &[],
+                 listeners: &[],
+@@ -339,6 +341,7 @@
+             PreparedReads,
+         ))]),
+         module: WasmMod {
++            layout_mismatch: false,
+             group: 7,
+             subscribed: &[],
+             listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/special_model_renderers.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/special_model_renderers.rs
+@@ -70,6 +70,7 @@
+     for guest in [false, true] {
+         let hooks: Box<dyn Hooks> = if guest {
+             Box::new(WasmMod {
++                layout_mismatch: false,
+                 group: 0,
+                 subscribed: &[Some(mod_api::HookId::RegisterSpecialModelRenderer)],
+                 listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/startup_progress.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/startup_progress.rs
+@@ -54,6 +54,7 @@
+         }
+         fn register(&self, _: &mut dyn mod_api::Registrar, context: &mod_api::RegistrationContext) {
+             let module = WasmMod {
++                layout_mismatch: false,
+                 group: 0,
+                 subscribed: &[],
+                 listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/tab_list_latency.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/tab_list_latency.rs
+@@ -48,6 +48,7 @@
+     }
+
+     let guest = WasmMod {
++        layout_mismatch: false,
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/use_item_hand.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/use_item_hand.rs
+@@ -147,6 +147,7 @@
+                 assert_eq!(result, Some(answer));
+                 SEEN.set(false);
+                 result = WasmMod {
++                    layout_mismatch: false,
+                     subscribed: &[],
+                     listeners: &[],
+                     group: 0,
+--- a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/viewed_level_sound.rs
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/viewed_level_sound.rs
+@@ -27,6 +27,7 @@
+     mod_api::impl_client_host_areas!(Client);
+     install_counter();
+     let module = WasmMod {
++        layout_mismatch: false,
+         group: 0,
+         subscribed: &[],
+         listeners: &[],
+--- a/crates/horizon-client/tests/it/mod_api_hooks.rs
++++ b/crates/horizon-client/tests/it/mod_api_hooks.rs
+@@ -109,20 +109,24 @@
+     struct Channels;
+     #[mod_api::horizon_mod]
+     impl Hooks for Channels {
+-        fn client_packet(&self, _host: &mut dyn ClientHost, event: &mut ClientPacketEvent<'_>) {
++        fn client_packet(&self, _host: &mut dyn ClientHost, event: &mut ClientPacketEvent<'_>) -> mod_api::Flow {
+             if let Some(p) = &event.packet.custom_payload {
+                 HEARD
+                     .lock()
+                     .unwrap()
+                     .push((p.channel.clone(), p.data.clone()));
+             }
++            mod_api::Flow::Continue
+         }
+     }
+     mod_platform::testing::with_mods(vec![ModEntry::new("channels", hooks())].into(), || {
++        let mut canceled = false;
+         dispatch_client_packet(
+             &mut FakeHost::new(),
+             &ClientPacket::new(Identifier::parse("minecraft:ping").unwrap(), None),
+-        );
++            &mut canceled,
++        );
++        assert!(!canceled);
+         let payload = ClientPayload::new("voicechat:secret".into(), vec![1, 2, 3]);
+         dispatch_client_packet(
+             &mut FakeHost::new(),
+@@ -130,7 +134,9 @@
+                 Identifier::parse("minecraft:custom_payload").unwrap(),
+                 Some(payload),
+             ),
+-        );
++            &mut canceled,
++        );
++        assert!(!canceled);
+     });
+     assert_eq!(
+         *HEARD.lock().unwrap(),

@@ -10,8 +10,10 @@ pub(crate) struct Catalog {
     pub namespaces: BTreeSet<String>,
     pub items: BTreeSet<String>,
     /// Local state IDs in Java enumeration order, one list per block.
-    /// Empty when the asset exists but its layout cannot be established.
     pub blocks: BTreeMap<String, Vec<u32>>,
+    // Never publish an empty vector as a state mapping. A resource-only
+    // block may have no Java ordinal proof and need not exist on this server.
+    pub(super) unresolved: BTreeMap<String, String>,
     pub vanilla_states: u32,
     #[serde(default)]
     pub(super) layout: super::layouts::Mapping,
@@ -28,6 +30,92 @@ impl Catalog {
 
     pub(crate) fn has_mods(&self) -> bool {
         !self.mods.is_empty()
+    }
+
+    pub(crate) fn owns_block(&self, id: &str) -> bool {
+        self.blocks.contains_key(id) || self.unresolved.contains_key(id)
+    }
+
+    /// Bind the rows that Plan actually allocated, including default rotations,
+    /// other content mods and projected properties. Never allocate a second ID
+    /// range in asset order or reorder the render tables to match a server.
+    pub(crate) fn bind_states<'a, I>(
+        &mut self,
+        orders: &super::StateOrders,
+        rows: impl IntoIterator<Item = (&'a Block, u32, I)>,
+    ) -> Result<(), String>
+    where
+        I: Iterator<Item = &'a [(String, String)]>,
+    {
+        let mut end = self.vanilla_states;
+        for (block, first, combos) in rows {
+            let id = &block.id;
+            if !self.owns_block(id) {
+                continue;
+            }
+            let reason = self.unresolved.get_mut(id)
+                .filter(|reason| reason.is_empty())
+                .ok_or_else(|| format!("重复的 Fabric 方块状态声明 {id}"))?;
+            let props = &block.state_properties;
+            let count = props.values().try_fold(1u32, |n, p| {
+                n.checked_mul(p.values().len() as u32)
+            }).filter(|&n| (1..=super::states::MAX_STATES_PER_BLOCK as u32).contains(&n))
+              .ok_or_else(|| format!("方块 {id} 状态数量无效"))?;
+            end = first.checked_add(count)
+                .filter(|&next| first >= end && next <= crate::mod_content::MAX_STATES)
+                .ok_or_else(|| format!("方块 {id} 状态范围重叠或越界"))?;
+            if let Some(key) = orders.unknown_enum(id, props) {
+                *reason = format!("属性 {key} 的枚举顺序未经验证");
+                continue;
+            }
+            let ids = orders.wire_ids_for(id, props, first, combos)
+                .filter(|ids| ids.len() == count as usize)
+                .ok_or_else(|| format!("方块 {id} 的模型行与 Java 状态声明不一致"))?;
+            self.unresolved.remove(id);
+            self.blocks.insert(id.clone(), ids);
+        }
+        self.check_states()?;
+        log::info!(
+            "Fabric catalog bound: {} blocks, {} local states, {} unresolved, {} vanilla wire states",
+            self.blocks.len(), self.blocks.values().map(Vec::len).sum::<usize>(),
+            self.unresolved.len(), self.layout.prefix_len()
+        );
+        if let Some((id, reason)) = self.unresolved.first_key_value() {
+            log::warn!("Fabric catalog unresolved: {id} {reason}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_states(&self) -> Result<(), String> {
+        let mut used = BTreeSet::new();
+        for (block, ids) in &self.blocks {
+            if ids.is_empty() || ids.len() > super::states::MAX_STATES_PER_BLOCK
+                || self.unresolved.contains_key(block)
+                || ids.iter().any(|&id| id < self.vanilla_states
+                    || id >= crate::mod_content::MAX_STATES || !used.insert(id))
+                || ids.iter().max().unwrap() - ids.iter().min().unwrap() != ids.len() as u32 - 1
+            {
+                return Err(format!("方块 {block} 的本地状态映射无效"));
+            }
+        }
+        if let Some((id, _)) = self.unresolved.iter().find(|(_, reason)| reason.is_empty()) {
+            return Err(format!("方块 {id} 未分配模型状态"));
+        }
+        self.layout.check_blocks(&self.blocks)
+    }
+
+    pub(crate) fn cache_valid(root: &std::path::Path, mods: &[ContentMod]) -> bool {
+        let jars = || mods.iter().filter(|m| m.content.jar_profile && m.content.jar_assets_only);
+        if jars().next().is_none() {
+            return true;
+        }
+        let Ok(bytes) = std::fs::read(root.join(Self::FILE)) else { return false };
+        let Ok(catalog) = serde_json::from_slice::<Self>(&bytes) else { return false };
+        let mut blocks = jars().flat_map(|m| &m.content.blocks);
+        let expected = blocks.clone().count();
+        expected == catalog.blocks.len() + catalog.unresolved.len()
+            && blocks.all(|b| catalog.owns_block(&b.id))
+            && catalog.check_states().is_ok()
     }
 
     pub(super) fn passive_codecs(mods: &[ContentMod]) -> BTreeMap<String, String> {
@@ -77,7 +165,7 @@ impl Catalog {
             c.namespaces.extend(m.content.namespaces.iter().cloned());
             c.items.extend(m.content.items.iter().map(|i| i.id.clone()));
             for b in &m.content.blocks {
-                c.blocks.insert(b.id.clone(), Vec::new());
+                c.unresolved.insert(b.id.clone(), String::new());
                 if b.item {
                     c.items.insert(b.id.clone());
                 }

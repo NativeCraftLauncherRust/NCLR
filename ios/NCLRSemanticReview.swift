@@ -9,11 +9,15 @@ private struct FabricBridge {
     let home: String
     let profile: String
     private static let queue = DispatchQueue(label: "nclr.fabric.inspect", qos: .userInitiated)
-    private struct Reply: Decodable { let error: String?; let ok: Bool? }
+    private struct Reply: Decodable { let error: String?; let ok: Bool?; let layout_feedback: String? }
 
     func request(_ op: String, generation: String? = nil, id: String? = nil,
-                 output: String? = nil) async throws -> FabricAnalysis? {
+                 output: String? = nil, model: String? = nil) async throws -> FabricAnalysis? {
         var fields = ["op": op, "generation": generation, "id": id, "output": output].compactMapValues { $0 }
+        if op == "apply", let model {
+            fields["model"] = model
+            fields["prompt"] = FabricModel.promptVersion
+        }
         if op == "inspect", let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
             fields["resources"] = documents.appendingPathComponent("horizon-client/26.3", isDirectory: true).path
         }
@@ -30,7 +34,7 @@ private struct FabricBridge {
                     let decoder = JSONDecoder()
                     let reply = try decoder.decode(Reply.self, from: data)
                     if let issue = reply.error {
-                        if op == "apply" { throw FabricRejection(message: issue) }
+                        if op == "apply" { throw FabricRejection(message: issue, feedback: reply.layout_feedback) }
                         throw FabricIssue(issue)
                     }
                     if op == "inspect" {
@@ -76,7 +80,7 @@ private final class FabricReviewState: ObservableObject {
     @Published var status = ""
     @Published var activityStatus = ""
     @Published var failures = [String: String]()
-    @Published var advice = [String: FabricAnalysis.JoinAction]()
+    @Published var advice = [String: FabricAnalysis.Choice]()
     private var worker: Task<Void, Never>?
     private var progress: FabricProgress?
     private var audit: FabricLLMAuditLog?
@@ -93,7 +97,8 @@ private final class FabricReviewState: ObservableObject {
             defer { loading = false }
             do {
                 let next = try await bridge.request("inspect")
-                if report?.generation != next?.generation {
+                if report?.generation != next?.generation ||
+                    report?.diagnoses.map(\.input) != next?.diagnoses.map(\.input) {
                     failures.removeAll()
                     advice.removeAll()
                     selected.removeAll()
@@ -179,13 +184,13 @@ private final class FabricReviewState: ObservableObject {
                 self.status = "正在复核模组版本…"
                 _ = try await self.bridge.request("check", generation: version)
             }, convert: { input, jobIDs in
-                self.status = "正在分析所选功能…"
+                self.status = input.contains("\"validation_feedback\"") ? "正在根据本机校验结果修正状态布局…" : "正在分析所选功能…"
                 self.progress?.update(checked: self.checked, stage: "正在分析功能")
                 return try await model.convert(input, audit: self.audit, jobIDs: jobIDs)
             }, apply: { id, answer in
                 self.status = "正在本机验证结果…"
                 do {
-                    _ = try await self.bridge.request("apply", generation: version, id: id, output: answer)
+                    _ = try await self.bridge.request("apply", generation: version, id: id, output: answer, model: model.auditLabel)
                     self.audit?.recordNativeVerification(jobID: id, success: true)
                 } catch {
                     self.audit?.recordNativeVerification(jobID: id, success: false,
@@ -195,8 +200,11 @@ private final class FabricReviewState: ObservableObject {
             }, advance: { job, choice, failure in
                 self.checked += 1
                 if let choice {
-                    if job.diagnosis, let role = choice.role, let action = FabricAnalysis.JoinAction(rawValue: role) {
-                        self.advice[job.id] = action
+                    if job.diagnosis, let role = choice.role,
+                       FabricAnalysis.JoinAction(rawValue: role) != nil,
+                       choice.guidance != nil {
+                        self.advice[job.id] = choice
+                        self.audit?.recordNativeVerification(jobID: job.id, success: true, message: role)
                         diagnosed += 1
                     } else {
                         self.report?.record(id: job.id, choice: choice)
@@ -264,10 +272,11 @@ final class NCLRSemanticReview: NSObject {
     @objc(isBusyForHome:)
     static func isBusy(forHome home: String) -> Bool { FabricReviewState.isBusy(home: home) }
 
-    @objc(controllerWithHome:profile:failures:)
-    static func controller(home: String, profile: String, failures: [String]) -> UIViewController {
+    @objc(controllerWithHome:profile:failures:action:)
+    static func controller(home: String, profile: String, failures: [String],
+                           action: @escaping (String) -> Void) -> UIViewController {
         let state = FabricReviewState.open(home: home, profile: profile)
-        return UIHostingController(rootView: FabricReportPage(state: state, imports: failures))
+        return UIHostingController(rootView: FabricReportPage(state: state, imports: failures, action: action))
     }
 
     @objc static func clearAbandonedActivities() { FabricProgress.clearAbandonedActivities() }
@@ -294,6 +303,7 @@ private struct FabricReportDocument: FileDocument {
 private struct FabricReportPage: View {
     @ObservedObject var state: FabricReviewState
     let imports: [String]
+    let action: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var filter = 0
     @State private var search = ""
@@ -342,6 +352,14 @@ private struct FabricReportPage: View {
                     Menu {
                         Button { state.refresh() } label: { Label("重新分析", systemImage: "arrow.clockwise") }
                             .accessibilityIdentifier("fabric.semantic.inspect")
+                        if state.profile == "1.21.1" {
+                            Button {
+                                search = ""
+                                filter = 4
+                                state.refresh()
+                            } label: { Label("分析状态变更", systemImage: "square.stack.3d.up") }
+                            .accessibilityIdentifier("fabric.semantic.states")
+                        }
                         if let report = state.report {
                             Button {
                                 document = FabricReportDocument(report, importFailures: imports.count)
@@ -425,7 +443,7 @@ private struct FabricReportPage: View {
                 if report.mods.isEmpty {
                     Text("导入 JAR 或启用模组后，点右上角重新分析。").font(.callout)
                 } else {
-                    Text(risk > 0 ? "AI 可根据本机证据建议排查顺序。方块编号和协议必须由本机与服务器核对。" :
+                    Text(risk > 0 ? "启动器会从原版状态表和本机 JAR 生成状态目录。AI 可补全属性顺序并诊断进服风险，服务器注册表和运行时注入仍需联机核验。" :
                          "本地方案已自动使用。服务器注册表和实际交互仍需进服核对。")
                         .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Divider()
@@ -433,6 +451,15 @@ private struct FabricReportPage: View {
                         metric("需关注 · 模组", value: issues, target: 1)
                         metric("可用 AI", value: report.available.count, target: 2)
                         metric("已应用项", value: applied, target: 3)
+                    }
+                    if !report.stateJobs.isEmpty {
+                        Button {
+                            let pending = report.jobs.filter { $0.id.hasPrefix("state-layout/") }
+                            state.selected = Set((pending.isEmpty ? report.stateJobs : pending).map(\.id))
+                            preview = true
+                        } label: {
+                            Label("AI 分析状态变更 · \(report.stateJobs.count) 项", systemImage: "square.stack.3d.up")
+                        }.buttonStyle(.borderless).disabled(state.busy)
                     }
                     if !report.diagnoses.isEmpty {
                         Button {
@@ -479,6 +506,7 @@ private struct FabricReportPage: View {
             case 1: return mod.unresolved
             case 2: return mod.features.contains(where: \.canConvert) || mod.diagnosis(profile: report.profile) != nil
             case 3: return mod.features.contains { $0.applied != nil }
+            case 4: return mod.features.contains { $0.id.hasPrefix("state-layout/") || ["states", "state_hooks", "state_report"].contains($0.id) }
             default: return true
             }
         }.sorted(by: FabricAnalysis.Mod.reportOrder)
@@ -488,6 +516,7 @@ private struct FabricReportPage: View {
                 Text("需关注").tag(1)
                 Text("可用 AI").tag(2)
                 Text("已应用").tag(3)
+                Text("状态").tag(4)
             }.pickerStyle(.segmented).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             if filter == 2 && !rows.isEmpty {
                 let visible = Set(rows.flatMap { $0.features.filter(\.canConvert).map(\.id) } + rows.compactMap { $0.diagnosis(profile: report.profile)?.id })
@@ -505,7 +534,7 @@ private struct FabricReportPage: View {
             ForEach(rows.indices, id: \.self) { index in
                 let mod = rows[index]
                 NavigationLink {
-                    FabricModDetail(state: state, modID: mod.id)
+                    FabricModDetail(state: state, modID: mod.id, action: action)
                 } label: {
                     FabricModRow(mod: mod, selected: state.selected, diagnosis: mod.diagnosis(profile: report.profile), advice: state.advice)
                 }
@@ -558,7 +587,7 @@ private struct FabricModRow: View {
     let mod: FabricAnalysis.Mod
     let selected: Set<String>
     let diagnosis: FabricAnalysis.Job?
-    let advice: [String: FabricAnalysis.JoinAction]
+    let advice: [String: FabricAnalysis.Choice]
 
     var body: some View {
         let n = mod.features.filter { $0.canConvert && selected.contains($0.id) }.count + (diagnosis.map { selected.contains($0.id) ? 1 : 0 } ?? 0)
@@ -587,6 +616,7 @@ private struct FabricModRow: View {
 private struct FabricModDetail: View {
     @ObservedObject var state: FabricReviewState
     let modID: String
+    let action: (String) -> Void
     private typealias Feature = FabricAnalysis.Feature
     var body: some View {
         List {
@@ -594,9 +624,13 @@ private struct FabricModDetail: View {
                 if !mod.version.isEmpty { Text(verbatim: "版本 " + mod.version).foregroundStyle(.secondary) }
                 if let job = mod.diagnosis(profile: state.profile) {
                     Section("AI 进服诊断") {
-                        if let action = state.advice[job.id] {
-                            Text(action.guidance).font(.callout)
+                        if let suggestion = state.advice[job.id] {
+                            Text(suggestion.guidance ?? "模型没有给出可用建议。").font(.callout).textSelection(.enabled)
                         }
+                        let suggestedAction = state.advice[job.id].flatMap {
+                            $0.role.flatMap { FabricAnalysis.JoinAction(rawValue: $0) }
+                        }
+                        steps(mod, suggestion: suggestedAction)
                         Toggle("选中诊断，返回报告预览", isOn: selection(job.id)).disabled(state.busy)
                         if let failure = state.failures[job.id] { Text(failure).foregroundColor(.orange) }
                     }
@@ -636,6 +670,39 @@ private struct FabricModDetail: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    @ViewBuilder private func steps(_ mod: FabricAnalysis.Mod, suggestion: FabricAnalysis.JoinAction?) -> some View {
+        let risks = mod.features.filter(\.affects_join)
+        let dependency = risks.compactMap(\.dependency).first
+        if let dependency {
+            Text(verbatim: dependency.detail).font(.subheadline).textSelection(.enabled)
+            if !dependency.installed.isEmpty {
+                Text("先备份对应模组，再移走冲突的版本。请勿同时启用两个版本。更换 JAR 后请重新分析状态变更。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if dependency.id != mod.id, state.report?.mods.contains(where: { $0.id == dependency.id }) == true {
+                NavigationLink("查看 \(dependency.id) 的版本和风险") {
+                    FabricModDetail(state: state, modID: dependency.id, action: action)
+                }
+            }
+        }
+        if risks.contains(where: { ["dependencies", "metadata", "package"].contains($0.id) }) || suggestion == .reimport {
+            Button { action("jar") } label: {
+                Label(dependency.map { "导入兼容的 \($0.id) JAR" } ?? "导入原始 JAR", systemImage: "square.and.arrow.down")
+            }.disabled(state.busy)
+        }
+        let localLayouts = mod.offers.filter { $0.id.hasPrefix("state-layout/") }
+        if suggestion == .applyLocalStateLayouts, !localLayouts.isEmpty {
+            Button {
+                state.selected.formUnion(localLayouts.map { $0.id })
+            } label: {
+                Label("选中本机状态布局（" + String(localLayouts.count) + " 项）", systemImage: "wand.and.stars")
+            }.disabled(state.busy)
+        }
+        Button { state.refresh() } label: {
+            Label("重新检查进服风险", systemImage: "arrow.clockwise")
+        }.disabled(state.busy)
+    }
+
     private func selection(_ id: String) -> Binding<Bool> {
         Binding(get: { state.selected.contains(id) }, set: { on in
             if on { state.selected.insert(id) } else { state.selected.remove(id) }
@@ -651,6 +718,12 @@ private struct FabricModDetail: View {
                         Text(verbatim: feature.name).font(.subheadline.weight(.semibold))
                         if let result = feature.resultText {
                             Text(verbatim: result).font(.callout).foregroundStyle(.secondary)
+                            if let basis = feature.applied?.basis, !basis.isEmpty {
+                                DisclosureGroup("查看状态依据") {
+                                    Text(verbatim: basis.joined(separator: "\n"))
+                                        .font(.caption.monospaced()).textSelection(.enabled)
+                                }
+                            }
                             if feature.canConvert {
                                 Toggle("重新转换此项", isOn: selection(feature.id)).disabled(state.busy)
                                 if let failure = state.failures[feature.id] { Text(failure).foregroundColor(.orange) }
@@ -721,8 +794,12 @@ private struct FabricConfirmPage: View {
                 } header: { Text("使用模型") }
                 Section {
                     Text("\(batch.ids.count) 项功能 · 合并为 \(batch.groups.count) 次推理")
+                    if batch.groups.contains(where: { $0.jobs.contains { $0.id.hasPrefix("state-layout/") } }) {
+                        Text("状态任务会分析注入方法、调用链、属性和配置条件。每项校验失败最多自动修正 2 次，在线服务可能另计费用。网络错误不会自动重试。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     if batch.diagnosisCount > 0 {
-                        Text("含 \(batch.diagnosisCount) 项进服诊断。只提供排查建议，不会更改注册表、依赖或网络协议。")
+                        Text("含 \(batch.diagnosisCount) 项进服诊断。会使用模组标识、版本、依赖约束、状态风险及相关的类、方法、条件和资源片段。不会上传 JAR 或服务器数据。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Text("预计输入约 \(batch.tokens) tokens。推理时间和输出长度由模型决定。")

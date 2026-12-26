@@ -29,6 +29,32 @@ class class_2689 {
         native class_2690 method_11667(class_2769... properties);
     }
 }
+@org.spongepowered.asm.mixin.Mixin
+class WatchingMixin {
+    void inspect(class_2689.class_2690 builder) { builder.toString(); }
+}
+@org.spongepowered.asm.mixin.Mixin
+class MutatingMixin {
+    void inject(class_2689.class_2690 builder) { builder.method_11667(Gauge.STYLE); }
+}
+@org.spongepowered.asm.mixin.Mixin
+class PropertyMixin {
+    static class_2746 flag = class_2746.method_11825("custom");
+}
+class Config {
+    static boolean allowExtra = true;
+}
+class Extension {
+    static final class_2746 PART = class_2746.method_11825("extended");
+    static void add(class_2689.class_2690 builder) {
+        if (Config.allowExtra) builder.method_11667(PART);
+    }
+}
+@org.spongepowered.asm.mixin.Mixin(Gauge.class)
+class ForwardingMixin {
+    @org.spongepowered.asm.mixin.injection.Inject(method={"method_9515"})
+    void extend(class_2689.class_2690 builder) { Extension.add(builder); }
+}
 class Item {}
 enum Display {
     A("discard", "zig", 7), B("discard", "arc", 22), C("discard", "bar", 1);
@@ -104,17 +130,45 @@ fn main() {
     for arg in std::env::args().skip(1) {
         let bytes = std::fs::read(arg).unwrap();
         let name = classfile::parse_limited(&bytes).unwrap().name;
+        assert_eq!(block_states::state_hook(&bytes),
+            matches!(name.as_str(), "net/minecraft/MutatingMixin" | "net/minecraft/PropertyMixin"),
+            "unexpected state hook classification {name}");
         if matches!(name.as_str(), "net/minecraft/Display" | "fixture/Helpers$Borrowed") {
             borrowed.push((name, bytes));
         }
         else { scan.scan("meter", &name, &bytes).unwrap(); }
     }
+    assert_eq!(scan.state_hooks.len(), 3);
     let needed = scan.dependencies();
     for (name, data) in borrowed {
         assert!(needed.contains(&name));
         scan.scan_dependency(&name, &data).unwrap();
     }
     scan.resolve();
+    // The manifest determines whether an annotated target is active. The
+    // test uses unrelated names and checks both orders of class discovery.
+    let id="meter:dial";
+    assert!(scan.state_changes("meter", "meter:alpha").is_empty());
+    scan.mixin_configs("meter", Default::default());
+    assert!(scan.state_changes("meter", id).is_empty());
+    scan.mixin_configs("meter", std::collections::BTreeMap::from([
+        ("net/minecraft/ForwardingMixin".into(), "sample.mixins.json".into())
+    ]));
+    let edits = scan.state_changes("meter", id);
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    let edit = &edits[0];
+    assert_eq!(edit.target, "net/minecraft/Gauge");
+    assert_eq!(edit.config.as_deref(), Some("sample.mixins.json"));
+    assert!(edit.calls.iter().any(|m| m.ends_with("Extension.add")));
+    assert!(edit.active && edit.conditional && edit.missing.is_empty(), "{edit:?}");
+    assert_eq!(edit.affected["extended"], ["true", "false"]);
+    for value in [false, true] {
+        scan.configure_states(std::collections::BTreeMap::from([("meter/allowExtra".into(), value)]));
+        let edit = scan.state_changes("meter", id).remove(0);
+        assert_eq!(edit.active, value);
+        assert!(edit.guards.iter().any(|m| m.starts_with("config ")));
+    }
+    assert!(scan.scan("meter", "wrong/Name", b"not a class").is_err());
     let p = scan.layout("meter", "meter:dial").unwrap();
     assert_eq!(p.len(), 4);
     assert_eq!(p["style"], ["zig", "arc", "bar"]);
@@ -138,9 +192,13 @@ def check(work):
     java.write_text(JAVA)
     base = work / "class_2248.java"
     base.write_text("package net.minecraft; public class class_2248 {}")
+    annotation = work / "Mixin.java"
+    annotation.write_text("package org.spongepowered.asm.mixin; public @interface Mixin { Class<?>[] value() default {}; }")
+    inject = work / "Inject.java"
+    inject.write_text("package org.spongepowered.asm.mixin.injection; public @interface Inject { String[] method(); }")
     helpers = work / "Helpers.java"
     helpers.write_text(HELPERS)
-    subprocess.run(["javac", "-proc:none", "--release", "21", "-d", work, java, base, helpers], check=True)
+    subprocess.run(["javac", "-proc:none", "--release", "21", "-d", work, java, base, helpers, annotation, inject], check=True)
     modules = [
         ROOT / "port/hzr-bytecode/src/classfile.rs",
         ROOT / "port/hzr-bytecode/src/flow.rs",
@@ -155,7 +213,7 @@ def check(work):
     classes = sorted(work.rglob("*.class"))
     for order in (classes, reversed(classes)):
         subprocess.run([binary, *order], check=True)
-    print("PASS enum serialization, dependency selection, property aliases, guarded factories and conditional rejection")
+    print("PASS enum serialization, dependency selection, property aliases, guarded factories, conditional rejection state-changing mixins, target filtering, helper calls and config branches")
 
 
 if __name__ == "__main__":

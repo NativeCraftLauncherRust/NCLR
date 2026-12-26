@@ -97,7 +97,7 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
     willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
     completionHandler:(void (^)(NSURLRequest *))completionHandler {
-    BOOL allowed = self.sink && ++self.redirects <= 3 &&
+    BOOL allowed = self.sink && ++self.redirects <= 10 &&
         nclr_community_asset_redirect(self.original.UTF8String, request.URL.absoluteString.UTF8String);
     if (!allowed) self.failure = @"服务器重定向超出了允许的下载范围。";
     completionHandler(allowed ? request : nil);
@@ -110,9 +110,8 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
     if (http.statusCode != 200) {
         if (!self.failure) self.failure = [NSString stringWithFormat:@"服务器响应 HTTP %ld。", (long)http.statusCode];
     } else if (response.expectedContentLength >= 0 &&
-        ((uint64_t)response.expectedContentLength > self.cap ||
-         (self.exact && (uint64_t)response.expectedContentLength != self.cap))) {
-        self.failure = @"响应大小与注册中心记录不一致。";
+        (uint64_t)response.expectedContentLength > self.cap) {
+        self.failure = @"下载内容超过允许的大小。";
     }
     completionHandler(self.failure ? NSURLSessionResponseCancel : NSURLSessionResponseAllow);
 }
@@ -329,7 +328,7 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
     }
     NSURL *staging = [self.support URLByAppendingPathComponent:@"staging" isDirectory:YES];
     NSURL *file = [staging URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"part"]];
-    [self get:urls[index] size:size exact:YES into:file timeout:MIN(45, remaining) completion:^(NSData *unused, NSString *transportError) {
+    [self get:urls[index] size:size exact:YES into:file timeout:MIN(300, remaining) completion:^(NSData *unused, NSString *transportError) {
         NSString *failure = transportError;
         if (!failure) failure = [self invoke:[self request:@"verifyDownload" selection:selection staging:file]][@"error"];
         if (failure) {
@@ -365,7 +364,7 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
             NSDictionary *plan = [self invoke:[self request:@"plan" selection:selection staging:nil]];
             if (plan[@"error"]) { finish(nil, plan[@"error"]); return; }
             [self downloadFrom:plan[@"value"][@"urls"] index:0 size:[plan[@"value"][@"size"] unsignedIntegerValue]
-                     selection:selection deadline:NSProcessInfo.processInfo.systemUptime + 100
+                     selection:selection deadline:NSProcessInfo.processInfo.systemUptime + 600
                      lastError:nil completion:finish];
         }];
     });
