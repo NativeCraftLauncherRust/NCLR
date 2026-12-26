@@ -1,0 +1,30 @@
+name: Rust workspace
+on:
+  push:
+    branches: [integrate/pr91-101]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      HORIZON_DIR: ${{ runner.temp }}/horizon
+      HORIZON_GAME_BUILD_ID: ${{ github.sha }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      RUST_TEST_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
+          targets: wasm32-unknown-unknown
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libvulkan-dev xvfb
+          bash scripts/prepare-horizon.sh
+      - run: |
+          cd "$HORIZON_DIR"
+          xvfb-run -a cargo test --workspace --no-fail-fast -j 1
