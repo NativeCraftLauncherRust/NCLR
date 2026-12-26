@@ -116,3 +116,6 @@ mod tests {
         assert!(logic.hooks[0].2.load(std::sync::atomic::Ordering::Relaxed));
     }
 }
+
+#[path = "food_host.rs"]
+pub mod food_host;

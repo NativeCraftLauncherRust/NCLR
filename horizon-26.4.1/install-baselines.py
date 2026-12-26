@@ -22,6 +22,7 @@ def install(root, core):
             with lib.open("ab") as f:
                 f.write(b"\npub mod pack_logic;\n")
         shutil.copyfile(HERE/"pack_logic.rs",wasm/"pack_logic.rs")
+        shutil.copyfile(HERE/"food_host.rs",wasm/"food_host.rs")
     shutil.copyfile(HERE/"dynamic_api.rs",wasm/"dynamic_api.rs")
     lib = wasm/"lib.rs"
     if "pub mod dynamic_api;" not in lib.read_text(encoding="utf8"):
