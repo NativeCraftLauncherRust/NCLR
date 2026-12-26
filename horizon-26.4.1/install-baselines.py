@@ -95,6 +95,41 @@ def install_nbt(client, modern):
         path.write_bytes(text.encode())
 
 
+def install_registry(client, modern):
+    path = client / "net.rs"
+    src = path.read_text(encoding="utf8")
+    start = "            cfg::Clientbound::RegistryData(mut r) => {"
+    end = "            cfg::Clientbound::UpdateTags(t)"
+    rules = "crate::version_rules" if modern else "crate::hunger::baseline_rules"
+    prepare = " type_attribute_values(r);" if modern else ""
+    handler = """            cfg::Clientbound::RegistryData(r) => {
+                let wire = writer.lock().unwrap().as_ref().map_or(PROTOCOL_VERSION, QueuedWriter::wire_protocol);
+                registry_install::install(&mut registries, r, wire,
+                    |wire, r| RULES::apply_registry_aliases(
+                        wire, &r.registry, &mut r.entries, |e| &e.id, |e, id| e.id = id,
+                    ),
+                    |r| { fill_known_entries(r, resources.root());PREPARE },
+                ).map_err(|error| match error {
+                    registry_install::Failure::Alias(detail) => Reason::plain(detail),
+                    registry_install::Failure::Limit(detail) => Reason::peer_limit(lang, detail),
+                })?;
+            }
+""".replace("RULES", rules).replace("PREPARE", prepare)
+    if "mod registry_install;" not in src:
+        if src.count(start) != 1 or src.count("mod known_packs;") != 1:
+            raise ValueError("unexpected configuration handler")
+        begin = src.index(start)
+        stop = src.index(end, begin)
+        old = src[begin:stop]
+        if hashlib.sha256(old.encode()).hexdigest() != ("97fe7432b1180e51ff2b1a13ea00f27743e6da63184c4e56758b4372894be6a1" if modern else "04bf09d79b1ad5989059a3eb2f145e6f297ef8f5136a52e0a1d3f15c6beff785"):
+            raise ValueError("review registry handler before replacing it")
+        src = (src[:begin] + handler + src[stop:]).replace("mod known_packs;", "mod registry_install;\nmod known_packs;")
+    if src.count(handler) != 1:
+        raise ValueError("incomplete registry integration")
+    shutil.copyfile(HERE/"shared-core/registry_install.rs", client/"net/registry_install.rs")
+    path.write_bytes(src.encode())
+
+
 def install_aliases(client, modern):
     folder = client/"shared-core"
     folder.mkdir(exist_ok=True)
@@ -108,7 +143,7 @@ def install_aliases(client, modern):
     anchor = "            cfg::Clientbound::RegistryData(mut r) => {"
     block = "            t.block_ids.get(n).map(|&i| u32::from(i))"
     fluid = 'extras.fluid_ticks = read_ticks(tag.get("fluid_ticks"), (x, z), fluid_id);'
-    if "baseline_rules::apply_registry_aliases(" not in src:
+    if "registry_install::install(" not in src and "baseline_rules::apply_registry_aliases(" not in src:
         if src.count(anchor) != 1:
             raise ValueError("unexpected legacy RegistryData handler")
         src = src.replace(anchor, anchor + """
@@ -176,6 +211,7 @@ def install(root, core):
             f.write(b"\npub mod pack_pacing;\n")
     install_nbt(client, modern)
     install_aliases(client, modern)
+    install_registry(client, modern)
     if modern:
         install_login(client)
     install_ingress(client)

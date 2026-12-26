@@ -3,7 +3,7 @@ use crate::baseline_rules::{apply_registry_aliases, saved_tick_id};
 pub fn check(protocol: i32, loaded: bool) {
     let target = format!("test:v{protocol}");
     let map = |wire, entries: &mut [(String, u32)]| {
-        apply_registry_aliases(wire, "minecraft:biome", entries, |e| &e.0, |e, id| e.0 = id)
+        apply_registry_aliases(wire, "minecraft:worldgen/biome", entries, |e| &e.0, |e, id| e.0 = id)
     };
     let original = [("test:old".to_owned(), 5), ("mod:other".to_owned(), 7)];
     let mut entries = original.clone();

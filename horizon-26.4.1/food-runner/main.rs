@@ -101,7 +101,7 @@ fn main() {
                     }
                 }
                 #[cfg(feature = "wire")]
-                wire::roundtrip(network::fallback(), protocol);
+                wire::roundtrip(network::fallback(), protocol, false);
                 network::check_and_end(protocol);
                 assert_eq!(step(), None);
             }
@@ -125,6 +125,8 @@ fn main() {
                 assert!(dynamic_api::bind("ext_cap@1.2").is_none());
                 assert_eq!(baseline_rules::event("heal", 25., 1, 18, 0.), 20.);
                 registry::check(protocol, true);
+                #[cfg(feature = "wire")]
+                wire::roundtrip(network::fallback(), protocol, true);
                 save_probe::check(protocol,true);
                 pacing::compare(true);
                 clock::compare(true);

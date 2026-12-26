@@ -10,14 +10,16 @@ use std::{
     time::Duration,
 };
 
-pub fn roundtrip(selected: i32, expected: i32) {
+pub fn roundtrip(selected: i32, expected: i32, aliases: bool) {
     for compressed in [false, true] {
-        connection(selected, expected, compressed);
+        connection(selected, expected, compressed, aliases);
     }
-    println!("PASS TCP pack {expected} login/configuration/play with and without compression");
+    println!(
+        "PASS TCP pack {expected} login/registry(aliases={aliases})/play with and without compression"
+    );
 }
 
-fn connection(selected: i32, expected: i32, compressed: bool) {
+fn connection(selected: i32, expected: i32, compressed: bool, aliases: bool) {
     assert_eq!(PROTOCOL_VERSION, 779);
     assert_eq!(selected, expected);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -131,6 +133,7 @@ fn connection(selected: i32, expected: i32, compressed: bool) {
     if compressed && expected == 779 {
         peer.set_compression(1);
     }
+    registry(&mut peer, &mut client, expected, aliases);
     peer.send(&[3]).unwrap();
     let (id, bytes) = client.recv().unwrap();
     assert!(matches!(
@@ -156,4 +159,64 @@ fn connection(selected: i32, expected: i32, compressed: bool) {
         .send(&play::Serverbound::KeepAlive(p).encode())
         .unwrap();
     assert_eq!(peer.recv().unwrap(), (28, nonce.to_be_bytes().to_vec()));
+}
+
+#[path = "../shared-core/registry_install.rs"]
+mod registry_install;
+
+fn registry(peer: &mut Connection, client: &mut Connection, expected: i32, aliases: bool) {
+    use horizon_protocol::registry::Dynamic;
+    let key = "minecraft:worldgen/biome";
+    let wire = client.writer.wire_protocol();
+    assert_eq!(wire, expected);
+    let target = format!("test:v{wire}");
+    let mut registries = Dynamic::default();
+    let mut receive = |second: &str| {
+        // Independent 777/779 RegistryData layout with opaque string NBT.
+        let mut packet = vec![7, key.len() as u8];
+        packet.extend(key.as_bytes());
+        packet.push(2);
+        for (name, value) in [("test:old", b'A'), (second, b'B')] {
+            packet.push(name.len() as u8);
+            packet.extend(name.as_bytes());
+            packet.extend([1, 8, 0, 1, value]);
+        }
+        peer.send(&packet).unwrap();
+        let (id, bytes) = client.recv().unwrap();
+        let cfg::Clientbound::RegistryData(data) = cfg::Clientbound::decode(id, &bytes).unwrap()
+        else {
+            panic!()
+        };
+        data
+    };
+    let map = |wire, r: &mut cfg::RegistryData| {
+        crate::baseline_rules::apply_registry_aliases(
+            wire,
+            &r.registry,
+            &mut r.entries,
+            |e| &e.id,
+            |e, id| e.id = id,
+        )
+    };
+    let first = if aliases { target.as_str() } else { "test:old" };
+    registry_install::install(&mut registries, receive("mod:other"), wire, map, |r| {
+        assert_eq!(r.entries[0].id, first);
+    })
+    .unwrap();
+    if aliases {
+        let result =
+            registry_install::install(&mut registries, receive(&target), wire, map, |_| {
+                panic!("prepared conflicting entries")
+            });
+        assert!(matches!(result, Err(registry_install::Failure::Alias(_))));
+    }
+    assert_eq!(registries.len(key), 2);
+    for (index, id, payload) in [(0, first, "A"), (1, "mod:other", "B")] {
+        assert_eq!(registries.id(key, id), Some(index));
+        assert_eq!(registries.name(key, index), Some(id));
+        assert_eq!(
+            registries.entry_json(key, index),
+            Some(serde_json::json!(payload))
+        );
+    }
 }
