@@ -403,6 +403,7 @@ def install(root, core):
     if modern:
         install_login(client)
         install_restart(client)
+        runpy.run_path(str(HERE / "install-mod-report.py"))["install"](wasm)
     install_ingress(client)
     path = client/"hunger.rs"
     shutil.copyfile(HERE/"food_tick.inc",client/"food_tick.inc")

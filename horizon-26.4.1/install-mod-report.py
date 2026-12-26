@@ -1,0 +1,58 @@
+"""Replace process-wide mod reports with one coherent, replaceable snapshot."""
+from pathlib import Path
+
+def install(wasm):
+    path = Path(wasm) / "lib.rs"
+    src = path.read_text(encoding="utf8")
+    if "static NCLR_REPORT:" in src:
+        return
+    def edit(old, new):
+        nonlocal src
+        if src.count(old) != 1:
+            raise ValueError("review changed WASM report: " + old)
+        src = src.replace(old, new)
+    edit("use std::sync::OnceLock;", "")
+    edit("static REFUSED: OnceLock<Vec<(String, Refusal)>> = OnceLock::new();", """
+#[derive(Default)]
+struct SessionReport {
+    refused: std::sync::Arc<[(String, Refusal)]>,
+    modules: Vec<(Manifest, WasmMod)>,
+}
+
+static NCLR_REPORT: std::sync::RwLock<Option<std::sync::Arc<SessionReport>>> =
+    std::sync::RwLock::new(None);
+
+fn current_report() -> std::sync::Arc<SessionReport> {
+    NCLR_REPORT.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+}
+
+fn publish_report(report: SessionReport) {
+    let next = std::sync::Arc::new(report);
+    let retired = NCLR_REPORT.write().unwrap_or_else(|e| e.into_inner()).replace(next);
+    // Guest destructors may call into the host. Release the lock before dropping them.
+    drop(retired);
+}
+""")
+    edit("""pub fn refused() -> &'static [(String, Refusal)] {
+    REFUSED.get().map_or(&[], Vec::as_slice)""", """pub fn refused() -> std::sync::Arc<[(String, Refusal)]> {
+    current_report().refused.clone()""")
+    edit("""    MODULES.get().is_some_and(|modules| {
+        modules.iter().any(|(manifest, module)| {""", """    current_report().modules.iter().any(|(manifest, module)| {""")
+    edit("""        })
+    })
+}
+
+/// The current startup refusal""", """    })
+}
+
+/// The current startup refusal""")
+    edit("    refused()\n        .iter()", "    let report = current_report();\n    report.refused.iter()")
+    edit("            MODULES\n                .get()?", "            report.modules")
+    edit("""        let _ = REFUSED.set(self.refused.clone());
+        let modules = self.manifests.iter().cloned();
+        let _ = MODULES.set(modules.zip(self.modules.iter().cloned()).collect());""", """        publish_report(SessionReport {
+            refused: self.refused.clone().into(),
+            modules: self.manifests.iter().cloned().zip(self.modules.iter().cloned()).collect(),
+        });""")
+    edit("static MODULES: OnceLock<Vec<(Manifest, WasmMod)>> = OnceLock::new();", "")
+    path.write_bytes(src.encode())
