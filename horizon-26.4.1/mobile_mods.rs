@@ -230,7 +230,7 @@ fn restart_requires_complete_mod_selection() {
 fn mobile_session_can_resume(home: &std::path::Path) -> bool {
     use horizon_client::save::level_mods;
     use horizon_mod_package::{mod_list, selection};
-    if !level_mods::loaded().is_some_and(|mods| mods.is_empty())
+    if level_mods::loaded().is_none() || !mod_api::runtime::ParkedModSwitch::can_replace_callbacks()
         || !horizon_mod_wasm::refused().is_empty()
     {
         return false;
@@ -244,4 +244,36 @@ fn mobile_session_can_resume(home: &std::path::Path) -> bool {
     };
     let selected: Vec<_> = selection::content_packages(home, &settings.enabled, &[]).collect();
     selection::session_selection(home, &settings.enabled, &selected)
+}
+
+// The parked main thread sees the staged table. All other threads retain the
+// old table until renderer startup succeeds. Dropping the closure cancels both.
+fn stage_mobile_callbacks(
+    launch: &horizon_mod_package::selection::LaunchArguments,
+    packages: &[mod_api::PackageInfo],
+) -> Option<Box<dyn FnOnce()>> {
+    use horizon_client::save::level_mods;
+    use mod_api::runtime::ParkedModSwitch;
+    let code: Vec<_> = packages.iter().filter(|p| matches!(p.kind(), mod_api::PackageKind::Code)).collect();
+    if code.is_empty() && mod_api::__private::mods().is_empty() {
+        return Some(Box::new(|| {}));
+    }
+    let native = horizon_mod_package::runtime::Runtime::default();
+    let prepared = prepare_mobile_mods(&native, launch).ok()?;
+    if prepared.profile.is_some() || !prepared.wasm.refused.is_empty()
+        || !prepared.wasm.stopped_modules().is_empty()
+        || prepared.records.len() != code.len()
+        || !code.iter().all(|p| prepared.records.iter().any(|m| m.id == p.id() && m.version == p.version()))
+    {
+        return None;
+    }
+    let switch = ParkedModSwitch::callbacks(prepared.mods.clone())?;
+    Some(Box::new(move || {
+        // Both table references were initialized before the renderer was started.
+        assert!(switch.commit());
+        level_mods::set_unrecorded(Some(prepared.unrecorded));
+        level_mods::set_loaded(Some(prepared.records));
+        prepared.wasm.publish();
+        drop(prepared._pending_guests);
+    }))
 }

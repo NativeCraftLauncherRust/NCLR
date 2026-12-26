@@ -416,7 +416,7 @@ pub(super) fn restart_inventory(options: &mut super::Options, root: &Path, setti
     mods.capture_code_switches(&disabled);
     mods.select(&home, &settings.mods.enabled);
     if !settings.mods.enabled.is_empty() || !mods.selected.is_empty() ||
-        !mod_api::__private::mods().is_empty() {
+        !mod_api::runtime::ParkedModSwitch::can_replace_callbacks() {
         return Err("mod selection changed during restart".into());
     }
     let packages = super::api_values::package_inventory(mods.native.packages(), &mods.selected, &[]);

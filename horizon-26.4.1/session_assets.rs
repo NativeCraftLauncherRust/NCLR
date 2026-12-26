@@ -1,10 +1,10 @@
-/// Only client assets can change without rebuilding native registries.
+/// Check files only. The host separately checks the initialized guest hook list.
 pub fn session_assets(manifest: &crate::Manifest, files: &[String]) -> bool {
     manifest.side == crate::manifest::Side::Client
-        && manifest.wasm.is_none() && manifest.native.is_none()
+        && manifest.native.is_none()
         // Horizon 0.2 requires this capability even for a texture-only package.
         && manifest.capabilities == [crate::Capability::Registries] && manifest.jar.is_empty()
-        && !files.is_empty()
+        && (!files.is_empty() || manifest.wasm.is_some())
         && files.iter().all(|file| file.starts_with("assets/")
             && !file.contains('\\')
             && file.split('/').all(|part| !matches!(part, "" | "." | "..")))

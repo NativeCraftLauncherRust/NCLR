@@ -23,7 +23,9 @@ pub mod __private {
     pub fn registered() -> i32 { INVENTORY.read().unwrap().registration.unwrap() }
 }
 mod game { pub type Options = i32; }
+#[derive(Clone)]
 pub struct Startup { options: game::Options, context: Context }
+#[derive(Clone)]
 struct Context { game_dir: std::path::PathBuf, dev_mods: Vec<String> }
 impl Startup { fn launch(&self) -> &Self { self } }
 """ + machine + Path(__file__).with_name("resume_bridge.rs").read_text().replace('#[cfg(target_os = "ios")]', '') + """
@@ -35,6 +37,11 @@ mod horizon_client {
             Ok(crate::Startup { options: 779, context: crate::Context { game_dir: std::env::current_dir().unwrap(), dev_mods: vec![] } })
         }
     }
+}
+static CALLBACK: AtomicI32 = AtomicI32::new(777);
+fn stage_mobile_callbacks(_: &Startup, packages: &[i32]) -> Option<Box<dyn FnOnce()>> {
+    let version = packages[0] - 1000;
+    Some(Box::new(move || CALLBACK.store(version, Ordering::Release)))
 }
 static MODS: AtomicI32 = AtomicI32::new(0);
 fn mobile_session_can_resume(_: &std::path::Path) -> bool { MODS.load(Ordering::Acquire) == 0 }
@@ -93,6 +100,7 @@ fn main() {
     assert!(parked() && restart_inputs().is_none());
     assert_eq!(nclr_run_baseline_264_resume_status(), -1);
     assert_eq!(ACTIVE.load(Ordering::Acquire), 777);
+    assert_eq!(CALLBACK.load(Ordering::Acquire), 777);
     assert_eq!(__private::registered(), 777);
     assert_eq!(__private::package(), 777);
     let busy = __private::stage_registration(777).unwrap();
@@ -101,12 +109,14 @@ fn main() {
     assert_eq!(__private::registered(), 777);
     assert_eq!(__private::package(), 777);
     assert_eq!(ACTIVE.load(Ordering::Acquire), 777);
+    assert_eq!(CALLBACK.load(Ordering::Acquire), 777);
     drop(busy);
     assert!(submit());
     assert!(!wait_in_launcher(&mut Renderer(true)));
     assert!(playing() && !submit());
     assert_eq!(nclr_run_baseline_264_resume_status(), 1);
     assert_eq!(ACTIVE.load(Ordering::Acquire), 779);
+    assert_eq!(CALLBACK.load(Ordering::Acquire), 779);
     assert_eq!(__private::registered(), 779);
     assert_eq!(__private::package(), 1779);
 }

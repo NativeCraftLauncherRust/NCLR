@@ -114,3 +114,6 @@ pub fn replace_excluded(next: Vec<String>) -> Vec<String> {
         ("Some(refused) if sources.refuse_content(refused) =>",
          "Some(refused) if sources.overlay_session == 0 && sources.refuse_content(refused) =>"),
     ])
+
+    patch(mods, [("!mod_api::__private::mods().is_empty() {\n        return Err(\"mod selection changed during restart",
+                  "!mod_api::runtime::ParkedModSwitch::can_replace_callbacks() {\n        return Err(\"mod selection changed during restart")])
