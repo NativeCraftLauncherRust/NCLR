@@ -49,7 +49,11 @@ fn nclr_pulley_session_legacy_guests() {
         let mut inventory = crate::standard_library::Inventory::read(
             &root.join("ios/wasm-std"), &root.join("ios/horizon-wasm-std.wasm"));
         let mut previous: Option<WasmMod> = None;
-        for version in ["0.1.0", "0.2.0", "0.1.0"] {
+        let packs = std::env::var_os("NCLR_SESSION_COMPONENTS").map(std::path::PathBuf::from);
+        for (game, protocol, version) in [("26.3", 777, "0.1.0"), ("26.4.1", 779, "0.2.0"), ("26.3", 777, "0.1.0")] {
+            if let Some(dir) = &packs {
+                stage_session_components(&dir.join(game), protocol);
+            }
             let path = root.join(format!("fixtures/compat/nclr_legacy_listener-{version}-87f37a.hmod"));
             let package = horizon_mod_package::Package::read(&path).unwrap();
             let module = package.wasm(&path).unwrap();
@@ -85,9 +89,45 @@ fn nclr_pulley_session_legacy_guests() {
                 assert_eq!(report.modules[0].1.toast_add(&host, &mut event), mod_api::Flow::Cancel);
                 assert!(event.title.plain().contains("NCLR87-TOAST"));
             }
+            if packs.is_some() {
+                let api = crate::dynamic_api::bind("ext_protocol@1.0").unwrap();
+                assert_eq!(api(0.,0.,0.,0.,0.), f64::from(protocol));
+            }
             previous = Some(loaded.modules[0].clone());
         }
         crate::publish_report(Default::default());
         assert!(previous.unwrap().is_stopped());
+        crate::dynamic_api::clear();
     });
+}
+
+#[cfg(feature = "release-verifier")]
+fn stage_session_components(dir: &std::path::Path, protocol: i32) {
+    use crate::{dynamic_api, pack_logic::{Logic, food_host::FoodModule}};
+    let read = |name: &str| std::fs::read(dir.join(name)).unwrap();
+    let manifest: serde_json::Value = serde_json::from_slice(&read("nclr-engine.json")).unwrap();
+    let rows: Vec<dynamic_api::Binding> = serde_json::from_value(manifest["apis"].clone()).unwrap();
+    let bytes = read("api.wasm");
+    let previous = dynamic_api::bind("ext_protocol@1.0");
+    if let Some(old) = &previous {
+        let prior = old(0.,0.,0.,0.,0.);
+        let rollback = dynamic_api::detach_parked().unwrap();
+        dynamic_api::install(rows.clone(), &bytes).unwrap();
+        assert_eq!(old(0.,0.,0.,0.,0.), 0.);
+        rollback();
+        assert_eq!(old(0.,0.,0.,0.,0.), prior);
+    }
+    let retired = dynamic_api::detach_parked().unwrap();
+    dynamic_api::install(rows, &bytes).unwrap();
+    drop(retired);
+    let api = dynamic_api::bind("ext_protocol@1.0").unwrap();
+    assert_eq!(api(0.,0.,0.,0.,0.), f64::from(protocol));
+    let logic = Logic::load(&read("logic.wasm"), &["regeneration".into()]).unwrap();
+    assert_eq!(logic.checked("regeneration", [3.,20.,20.,10.,0.], 0., 3.), Some(3.));
+    let clock = Logic::clock(&read("clock.wasm")).unwrap();
+    assert!(clock([0.,1.,1.,1.,0.]).is_some());
+    let pacing = Logic::pacing(&read("pacing.wasm")).unwrap();
+    assert!(pacing([3.,1.,16.,20.,22.]).is_some());
+    let food = FoodModule::load(&read("food_guest.wasm")).unwrap();
+    assert!(food.step((20,5.,0.,0,20,18), (2,1,1,16.)).is_some());
 }
