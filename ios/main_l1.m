@@ -8681,10 +8681,23 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                 [files changeCurrentDirectoryPath:previousDirectory];
                 [files removeItemAtPath:sessionPath error:nil];
                 [loading dismissLoading];
-                [library captureSharedSettings];
-                library.packTrialID = nil;
-                [library save];
-                [self showLaunchError:@"无法切换版本，原游戏会话已保留。"];
+                BOOL restored = NO;
+                if (library == NCLRStore.shared && library.selected == selectedRuntime &&
+                    [library.packTrialID isEqual:selectedRuntime.storageID]) {
+                    // Only roll back to the instance actually parked by this host.
+                    if ([library.packPreviousID isEqual:NCLRRunningIDs[source]]) {
+                        restored = [library rollbackPack];
+                    }
+                    if (restored) {
+                        [self refreshCounts];
+                    } else {
+                        [library captureSharedSettings];
+                        library.packTrialID = nil;
+                        [library save];
+                    }
+                }
+                [self showLaunchError:restored ? @"切换失败，已选回原游戏实例。" :
+                    @"无法切换版本，原游戏会话已保留。"];
             };
             if (NCLRGameSessions[source] != parked || (source != target && NCLRGameSessions[target]) ||
                 !resume || !dlsym(NCLRSharedHost(), "nclr_run_baseline_264_resume_status") ||

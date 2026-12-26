@@ -57,6 +57,8 @@ for guard in (
     'replaceInstance ? NCLRActiveGame : NCLRGameSessions[!NCLRSlot]',
     'if (NCLRActiveGame && !replaceInstance)',
     'NCLRGameSessions[source] != parked',
+    '[library.packPreviousID isEqual:NCLRRunningIDs[source]]',
+    'restored = [library rollbackPack];',
     'parked.frameworkSlot = source;',
     'NCLRRunningIDs[source] = nil;',
     'NCLRSharedHost() && !runtimePath.length',
