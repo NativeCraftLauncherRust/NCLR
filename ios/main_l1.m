@@ -172,7 +172,7 @@ static void *NCLRLoadFramework(void) {
 }
 // A parked engine still owns its Winit loop, Rust allocations and callbacks.
 static _Atomic(void *) NCLRSelectedFramework;
-static void *NCLRActiveFramework(void) {
+static void *NCLRScopeFramework(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
@@ -187,7 +187,7 @@ static void *NCLRActiveFramework(void) {
 static NSString *NCLRHomeForEngine(void *engine);
 static BOOL NCLRSelectFramework(NSString *game) {
     if (![game isEqual:@"26.4.1"] && ![game isEqual:@"26.3"]) return NO;
-    (void)NCLRActiveFramework();
+    (void)NCLRScopeFramework();
     void *target = NULL;
     if ([game isEqual:@"26.4.1"] && !(target = NCLRLoadFramework())) return NO;
     // A parked engine resumes without calling run_engine again.
@@ -200,20 +200,38 @@ static BOOL NCLRSelectFramework(NSString *game) {
     [NSUserDefaults.standardUserDefaults setObject:game forKey:NCLRNextEngineKey];
     return YES;
 }
+// The scope owns storage and preferences. Only execution follows the shared host.
+static void *NCLRSharedHost(void) {
+    static dispatch_once_t once;
+    static void *host;
+    dispatch_once(&once, ^{
+        if (![NSProcessInfo.processInfo.arguments containsObject:@"--nclr-shared-host"]) return;
+        void *candidate = NCLRLoadFramework();
+        if (!candidate) return;
+        typedef uint32_t (*HostABI)(void);
+        HostABI abi = (HostABI)dlsym(candidate, "nclr_run_baseline_264_abi");
+        if (abi && abi() >= 19 && dlsym(candidate, "nclr_run_baseline_264_verified"))
+            host = candidate;
+    });
+    return host;
+}
+static void *NCLRActiveFramework(void) {
+    return NCLRScopeFramework() ?: NCLRSharedHost();
+}
 void *NCLRCurrentFramework(void) { return NCLRActiveFramework(); }
 void *NCLRFrameworkForHome(NSString *home) {
-    return [home.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent.lastPathComponent isEqual:@"NCLR-26.4.1"] ? NCLRLoadFramework() : NULL;
+    return [home.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent.lastPathComponent isEqual:@"NCLR-26.4.1"] ? NCLRLoadFramework() : NCLRSharedHost();
 }
 void *NCLREngineSymbol(const char *name, void *base) {
     void *engine = NCLRActiveFramework();
     return engine ? dlsym(engine,name) : base;
 }
-#define NCLRSlot (NCLRActiveFramework() != NULL)
+#define NCLRSlot (NCLRScopeFramework() != NULL)
 static NSString *NCLRVersionKey(NSString *key) {
     return NCLRSlot ? [@"NCLR-26.4.1." stringByAppendingString:key] : key;
 }
-#define NCLRLinkedGame (NCLRActiveFramework() ? @"26.4.1" : @"26.3")
-#define NCLROtherGame (NCLRActiveFramework() ? @"26.3" : @"26.4.1")
+#define NCLRLinkedGame (NCLRScopeFramework() ? @"26.4.1" : @"26.3")
+#define NCLROtherGame (NCLRScopeFramework() ? @"26.3" : @"26.4.1")
 
 #define nclr_direct_install ((__typeof__(&nclr_direct_install))NCLREngineSymbol("nclr_direct_install", (void *)&nclr_direct_install))
 #define nclr_direct_background ((__typeof__(&nclr_direct_background))NCLREngineSymbol("nclr_direct_background", (void *)&nclr_direct_background))
@@ -659,7 +677,7 @@ static NSString *NCLRString(id value) {
 }
 
 static NSString *NCLRDocuments(void) {
-    return NCLRHomeForEngine(NCLRActiveFramework());
+    return NCLRHomeForEngine(NCLRScopeFramework());
 }
 static NSString *NCLRHomeForEngine(void *engine) {
     NSArray<NSString *> *paths =
@@ -7273,11 +7291,12 @@ extern int nclr_run_baseline_263(const char *, const char *, const char *) __att
 extern uint32_t nclr_run_baseline_263_abi(void) __attribute__((weak_import));
 static uint32_t NCLRPackABI(void) {
     // Carry the core identity with the ABI across asynchronous downloads.
-    BOOL legacy = !NCLRSlot;
+    BOOL legacy = !NCLRActiveFramework();
+    uint32_t scope = legacy ? 0x80000000u : (!NCLRSlot ? 0x40000000u : 0);
     if (NCLREngineSymbol("nclr_run_baseline_264", (void *)&nclr_run_baseline_263)) {
         typedef uint32_t (*BaselineABI)(void);
         BaselineABI abi = (BaselineABI)NCLREngineSymbol("nclr_run_baseline_264_abi", (void *)&nclr_run_baseline_263_abi);
-        return (legacy ? 0x80000000u : 0) | (abi ? abi() : 12);
+        return scope | (abi ? abi() : 12);
     }
     if (legacy) return 0;
     if (!NCLREngineSymbol("nclr_run_version_pack_v1", NULL)) return 0;
@@ -7788,7 +7807,7 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link) {
     if (scene && scene.activationState != UISceneActivationStateForegroundActive) return;
     UIWindow *game = nil;
     for (UIWindow *window in scene.windows) {
-        if (!window.hidden && [NSStringFromClass(window.class) isEqualToString:(NCLRSlot ? @"NCLR264WinitUIWindow" : @"WinitUIWindow")]) {
+        if (!window.hidden && [NSStringFromClass(window.class) isEqualToString:(NCLRActiveFramework() ? @"NCLR264WinitUIWindow" : @"WinitUIWindow")]) {
             game = window;
             if (window.isKeyWindow) break;
         }
@@ -8448,12 +8467,20 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
             runtimeProtocol = [contract[@"protocol"] intValue];
         }
         if (!packABI || !runtimePath.length || !runtimeContract.length ||
-            (runtimeProtocol != 777 && runtimeProtocol != 779)) {
+            runtimeProtocol != (NCLRSlot ? 779 : 777)) {
             BOOL restored = [NCLRStore.shared rollbackPack];
             [self refreshCounts];
             [self showLaunchError:restored ? @"版本包校验失败，已选回原实例。" : @"版本包缺失、损坏或与当前核心不兼容。请重新下载对应版本包。"];
             return;
         }
+    }
+    if (NCLRSharedHost() && NCLRGameSessions[!NCLRSlot]) {
+        [self showLaunchError:@"另一版本仍占用共享引擎，请返回原版本。"];
+        return;
+    }
+    if (!NCLRSlot && NCLRSharedHost() && !runtimePath.length) {
+        [self showLaunchError:@"共享引擎需要已校验的 26.3 版本包。"];
+        return;
     }
     NSData *identity = NCLRGameIdentity(account, token);
     if (NCLRActiveGame) {
@@ -14895,7 +14922,7 @@ static void NCLRSwitchSession(UIWindow *window, NSString *game) {
         ![game isEqual:NCLROtherGame] || !NCLRCanSwitchSession()) return;
     NCLRDisplayCadence *other = NCLRGameSessions[!NCLRSlot];
     if (other && (!other.display.paused || !other.game.hidden || other.launcher != window)) return;
-    if (![NCLRStore.shared captureSharedSettings] || !NCLRSelectFramework(game)) {
+    if ((NCLRSharedHost() && NCLRActiveGame) || ![NCLRStore.shared captureSharedSettings] || !NCLRSelectFramework(game)) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"引擎不可用"
             message:@"加载检查失败，保留当前游戏版本。" preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];

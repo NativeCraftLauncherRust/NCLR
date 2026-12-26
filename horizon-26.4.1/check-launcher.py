@@ -46,3 +46,25 @@ for name in ("nclr_run_baseline_263","nclr_run_baseline_264"):
         raise SystemExit("Missing baseline bridge: "+name)
 print('Checked 8 version pack selectors and session isolation guards')
 print('Checked 51 engine symbols and both pinned profiles')
+
+# Storage scope must not follow the executable when ABI 19 hosts protocol 777.
+for guard in (
+    'return NCLRScopeFramework() ?: NCLRSharedHost();',
+    'NCLRHomeForEngine(NCLRScopeFramework())',
+    '#define NCLRSlot (NCLRScopeFramework() != NULL)',
+    'abi() >= 19 && dlsym(candidate, "nclr_run_baseline_264_verified")',
+    'runtimeProtocol != (NCLRSlot ? 779 : 777)',
+    'NCLRSharedHost() && NCLRGameSessions[!NCLRSlot]',
+    '!NCLRSlot && NCLRSharedHost() && !runtimePath.length',
+    '(!NCLRSlot ? 0x40000000u : 0)',
+):
+    if guard not in source:
+        raise SystemExit(f'Missing shared host guard: {guard}')
+packs = (ios / 'NCLRVersionPacks.swift').read_text(encoding='utf8')
+for guard in ('hostABI >> 30', 'hostABI & 0x3fffffff',
+              'scope == 0 || scope == 2 || (scope == 1 && abi >= 19)',
+              'let legacy = scope != 0', 'core == (legacy ? "26.3" : "26.4.1")',
+              'wireProtocol == (legacy ? 777 : 779)'):
+    if guard not in packs:
+        raise SystemExit(f'Missing catalog scope check: {guard}')
+print('Checked shared host routing and scope guards (static)')

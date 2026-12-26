@@ -52,7 +52,13 @@ final class NCLRVersionPacks: NSObject {
         }
 
         func incompatibility(_ hostABI: UInt32) -> String? {
-            let legacy = (hostABI & 0x80000000) != 0
+            // Upper bits pin the catalog to the initiating storage scope across awaits.
+            let scope = hostABI >> 30
+            let abi = hostABI & 0x3fffffff
+            guard scope == 0 || scope == 2 || (scope == 1 && abi >= 19) else {
+                return "共享引擎需要宿主 ABI 19"
+            }
+            let legacy = scope != 0
             if (12...14).contains(runtimeABI) {
                 var required = Set(["engine-rules-v12", "regeneration-wasm-v1"])
                 if runtimeABI >= 13 {
@@ -75,10 +81,10 @@ final class NCLRVersionPacks: NSObject {
                     if requested.contains("session-nbt-v1") { minimum = 18 }
                     else if requested.contains("frame-pacing-v1") { minimum = 17 }
                     else { minimum = requested.contains("registry-aliases-v1") ? 16 : 15 }
-                    guard (hostABI & 0x7fffffff) >= minimum else { return "需要新版引擎宿主" }
+                    guard abi >= minimum else { return "需要新版引擎宿主" }
                     required.formUnion(requested)
                 }
-                guard (hostABI & 0x7fffffff) >= UInt32(runtimeABI), core == (legacy ? "26.3" : "26.4.1"),
+                guard abi >= UInt32(runtimeABI), core == (legacy ? "26.3" : "26.4.1"),
                       wireProtocol == (legacy ? 777 : 779), modABI == 1,
                       Set(requires) == required, requires.count == required.count else {
                     return "需要 \(core) 核心及运行时 v\(runtimeABI)"
