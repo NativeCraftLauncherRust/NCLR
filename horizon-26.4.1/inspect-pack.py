@@ -540,6 +540,20 @@ def baseline(z):
         require(1 <= len(numeric) <= 6 and len(names-numeric)<=5 and
                 (doc["schema"]==14)==bool(names-numeric), "typed API count")
         logic_abi(z.read("api.wasm"),numeric)
+    if "aliases" in doc:
+        rows = doc.pop("aliases")
+        require(type(rows) is list and len(rows) <= 64, "alias rows")
+        seen = set()
+        for row in rows:
+            require(type(row) is dict and set(row) == {"wire","registry","names"}, "alias row")
+            wire, registry, names = row["wire"], row["registry"], row["names"]
+            require(type(wire) is int and (wire in (777,779) or
+                    (wire == 0 and registry in ("minecraft:block","minecraft:fluid")))
+                    and ident(registry) and (wire,registry) not in seen, "alias scope")
+            seen.add((wire,registry))
+            require(type(names) is dict and 1 <= len(names) <= 4096 and
+                    all(ident(a) and ident(b) and b not in names for a,b in names.items())
+                    and len(set(names.values())) == len(names), "alias targets")
     if "ingress" in doc:
         policy = doc.pop("ingress")
         require(type(policy) is dict and set(policy) == {"overdue_ms","frame_us","catchup_us"}
@@ -613,6 +627,8 @@ if __name__ == "__main__":
             for entry, feature in (("food_guest.wasm","food-wasm-v1"), ("clock.wasm","clock-wasm-v1")):
                 if entry in z.namelist():
                     features.append(feature)
+            if "aliases" in json.loads(z.read("nclr-engine.json")):
+                features.append("registry-aliases-v1")
             if "ingress" in json.loads(z.read("nclr-engine.json")):
                 features.append("chunk-ingress-v1")
             if features:

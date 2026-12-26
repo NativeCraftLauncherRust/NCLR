@@ -40,7 +40,7 @@ function descriptor(version, bytes, abi = 1) {
                     ["-c","import sys,io,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read(sys.argv[1]))",entry],
                     {input:bytes});
                 assert(WebAssembly.validate(bytesOfModule), "Invalid " + entry);
-            } else assert.equal(feature,"chunk-ingress-v1");
+            } else assert(["chunk-ingress-v1","registry-aliases-v1"].includes(feature));
             requires.push(feature);
         }
         return {version,core:abi.core,wireProtocol:abi.core==="26.3"?777:779,modABI:1,runtimeABI:abi.abi,

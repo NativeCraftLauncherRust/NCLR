@@ -34,6 +34,39 @@ def install_ingress(client):
     path.write_bytes(source.encode())
 
 
+def install_aliases(client, modern):
+    folder = client/"shared-core"
+    folder.mkdir(exist_ok=True)
+    shutil.copyfile(HERE/"shared-core/registry_snapshot.rs", folder/"registry_snapshot.rs")
+    if modern:
+        return
+    net = client/"net.rs"
+    save = client/"save.rs"
+    src = net.read_text(encoding="utf8")
+    ticks = save.read_text(encoding="utf8")
+    anchor = "            cfg::Clientbound::RegistryData(mut r) => {"
+    block = "            t.block_ids.get(n).map(|&i| u32::from(i))"
+    fluid = 'extras.fluid_ticks = read_ticks(tag.get("fluid_ticks"), (x, z), fluid_id);'
+    if "baseline_rules::apply_registry_aliases(" not in src:
+        if src.count(anchor) != 1:
+            raise ValueError("unexpected legacy RegistryData handler")
+        src = src.replace(anchor, anchor + """
+                let wire = writer.lock().unwrap().as_ref().map_or(PROTOCOL_VERSION, QueuedWriter::wire_protocol);
+                crate::hunger::baseline_rules::apply_registry_aliases(
+                    wire, &r.registry, &mut r.entries, |e| &e.id, |e, id| e.id = id,
+                ).map_err(Reason::plain)?;""")
+    if "baseline_rules::saved_tick_id(" not in ticks:
+        if ticks.count(block) != 1 or ticks.count(fluid) != 1:
+            raise ValueError("unexpected legacy scheduled tick reader")
+        ticks = ticks.replace(block, """            crate::hunger::baseline_rules::saved_tick_id("minecraft:block", n, |id| {
+                t.block_ids.get(id).map(|&i| u32::from(i))
+            })""").replace(fluid, """extras.fluid_ticks = read_ticks(tag.get("fluid_ticks"), (x, z), |n| {
+            crate::hunger::baseline_rules::saved_tick_id("minecraft:fluid", n, fluid_id)
+        });""")
+    net.write_bytes(src.encode())
+    save.write_bytes(ticks.encode())
+
+
 def install(root, core):
     assert core in ("26.3", "26.4.1")
     modern = core == "26.4.1"
@@ -74,6 +107,7 @@ def install(root, core):
         link.write_bytes(text.encode())
     shutil.copyfile(HERE/"baseline_rules.rs",client/"baseline_rules.rs")
     shutil.copyfile(HERE/"regeneration.rs",client/"regeneration.rs")
+    install_aliases(client, modern)
     install_ingress(client)
     path = client/"hunger.rs"
     shutil.copyfile(HERE/"food_tick.inc",client/"food_tick.inc")
@@ -121,15 +155,16 @@ def install(root, core):
     shutil.copyfile(HERE/"interactions.rs",client/"interactions.rs")
     symbol = "nclr_run_baseline_264" if modern else "nclr_run_baseline_263"
     existing = ios.read_text(encoding="utf8")
-    if symbol in existing and symbol + "_selected" not in existing:
+    bridge = BRIDGE.replace("RUN_BASELINE",symbol)
+    if symbol in existing and bridge not in existing:
         raise ValueError("stale baseline bridge, prepare a clean engine checkout")
     if symbol not in existing:
         with ios.open("ab") as f:
-            f.write(("\n"+BRIDGE.replace("RUN_BASELINE",symbol)).encode())
+            f.write(("\n"+bridge).encode())
     # Both prepared clients consume the same reviewed simulation/network/render
     # implementations, preserving each containing module's visibility and imports.
     import runpy
-    runpy.run_path(str(HERE / "install-shared-core.py"))["install"](root)
+    runpy.run_path(str(HERE / "install-shared-core.py"))["install"](root, core)
 
 
 BRIDGE = (HERE / "baseline_bridge.rs").read_text(encoding="utf8")

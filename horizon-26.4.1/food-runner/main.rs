@@ -42,6 +42,7 @@ mod dynamic_api;
 mod bridge;
 mod parity;
 mod clock;
+mod registry;
 mod probe;
 
 fn main() {
@@ -61,6 +62,7 @@ fn main() {
                 let other = if protocol == 777 { 779 } else { 777 };
                 assert!(install(other, &dir.join("wrong.nclr")).is_err());
                 assert_eq!(step(), (name == "new.nclr").then_some((20, 4., 2., 0, 0.)));
+                registry::check(protocol, false);
                 clock::compare(false);
                 parity::compare(name == "new.nclr");
                 if name == "new.nclr" {
@@ -97,6 +99,7 @@ fn main() {
                 assert_eq!(cap(8., 3., 0., 0., 0.), 3.);
                 assert!(dynamic_api::bind("ext_cap@1.2").is_none());
                 assert_eq!(baseline_rules::event("heal", 25., 1, 18, 0.), 20.);
+                registry::check(protocol, true);
                 clock::compare(true);
                 parity::compare(true);
                 let upper = dynamic_api::bind_text("ext_upper@1.0");
@@ -115,6 +118,7 @@ fn main() {
                 }
                 baseline_rules::clear();
                 dynamic_api::clear();
+                registry::check(protocol, false);
                 assert!(baseline_rules::ingress_budget().is_none());
                 if let Some(previous) = &mut stale { previous.check(0); }
                 assert_eq!(cap(8., 3., 0., 0., 0.), 8.);

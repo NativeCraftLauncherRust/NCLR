@@ -18,6 +18,60 @@ struct Rules {
     food_ticks: i32,
     #[serde(default)]
     ingress: Option<Ingress>,
+    #[serde(default)]
+    aliases: Vec<Alias>,
+}
+
+#[path = "shared-core/registry_snapshot.rs"]
+mod snapshot;
+use std::collections::BTreeMap;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Alias {
+    // Zero is reserved for saved ticks, never a network wildcard.
+    wire: i32,
+    registry: String,
+    names: BTreeMap<String, String>,
+}
+
+fn valid_aliases(rows: &[Alias]) -> bool {
+    use std::collections::BTreeSet;
+    let mut seen = BTreeSet::new();
+    rows.len() <= 64 && rows.iter().all(|row| {
+        let mut targets = BTreeSet::new();
+        let scope = match row.wire {
+            0 => matches!(row.registry.as_str(), "minecraft:block" | "minecraft:fluid"),
+            777 | 779 => true,
+            _ => false,
+        };
+        scope && snapshot::valid_id(&row.registry) && seen.insert((row.wire, &row.registry))
+            && (1..=4096).contains(&row.names.len())
+            && row.names.iter().all(|(old, new)| {
+                snapshot::valid_id(old) && snapshot::valid_id(new) && !row.names.contains_key(new)
+                    && targets.insert(new)
+            })
+    })
+}
+
+pub fn apply_registry_aliases<T>(wire: i32, registry: &str, entries: &mut [T],
+    id: impl Fn(&T) -> &str, set_id: impl FnMut(&mut T, String)) -> Result<(), String> {
+    if wire == 0 { return Ok(()); }
+    let slot = ACTIVE.read().map_err(|_| "registry unavailable")?;
+    let Some(row) = slot.as_ref().and_then(|s| s.0.aliases.iter()
+        .find(|r| r.wire == wire && r.registry == registry)) else { return Ok(()) };
+    snapshot::apply_entries(entries, &row.names, id, set_id)
+}
+
+pub fn saved_tick_id(registry: &str, name: &str, lookup: impl Fn(&str) -> Option<u32>) -> Option<u32> {
+    if let Some(id) = lookup(name) { return Some(id); }
+    let mapped = {
+        let slot = ACTIVE.read().ok()?;
+        slot.as_ref()?.0.aliases.iter().find(|r| r.wire == 0 && r.registry == registry)?
+            .names.get(name)?.clone()
+    };
+    lookup(&mapped)
+
 }
 
 #[derive(Clone, Copy, serde::Deserialize)]
@@ -177,6 +231,7 @@ where
         || rules.core != expected.0
         || rules.profile_sha256 != expected.1
         || rules.protocol != selected
+        || !valid_aliases(&rules.aliases)
         || rules.ingress.is_some_and(|v| !v.valid())
         || rules.mod_abi != 1
         || !(1..=12000).contains(&rules.heal_ticks)

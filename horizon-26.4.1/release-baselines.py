@@ -44,11 +44,13 @@ def clock_program():
             + section(10, vec(code)))
 
 
-def package(core, *, clock=False, food_guest=None, apis=None, api_wasm=None, ingress=None):
+def package(core, *, clock=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None):
     profile = (HERE/"website/download/engines"/(core+".json")).read_bytes()
     doc = json.loads(profile)
     data = {"schema":12, "core":core, "protocol":doc["protocol"], "mod_abi":1,
             "profile_sha256":hashlib.sha256(profile).hexdigest(), "heal_ticks":20, "food_ticks":10}
+    if aliases is not None:
+        data["aliases"] = aliases
     if ingress is not None:
         data["ingress"] = ingress
     if (apis is None) != (api_wasm is None):
@@ -72,7 +74,7 @@ def package(core, *, clock=False, food_guest=None, apis=None, api_wasm=None, ing
             entry.create_system = 0
             archive.writestr(entry,content)
     raw = buf.getvalue()
-    if clock or food_guest is not None or api_wasm is not None or ingress is not None:
+    if aliases is not None or clock or food_guest is not None or api_wasm is not None or ingress is not None:
         import runpy
         runpy.run_path(str(HERE / "inspect-pack.py"))["inspect"](raw)
     return raw

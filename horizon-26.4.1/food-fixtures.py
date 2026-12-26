@@ -28,7 +28,19 @@ for core, other in [("26.3", "26.4.1"), ("26.4.1", "26.3")]:
                 assert "invalid ingress budget" in str(exc)
             else:
                 raise AssertionError(bad)
-        raw = package(core, clock=True, food_guest=guest, apis=rows, api_wasm=api, ingress=policy)
+        protocol = 777 if core == "26.3" else 779
+        aliases = [dict(wire=wire, registry="minecraft:"+kind, names={"test:old":f"test:v{protocol}"})
+                   for wire, kind in [(protocol,"biome"),(0,"block"),(0,"fluid")]]
+        for bad in [aliases*2, [dict(aliases[0],wire=0)],
+                    [dict(aliases[0],names={"a:b":"a:c","a:c":"a:b"})],
+                    [dict(aliases[0],names={"a:b":"a:d","a:c":"a:d"})]]:
+            try:
+                package(core,aliases=bad)
+            except ValueError as exc:
+                assert "alias" in str(exc)
+            else:
+                raise AssertionError(bad)
+        raw = package(core, clock=True, aliases=aliases, food_guest=guest, apis=rows, api_wasm=api, ingress=policy)
         name = f"runtime-v{abi}.nclr"
         (folder / name).write_bytes(raw)
         invalid = folder / "invalid"

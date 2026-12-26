@@ -9,6 +9,24 @@ from pathlib import Path
 here = Path(__file__).resolve().parent
 install = runpy.run_path(str(here / 'install-shared-core.py'))['install']
 rows = json.loads((here / 'shared-core/manifest.json').read_text())
+legacy = runpy.run_path(str(here / 'install-shared-core.py'))['legacy_source']
+for newline in ("\n", "\r\n"):
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        for row in rows:
+            target = root / row["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            source = legacy(row["area"], (here/"shared-core"/row["shared"]).read_text(encoding="utf8"))
+            target.write_bytes(source.replace("\n", newline).encode())
+        assert install(root, "26.3") == install(root, "26.3") == len(rows)
+        try:
+            install(root, "26.4.1")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("cross-core source accepted")
+print("PASS legacy adapters on LF and CRLF, repeat installation and cross-core rejection")
+
 with tempfile.TemporaryDirectory() as td:
     root = Path(td)
     for row in rows:

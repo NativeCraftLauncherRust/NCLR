@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
         assert base["core"] == target["core"]
         assert target["updates"] == [base["sha256"]]
         assert target["delta"]["base"] == base["sha256"]
-        assert {"food-wasm-v1","clock-wasm-v1","chunk-ingress-v1"} <= set(target["requires"])
+        assert {"food-wasm-v1","clock-wasm-v1","chunk-ingress-v1","registry-aliases-v1"} <= set(target["requires"])
     publish(3,{"26.3-r3":"26.4.1-r2"},reject=True)
     assert releases("repo") == second
     cli("--restore","snapshot","rollback","4","test.pem")

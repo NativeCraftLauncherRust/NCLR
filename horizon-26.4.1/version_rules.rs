@@ -15,6 +15,9 @@ mod registry_aliases;
 /// Apply the active version package's aliases to one registry's ordered ids.
 /// The host adapts its registry entries to strings and retains payloads locally.
 pub fn apply_registry_aliases<T>(wire: i32, registry: &str, entries: &mut [T], id: impl Fn(&T) -> &str, set_id: impl FnMut(&mut T, String)) -> Result<(), String> {
+    if ACTIVE.get().is_none() {
+        return crate::hunger::baseline_rules::apply_registry_aliases(wire, registry, entries, id, set_id);
+    }
     let Some(aliases) = protocol(wire).and_then(|p| p.registry_aliases.get(registry)) else {
         return Ok(());
     };
@@ -26,6 +29,9 @@ use registry_aliases::valid_id;
 /// Resolve an unknown saved tick id through the active core's admitted profile.
 /// Native mod ids take precedence. The disk representation remains unchanged.
 pub fn saved_tick_id(registry: &str, name: &str, lookup: impl Fn(&str) -> Option<u32>) -> Option<u32> {
+    if ACTIVE.get().is_none() {
+        return crate::hunger::baseline_rules::saved_tick_id(registry, name, lookup);
+    }
     registry_aliases::resolve_saved_id(
         ACTIVE.get().and_then(|p| p.saved_tick_aliases.get(registry)), name, lookup,
     )
