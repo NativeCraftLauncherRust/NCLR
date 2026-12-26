@@ -195,8 +195,8 @@ pub fn check_catalog_launches(plan: &Path) {
     let rows: Vec<(String, serde_json::Value)> =
         serde_json::from_slice(&std::fs::read(plan).unwrap()).unwrap();
     assert_eq!(rows.len(), 6);
-    for (file, contract) in rows {
-        let name = CString::new(file).unwrap();
+    for (file, contract) in &rows {
+        let name = CString::new(file.as_str()).unwrap();
         let p = name.as_ptr();
         let wire = contract["protocol"].as_i64().unwrap() as i32;
         let json = CString::new(contract.to_string()).unwrap();
@@ -208,4 +208,37 @@ pub fn check_catalog_launches(plan: &Path) {
         assert!(crate::dynamic_api::bind("ext_protocol@1.0").is_none());
         println!("PASS verified catalog launch {wire} with simulated game entry");
     }
+
+    // Keep one active host across original, reconstructed and restored catalogs.
+    let mut previous = None;
+    for (i, (file, contract)) in rows.iter().enumerate() {
+        let path = CString::new(file.as_str()).unwrap();
+        let wire = contract["protocol"].as_i64().unwrap() as i32;
+        let metadata = contract.to_string();
+        let age = if (2..4).contains(&i) { 51 } else { 50 };
+        if let Some((prior_wire, prior_age)) = previous {
+            let old = crate::dynamic_api::bind("ext_protocol@1.0").unwrap();
+            let stage = || ParkedPack::stage(path.as_ptr(), wire, metadata.as_bytes()).unwrap();
+            {
+                let _failed = stage();
+                assert_eq!(baseline_rules::network_session().1, wire);
+                assert_eq!(old(0.,0.,0.,0.,0.), 0.);
+            }
+            assert_eq!(baseline_rules::network_session().1, prior_wire);
+            assert_eq!(baseline_rules::ingress_budget().unwrap().0.as_millis(), prior_age);
+            assert_eq!(old(0.,0.,0.,0.,0.), f64::from(prior_wire));
+            stage().commit();
+            assert_eq!(old(0.,0.,0.,0.,0.), 0.);
+        } else {
+            assert_eq!(RUN_BASELINE_load(path.as_ptr(),wire,false,Some(metadata.as_bytes())),0);
+        }
+        assert_eq!(baseline_rules::network_session().1, wire);
+        assert_eq!(baseline_rules::ingress_budget().unwrap().0.as_millis(), age);
+        let api = crate::dynamic_api::bind("ext_protocol@1.0").unwrap();
+        assert_eq!(api(0.,0.,0.,0.,0.), f64::from(wire));
+        previous = Some((wire,age));
+    }
+    baseline_rules::clear();
+    crate::dynamic_api::clear();
+    println!("PASS continuous catalog switch, failed restart, delta and rollback");
 }
