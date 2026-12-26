@@ -311,3 +311,24 @@ fn main() {
     assert!(food_host::FoodModule::load(&bytes[..7]).is_err());
     println!("PASS Pulley food host");
 }
+
+#[test]
+fn resource_binding() {
+    use baseline_rules::resources_match;
+    let root = std::env::temp_dir().join(format!("nclr-resource-check-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let file = root.join("horizon-resources.json");
+    assert!(!resources_match(&root, 777));
+    for (wire, name, data) in [(777, "26.3", 5023), (779, "26.4.1", 5141)] {
+        for version in [data, 10164 - data] {
+            let doc = serde_json::json!({"minecraft":name,"data_version":version,"schema":7});
+            std::fs::write(&file, doc.to_string()).unwrap();
+            assert_eq!(resources_match(&root, wire), version == data);
+            assert!(!resources_match(&root, 1556-wire));
+        }
+    }
+    std::fs::write(&file, vec![32u8;65537]).unwrap();
+    assert!(!resources_match(&root, 779));
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(root).unwrap();
+}

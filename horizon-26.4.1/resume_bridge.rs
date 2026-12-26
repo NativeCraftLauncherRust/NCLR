@@ -18,6 +18,7 @@ pub extern "C" fn nclr_run_baseline_264_resume(resources: *const c_char, home: *
         home.canonicalize().ok() != Some(cwd) {
         return 4;
     }
+    if !horizon_client::hunger::baseline_rules::resources_match(&root, selected) { return 4; }
     // Reject incompatible guests before touching active callbacks or the network generation.
     if !mobile_session_can_resume(&home) { return 7; }
     let bytes = unsafe { CStr::from_ptr(metadata) }.to_bytes();

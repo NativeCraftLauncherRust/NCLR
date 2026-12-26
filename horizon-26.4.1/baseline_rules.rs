@@ -276,6 +276,25 @@ pub fn game_identity() -> (i32, &'static str) {
     }
 }
 
+// Validate the prepared resource identity before mutating the active session.
+pub fn resources_match(root: &std::path::Path, selected: i32) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Identity {
+        minecraft: String,
+        data_version: i32,
+    }
+    let path = root.join("horizon-resources.json");
+    if !root.is_absolute() || !path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= 65536) {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(path) else { return false };
+    let mut bytes = Vec::new();
+    if file.take(65537).read_to_end(&mut bytes).is_err() || bytes.len() > 65536 { return false; }
+    let Ok(doc) = serde_json::from_slice::<Identity>(&bytes) else { return false };
+    matches!((selected, doc.minecraft.as_str(), doc.data_version),
+        (777, "26.3", 5023) | (779, "26.4.1", 5141))
+}
+
 pub fn verified_target(native: i32, selected: i32) -> bool {
     selected == native || (native == 779 && selected == 777)
 }

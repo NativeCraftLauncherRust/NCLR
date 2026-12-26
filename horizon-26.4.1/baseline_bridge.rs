@@ -33,7 +33,12 @@ pub extern "C" fn RUN_BASELINE_verified(resources: *const c_char, home: *const c
 fn RUN_BASELINE_start(resources: *const c_char, home: *const c_char, pack: *const c_char,
     selected: i32, metadata: Option<&[u8]>) -> i32 {
     use horizon_client::hunger::baseline_rules;
-    if resources.is_null() || home.is_null() || RUN_BASELINE_load(pack, selected, false, metadata) != 0 {
+    if resources.is_null() || home.is_null() { return 4; }
+    if metadata.is_some() {
+        let Ok(path) = unsafe { CStr::from_ptr(resources) }.to_str() else { return 4 };
+        if !baseline_rules::resources_match(std::path::Path::new(path), selected) { return 4; }
+    }
+    if RUN_BASELINE_load(pack, selected, false, metadata) != 0 {
         return 4;
     }
     let status = horizon_ios_run(resources, home);

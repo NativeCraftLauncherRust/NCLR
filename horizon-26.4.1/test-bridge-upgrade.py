@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for modern, number in [(False, "263"), (True, "264")]:
         symbol = "nclr_run_baseline_" + number
         current = (here / "baseline_bridge.rs").read_text().replace("RUN_BASELINE", symbol)
-        for old in ["", "d4911544", "3f06eb45", "32e1356c", "94ebb969"]:
+        for old in ["", "d4911544", "3f06eb45", "32e1356c", "94ebb969", "7fe04769"]:
             text = "// original client\n"
             if old:
                 text += subprocess.check_output(["git", "show", old + ":horizon-26.4.1/baseline_bridge.rs"], cwd=here).decode().replace("RUN_BASELINE", symbol)
