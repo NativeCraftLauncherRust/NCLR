@@ -74,6 +74,8 @@ pub fn check_preflight(dir: &Path, selected: i32, abi: i32) -> impl FnOnce() + u
     }
     assert_eq!(baseline_rules::network_session(), session);
     let cap = crate::dynamic_api::bind("ext_cap@1.0").unwrap();
+    let old_item = crate::dynamic_api::bind_text("ext_item@1.0");
+    let mut discarded = None;
     assert!(ParkedPack::stage(filename.as_ptr(), selected, b"{}").is_err());
     assert_eq!(baseline_rules::network_session().1, session.1);
     assert_eq!(cap(8., 3., 0., 0., 0.), 3.);
@@ -81,15 +83,37 @@ pub fn check_preflight(dir: &Path, selected: i32, abi: i32) -> impl FnOnce() + u
         let _pending = ParkedPack::stage(filename.as_ptr(), selected, metadata.to_string().as_bytes()).unwrap();
         assert_eq!(baseline_rules::network_session().1, selected);
         assert!(crate::dynamic_api::bind("ext_cap@1.0").is_some());
+        if abi == 14 {
+            assert_eq!(old_item.as_ref().unwrap()(""), Err(-1));
+            let read = crate::dynamic_api::bind_text("ext_item@1.0").unwrap();
+            assert_eq!(read(""), Err(-3));
+            baseline_rules::observe("item.use", [11,22,33]);
+            let event: serde_json::Value = serde_json::from_str(&read("").unwrap()).unwrap();
+            assert_eq!(event["protocol"], selected);
+            assert_eq!(event["sequence"], 1);
+            discarded = Some(read);
+        }
         // Simulate a failed surface acquisition after successful admission.
     }
     assert_eq!(baseline_rules::network_session().1, session.1);
     assert_eq!(cap(8., 3., 0., 0., 0.), 3.);
+    if let Some(read) = discarded {
+        assert_eq!(read(""), Err(-1));
+        assert_eq!(old_item.as_ref().unwrap()(""), Err(-3));
+    }
     assert_ne!(baseline_rules::network_session().0, session.0);
     move || {
         ParkedPack::stage(filename.as_ptr(), selected, metadata.to_string().as_bytes()).unwrap().commit();
         assert_eq!(baseline_rules::network_session().1, selected);
         assert_eq!(cap(8., 3., 0., 0., 0.), 8.);
+        if let Some(read) = old_item {
+            assert_eq!(read(""), Err(-1));
+            let fresh = crate::dynamic_api::bind_text("ext_item@1.0").unwrap();
+            assert_eq!(fresh(""), Err(-3));
+            baseline_rules::observe("item.use", [7,8,9]);
+            let event: serde_json::Value = serde_json::from_str(&fresh("").unwrap()).unwrap();
+            assert_eq!(event, serde_json::json!({"event":"item.use","protocol":selected,"sequence":1,"data":[7,8,9]}));
+        }
         let fresh = crate::dynamic_api::bind("ext_cap@1.0").unwrap();
         assert_eq!(fresh(8., 3., 0., 0., 0.), 3.);
         println!("PASS parked rollback and commit {} -> {selected}", session.1);
