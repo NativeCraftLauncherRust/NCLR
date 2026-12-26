@@ -356,7 +356,7 @@ def install_restart(client):
 
 pub(super) fn capture_session_registration(root: &Path) -> horizon_client::Result<mod_api::__private::RegistrationData> {""")
         code = code.replace(start, "    Ok(\n").replace(end, "        .with_entity_living(coverage::entity_type_is_living))")
-    if "let pending_inventory =" not in body:
+    if "let pending_inventory =" not in body and "let commit = if let Some(stage)" not in body:
         marker = "None => (next.options.clone(), next.root.clone(), None),\n            };"
         done = "if let Some(commit) = commit { commit(); }"
         if body.count(marker) != 1 or body.count(done) != 1:
@@ -388,6 +388,10 @@ pub(super) fn capture_session_registration(root: &Path) -> horizon_client::Resul
         body = body.replace(marker, """let pending_answer = commit.as_ref().map(|_| horizon_client::save::level_mods::stage_world_answer());
             """ + marker)
         body = body.replace(done, done + "\n            if let Some(answer) = pending_answer { answer.commit(); }")
+    if "let pending_inventory = if commit.is_some()" in body:
+        body = body.replace("let pending_inventory = if commit.is_some()", "let commit = if let Some(stage) = commit")
+        body = body.replace("mod_api::__private::stage_registration(data)", "stage(data)")
+        body = body.replace("            if let Some(pending) = pending_inventory { pending.commit(); }\n", "")
     mods.write_bytes(code.encode())
     shutil.copyfile(HERE / "parked_restart.rs", client / "parked_restart.rs")
     entry.write_bytes(src.encode())

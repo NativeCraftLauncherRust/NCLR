@@ -8,6 +8,18 @@ machine = machine.replace('include!("parked_restart.rs");', (root/"parked_restar
 with tempfile.TemporaryDirectory(dir=root.parents[3]) as tmp:
     path = Path(tmp)/"restart.rs"
     path.write_text("""
+extern crate self as mod_api;
+pub mod __private {
+    use std::sync::Arc;
+    pub type RegistrationData = i32;
+    type PackageInfo = i32;
+""" + Path(__file__).with_name("mod_inventory.rs").read_text() + """
+    pub fn initialize() {
+        assert!(set_packages(Arc::from([777])));
+        assert!(set_registration(777));
+    }
+    pub fn registered() -> i32 { INVENTORY.read().unwrap().registration.unwrap() }
+}
 mod game { pub type Options = i32; }
 pub struct Startup { options: game::Options, context: Context }
 struct Context { game_dir: std::path::PathBuf, dev_mods: Vec<String> }
@@ -44,6 +56,8 @@ impl Host for Renderer {
         assert_eq!(root, std::env::current_dir().unwrap());
         assert_eq!(wire, 779);
         assert!(restart_inputs().is_none());
+        let Some(commit) = commit(wire) else { return false; };
+        assert_eq!(__private::registered(), wire);
         if !self.0 { return false; }
         commit();
         true
@@ -57,6 +71,7 @@ fn submit() -> bool {
     nclr_run_baseline_264_resume(p, p, p, 779, c"valid".as_ptr()) == 0
 }
 fn main() {
+    __private::initialize();
     attach();
     assert!(!submit());
     request_return();
@@ -71,14 +86,22 @@ fn main() {
     assert!(parked() && restart_inputs().is_none());
     assert_eq!(nclr_run_baseline_264_resume_status(), -1);
     assert_eq!(ACTIVE.load(Ordering::Acquire), 777);
+    assert_eq!(__private::registered(), 777);
+    let busy = __private::stage_registration(777).unwrap();
+    assert!(submit());
+    assert!(wait_in_launcher(&mut Renderer(true)));
+    assert_eq!(__private::registered(), 777);
+    assert_eq!(ACTIVE.load(Ordering::Acquire), 777);
+    drop(busy);
     assert!(submit());
     assert!(!wait_in_launcher(&mut Renderer(true)));
     assert!(playing() && !submit());
     assert_eq!(nclr_run_baseline_264_resume_status(), 1);
     assert_eq!(ACTIVE.load(Ordering::Acquire), 779);
+    assert_eq!(__private::registered(), 779);
 }
 """)
     exe = path.with_suffix(".exe")
     subprocess.run(["rustc","--edition=2024",str(path),"-o",str(exe)],check=True)
     subprocess.run([str(exe)], check=True)
-print("PASS dormant restart, duplicate refusal, failed renderer and retry")
+print("PASS dormant restart, duplicate refusal, inventory contention, failed renderer rollback and retry")

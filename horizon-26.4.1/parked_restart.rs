@@ -1,15 +1,17 @@
 // UIKit stages a replacement on the same main thread as the dormant Winit
 // loop. Dropping the completion closure drops the uncommitted pack guard.
+pub type StageRestart = Box<dyn FnOnce(mod_api::__private::RegistrationData) -> Option<Box<dyn FnOnce()>>>;
+
 struct Pending {
     options: super::game::Options,
     root: std::path::PathBuf,
-    commit: Box<dyn FnOnce()>,
+    commit: StageRestart,
 }
 thread_local! {
     static PENDING: std::cell::RefCell<Option<Pending>> = const { std::cell::RefCell::new(None) };
 }
 
-pub fn resume_pack(startup: super::Startup, root: std::path::PathBuf, commit: Box<dyn FnOnce()>) -> bool {
+pub fn resume_pack(startup: super::Startup, root: std::path::PathBuf, commit: StageRestart) -> bool {
     if !parked() || !root.is_absolute() || !root.is_dir() { return false; }
     PENDING.with(|cell| {
         if cell.borrow().is_some() { return false; }
@@ -20,7 +22,7 @@ pub fn resume_pack(startup: super::Startup, root: std::path::PathBuf, commit: Bo
     })
 }
 
-pub(crate) fn restart_inputs() -> Option<(super::game::Options, std::path::PathBuf, Box<dyn FnOnce()>)> {
+pub(crate) fn restart_inputs() -> Option<(super::game::Options, std::path::PathBuf, StageRestart)> {
     PENDING.with(|cell| cell.take().map(|p| (p.options, p.root, p.commit)))
 }
 

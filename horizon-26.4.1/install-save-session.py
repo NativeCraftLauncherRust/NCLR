@@ -18,8 +18,8 @@ def install(root):
         path.write_bytes(text.replace(old, new).encode())
 
     change(world / "lib.rs", "pub mod chunk;", "pub mod save_session;\npub mod chunk;")
-    change(client / "baseline_rules.rs", "    let mut slot = ACTIVE.write()",
-           "    horizon_world::save_session::bind(save_target);\n    let mut slot = ACTIVE.write()")
+    change(client / "baseline_rules.rs", "    horizon_client_render::pack_pacing::replace(pacing);\n    GENERATION.fetch_add",
+           "    horizon_world::save_session::bind(save_target);\n    horizon_client_render::pack_pacing::replace(pacing);\n    GENERATION.fetch_add")
     chunk = world / "chunk.rs"
     change(chunk, "        WORLD_DATA_VERSION,", "        save_session,")
     change(chunk, "if *version != WORLD_DATA_VERSION {",
