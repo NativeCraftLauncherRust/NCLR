@@ -199,3 +199,21 @@ fn prepare_mobile_mods(
         });
     }
 }
+
+// Consult the live host too: a directory scan alone cannot see a guest
+// that was deleted after launch but still owns registered callbacks.
+fn mobile_session_can_resume(startup: &horizon_client::entry::Startup) -> bool {
+    use horizon_client::save::level_mods;
+    use horizon_mod_package::{mod_list, selection};
+    if !level_mods::loaded().is_some_and(|mods| mods.is_empty())
+        || level_mods::content_mods().is_some_and(|mods| !mods.is_empty())
+        || !horizon_mod_wasm::refused().is_empty()
+    {
+        return false;
+    }
+    let context = &startup.launch().context;
+    let settings = mod_list::ModList::load(&context.game_dir);
+    context.dev_mods.is_empty() && selection::content_packages(
+        &context.game_dir, &settings.enabled, &context.dev_mods,
+    ).next().is_none()
+}

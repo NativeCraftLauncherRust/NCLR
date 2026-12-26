@@ -20,6 +20,8 @@ mod horizon_client {
         }
     }
 }
+static MODS: AtomicI32 = AtomicI32::new(0);
+fn mobile_session_can_resume(_: &Startup) -> bool { MODS.load(Ordering::Acquire) == 0 }
 struct ParkedPack;
 impl ParkedPack {
     fn stage(_: *const c_char, wire: i32, contract: &[u8]) -> Result<Self, ()> {
@@ -55,6 +57,9 @@ fn main() {
     assert!(!submit());
     request_return();
     assert!(wait_in_launcher(&mut Renderer(false)));
+    MODS.store(1, Ordering::Release);
+    assert!(!submit() && parked() && restart_inputs().is_none());
+    MODS.store(0, Ordering::Release);
     assert!(submit() && !submit());
     assert_eq!(nclr_run_baseline_264_resume_status(), 0);
     assert!(wait_in_launcher(&mut Renderer(false)));
