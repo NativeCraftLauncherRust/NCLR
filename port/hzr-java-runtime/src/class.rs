@@ -138,6 +138,21 @@ impl Class {
             .as_ref()
             .map_err(Clone::clone)
     }
+    pub fn annotations(&self) -> &cf::Annotations {
+        &self.info.annotations
+    }
+    pub fn class_signature(&self) -> Option<&str> {
+        self.info.class_signature.as_deref()
+    }
+    pub fn field_signature(&self, index: usize) -> Option<&str> {
+        self.info.field_signatures.get(&index).map(String::as_str)
+    }
+    pub fn method_signature(&self, index: usize) -> Option<&str> {
+        self.info.method_signatures.get(&index).map(String::as_str)
+    }
+    pub fn interfaces(&self) -> &[String] {
+        &self.interfaces
+    }
     pub fn class(&self, n: usize) -> Result<String> {
         let name = cf::class_name(&self.file.constants, n);
         if name.is_empty() {
@@ -290,6 +305,64 @@ impl Classes {
     }
     pub fn file(&self, name: &str) -> Option<&ClassFile> {
         Some(&self.loaded.get(name)?.file)
+    }
+    pub fn class_annotations(&self, name: &str) -> Option<&[cf::Annotation]> {
+        Some(self.loaded.get(name)?.annotations().class.as_slice())
+    }
+    pub fn class_signature(&self, name: &str) -> Option<&str> {
+        self.loaded.get(name)?.class_signature()
+    }
+    pub fn field_index(&self, name: &str, field: &str) -> Option<usize> {
+        self.loaded
+            .get(name)?
+            .file
+            .fields
+            .iter()
+            .position(|f| f.name == field)
+    }
+    pub fn method_index(&self, name: &str, method: &str, desc: &str) -> Option<usize> {
+        self.loaded
+            .get(name)?
+            .file
+            .methods
+            .iter()
+            .position(|m| m.name == method && m.descriptor == desc)
+    }
+    pub fn field_annotations(&self, name: &str, index: usize) -> Option<&[cf::Annotation]> {
+        Some(
+            self.loaded
+                .get(name)?
+                .annotations()
+                .fields
+                .get(&index)?
+                .as_slice(),
+        )
+    }
+    pub fn field_signature(&self, name: &str, index: usize) -> Option<&str> {
+        self.loaded.get(name)?.field_signature(index)
+    }
+    pub fn method_annotations(&self, name: &str, index: usize) -> Option<&[cf::Annotation]> {
+        Some(
+            self.loaded
+                .get(name)?
+                .annotations()
+                .methods
+                .get(&index)?
+                .as_slice(),
+        )
+    }
+    pub fn method_signature(&self, name: &str, index: usize) -> Option<&str> {
+        self.loaded.get(name)?.method_signature(index)
+    }
+    pub fn class_access(&self, name: &str) -> Option<u16> {
+        let file = &self.loaded.get(name)?.file;
+        Some(file.inner_access.unwrap_or(file.access))
+    }
+    pub fn enclosing_class(&self, name: &str) -> Option<&str> {
+        self.loaded.get(name)?.file.enclosing_class.as_deref()
+    }
+    pub fn interfaces(&self, name: &str) -> Option<&[String]> {
+        Some(self.loaded.get(name)?.interfaces())
     }
     pub fn methods(&self, owner: &str) -> impl Iterator<Item = Method> + '_ {
         self.loaded.get(owner).into_iter().flat_map(|cl| {

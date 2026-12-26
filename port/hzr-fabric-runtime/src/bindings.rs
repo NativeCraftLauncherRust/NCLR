@@ -49,6 +49,113 @@ impl Bindings for Host {
         if name == CALLBACK_RETURNABLE && parent == CALLBACK_INFO {
             return true;
         }
+        if matches!(
+            (name, parent),
+            (
+                "com/google/gson/JsonObject"
+                    | "com/google/gson/JsonArray"
+                    | "com/google/gson/JsonPrimitive"
+                    | "com/google/gson/JsonNull",
+                "com/google/gson/JsonElement"
+            ) | (
+                "com/google/gson/stream/JsonReader",
+                "java/io/Closeable" | "java/lang/AutoCloseable"
+            ) | (
+                "com/google/gson/stream/JsonWriter",
+                "java/io/Closeable" | "java/lang/AutoCloseable" | "java/io/Flushable"
+            ) | (
+                "com/google/gson/internal/GsonTypes$ParameterizedTypeImpl",
+                "java/lang/reflect/ParameterizedType" | "java/lang/reflect/Type"
+            ) | (
+                "com/google/gson/internal/GsonTypes$GenericArrayTypeImpl",
+                "java/lang/reflect/GenericArrayType" | "java/lang/reflect/Type"
+            ) | (
+                "com/google/gson/internal/GsonTypes$WildcardTypeImpl",
+                "java/lang/reflect/WildcardType" | "java/lang/reflect/Type"
+            ) | (
+                "java/lang/reflect/ParameterizedType"
+                    | "java/lang/reflect/GenericArrayType"
+                    | "java/lang/reflect/WildcardType"
+                    | "java/lang/reflect/TypeVariable",
+                "java/lang/reflect/Type"
+            ) | (
+                "java/lang/Class",
+                "java/lang/reflect/Type"
+                    | "java/lang/reflect/AnnotatedElement"
+                    | "java/lang/reflect/GenericDeclaration"
+            ) | (
+                "com/google/gson/internal/LazilyParsedNumber"
+                    | "java/math/BigDecimal"
+                    | "java/math/BigInteger"
+                    | "java/util/concurrent/atomic/AtomicInteger"
+                    | "java/util/concurrent/atomic/AtomicLong",
+                "java/lang/Number"
+            ) | (
+                "java/util/Date" | "java/util/Calendar",
+                "java/io/Serializable" | "java/lang/Cloneable" | "java/lang/Comparable"
+            ) | (
+                "java/util/UUID",
+                "java/io/Serializable" | "java/lang/Comparable"
+            ) | (
+                "java/util/BitSet",
+                "java/io/Serializable" | "java/lang/Cloneable"
+            ) | (
+                "java/util/concurrent/atomic/AtomicIntegerArray"
+                    | "java/util/concurrent/atomic/AtomicLongArray",
+                "java/io/Serializable"
+            ) | (
+                "java/util/Locale",
+                "java/io/Serializable" | "java/lang/Cloneable"
+            ) | (
+                "java/lang/StringBuilder" | "java/lang/StringBuffer",
+                "java/lang/CharSequence" | "java/lang/Appendable" | "java/io/Serializable"
+            ) | (
+                "java/io/StringWriter",
+                "java/io/Writer"
+                    | "java/lang/Appendable"
+                    | "java/io/Closeable"
+                    | "java/io/Flushable"
+                    | "java/lang/AutoCloseable"
+            ) | (
+                "java/io/StringReader",
+                "java/io/Reader" | "java/io/Closeable" | "java/lang/AutoCloseable"
+            ) | (
+                "java/net/URL",
+                "java/io/Serializable"
+            ) | (
+                "java/net/URI",
+                "java/io/Serializable" | "java/lang/Comparable"
+            ) | (
+                "java/lang/reflect/Field",
+                "java/lang/reflect/Member" | "java/lang/reflect/AnnotatedElement"
+            ) | (
+                "java/lang/reflect/Method" | "java/lang/reflect/Constructor",
+                "java/lang/reflect/Member"
+                    | "java/lang/reflect/AnnotatedElement"
+                    | "java/lang/reflect/GenericDeclaration"
+            ) | (
+                "com/google/gson/JsonParseException",
+                "java/lang/RuntimeException" | "java/lang/Exception" | "java/lang/Throwable"
+            ) | (
+                "com/google/gson/JsonSyntaxException" | "com/google/gson/JsonIOException",
+                "com/google/gson/JsonParseException"
+                    | "java/lang/RuntimeException"
+                    | "java/lang/Exception"
+                    | "java/lang/Throwable"
+            ) | (
+                "com/google/gson/stream/MalformedJsonException",
+                "java/io/IOException" | "java/lang/Exception" | "java/lang/Throwable"
+            ) | (
+                "com/google/gson/FieldNamingPolicy"
+                    | "com/google/gson/LongSerializationPolicy"
+                    | "com/google/gson/ToNumberPolicy"
+                    | "com/google/gson/Strictness"
+                    | "com/google/gson/stream/JsonToken",
+                "java/lang/Enum" | "java/lang/Comparable" | "java/io/Serializable"
+            )
+        ) {
+            return true;
+        }
         matches!(
             (name, parent),
             (
@@ -249,6 +356,9 @@ impl Bindings for Host {
         if let Some(v) = advancement::field(vm, f)? {
             return Ok(Some(v));
         }
+        if let Some(v) = gson::field(vm, f)? {
+            return Ok(Some(v));
+        }
         if let Some(v) = misc::field(vm, f)? {
             return Ok(Some(v));
         }
@@ -300,7 +410,21 @@ impl Bindings for Host {
                 vm.intern("java/util/concurrent/TimeUnit", &f.name)?
             }
             ("java/util/Locale", _) => {
-                vm.intern("java/util/Locale", &f.name)?
+                let name = match f.name.as_str() {
+                    "US" => "en_US",
+                    "UK" => "en_GB",
+                    "CANADA" => "en_CA",
+                    "FRANCE" => "fr_FR",
+                    "GERMANY" => "de_DE",
+                    "JAPAN" => "ja_JP",
+                    "CHINA" => "zh_CN",
+                    "TAIWAN" => "zh_TW",
+                    "KOREA" => "ko_KR",
+                    "ITALY" => "it_IT",
+                    "ROOT" => "",
+                    other => other,
+                };
+                vm.intern("java/util/Locale", name)?
             }
             ("net/fabricmc/api/EnvType", _) => {
                 vm.intern("net/fabricmc/api/EnvType", &f.name)?
@@ -356,6 +480,9 @@ impl Bindings for Host {
             return Ok(Some(v));
         }
         if let Some(v) = advancement::binding(self, vm, m, o, a)? {
+            return Ok(Some(v));
+        }
+        if let Some(v) = gson::binding(self, vm, m, o, a)? {
             return Ok(Some(v));
         }
         if let Some(v) = misc::binding(self, vm, m, o, a)? {

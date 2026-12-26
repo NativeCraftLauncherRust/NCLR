@@ -1,0 +1,28 @@
+{"a":1,"arr":["x",2,true]}|null|{"n":3,"s":"a<b","arr":[1,2]}|a1btruex$.b[3]|2##{
+  "item_name": "abc",
+  "count": 5,
+  "exposed": "e",
+  "hidden": "h",
+  "since": null,
+  "until": null,
+  "tags": [
+    "t1",
+    "t2"
+  ],
+  "scores": {
+    "a": 1
+  }
+}|abc:5:e:h:[t1, t2]:{a=1}|{"exposed":"e"}|e2:h2:null:null##{"custom":"v1"}|v2|{"ser":"v3"}|v4|{"custom":"v5"}|created|{"item_name":"n","x_exposed":"e"}|null|true|"h:v6"|v7|{"wrapped":"v8!"}|v9?##{"value":"hello","list":["a","b"]}|hello:[a, b]|{"custom":"ann"}|ann2|[x, y]|Box:GsonGuest$Box<java.lang.String>##"1970-01-01"|true|"1234567890123"|NaN|)]}'
+"x"|"<a>"|[
+  1,
+  2
+]|{"item_name":"m","count":1,"exposed":"e"}|{a=1, b=1.5}|JsonSyntaxException|{a=1.0}|{"a":1}|1|[
+  1
+]|["a"]|["b"]|r|j|e|r|"ad"|ab|at|null|"dg"##{"a":1,"b":2}|{"1":"x","2":"y"}|{"TS:k":"v"}|TS:k|{"AD:k":"v"}|AD:k|{"a":1,"b":2}|[[{"v":"o"},"v"]]##x:1:true:true:3:two:true:true:true:false:[s, i, n, a]:[s="x", i=1, n=null, a=[1,"two",null]]:{s="x", i=1, n=null, a=[1,"two",null]}:123:123:123.0:false:true:false:1.5:1.5:c:2.50:true:null:1##$.|a1|$.a|btruex$.b[3]|$.b|cd2$.c|$|$|13|MalformedJsonException|{
+  "a": 1,
+  "b": [
+    true,
+    null,
+    "x<y"
+  ]
+}|{"b":2}|["\u003c\u0026\u003e"]|[{"k":1},1.50,12345678901234567890]##java.util.List<java.lang.String>|java.lang.String[]|java.util.Map<java.lang.String, java.lang.Integer>|false|true|List|java.lang.String|java.lang.String|java.lang.Number|java.lang.Integer|GsonGuest$GenericBase<java.lang.String>|0|java.util.List<java.lang.Integer>|{"nums":[1,2],"nested":{"k":["v1","v2"]},"base":"b"}|b:[1, 2]:{k=[v1, v2]}##1.50|12345678901234567890|42|1.50|12345678901234567890|"123e4567-e89b-12d3-a456-426614174000"|123e4567-e89b-12d3-a456-426614174000|"https://example.com/a?b\u003d1"|"https://example.com/a"|"en_US"|"sb"|"buf"|UnsupportedOperationException|[1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]|{0, 3}|5|7|true|[1,2]|[3,4]|[1,2,3]|["a","b"]|{"x":1,"y":2}|"RED"##"123"|{a=1, b=1.5}|{a=1.5}|Double:1.0|Long:1|Double:1.5|{"item_name":"n","Count":1,"Exposed":"e"}|{"item_name":"n","count":1,"exposed":"e"}|{"item_name":"n","count":1,"exposed":"e"}|{"item_name":"n","COUNT":1,"EXPOSED":"e"}|{"item_name":"n","Count":1,"Exposed":"e"}|{"item_name":"n","count":1,"exposed":"e"}|"1970/01/01 00:00:00"|"1/1/70, 12:00:00 AM"|{"item_name":"n","count":1,"exposed":"e"}|{"item_name":"n","exposed":"e"}|x:0:e|{"item_name":"n","count":1,"exposed":"e","hidden":null,"since":null,"until":null,"tags":null,"scores":null}|true|true|set|"<a>"|nonempty##MalformedJsonException|IllegalStateException|not json|true:|[NaN,Infinity]|IllegalArgumentException|public java.lang.String GsonGuest$Item.name|name|Item|java.lang.String|String|true:false|item_name|1|{"n_foo":"v"}|x|null|false|"Jan 1, 1970, 12:00:00 AM"|0|"1/1/70, 12:00:00 AM"|0|{"year":2009,"month":1,"dayOfMonth":13,"hourOfDay":23,"minute":31,"second":30}|1234567890000|null|null|JsonIOException|{"foo":"v"}|"NULL"|NULL|"F:f"|f2|{"v":"F:a"}|R:b|LazilyParsedNumber|BigInteger|123|123|Integer|BigDecimal|LazilyParsedNumber|false:true|"x"|true|false|["y",true,9]|"y"true9|{"a":1,"b":"s","c":true,"d":"x","e":1.5}|5|false|true|1|"s"|{"a":1,"c":true,"d":"x","e":1.5}|true:NUMBER:1:true:2:false|axb12ctruedtrue|{"a":1}|2|GsonGuest$Outer$Inner<java.lang.Integer>|GsonGuest$Outer<java.lang.String>|T|java.lang.Number|java.util.List<java.lang.String>|true|{"ser":"s"}|b|{"value":"s"}|b|9|{"b":1}|{"item_name":"x","count":1,"exposed":null,"hidden":null,"since":null,"until":null,"tags":null,"scores":null}|null|null|JsonSyntaxException|{}|{"c":{"x":1}}|true|[{"y":2}]|true|{"a":null}:true|[1,null]|true:["a"]

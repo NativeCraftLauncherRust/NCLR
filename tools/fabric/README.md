@@ -70,6 +70,18 @@
 - AI 可从本机候选中选取表单输入框和选项组的标签、只读辅助字段、选项布局、列表主副列与排序、计量器文案与显示格式、候选背景、方块行为、生物外观与动作，也可以跳过。生物候选依据本机资源、尺寸和模型部件构建。具体外观和动作会随选择一起写入派生缓存的指纹。只有一列的列表也可选择排序方式。表单的初始值、提交字段和顺序、可选范围与权限取自本地声明和服务器消息。模型返回编号，本机恢复相应声明并再次验证。方块 ID、属性顺序、物品组件、未知协议、任意 Java 逻辑和 Mixin 注入都不交给模型猜测。未入选、验证失败和界面撤销均保留原有静态路径。
 - iOS 26 优先使用系统持续处理任务和系统实时活动。提交失败时使用限时后台任务，iOS 16.1 及以上在启用实时活动且保留已签名扩展时还可显示进度。后台执行时间由系统决定。重签时应保留主应用及其 `.conversion` 扩展并匹配各自的标识符，主应用的后台任务匹配项为 `<主应用 ID>.conversion.*`。系统不允许任务时仍可在前台完成。
 
+### Java 运行时文件与 NIO 边界
+
+运行时通过 `VirtualFs` 提供有界的 `java.nio` 文件能力。未设置沙箱根时文件只存在于当前运行时的内存中；设置沙箱根后仅允许访问 `config/` 和 `game/`，并拒绝解析到这两个目录之外的路径（包括指向外部的绝对路径和 `..` 穿越）、反斜杠、NUL 和符号链接跟随。单文件上限 1 MiB，最多 4,096 个文件，最多 64 个监视键、256 条排队事件、每个条目 64 个用户自定义属性和每个属性 1 MiB。
+
+- `Files` 支持存在性与类型检查、大小、时间、所有者/组、POSIX 权限、DOS 标志、basic/posix/dos/owner/user 属性视图、`readAttributes`、`getAttribute`/`setAttribute`（含 `user:` 属性）、创建文件/目录/临时文件、硬链接和符号链接、删除、带 `REPLACE_EXISTING`/`COPY_ATTRIBUTES`/`ATOMIC_MOVE` 的复制与移动、读写字节/字符串/行、输入输出流、`newByteChannel`、带选项的 `newBufferedWriter`、`walk`、`walkFileTree`、`find`、`lines`、`list`、`newDirectoryStream`、`getFileStore`、`getFileSystem`、`mismatch` 和 `probeContentType`。`Path`、`Paths`、`FileSystem`、`FileSystems`、`FileStore`、`FileTime`、`Instant` 和常用 `java.io.File` 方法已绑定。
+- `ByteBuffer` 支持分配、包装、切片、复制、只读视图、标记、压缩、相对/绝对基本类型读写、字节数组和字节序。`FileChannel` 支持 `open`、`read`、`write`（含 gather/scatter `ByteBuffer[]` 重载及带范围的重载）、`position`、`size`、`truncate`、`force`、`close`、`isOpen`、`transferTo`、`transferFrom`、`map`（`READ_ONLY`/`READ_WRITE`/`PRIVATE`）、`lock` 和 `tryLock`；`MappedByteBuffer` 写入会同步回文件，`force` 刷新；`FileLock` 支持有效性、范围和共享模式，关闭通道会释放锁。`DELETE_ON_CLOSE` 在通道关闭时删除文件；`SYNC`/`DSYNC` 在真实沙箱根上写入后尽力执行宿主同步；`SPARSE` 作为提示接受。`transferTo`/`transferFrom` 也会调用已加载的 guest `WritableByteChannel`/`ReadableByteChannel` 实现；未加载或非 guest 的通道类型仍抛出 `UnsupportedOperationException`。
+- `WatchService` 通过目录快照（大小、时间、内容指纹）报告创建、修改和删除事件。`poll()` 和 `take()` 都是有界非阻塞实现；没有事件时 `take` 返回 null，不启动线程。带超时的 `poll(timeout, unit)` 以 5 ms 步进等待请求的超时时间，上限 1,000 ms，负超时抛出 `IllegalArgumentException`。关闭服务会使键失效，之后轮询抛出 `ClosedWatchServiceException`；取消键会丢弃排队事件。
+- 内存文件系统保存 POSIX 权限、所有者/组、访问/修改/创建时间、DOS 只读/隐藏/归档/系统标志以及用户自定义属性（`UserDefinedFileAttributeView` 与 `user:*` 属性名）。用户自定义属性在 `move` 和带 `COPY_ATTRIBUTES` 的 `copy` 中保留，删除条目时清除；它们是内存覆盖层，不会写入宿主扩展属性。真实沙箱根上的权限和时间使用宿主元数据，所有者和组使用 `uid:`/`gid:` 与 `chown`；出于安全边界，真实沙箱根不跟随符号链接。内存 `FileStore` 报告有界容量，真实沙箱 `FileStore` 的容量值为 0。
+- 文件错误映射为 `FileAlreadyExistsException`、`NoSuchFileException`、`NotDirectoryException`、`DirectoryNotEmptyException`、`FileSystemException` 或 `IOException`；通道错误映射为 `ClosedChannelException`、`NonReadableChannelException`、`NonWritableChannelException` 和 `OverlappingFileLockException`；缓冲区错误映射为 `BufferUnderflowException`、`BufferOverflowException`、`ReadOnlyBufferException` 和 `InvalidMarkException`。
+
+仍不在该有界 NIO 子集内：阻塞式监视线程（带超时的 `poll` 上限 1,000 ms，`take` 非阻塞）、跨进程文件锁、`AsynchronousFileChannel`、面向未加载或非 guest 通道类型的 `transferTo`/`transferFrom`、映射缓冲区的共享内存语义、内存文件系统中真正共享内容的硬链接（共享文件键但复制字节）、跨文件系统移动、`FileSystem.getPathMatcher`、`FileSystem.newFileSystem`、宿主扩展属性持久化（用户自定义属性是内存覆盖层，限制为每个条目 64 个、每个 1 MiB）、真实沙箱根上的 DOS 隐藏/归档/系统标志持久化和创建时间更新、真实沙箱根上的符号链接跟随、`SPARSE` 分配行为（仅作为提示接受），以及超出真实沙箱根上尽力 `sync_all` 的持久 `SYNC`/`DSYNC` 保证。`ByteBuffer` 的包装/数组/切片/复制/只读视图复制字节而不是共享存储；`Files.write`/`writeString` 会自动创建缺失的父目录；`Files.newDirectoryStream` 忽略 filter/glob 参数；`Files.walk`/`Files.find` 接受 `FOLLOW_LINKS` 但不跟随符号链接；`Files.newInputStream` 和 `Files.newBufferedWriter` 不拒绝不支持的打开选项；`FileChannel.lock` 每个通道只跟踪一个锁而不是重叠区间；`FileTime`/`Instant.toString` 使用毫秒格式而不是 ISO-8601；`File.getCanonicalPath`/`Path.toRealPath` 不解析符号链接；内存权限位只报告而不在读写时强制；`probeContentType` 返回 null；真实沙箱上的 `chown` 和 `FileChannel.force` 为尽力而为。NIO 回归测试覆盖内存和真实沙箱路径，包括符号链接与路径穿越拒绝。
+
 ### 本地复测
 
 在仓库根目录用 JDK 21、Rust 和 Xcode 运行以下命令。将 `HORIZON_DIR` 设为全新准备的 Horizon 目录。Swift 测试通过独立偏好设置和模拟传输验证配置恢复、拉取模型、转换响应、取消、断点和部分成功，无需密钥。
@@ -153,18 +165,32 @@ python3 tools/fabric/state_report.py pack "$GAME/nclr-states.tsv" "$WORK/Fabric-
 
 回归测试使用全新的导入目录，设置 `NCLR_CAPTURE_BASE` 指向真实基础资源，清除 `NCLR_TSV` 和 `NCLR_LLM_DIR`。在录制回放阶段设置 `NCLR_EXPECT_LOCAL=1`。测试会断言未加载外部报告，再检查原版前缀和每一行模组状态。录制文件只用于验收。
 
-### 受限 Mixin 子集
+### 有界 Mixin 子集与 refmap/remap
 
-通用转换器在导入时读取 `fabric.mod.json` 的 Mixin 配置，对转换包类池中的目标类应用受限子集。提供匹配版本的原版 `client.jar` 时，转换器会把 Mixin 指向的原版类按预算加入类池（最多 256 个目标、总计 4 MiB、单类 512 KiB）。转换后的原版类以 overlay 方式保存：被修改的方法执行转换后的字节码，未修改的方法回退到宿主绑定。
+通用转换器在导入时读取 `fabric.mod.json` 的 Mixin 配置，对转换包类池中的目标类应用有界 Mixin 语义。提供匹配版本的原版 `client.jar` 时，转换器会把 Mixin 指向的原版类按预算加入类池（最多 256 个目标、总计 4 MiB、单类 512 KiB）。转换后的原版类以 overlay 方式保存：被修改的方法执行转换后的字节码，未修改的方法回退到宿主绑定。
 
+- **refmap/remap**：从顶层模组 JAR 读取配置指定的 `refmap` 资源（最多 1 MiB），解析 `mappings` 与 `data` 上下文；优先使用 `intermediary`、`named:intermediary`、`searge`、`notch`，否则回退到第一个 `data` 表或 `mappings`。会重映射 `@Mixin` 目标、注入器方法选择器、`@At` 目标与 `@Desc` 的 owner/返回/参数类型、`@Shadow`/`@Accessor`/`@Invoker`/`@Overwrite` 成员名，并支持通配符和完整成员引用键。Mixin 或注解上的 `remap = false` 会关闭对应重映射。嵌套 JAR 内的 refmap 暂不读取。
 - `@Accessor`、`@Invoker`（含 `@Invoker("<init>")` 构造器工厂）生成字段和方法访问器。
-- `@Shadow` 字段和方法解析到目标成员（包括继承成员），并重写复制方法中的引用。
-- `@Inject` 支持 `HEAD`/`RETURN`/`TAIL`/`INVOKE`/`FIELD` 注入点、`CallbackInfo`/`CallbackInfoReturnable`、目标参数捕获和取消；支持单个默认 `@Slice` 的 `from`/`to`。
+- `@Shadow` 字段和方法解析到目标成员（包括继承成员、`prefix` 和 `aliases`），并重写复制方法中的引用。
+- `@Inject` 支持 `HEAD`/`RETURN`/`TAIL`/`INVOKE`/`INVOKE_ASSIGN`/`INVOKE_STRING`/`FIELD`/`NEW` 注入点、`CallbackInfo`/`CallbackInfoReturnable`、目标参数捕获、`cancellable`、`@Local` 捕获、`@Coerce`，以及命名或多个 `@Slice` 的 `from`/`to`。`require` 和 `allow` 会校验注入次数；`expect` 仅解析为诊断元数据，本有界运行时不强制。
 - `@Redirect` 支持 `INVOKE`/`FIELD` 目标，要求处理器静态性与目标方法一致。
-- `@Overwrite`、`@Unique`、`@Mutable`、`@ModifyVariable`（`HEAD`/`RETURN`/`TAIL`/`STORE`/`LOAD`）、`@ModifyArg`、`@ModifyReturnValue`、`@ModifyExpressionValue`、`@WrapOperation`、`@WrapMethod`、`@Local`、`@Coerce` 覆盖常见 MixinExtras 写法，并支持构造器、`<clinit>` 合并、字段初始化器和接口目标。
+- `@Overwrite`（含 `aliases`）、`@Unique`、`@Mutable`、`@ModifyVariable`（`HEAD`/`RETURN`/`TAIL`/`STORE`/`LOAD`）、`@ModifyArg`、`@ModifyArgs`（`Args` 处理器会改写为 `Object[]` 视图）、`@ModifyConstant`（int/float/long/double/string/class/null 常量，支持 ordinal 和 slice）、`@ModifyReceiver`、`@WrapWithCondition`（v1/v2，逻辑 void 操作）、`@ModifyReturnValue`、`@ModifyExpressionValue`、`@WrapOperation`、`@WrapMethod`、`@Local`、`@Coerce` 覆盖常见 Mixin/MixinExtras 写法，并支持构造器、`<clinit>` 合并、字段初始化器和接口目标。
+- `@Desc` 目标选择器按显式 owner/name/返回/参数描述匹配；`@Implements`/`@Interface` 添加接口并合并去掉前缀的方法；`@Pseudo` 在目标缺失时静默跳过；`@Final` 保护目标方法不被覆盖；`@Mixin(priority)` 决定应用顺序；`setSourceFile` 复制 Mixin 的 `SourceFile` 属性。
 - 转换包在 `assets/<模组 ID>/nclr/fabric_runtime/vanilla.json` 记录被修改的原版方法；运行时据此决定哪些 overlay 方法执行转换后的代码。
 
-`@ModifyArgs`、`@ModifyConstant`、`@ModifyReceiver`、`@WrapWithCondition`、`@Desc` 目标选择器、命名切片等未支持注解或选择器，以及类池外的目标会跳过并记录诊断，不会猜测执行。Mixin 类本身仍保留在转换包中；修改后的目标类在写入前会重新校验。原版 overlay 路径保持有界，不会执行任意原版静态初始化。
+仍未覆盖：`@Share` 与可变 `@Local` 引用类型（`LocalRef`/`LocalIntRef` 等）、`@Desc(next = ...)` 路径、`@Slice` 的 `CONSTANT`/`JUMP` 点、`@Surrogate`、`@Definition`、`@Expression`、`@Group`、`@Intrinsic`、`@Dynamic`、`@Redirect`/`@WrapOperation`/`@WrapMethod` 的构造器目标、完整的 `@Implements` 接口方法校验与 `@Interface(unique = ...)` 语义、跨 Mixin 的 `@Final` 跟踪，以及 MixinExtras `@WrapOperation` 多注解重写的完整支持。未支持注解、选择器、类池外目标或校验失败的目标会跳过并记录诊断，不会猜测执行。Mixin 类本身仍保留在转换包中；修改后的目标类在写入前会重新校验。原版 overlay 路径保持有界，不会执行任意原版静态初始化。
+
+### 有界 Gson 支持
+
+运行时为模组提供有界、兼容 Gson 2.14 的 JSON 能力，所有入口共用 256 KiB 输入/输出/树/流缓冲、嵌套深度 32 和最多 65,536 个 token 的硬限制；超限时抛出 `JsonSyntaxException`、`JsonIOException` 或 `MalformedJsonException`，不会无限增长内存或递归。
+
+- **树模型**：`JsonElement`、`JsonObject`、`JsonArray`、`JsonPrimitive`、`JsonNull`、`JsonParser`、`JsonStreamParser`。对象保持插入顺序，支持 `add`、`addProperty`、`remove`、`set`、`addAll`、`contains`、`iterator`、`forEach`、`entrySet`、`keySet`、`asMap`、`deepCopy`。加入父树的子元素保持引用，之后修改子元素会反映到父树。构造的 `JsonPrimitive` 保留原始数字类型，解析得到的数字和数字字符串返回 `LazilyParsedNumber`。
+- **流式 API**：`JsonReader`/`JsonWriter` 支持严格/宽松模式、注释、单引号字符串、无引号名称和值、宽松模式下的 `NaN`/`Infinity`、`peek`/`hasNext`/`skipValue`、路径、嵌套上限、缩进/`FormattingStyle`、HTML 转义、`serializeNulls`、`jsonValue` 和关闭状态检查。
+- **Gson/GsonBuilder**：`toJson`/`toJsonTree`/`fromJson` 各重载、`getAdapter`、`getDelegateAdapter`、`newJsonReader`/`newJsonWriter`、`newBuilder`、`serializeNulls`、`htmlSafe`、`fieldNamingStrategy`、`toString`。构建器覆盖字段命名策略、排除策略、`@Expose`、`@Since`/`@Until` 与版本、字段修饰符、日期格式与日期/时间样式、长整型与数字策略、HTML 转义、格式化、特殊浮点值、不可执行 JSON、复杂 Map 键、严格模式、`disableJdkUnsafe`、`disableInnerClassSerialization`、反射访问过滤器、实例创建器、自定义适配器/工厂/层级适配器、序列化器/反序列化器和委托适配器。
+- **反射与泛型**：`TypeToken`（含匿名子类、`getParameterized`、`getArray`、`isAssignableFrom`、相等与哈希）、`ParameterizedType`、`GenericArrayType`、`WildcardType`、`TypeVariable`、`Class` 泛型父类/接口/类型参数、`Field.getGenericType`、`FieldAttributes` 以及运行时注解（`@SerializedName` 及 alternate、`@Expose`、`@Since`、`@Until`、类/字段/工厂上的 `@JsonAdapter`、`nullSafe = false`）。泛型字段类型会沿声明类层级解析后传给适配器。
+- **内置适配器**：基本类型与包装类型、`String`、`BigDecimal`、`BigInteger`、`LazilyParsedNumber`、枚举、数组、集合、Map（含复杂键）、`JsonElement` 子类、`Date`、`Calendar`、`UUID`、`URL`、`URI`、`Locale`、`StringBuilder`、`StringBuffer`、`Class`、`BitSet` 和原子标量/数组类型。
+
+仍未覆盖：`Gson.toString()` 的完整配置转储（运行时返回 `"Gson"`）、完整区域/时区数据库（日期样式使用美国区域和 UTC，`TimeZone` ID 仅保存为字符串且偏移为零）、`ReflectionAccessFilter` 结果的实际执行（仅接受配置）、`JsonObject.entrySet`/`asMap`/`forEach` 的实时视图（返回快照），以及解析数字的 `JsonPrimitive.hashCode` 与 Gson 完全一致。`JsonReader` 会预先切分有界输入，因此嵌套上限错误可能比 Gson 的增量读取更早出现。反射只使用有界类元数据，不执行任意构造器或静态初始化。回归测试用 Gson 2.14.0 编译 `port/hzr-fabric-runtime/tests/GsonGuest.java`，与 `gson_expected.txt` 对比，并单独检查 256 KiB、深度和 token 限制；缺少 `javac` 或本地 Gson JAR 时跳过。
 
 ### 运行时状态声明（Mixin 替代）
 

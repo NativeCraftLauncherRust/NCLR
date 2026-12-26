@@ -4,6 +4,121 @@ use super::{
     Value::{self, *},
     Vm,
 };
+use crate::{Annotation, AnnotationValue};
+
+fn uri_text(vm: &Vm, o: Value) -> String {
+    if let Ok(obj) = vm.obj(o) {
+        if let Some(uri) = obj.get("#uri") {
+            if let Ok(text) = vm.display(uri) {
+                if !text.is_empty() {
+                    return text;
+                }
+            }
+        }
+        if !obj.text.is_empty() {
+            return obj.text.clone();
+        }
+    }
+    String::new()
+}
+
+fn format_iso_millis(millis: i64) -> String {
+    let days = millis.div_euclid(86_400_000);
+    let rem = millis.rem_euclid(86_400_000);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + i64::from(m <= 2);
+    format!(
+        "{year:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z",
+        rem / 3_600_000,
+        (rem % 3_600_000) / 60_000,
+        (rem % 60_000) / 1000,
+        rem % 1000
+    )
+}
+
+fn object_text_field(vm: &Vm, o: Value, key: &str) -> String {
+    vm.obj(o)
+        .ok()
+        .and_then(|obj| obj.get(key))
+        .and_then(|v| {
+            if v == Null {
+                None
+            } else if vm.kind(v).ok() == Some("java/lang/String") {
+                vm.text(v).ok().map(str::to_owned)
+            } else {
+                vm.display(v).ok()
+            }
+        })
+        .unwrap_or_default()
+}
+
+fn big_text(vm: &Vm, o: Value) -> String {
+    let text = object_text_field(vm, o, "#value");
+    if text.is_empty() {
+        vm.obj(o).map(|obj| obj.text.clone()).unwrap_or_default()
+    } else {
+        text
+    }
+}
+
+fn uuid_text(vm: &Vm, o: Value) -> String {
+    let text = object_text_field(vm, o, "#value");
+    if text.is_empty() {
+        vm.obj(o).map(|obj| obj.text.clone()).unwrap_or_default()
+    } else {
+        text
+    }
+}
+
+fn bitset_bits(vm: &Vm, o: Value) -> Vec<i32> {
+    let mut bits: Vec<i32> = vm
+        .obj(o)
+        .map(|obj| {
+            obj.elements
+                .iter()
+                .filter_map(|v| v.int().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    bits.sort_unstable();
+    bits.dedup();
+    bits
+}
+
+fn bitset_store(vm: &mut Vm, o: Value, bits: &[i32]) -> Result<()> {
+    let values: Vec<Value> = bits.iter().map(|b| I(*b)).collect();
+    vm.obj_mut(o)?.elements = values;
+    Ok(())
+}
+
+fn append_value_text(vm: &mut Vm, value: Value, desc: &str) -> Result<String> {
+    if desc.starts_with("(Z)") {
+        return Ok(if value.int().unwrap_or(0) != 0 { "true" } else { "false" }.to_owned());
+    }
+    if desc.starts_with("(C)") {
+        return Ok(char::from_u32(value.int().unwrap_or(0) as u32)
+            .map(|c| c.to_string())
+            .unwrap_or_default());
+    }
+    if desc.starts_with("([C)") {
+        let mut out = String::new();
+        for item in &vm.obj(value)?.elements {
+            if let Some(c) = char::from_u32(item.int()? as u32) {
+                out.push(c);
+            }
+        }
+        return Ok(out);
+    }
+    vm.display(value)
+}
 
 pub fn is_a(name: &str, parent: &str) -> bool {
     match parent {
@@ -15,8 +130,54 @@ pub fn is_a(name: &str, parent: &str) -> bool {
                 | "java/lang/Byte"
                 | "java/lang/Double"
                 | "java/lang/Float"
+                | "java/math/BigDecimal"
+                | "java/math/BigInteger"
+                | "com/google/gson/internal/LazilyParsedNumber"
+                | "java/util/concurrent/atomic/AtomicInteger"
+                | "java/util/concurrent/atomic/AtomicLong"
         ),
-        "java/lang/CharSequence" => matches!(name, "java/lang/String" | "java/lang/StringBuilder"),
+        "java/lang/CharSequence" => matches!(
+            name,
+            "java/lang/String" | "java/lang/StringBuilder" | "java/lang/StringBuffer"
+        ),
+        "java/lang/Appendable" => matches!(
+            name,
+            "java/lang/StringBuilder"
+                | "java/lang/StringBuffer"
+                | "java/io/StringWriter"
+                | "java/io/BufferedWriter"
+                | "java/io/Writer"
+                | "java/io/OutputStreamWriter"
+        ),
+        "java/lang/Enum" => matches!(
+            name,
+            "com/google/gson/FieldNamingPolicy"
+                | "com/google/gson/LongSerializationPolicy"
+                | "com/google/gson/ToNumberPolicy"
+                | "com/google/gson/Strictness"
+                | "com/google/gson/stream/JsonToken"
+        ),
+        "java/io/Serializable" => matches!(
+            name,
+            "java/util/Date"
+                | "java/util/Calendar"
+                | "java/util/UUID"
+                | "java/util/Locale"
+                | "java/util/BitSet"
+                | "java/util/concurrent/atomic/AtomicIntegerArray"
+                | "java/util/concurrent/atomic/AtomicLongArray"
+                | "java/lang/StringBuilder"
+                | "java/lang/StringBuffer"
+                | "java/net/URL"
+                | "java/net/URI"
+                | "java/math/BigDecimal"
+                | "java/math/BigInteger"
+                | "com/google/gson/internal/LazilyParsedNumber"
+        ),
+        "java/lang/Cloneable" => matches!(
+            name,
+            "java/util/Date" | "java/util/Calendar" | "java/util/Locale" | "java/util/BitSet"
+        ),
         "java/lang/Throwable" | "java/lang/Exception" | "java/lang/RuntimeException" => {
             (name.starts_with("java/lang/") && name.ends_with("Exception"))
                 || matches!(
@@ -27,6 +188,95 @@ pub fn is_a(name: &str, parent: &str) -> bool {
         }
         "java/lang/IndexOutOfBoundsException" => name == "java/lang/ArrayIndexOutOfBoundsException",
         "java/lang/Iterable" if name == "java/util/ServiceLoader" => true,
+        "java/lang/Iterable" | "java/lang/Comparable" if name == "java/nio/file/Path" => true,
+        "java/lang/Comparable" => matches!(
+            name,
+            "java/io/File"
+                | "java/nio/ByteBuffer"
+                | "java/nio/MappedByteBuffer"
+                | "java/nio/file/attribute/FileTime"
+                | "java/time/Instant"
+                | "java/util/Date"
+                | "java/util/Calendar"
+                | "java/util/UUID"
+                | "java/net/URI"
+                | "java/math/BigDecimal"
+                | "java/math/BigInteger"
+        ),
+        "java/nio/Buffer" => matches!(name, "java/nio/ByteBuffer" | "java/nio/MappedByteBuffer"),
+        "java/nio/ByteBuffer" => name == "java/nio/MappedByteBuffer",
+        "java/nio/file/attribute/UserPrincipal" => name == "java/nio/file/attribute/GroupPrincipal",
+        "java/nio/channels/InterruptibleChannel" => name == "java/nio/channels/FileChannel",
+        "java/util/stream/BaseStream" => name == "java/util/stream/Stream",
+        "java/lang/AutoCloseable" | "java/io/Closeable" => matches!(
+            name,
+            "java/io/StringReader"
+                | "java/io/StringWriter"
+                | "java/nio/channels/FileChannel"
+                | "java/nio/channels/SeekableByteChannel"
+                | "java/nio/channels/FileLock"
+                | "java/nio/file/WatchService"
+                | "java/nio/file/FileSystem"
+                | "java/io/InputStream"
+                | "java/io/OutputStream"
+                | "java/io/BufferedReader"
+                | "java/io/BufferedWriter"
+                | "java/nio/file/DirectoryStream"
+                | "java/util/stream/Stream"
+        ),
+        "java/nio/channels/Channel" => matches!(
+            name,
+            "java/nio/channels/FileChannel"
+                | "java/nio/channels/SeekableByteChannel"
+                | "java/nio/channels/ByteChannel"
+        ),
+        "java/nio/channels/ReadableByteChannel"
+        | "java/nio/channels/WritableByteChannel"
+        | "java/nio/channels/ByteChannel"
+        | "java/nio/channels/GatheringByteChannel"
+        | "java/nio/channels/ScatteringByteChannel" => {
+            matches!(
+                name,
+                "java/nio/channels/FileChannel"
+                    | "java/nio/channels/SeekableByteChannel"
+                    | "java/nio/channels/ByteChannel"
+            )
+        }
+        "java/nio/channels/SeekableByteChannel" => name == "java/nio/channels/FileChannel",
+        "java/io/Writer" => matches!(
+            name,
+            "java/io/BufferedWriter" | "java/io/StringWriter" | "java/io/OutputStreamWriter"
+        ),
+        "java/io/Reader" => matches!(
+            name,
+            "java/io/BufferedReader" | "java/io/StringReader" | "java/io/InputStreamReader"
+        ),
+        "java/lang/Appendable" | "java/io/Flushable" => matches!(
+            name,
+            "java/io/BufferedWriter" | "java/io/StringWriter" | "java/io/OutputStreamWriter"
+        ),
+        "java/nio/file/Watchable" => name == "java/nio/file/Path",
+        "java/nio/file/attribute/BasicFileAttributes" => matches!(
+            name,
+            "java/nio/file/attribute/PosixFileAttributes"
+                | "java/nio/file/attribute/DosFileAttributes"
+        ),
+        "java/nio/file/attribute/FileAttributeView" => matches!(
+            name,
+            "java/nio/file/attribute/BasicFileAttributeView"
+                | "java/nio/file/attribute/PosixFileAttributeView"
+                | "java/nio/file/attribute/DosFileAttributeView"
+                | "java/nio/file/attribute/FileOwnerAttributeView"
+                | "java/nio/file/attribute/UserDefinedFileAttributeView"
+        ),
+        "java/nio/file/attribute/BasicFileAttributeView" => matches!(
+            name,
+            "java/nio/file/attribute/PosixFileAttributeView"
+                | "java/nio/file/attribute/DosFileAttributeView"
+        ),
+        "java/nio/file/attribute/FileOwnerAttributeView" => {
+            name == "java/nio/file/attribute/PosixFileAttributeView"
+        }
         "java/util/function/Supplier" if name == "java/util/ServiceLoader$Provider" => true,
         "java/lang/Iterable" | "java/util/Collection" => {
             is_a(name, "java/util/List")
@@ -40,6 +290,7 @@ pub fn is_a(name: &str, parent: &str) -> bool {
                         | "java/util/concurrent/LinkedBlockingQueue"
                         | "java/util/concurrent/ConcurrentLinkedQueue"
                         | "java/util/PriorityQueue"
+                        | "java/nio/file/DirectoryStream"
                 )
         }
         "java/util/List" => matches!(
@@ -103,23 +354,6 @@ fn path_name(text: &str) -> &str {
 fn path_components(text: &str) -> Vec<&str> {
     text.split('/').filter(|part| !part.is_empty()).collect()
 }
-fn writer_append(vm: &mut Vm, o: Value, text: &str) -> Result<()> {
-    if text.is_empty() {
-        return Ok(());
-    }
-    vm.reserve(text.len())?;
-    vm.obj_mut(o)?.text.push_str(text);
-    Ok(())
-}
-fn writer_flush(vm: &mut Vm, o: Value) -> Result<()> {
-    let Some(path) = vm.obj(o)?.get("#path") else {
-        return Ok(());
-    };
-    let path = path_text(vm, path)?;
-    let text = vm.obj(o)?.text.clone();
-    vm.fs.write(&path, text.as_bytes()).map_err(|_| "file write failed")?;
-    Ok(())
-}
 fn reader_text(vm: &Vm, o: Value) -> Result<String> {
     if let Some(content) = vm.obj(o)?.get("#content") {
         return Ok(vm.text(content)?.to_owned());
@@ -157,6 +391,172 @@ fn regex_escape(text: &str) -> String {
     }
     out
 }
+fn descriptor_class_name(desc: &str) -> String {
+    if let Some(inner) = desc.strip_prefix('L').and_then(|s| s.strip_suffix(';')) {
+        return inner.to_owned();
+    }
+    match desc {
+        "B" => "byte",
+        "C" => "char",
+        "D" => "double",
+        "F" => "float",
+        "I" => "int",
+        "J" => "long",
+        "S" => "short",
+        "Z" => "boolean",
+        "V" => "void",
+        _ => desc,
+    }
+    .to_owned()
+}
+fn annotation_value(vm: &mut Vm, value: &AnnotationValue) -> Result<Value> {
+    Ok(match value {
+        AnnotationValue::String(s) => vm.string(s)?,
+        AnnotationValue::Boolean(b) => I(*b as i32),
+        AnnotationValue::Byte(v) => I(i32::from(*v)),
+        AnnotationValue::Short(v) => I(i32::from(*v)),
+        AnnotationValue::Char(v) => I(i32::from(*v)),
+        AnnotationValue::Int(v) => I(*v),
+        AnnotationValue::Long(v) => J(*v),
+        AnnotationValue::Float(v) => F(*v),
+        AnnotationValue::Double(v) => D(*v),
+        AnnotationValue::Class(desc) => {
+            vm.intern("java/lang/Class", &descriptor_class_name(desc))?
+        }
+        AnnotationValue::Enum { kind, name } => {
+            vm.intern(&descriptor_class_name(kind), name)?
+        }
+        AnnotationValue::Array(values) => {
+            let mut out = Vec::with_capacity(values.len());
+            for value in values {
+                out.push(annotation_value(vm, value)?);
+            }
+            let class = if out.is_empty() {
+                "[Ljava/lang/Object;"
+            } else if out.iter().all(|v| vm.kind(*v).ok() == Some("java/lang/String")) {
+                "[Ljava/lang/String;"
+            } else if out.iter().all(|v| vm.kind(*v).ok() == Some("java/lang/Class")) {
+                "[Ljava/lang/Class;"
+            } else {
+                "[Ljava/lang/Object;"
+            };
+            vm.sequence(class, &out)?
+        }
+        AnnotationValue::Annotation(annotation) => annotation_object(vm, annotation)?,
+    })
+}
+pub(crate) fn annotation_object(vm: &mut Vm, annotation: &Annotation) -> Result<Value> {
+    let class = descriptor_class_name(&annotation.kind);
+    let object = vm.alloc(&class)?;
+    let kind = vm.string(&annotation.kind)?;
+    vm.set(object, "#kind", kind)?;
+    for (key, value) in &annotation.raw {
+        let value = annotation_value(vm, value)?;
+        vm.set(object, key, value)?;
+    }
+    Ok(object)
+}
+fn annotation_array(vm: &mut Vm, annotations: &[Annotation]) -> Result<Value> {
+    let mut out = Vec::with_capacity(annotations.len());
+    for annotation in annotations {
+        out.push(annotation_object(vm, annotation)?);
+    }
+    vm.sequence("[Ljava/lang/annotation/Annotation;", &out)
+}
+fn field_annotations(vm: &mut Vm, class: &str, index: usize) -> Result<Value> {
+    let annotations = vm
+        .classes
+        .field_annotations(class, index)
+        .unwrap_or_default()
+        .to_vec();
+    annotation_array(vm, &annotations)
+}
+fn class_annotations(vm: &mut Vm, class: &str) -> Result<Value> {
+    let annotations = vm
+        .classes
+        .class_annotations(class)
+        .unwrap_or_default()
+        .to_vec();
+    annotation_array(vm, &annotations)
+}
+fn find_annotation(vm: &mut Vm, annotations: Value, class: &str) -> Result<Value> {
+    for annotation in &vm.obj(annotations)?.elements {
+        if vm.kind(*annotation)? == class {
+            return Ok(*annotation);
+        }
+    }
+    Ok(Null)
+}
+fn box_field_value(vm: &mut Vm, descriptor: &str, value: Value) -> Result<Value> {
+    if value == Null || value == Void {
+        return Ok(value);
+    }
+    let class = match descriptor {
+        "Z" => "java/lang/Boolean",
+        "B" => "java/lang/Byte",
+        "S" => "java/lang/Short",
+        "C" => "java/lang/Character",
+        "I" => "java/lang/Integer",
+        "J" => "java/lang/Long",
+        "F" => "java/lang/Float",
+        "D" => "java/lang/Double",
+        _ => return Ok(value),
+    };
+    box_primitive(vm, class, value)
+}
+fn unbox_field_value(vm: &Vm, descriptor: &str, value: Value) -> Result<Value> {
+    if value == Null {
+        return Ok(Value::default_for(descriptor)?);
+    }
+    if !matches!(descriptor, "Z" | "B" | "S" | "C" | "I" | "J" | "F" | "D") {
+        return Ok(value);
+    }
+    if let Ref(_) = value {
+        if let Some(inner) = vm.obj(value)?.get("#value") {
+            return Ok(inner);
+        }
+    }
+    Ok(value)
+}
+pub(crate) fn reader_content(vm: &Vm, reader: Value) -> Result<String> {
+    if let Some(content) = vm.obj(reader)?.get("#content") {
+        return Ok(vm.text(content)?.to_owned());
+    }
+    if vm.kind(reader)? == "java/lang/String" {
+        return Ok(vm.text(reader)?.to_owned());
+    }
+    Ok(vm.obj(reader)?.text.clone())
+}
+pub(crate) fn writer_append(vm: &mut Vm, o: Value, text: &str) -> Result<()> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    vm.reserve(text.len())?;
+    vm.obj_mut(o)?.text.push_str(text);
+    Ok(())
+}
+pub(crate) fn writer_flush(vm: &mut Vm, o: Value) -> Result<()> {
+    let Some(path) = vm.obj(o)?.get("#path") else {
+        return Ok(());
+    };
+    let path = path_text(vm, path)?;
+    let text = vm.obj(o)?.text.clone();
+    let append = vm.obj(o)?.get("#append").map_or(0, |v| v.int().unwrap_or(0)) != 0;
+    if append {
+        let mut existing = vm.fs.read(&path).map_err(|_| "file read failed")?.unwrap_or_default();
+        existing.extend_from_slice(text.as_bytes());
+        vm.fs.write(&path, &existing).map_err(|_| "file write failed")?;
+    } else {
+        let position = vm.obj(o)?.get("#position").map_or(0, |v| v.long().unwrap_or(0)).max(0) as u64;
+        vm.fs
+            .write_range(&path, position, text.as_bytes(), false)
+            .map_err(|_| "file write failed")?;
+        let next = position + text.len() as u64;
+        vm.set(o, "#position", J(next as i64))?;
+    }
+    vm.obj_mut(o)?.text.clear();
+    Ok(())
+}
 pub fn call(
     vm: &mut Vm,
     h: &mut dyn Bindings,
@@ -164,8 +564,92 @@ pub fn call(
     receiver: Option<Value>,
     a: &[Value],
 ) -> Result<Option<Value>> {
-    let (c, n, d) = (m.owner.as_str(), m.name.as_str(), m.desc.as_str());
+    if let Some(v) = super::nio::call(vm, h, m, receiver, a)? {
+        return Ok(Some(v));
+    }
     let o = receiver.unwrap_or(Null);
+    if o != Null {
+        if let Ok(kind) = vm.kind(o).map(str::to_owned) {
+            if vm.is_assignable(h, &kind, "java/lang/Enum") {
+                match (m.name.as_str(), m.desc.as_str()) {
+                    ("name" | "toString", "()Ljava/lang/String;") => {
+                        if let Some(name) = vm.obj(o)?.get("#name") {
+                            return Ok(Some(name));
+                        }
+                        let text = vm.obj(o)?.text.clone();
+                        return Ok(Some(vm.string(&text)?));
+                    }
+                    ("ordinal", "()I") => {
+                        return Ok(Some(vm.obj(o)?.get("#ordinal").unwrap_or(I(0))));
+                    }
+                    ("compareTo", "(Ljava/lang/Enum;)I") => {
+                        let left = vm.obj(o)?.get("#ordinal").unwrap_or(I(0)).int()?;
+                        let right = if a.first().copied().unwrap_or(Null) == Null {
+                            0
+                        } else {
+                            vm.obj(a[0])?.get("#ordinal").unwrap_or(I(0)).int()?
+                        };
+                        return Ok(Some(I(left.cmp(&right) as i32)));
+                    }
+                    ("equals", "(Ljava/lang/Object;)Z") => {
+                        return Ok(Some(I((a.first().copied().unwrap_or(Null) == o) as i32)));
+                    }
+                    ("getDeclaringClass", "()Ljava/lang/Class;") => {
+                        return Ok(Some(vm.intern("java/lang/Class", &kind)?));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let owner = m.owner.as_str();
+    let c = match vm.kind(o).ok() {
+        Some("java/io/BufferedWriter")
+            if matches!(
+                owner,
+                "java/io/Closeable" | "java/lang/AutoCloseable" | "java/io/Writer" | "java/lang/Appendable" | "java/io/Flushable"
+            ) =>
+        {
+            "java/io/BufferedWriter"
+        }
+        Some("java/io/BufferedReader")
+            if matches!(owner, "java/io/Closeable" | "java/lang/AutoCloseable" | "java/io/Reader") =>
+        {
+            "java/io/BufferedReader"
+        }
+        Some("java/io/StringWriter")
+            if matches!(
+                owner,
+                "java/io/Closeable"
+                    | "java/lang/AutoCloseable"
+                    | "java/io/Writer"
+                    | "java/lang/Appendable"
+                    | "java/io/Flushable"
+            ) =>
+        {
+            "java/io/StringWriter"
+        }
+        Some("java/io/StringReader")
+            if matches!(owner, "java/io/Closeable" | "java/lang/AutoCloseable" | "java/io/Reader") =>
+        {
+            "java/io/StringReader"
+        }
+        Some("java/nio/file/DirectoryStream")
+            if matches!(owner, "java/lang/Iterable" | "java/io/Closeable" | "java/lang/AutoCloseable") =>
+        {
+            "java/nio/file/DirectoryStream"
+        }
+        Some("java/util/stream/Stream")
+            if matches!(
+                owner,
+                "java/util/stream/BaseStream" | "java/lang/AutoCloseable" | "java/io/Closeable"
+            ) =>
+        {
+            "java/util/stream/Stream"
+        }
+        _ => owner,
+    };
+    let (c, n, d) = (c, m.name.as_str(), m.desc.as_str());
     let result = match (c, n, d, a) {
         ("java/net/URI", "<init>", _, [s]) => {
             let text = vm.display(*s)?;
@@ -174,11 +658,11 @@ pub fn call(
             Void
         }
         ("java/net/URI", "toString" | "toASCIIString", _, []) => {
-            let text = vm.obj(o)?.get("#uri").map(|v| vm.display(v).unwrap_or_default()).unwrap_or_default();
+            let text = uri_text(vm, o);
             vm.string(&text)?
         }
         ("java/net/URI", "getScheme", _, []) => {
-            let text = vm.obj(o)?.get("#uri").map(|v| vm.display(v).unwrap_or_default()).unwrap_or_default();
+            let text = uri_text(vm, o);
             if let Some((scheme, _)) = text.split_once("://") {
                 vm.string(scheme)?
             } else if let Some((scheme, _)) = text.split_once(':') {
@@ -188,7 +672,7 @@ pub fn call(
             }
         }
         ("java/net/URI", "getHost", _, []) => {
-            let text = vm.obj(o)?.get("#uri").map(|v| vm.display(v).unwrap_or_default()).unwrap_or_default();
+            let text = uri_text(vm, o);
             if let Some((_, rest)) = text.split_once("://") {
                 let host = rest.split('/').next().unwrap_or("").split('?').next().unwrap_or("").split(':').next().unwrap_or("");
                 vm.string(host)?
@@ -197,24 +681,24 @@ pub fn call(
             }
         }
         ("java/net/URI", "getPort", _, []) => {
-            let text = vm.obj(o)?.get("#uri").map(|v| vm.display(v).unwrap_or_default()).unwrap_or_default();
+            let text = uri_text(vm, o);
             let port = text.split_once("://").and_then(|(_, rest)| rest.split('/').next()).and_then(|host| host.split(':').nth(1)).and_then(|p| p.parse::<i32>().ok()).unwrap_or(-1);
             I(port)
         }
         ("java/net/URI", "getPath", _, []) => {
-            let text = vm.obj(o)?.get("#uri").map(|v| vm.display(v).unwrap_or_default()).unwrap_or_default();
+            let text = uri_text(vm, o);
             let path = text.split_once("://").and_then(|(_, rest)| rest.find('/').map(|i| &rest[i..])).unwrap_or("").split('?').next().unwrap_or("");
             vm.string(path)?
         }
         ("java/net/URI", "getQuery", _, []) => {
-            let text = vm.obj(o)?.get("#uri").map(|v| vm.display(v).unwrap_or_default()).unwrap_or_default();
+            let text = uri_text(vm, o);
             if let Some((_, q)) = text.split_once('?') { vm.string(q)? } else { Null }
         }
         ("java/net/URI", "getUserInfo", _, []) => Null,
         ("java/net/URI", "isAbsolute", _, []) => I(1),
         ("java/net/URI", "normalize", _, []) => o,
         ("java/net/URI", "resolve", _, [other]) => {
-            let base = vm.obj(o)?.get("#uri").map(|v| vm.display(v).unwrap_or_default()).unwrap_or_default();
+            let base = uri_text(vm, o);
             let tail = vm.display(*other)?;
             let joined = if tail.contains("://") { tail } else { format!("{}/{}", base.trim_end_matches('/'), tail.trim_start_matches('/')) };
             let uri = vm.alloc("java/net/URI")?;
@@ -227,7 +711,7 @@ pub fn call(
             Void
         }
         ("java/net/URL", "toString" | "toExternalForm", _, []) => {
-            let text = vm.obj(o)?.get("#uri").map(|v| vm.display(v).unwrap_or_default()).unwrap_or_default();
+            let text = uri_text(vm, o);
             vm.string(&text)?
         }
         ("java/net/URL", "openStream", _, []) => vm.alloc("java/io/InputStream")?,
@@ -366,13 +850,155 @@ pub fn call(
         }
         ("java/nio/file/Files", "newBufferedReader", _, [path, ..]) => {
             let target = path_text(vm, *path)?;
-            let data = vm.fs.read(&target).map_err(|_| "file read failed")?.unwrap_or_default();
+            let data = vm.fs.read(&target).map_err(|_| vm.exception("java/io/IOException"))?.ok_or_else(|| vm.exception("java/nio/file/NoSuchFileException"))?;
             let text = String::from_utf8_lossy(&data).into_owned();
             let reader = vm.alloc("java/io/BufferedReader")?;
             let content = vm.string(&text)?;
             vm.set(reader, "#content", content)?;
             vm.set(reader, "#pos", I(0))?;
             reader
+        }
+        ("java/io/StringWriter", "<init>", _, _) => Void,
+        ("java/io/StringWriter", "write", _, [value]) => {
+            let text = match value {
+                I(code) => char::from_u32(*code as u32).map(|c| c.to_string()).unwrap_or_default(),
+                Ref(_) if vm.kind(*value)? == "[C" => {
+                    let mut out = String::new();
+                    for item in &vm.obj(*value)?.elements {
+                        if let Some(c) = char::from_u32(item.int()? as u32) {
+                            out.push(c);
+                        }
+                    }
+                    out
+                }
+                _ => vm.display(*value)?,
+            };
+            writer_append(vm, o, &text)?;
+            Void
+        }
+        ("java/io/StringWriter", "write", _, [value, I(off), I(len)]) => {
+            let text = match value {
+                Ref(_) if vm.kind(*value)? == "[C" => {
+                    let mut out = String::new();
+                    for item in &vm.obj(*value)?.elements {
+                        if let Some(c) = char::from_u32(item.int()? as u32) {
+                            out.push(c);
+                        }
+                    }
+                    out
+                }
+                _ => vm.display(*value)?,
+            };
+            let chars: Vec<char> = text.chars().collect();
+            let start = (*off).max(0) as usize;
+            let end = start.saturating_add((*len).max(0) as usize).min(chars.len());
+            let slice: String = chars.get(start..end).unwrap_or(&[]).iter().collect();
+            writer_append(vm, o, &slice)?;
+            Void
+        }
+        ("java/io/StringWriter", "append", _, [value]) => {
+            let text = vm.display(*value)?;
+            writer_append(vm, o, &text)?;
+            o
+        }
+        ("java/io/StringWriter", "append", _, [value, I(off), I(len)]) => {
+            let text = vm.display(*value)?;
+            let chars: Vec<char> = text.chars().collect();
+            let start = (*off).max(0) as usize;
+            let end = start.saturating_add((*len).max(0) as usize).min(chars.len());
+            let slice: String = chars.get(start..end).unwrap_or(&[]).iter().collect();
+            writer_append(vm, o, &slice)?;
+            o
+        }
+        ("java/io/StringWriter", "flush" | "close", _, []) => Void,
+        ("java/io/StringWriter", "toString", _, []) => vm.string(&vm.obj(o)?.text.clone())?,
+        ("java/io/StringWriter", "getBuffer", _, []) => {
+            let buffer = vm.alloc("java/lang/StringBuffer")?;
+            let text = vm.obj(o)?.text.clone();
+            vm.obj_mut(buffer)?.text = text;
+            buffer
+        }
+        ("java/io/StringReader", "<init>", _, [value]) => {
+            let text = if vm.kind(*value).ok() == Some("java/lang/String") {
+                vm.text(*value)?.to_owned()
+            } else {
+                vm.display(*value)?
+            };
+            let content = vm.string(&text)?;
+            vm.set(o, "#content", content)?;
+            vm.set(o, "#pos", I(0))?;
+            Void
+        }
+        ("java/io/StringReader", "read", _, []) => {
+            let text = reader_content(vm, o)?;
+            let pos = vm.obj(o)?.get("#pos").unwrap_or(I(0)).int()?.max(0) as usize;
+            match text[pos..].chars().next() {
+                Some(c) => {
+                    vm.set(o, "#pos", I((pos + c.len_utf8()) as i32))?;
+                    I(c as i32)
+                }
+                None => I(-1),
+            }
+        }
+        ("java/io/StringReader", "read", _, [buffer, I(off), I(len)]) => {
+            let text = reader_content(vm, o)?;
+            let pos = vm.obj(o)?.get("#pos").unwrap_or(I(0)).int()?.max(0) as usize;
+            let chars: Vec<char> = text[pos..].chars().take((*len).max(0) as usize).collect();
+            let start = (*off).max(0) as usize;
+            let mut written = 0;
+            for (i, c) in chars.iter().enumerate() {
+                let idx = start + i;
+                if let Some(slot) = vm.obj_mut(*buffer)?.elements.get_mut(idx) {
+                    *slot = I(*c as i32);
+                    written += 1;
+                }
+            }
+            vm.set(o, "#pos", I((pos + written) as i32))?;
+            I(written as i32)
+        }
+        ("java/io/StringReader", "ready", _, []) => I(1),
+        ("java/io/StringReader", "skip", _, [J(n)]) => {
+            let text = reader_content(vm, o)?;
+            let pos = vm.obj(o)?.get("#pos").unwrap_or(I(0)).int()?.max(0) as usize;
+            let next = pos.saturating_add((*n).max(0) as usize).min(text.len());
+            vm.set(o, "#pos", I(next as i32))?;
+            J((next - pos) as i64)
+        }
+        ("java/io/StringReader", "close", _, []) => Void,
+        ("java/io/StringReader", "toString", _, []) => vm.string(&reader_content(vm, o)?)?,
+        ("java/lang/StringBuffer", "<init>", _, []) => Void,
+        ("java/lang/StringBuffer", "<init>", _, [value]) => {
+            let text = if vm.kind(*value).ok() == Some("java/lang/String") {
+                vm.text(*value)?.to_owned()
+            } else if let Ok(capacity) = value.int() {
+                String::with_capacity(capacity.max(0) as usize)
+            } else {
+                vm.display(*value)?
+            };
+            vm.obj_mut(o)?.text = text;
+            Void
+        }
+        ("java/lang/StringBuffer", "append", _, [value]) => {
+            let text = append_value_text(vm, *value, d)?;
+            writer_append(vm, o, &text)?;
+            o
+        }
+        ("java/lang/StringBuffer", "toString", _, []) => vm.string(&vm.obj(o)?.text.clone())?,
+        ("java/lang/StringBuffer", "length", _, []) => I(vm.obj(o)?.text.encode_utf16().count() as i32),
+        ("java/lang/StringBuffer", "charAt", _, [I(i)]) => {
+            let c = vm.obj(o)?.text.chars().nth((*i).max(0) as usize).ok_or_else(|| vm.exception("java/lang/StringIndexOutOfBoundsException"))?;
+            I(c as i32)
+        }
+        ("java/lang/StringBuffer", "setLength", _, [I(len)]) => {
+            let text = vm.obj(o)?.text.clone();
+            let chars: Vec<char> = text.chars().collect();
+            let len = (*len).max(0) as usize;
+            let mut out: String = chars.iter().take(len).collect();
+            while out.chars().count() < len {
+                out.push('\0');
+            }
+            vm.obj_mut(o)?.text = out;
+            Void
         }
         ("java/io/BufferedWriter" | "java/io/Writer", "write", _, [value]) => {
             let text = match value {
@@ -429,6 +1055,15 @@ pub fn call(
             writer_append(vm, o, &text)?;
             o
         }
+        ("java/io/Writer" | "java/io/BufferedWriter", "append", _, [value, I(off), I(len)]) => {
+            let text = vm.display(*value)?;
+            let chars: Vec<char> = text.chars().collect();
+            let start = (*off).max(0) as usize;
+            let end = start.saturating_add((*len).max(0) as usize).min(chars.len());
+            let slice: String = chars.get(start..end).unwrap_or(&[]).iter().collect();
+            writer_append(vm, o, &slice)?;
+            o
+        }
         ("java/io/Reader" | "java/io/BufferedReader", "close", _, []) => Void,
         ("java/io/BufferedReader", "readLine", _, []) => {
             let text = reader_text(vm, o)?;
@@ -458,6 +1093,14 @@ pub fn call(
             }
         }
         ("java/io/BufferedReader", "ready", _, []) => I(1),
+        ("java/io/BufferedReader", "lines", _, []) => {
+            let text = reader_text(vm, o)?;
+            let mut lines = Vec::new();
+            for line in text.lines() {
+                lines.push(vm.string(line)?);
+            }
+            vm.sequence("java/util/stream/Stream", &lines)?
+        }
         ("java/nio/file/Files", "exists", _, [path, ..]) => {
             let target = path_text(vm, *path)?;
             I(vm.fs.exists(&target) as i32)
@@ -481,15 +1124,23 @@ pub fn call(
         }
         ("java/nio/file/Files", "delete", _, [path, ..]) => {
             let target = path_text(vm, *path)?;
-            vm.fs.remove(&target).map_err(|_| "file delete failed")?;
+            if !vm.fs.remove_entry(&target).map_err(|_| "file delete failed")? {
+                return Err(vm.exception("java/nio/file/NoSuchFileException"));
+            }
             Void
         }
         ("java/nio/file/Files", "deleteIfExists", _, [path, ..]) => {
             let target = path_text(vm, *path)?;
-            I(vm.fs.remove(&target).map_err(|_| "file delete failed")? as i32)
+            I(vm.fs.remove_entry(&target).map_err(|_| "file delete failed")? as i32)
         }
         ("java/nio/file/Files", "list", _, [path, ..]) => {
             let target = path_text(vm, *path)?;
+            match vm.fs.metadata(&target, true) {
+                Ok(Some(meta)) if meta.is_dir => {}
+                Ok(Some(_)) => return Err(vm.exception("java/nio/file/NotDirectoryException")),
+                Ok(None) => return Err(vm.exception("java/nio/file/NoSuchFileException")),
+                Err(_) => return Err(vm.exception("java/io/IOException")),
+            }
             let mut values = Vec::new();
             for entry in vm.fs.list(&target).map_err(|_| "directory list failed")? {
                 values.push(path_value(vm, &entry)?);
@@ -498,12 +1149,29 @@ pub fn call(
         }
         ("java/nio/file/Files", "newDirectoryStream", _, [path, ..]) => {
             let target = path_text(vm, *path)?;
+            match vm.fs.metadata(&target, true) {
+                Ok(Some(meta)) if meta.is_dir => {}
+                Ok(Some(_)) => return Err(vm.exception("java/nio/file/NotDirectoryException")),
+                Ok(None) => return Err(vm.exception("java/nio/file/NoSuchFileException")),
+                Err(_) => return Err(vm.exception("java/io/IOException")),
+            }
             let mut values = Vec::new();
             for entry in vm.fs.list(&target).map_err(|_| "directory list failed")? {
                 values.push(path_value(vm, &entry)?);
             }
-            vm.sequence("java/util/List", &values)?
+            let list = vm.sequence("java/util/ArrayList", &values)?;
+            let stream = vm.alloc("java/nio/file/DirectoryStream")?;
+            vm.set(stream, "#list", list)?;
+            stream
         }
+        ("java/nio/file/DirectoryStream", "iterator", _, []) => {
+            let list = vm.obj(o)?.get("#list").unwrap_or(Null);
+            let iterator = vm.alloc("java/util/Iterator")?;
+            vm.set(iterator, "#list", list)?;
+            vm.set(iterator, "#index", I(0))?;
+            iterator
+        }
+        ("java/nio/file/DirectoryStream", "close", _, []) => Void,
         ("java/lang/String", "format", _, [locale, template, args]) => {
             let _ = locale;
             let template = vm.text(*template)?.to_owned();
@@ -843,6 +1511,38 @@ pub fn call(
             vm.string(&input)?
         }
         ("java/util/regex/Matcher", "reset", _, _) => o,
+        ("java/lang/Class", "getAnnotation", _, [annotation_class]) => {
+            let class = vm.text(o)?.to_owned();
+            let wanted = vm.text(*annotation_class)?.to_owned();
+            let annotations = vm.classes.class_annotations(&class).unwrap_or_default().to_vec();
+            let mut found = Null;
+            for annotation in &annotations {
+                if descriptor_class_name(&annotation.kind) == wanted {
+                    found = annotation_object(vm, annotation)?;
+                    break;
+                }
+            }
+            found
+        }
+        ("java/lang/Class", "isAnnotationPresent", _, [annotation_class]) => {
+            let class = vm.text(o)?.to_owned();
+            let wanted = vm.text(*annotation_class)?.to_owned();
+            let present = vm
+                .classes
+                .class_annotations(&class)
+                .unwrap_or_default()
+                .iter()
+                .any(|annotation| descriptor_class_name(&annotation.kind) == wanted);
+            I(present as i32)
+        }
+        ("java/lang/Class", "getAnnotations" | "getDeclaredAnnotations", _, []) => {
+            let class = vm.text(o)?.to_owned();
+            class_annotations(vm, &class)?
+        }
+        ("java/lang/Class", "getTypeName", _, []) => {
+            let name = vm.text(o)?.replace('/', ".");
+            vm.string(&name)?
+        }
         ("java/lang/Class", "getDeclaredFields" | "getFields", _, []) => {
             let name = vm.text(o)?.to_owned();
             let fields = vm
@@ -856,7 +1556,7 @@ pub fn call(
                 })
                 .unwrap_or_default();
             let mut out = Vec::new();
-            for (field_name, access, descriptor) in fields {
+            for (index, (field_name, access, descriptor)) in fields.into_iter().enumerate() {
                 let field = vm.alloc("java/lang/reflect/Field")?;
                 let text = vm.string(&field_name)?;
                 vm.set(field, "#name", text)?;
@@ -864,6 +1564,12 @@ pub fn call(
                 vm.set(field, "#declaringClass", o)?;
                 let desc = vm.string(&descriptor)?;
                 vm.set(field, "#descriptor", desc)?;
+                let annotations = field_annotations(vm, &name, index)?;
+                vm.set(field, "#annotations", annotations)?;
+                if let Some(signature) = vm.classes.field_signature(&name, index).map(str::to_owned) {
+                    let signature = vm.string(&signature)?;
+                    vm.set(field, "#signature", signature)?;
+                }
                 out.push(field);
             }
             vm.sequence("[Ljava/lang/reflect/Field;", &out)?
@@ -871,19 +1577,39 @@ pub fn call(
         ("java/lang/Class", "getDeclaredField" | "getField", _, [name]) => {
             let class_name = vm.text(o)?.to_owned();
             let field_name = vm.text(*name)?.to_owned();
-            let found = vm
-                .classes
-                .file(&class_name)
-                .and_then(|file| file.fields.iter().find(|f| f.name == field_name))
-                .map(|f| (f.access, f.descriptor.clone()));
-            if let Some((access, descriptor)) = found {
+            let mut found = None;
+            let mut current = class_name.clone();
+            for _ in 0..64 {
+                let Some(file) = vm.classes.file(&current) else { break };
+                if let Some((index, f)) = file
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .find(|(_, f)| f.name == field_name)
+                {
+                    found = Some((current.clone(), index, f.access, f.descriptor.clone()));
+                    break;
+                }
+                if file.super_name.is_empty() || file.super_name == "java/lang/Object" {
+                    break;
+                }
+                current = file.super_name.clone();
+            }
+            if let Some((declaring, index, access, descriptor)) = found {
                 let field = vm.alloc("java/lang/reflect/Field")?;
                 let text = vm.string(&field_name)?;
                 vm.set(field, "#name", text)?;
                 vm.set(field, "#modifiers", I(access as i32))?;
-                vm.set(field, "#declaringClass", o)?;
+                let declaring_class = vm.intern("java/lang/Class", &declaring)?;
+                vm.set(field, "#declaringClass", declaring_class)?;
                 let desc = vm.string(&descriptor)?;
                 vm.set(field, "#descriptor", desc)?;
+                let annotations = field_annotations(vm, &declaring, index)?;
+                vm.set(field, "#annotations", annotations)?;
+                if let Some(signature) = vm.classes.field_signature(&declaring, index).map(str::to_owned) {
+                    let signature = vm.string(&signature)?;
+                    vm.set(field, "#signature", signature)?;
+                }
                 field
             } else {
                 return Err(vm.exception("java/lang/NoSuchFieldException"));
@@ -1005,25 +1731,53 @@ pub fn call(
         ("java/lang/reflect/Field", "setAccessible" | "set", _, _) if n == "setAccessible" => Void,
         ("java/lang/reflect/Field", "trySetAccessible", _, []) => I(1),
         ("java/lang/reflect/Field", "isAccessible", _, []) => I(1),
-        ("java/lang/reflect/Field", "isAnnotationPresent", _, [_]) => I(0),
-        ("java/lang/reflect/Field", "getAnnotation", _, [_]) => Null,
-        ("java/lang/reflect/Field", "getDeclaredAnnotations", _, []) => {
-            vm.sequence("[Ljava/lang/annotation/Annotation;", &[])?
+        ("java/lang/reflect/Field", "isAnnotationPresent", _, [annotation_class]) => {
+            let wanted = vm.text(*annotation_class)?.to_owned();
+            let annotations = vm.obj(o)?.get("#annotations").unwrap_or(Null);
+            let present = if annotations == Null {
+                false
+            } else {
+                vm.obj(annotations)?.elements.iter().any(|annotation| {
+                    vm.kind(*annotation).ok() == Some(wanted.as_str())
+                })
+            };
+            I(present as i32)
+        }
+        ("java/lang/reflect/Field", "getAnnotation", _, [annotation_class]) => {
+            let wanted = vm.text(*annotation_class)?.to_owned();
+            let annotations = vm.obj(o)?.get("#annotations").unwrap_or(Null);
+            if annotations == Null {
+                Null
+            } else {
+                let found = vm
+                    .obj(annotations)?
+                    .elements
+                    .iter()
+                    .copied()
+                    .find(|annotation| vm.kind(*annotation).ok() == Some(wanted.as_str()));
+                found.unwrap_or(Null)
+            }
+        }
+        ("java/lang/reflect/Field", "getDeclaredAnnotations" | "getAnnotations", _, []) => {
+            vm.obj(o)?.get("#annotations").unwrap_or(Null)
         }
         ("java/lang/reflect/Field", "get" | "getObject", _, [target]) => {
             let name = vm.obj(o)?.get("#name").map(|v| vm.text(v).unwrap_or("").to_owned()).unwrap_or_default();
-            if *target == Null {
+            let desc = vm.obj(o)?.get("#descriptor").map(|v| vm.text(v).unwrap_or("").to_owned()).unwrap_or_default();
+            let value = if *target == Null {
                 let declaring = vm.obj(o)?.get("#declaringClass").map(|v| vm.text(v).unwrap_or("").to_owned()).unwrap_or_default();
-                let desc = vm.obj(o)?.get("#descriptor").map(|v| vm.text(v).unwrap_or("").to_owned()).unwrap_or_default();
                 vm.field(h, &Method::new(&declaring, &name, &desc))?
             } else {
-                vm.obj(*target)?.get(&name).unwrap_or(Null)
-            }
+                vm.obj(*target)?.get(&name).unwrap_or_else(|| Value::default_for(&desc).unwrap_or(Null))
+            };
+            box_field_value(vm, &desc, value)?
         }
         ("java/lang/reflect/Field", "set", _, [target, value]) => {
             let name = vm.obj(o)?.get("#name").map(|v| vm.text(v).unwrap_or("").to_owned()).unwrap_or_default();
+            let desc = vm.obj(o)?.get("#descriptor").map(|v| vm.text(v).unwrap_or("").to_owned()).unwrap_or_default();
+            let value = unbox_field_value(vm, &desc, *value)?;
             if *target != Null {
-                vm.set(*target, &name, *value)?;
+                vm.set(*target, &name, value)?;
             }
             Void
         }
@@ -1125,10 +1879,15 @@ pub fn call(
             Void
         }
         ("java/lang/Enum", "ordinal", "()I", []) => {
-            vm.obj(o)?.get("#ordinal").ok_or("enum ordinal")?
+            vm.obj(o)?.get("#ordinal").unwrap_or(I(0))
         }
         ("java/lang/Enum", "name" | "toString", "()Ljava/lang/String;", []) => {
-            vm.obj(o)?.get("#name").ok_or("enum name")?
+            if let Some(name) = vm.obj(o)?.get("#name") {
+                name
+            } else {
+                let text = vm.obj(o)?.text.clone();
+                vm.string(&text)?
+            }
         }
         ("java/util/Objects", "requireNonNull", _, [x, ..]) => {
             if *x != Null {
@@ -1231,7 +1990,7 @@ pub fn call(
         }
         ("java/lang/StringBuilder", "<init>", "()V", []) => Void,
         ("java/lang/StringBuilder", "append", _, [x]) => {
-            let s = vm.display(*x)?;
+            let s = append_value_text(vm, *x, d)?;
             vm.reserve(s.len())?;
             vm.obj_mut(o)?.text.push_str(&s);
             o
@@ -1295,8 +2054,8 @@ pub fn call(
         ("java/lang/Float", "compare", _, [F(a), F(b)]) => I(a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal) as i32),
         ("java/lang/Integer", "toString", _, [I(v)]) => vm.string(&v.to_string())?,
         ("java/lang/Long", "toString", _, [J(v)]) => vm.string(&v.to_string())?,
-        ("java/lang/Double", "toString", _, [D(v)]) => vm.string(&v.to_string())?,
-        ("java/lang/Float", "toString", _, [F(v)]) => vm.string(&v.to_string())?,
+        ("java/lang/Double", "toString", _, [D(v)]) => vm.string(&super::java_double_string(*v))?,
+        ("java/lang/Float", "toString", _, [F(v)]) => vm.string(&super::java_float_string(*v))?,
         ("java/lang/Boolean", "toString", _, [I(v)]) => vm.string(if *v != 0 { "true" } else { "false" })?,
         ("java/lang/Long", "parseLong", _, [v]) => J(vm.text(*v)?.parse().map_err(|_| vm.exception("java/lang/NumberFormatException"))?),
         ("java/lang/Double", "parseDouble", _, [v]) => D(vm.text(*v)?.parse().map_err(|_| vm.exception("java/lang/NumberFormatException"))?),
@@ -1373,6 +2132,54 @@ pub fn call(
         }
         ("java/util/stream/Stream", "of", _, [v]) => vm.sequence(c, &[*v])?,
         ("java/util/stream/Stream", "empty", _, []) => vm.alloc(c)?,
+        ("java/util/stream/Stream", "close", _, []) => Void,
+        ("java/util/stream/Stream", "onClose", _, [_]) => o,
+        ("java/util/stream/Stream", "iterator", _, []) => {
+            let list = vm.sequence("java/util/ArrayList", &vm.obj(o)?.elements.clone())?;
+            let iterator = vm.alloc("java/util/Iterator")?;
+            vm.set(iterator, "#list", list)?;
+            vm.set(iterator, "#index", I(0))?;
+            iterator
+        }
+        ("java/util/stream/Stream", "skip", _, [J(count)]) => {
+            let values: Vec<Value> = vm
+                .obj(o)?
+                .elements
+                .iter()
+                .skip((*count).max(0) as usize)
+                .copied()
+                .collect();
+            vm.sequence(c, &values)?
+        }
+        ("java/util/stream/Stream", "limit", _, [J(count)]) => {
+            let values: Vec<Value> = vm
+                .obj(o)?
+                .elements
+                .iter()
+                .take((*count).max(0) as usize)
+                .copied()
+                .collect();
+            vm.sequence(c, &values)?
+        }
+        ("java/util/stream/Stream", "distinct", _, []) => {
+            let mut values = Vec::new();
+            for x in vm.obj(o)?.elements.clone() {
+                if !values.iter().any(|y| eq(vm, *y, x)) {
+                    values.push(x);
+                }
+            }
+            vm.sequence(c, &values)?
+        }
+        ("java/util/stream/Stream", "peek", _, [cb]) => {
+            for x in vm.obj(o)?.elements.clone() {
+                vm.apply(h, *cb, &[x])?;
+            }
+            o
+        }
+        ("java/util/stream/Stream", "toArray", _, []) => {
+            let values = vm.obj(o)?.elements.clone();
+            vm.sequence("[Ljava/lang/Object;", &values)?
+        }
         (
             "java/util/stream/Stream",
             "filter" | "map" | "forEach" | "anyMatch" | "allMatch" | "noneMatch",
@@ -1805,6 +2612,743 @@ pub fn call(
             vm.set(o, "#index", I(idx as i32 + 1))?;
             v
         }
+        ("java/util/Date", "<init>", _, []) => {
+            vm.set(o, "#millis", J(0))?;
+            Void
+        }
+        ("java/util/Date", "<init>", _, [J(ms)]) => {
+            vm.set(o, "#millis", J(*ms))?;
+            Void
+        }
+        ("java/util/Date", "getTime", _, []) => {
+            J(vm.obj(o)?.get("#millis").map_or(0, |v| v.long().unwrap_or(0)))
+        }
+        ("java/util/Date", "setTime", _, [J(ms)]) => {
+            vm.set(o, "#millis", J(*ms))?;
+            Void
+        }
+        ("java/util/Date", "toString", _, []) => {
+            let millis = vm.obj(o)?.get("#millis").map_or(0, |v| v.long().unwrap_or(0));
+            vm.string(&format_iso_millis(millis))?
+        }
+        ("java/util/Date", "equals", _, [other]) => {
+            let left = vm.obj(o)?.get("#millis").map_or(0, |v| v.long().unwrap_or(0));
+            let right = if *other == Null { i64::MIN } else { vm.obj(*other)?.get("#millis").map_or(0, |v| v.long().unwrap_or(0)) };
+            I((*other != Null && left == right) as i32)
+        }
+        ("java/util/Date", "hashCode", _, []) => {
+            let millis = vm.obj(o)?.get("#millis").map_or(0, |v| v.long().unwrap_or(0));
+            I((millis ^ (millis >> 32)) as i32)
+        }
+        ("java/util/Date", "compareTo", _, [other]) => {
+            let left = vm.obj(o)?.get("#millis").map_or(0, |v| v.long().unwrap_or(0));
+            let right = vm.obj(*other)?.get("#millis").map_or(0, |v| v.long().unwrap_or(0));
+            I(left.cmp(&right) as i32)
+        }
+        ("java/util/Calendar", "<init>", _, _) => {
+            if vm.obj(o)?.get("#millis").is_none() {
+                vm.set(o, "#millis", J(0))?;
+            }
+            Void
+        }
+        ("java/util/Calendar", "getInstance", _, []) => {
+            let cal = vm.alloc("java/util/Calendar")?;
+            vm.set(cal, "#millis", J(0))?;
+            let tz = vm.intern("java/util/TimeZone", "UTC")?;
+            vm.set(cal, "#timezone", tz)?;
+            cal
+        }
+        ("java/util/Calendar", "getInstance", _, [tz]) => {
+            let cal = vm.alloc("java/util/Calendar")?;
+            vm.set(cal, "#millis", J(0))?;
+            vm.set(cal, "#timezone", *tz)?;
+            cal
+        }
+        ("java/util/Calendar", "getInstance", _, [tz, _]) => {
+            let cal = vm.alloc("java/util/Calendar")?;
+            vm.set(cal, "#millis", J(0))?;
+            vm.set(cal, "#timezone", *tz)?;
+            cal
+        }
+        ("java/util/Calendar", "getTimeZone", _, []) => {
+            if let Some(tz) = vm.obj(o)?.get("#timezone") {
+                if tz != Null {
+                    return Ok(Some(tz));
+                }
+            }
+            vm.intern("java/util/TimeZone", "UTC")?
+        }
+        ("java/util/Calendar", "setTimeZone", _, [tz]) => {
+            vm.set(o, "#timezone", *tz)?;
+            Void
+        }
+        ("java/util/TimeZone", "getTimeZone", _, [id]) => {
+            let id = vm.text(*id)?.to_owned();
+            let tz = vm.intern("java/util/TimeZone", &id)?;
+            let value = vm.string(&id)?;
+            vm.set(tz, "#id", value)?;
+            tz
+        }
+        ("java/util/TimeZone", "getDefault", _, []) => vm.intern("java/util/TimeZone", "UTC")?,
+        ("java/util/TimeZone", "getID", _, []) => {
+            if let Some(id) = vm.obj(o)?.get("#id") {
+                if id != Null {
+                    return Ok(Some(id));
+                }
+            }
+            vm.string("UTC")?
+        }
+        ("java/util/TimeZone", "getRawOffset", _, []) => I(0),
+        ("java/util/TimeZone", "getOffset", _, _) => I(0),
+        ("java/util/TimeZone", "toString", _, []) => {
+            let id = vm.obj(o)?.get("#id").unwrap_or(Null);
+            if id != Null {
+                vm.string(&vm.text(id)?.to_owned())?
+            } else {
+                vm.string("UTC")?
+            }
+        }
+        ("java/util/Calendar", "getTimeInMillis", _, []) => {
+            J(vm.obj(o)?.get("#millis").map_or(0, |v| v.long().unwrap_or(0)))
+        }
+        ("java/util/Calendar", "setTimeInMillis", _, [J(ms)]) => {
+            vm.set(o, "#millis", J(*ms))?;
+            Void
+        }
+        ("java/util/Calendar", "getTime", _, []) => {
+            let millis = vm.obj(o)?.get("#millis").map_or(0, |v| v.long().unwrap_or(0));
+            let date = vm.alloc("java/util/Date")?;
+            vm.set(date, "#millis", J(millis))?;
+            date
+        }
+        ("java/util/Calendar", "setTime", _, [date]) => {
+            let millis = vm.obj(*date)?.get("#millis").map_or(0, |v| v.long().unwrap_or(0));
+            vm.set(o, "#millis", J(millis))?;
+            Void
+        }
+        ("java/util/UUID", "<init>", _, [J(msb), J(lsb)]) => {
+            let text = format!("{:016x}-{:04x}-{:04x}-{:04x}-{:012x}", *msb as u64, ((*msb as u64) >> 48) as u16, ((*msb as u64) >> 32) as u16, ((*lsb as u64) >> 48) as u16, (*lsb as u64) & 0xffff_ffff_ffff);
+            let value = vm.string(&text)?;
+            vm.set(o, "#value", value)?;
+            Void
+        }
+        ("java/util/UUID", "fromString", _, [text]) => {
+            let text = vm.text(*text)?.to_owned();
+            let uuid = vm.named("java/util/UUID", &text)?;
+            let value = vm.string(&text)?;
+            vm.set(uuid, "#value", value)?;
+            uuid
+        }
+        ("java/util/UUID", "toString", _, []) => vm.string(&uuid_text(vm, o))?,
+        ("java/util/UUID", "getMostSignificantBits", _, []) => {
+            let text = uuid_text(vm, o).replace('-', "");
+            let bits = u64::from_str_radix(text.get(..16).unwrap_or("0"), 16).unwrap_or(0);
+            J(bits as i64)
+        }
+        ("java/util/UUID", "getLeastSignificantBits", _, []) => {
+            let text = uuid_text(vm, o).replace('-', "");
+            let bits = u64::from_str_radix(text.get(16..32).unwrap_or("0"), 16).unwrap_or(0);
+            J(bits as i64)
+        }
+        ("java/util/UUID", "equals", _, [other]) => {
+            I((*other != Null && uuid_text(vm, o) == uuid_text(vm, *other)) as i32)
+        }
+        ("java/util/UUID", "hashCode", _, []) => {
+            let text = uuid_text(vm, o);
+            let mut hash = 0i32;
+            for c in text.encode_utf16() {
+                hash = hash.wrapping_mul(31).wrapping_add(c as i32);
+            }
+            I(hash)
+        }
+        ("java/math/BigDecimal", "<init>", _, [value]) => {
+            let text = if vm.kind(*value).ok() == Some("java/lang/String") {
+                vm.text(*value)?.to_owned()
+            } else {
+                vm.display(*value)?
+            };
+            let value = vm.string(&text)?;
+            vm.set(o, "#value", value)?;
+            Void
+        }
+        ("java/math/BigDecimal", "valueOf", _, [J(v)]) => {
+            let number = vm.named("java/math/BigDecimal", &v.to_string())?;
+            let value = vm.string(&v.to_string())?;
+            vm.set(number, "#value", value)?;
+            number
+        }
+        ("java/math/BigDecimal", "valueOf", _, [D(v)]) => {
+            let text = v.to_string();
+            let number = vm.named("java/math/BigDecimal", &text)?;
+            let value = vm.string(&text)?;
+            vm.set(number, "#value", value)?;
+            number
+        }
+        ("java/math/BigDecimal", "toString" | "toPlainString", _, []) => vm.string(&big_text(vm, o))?,
+        ("java/math/BigDecimal", "intValue" | "intValueExact", _, []) => {
+            I(big_text(vm, o).parse::<f64>().unwrap_or(0.0) as i32)
+        }
+        ("java/math/BigDecimal", "longValue" | "longValueExact", _, []) => {
+            J(big_text(vm, o).parse::<f64>().unwrap_or(0.0) as i64)
+        }
+        ("java/math/BigDecimal", "doubleValue", _, []) => D(big_text(vm, o).parse::<f64>().unwrap_or(0.0)),
+        ("java/math/BigDecimal", "floatValue", _, []) => F(big_text(vm, o).parse::<f64>().unwrap_or(0.0) as f32),
+        ("java/math/BigDecimal", "compareTo", _, [other]) => {
+            let left = big_text(vm, o).parse::<f64>().unwrap_or(0.0);
+            let right = big_text(vm, *other).parse::<f64>().unwrap_or(0.0);
+            I(if left < right { -1 } else if left > right { 1 } else { 0 })
+        }
+        ("java/math/BigDecimal", "equals", _, [other]) => {
+            I((*other != Null && big_text(vm, o) == big_text(vm, *other)) as i32)
+        }
+        ("java/math/BigDecimal", "hashCode", _, []) => {
+            let mut hash = 0i32;
+            for c in big_text(vm, o).encode_utf16() {
+                hash = hash.wrapping_mul(31).wrapping_add(c as i32);
+            }
+            I(hash)
+        }
+        ("java/math/BigDecimal", "add" | "subtract" | "multiply" | "divide", _, [other]) => {
+            let left = big_text(vm, o).parse::<f64>().unwrap_or(0.0);
+            let right = big_text(vm, *other).parse::<f64>().unwrap_or(0.0);
+            let result = match n {
+                "add" => left + right,
+                "subtract" => left - right,
+                "multiply" => left * right,
+                _ => {
+                    if right == 0.0 {
+                        return Err(vm.exception("java/lang/ArithmeticException"));
+                    }
+                    left / right
+                }
+            };
+            let text = result.to_string();
+            let number = vm.named("java/math/BigDecimal", &text)?;
+            let value = vm.string(&text)?;
+            vm.set(number, "#value", value)?;
+            number
+        }
+        ("java/math/BigDecimal", "abs" | "negate", _, []) => {
+            let value = big_text(vm, o).parse::<f64>().unwrap_or(0.0);
+            let result = if n == "abs" { value.abs() } else { -value };
+            let text = result.to_string();
+            let number = vm.named("java/math/BigDecimal", &text)?;
+            let value = vm.string(&text)?;
+            vm.set(number, "#value", value)?;
+            number
+        }
+        ("java/math/BigDecimal", "scale", _, []) => {
+            let text = big_text(vm, o);
+            let scale = text.split_once('.').map(|(_, frac)| frac.len() as i32).unwrap_or(0);
+            I(scale)
+        }
+        ("java/math/BigDecimal", "toBigInteger", _, []) => {
+            let text = big_text(vm, o);
+            let integer = text.split('.').next().unwrap_or("0").to_owned();
+            let number = vm.named("java/math/BigInteger", &integer)?;
+            let value = vm.string(&integer)?;
+            vm.set(number, "#value", value)?;
+            number
+        }
+        ("java/math/BigInteger", "<init>", _, [value]) => {
+            let text = if vm.kind(*value).ok() == Some("java/lang/String") {
+                vm.text(*value)?.to_owned()
+            } else {
+                vm.display(*value)?
+            };
+            let value = vm.string(&text)?;
+            vm.set(o, "#value", value)?;
+            Void
+        }
+        ("java/math/BigInteger", "valueOf", _, [J(v)]) => {
+            let text = v.to_string();
+            let number = vm.named("java/math/BigInteger", &text)?;
+            let value = vm.string(&text)?;
+            vm.set(number, "#value", value)?;
+            number
+        }
+        ("java/math/BigInteger", "toString", _, []) => vm.string(&big_text(vm, o))?,
+        ("java/math/BigInteger", "intValue" | "intValueExact", _, []) => {
+            I(big_text(vm, o).parse::<i128>().unwrap_or(0) as i32)
+        }
+        ("java/math/BigInteger", "longValue" | "longValueExact", _, []) => {
+            J(big_text(vm, o).parse::<i128>().unwrap_or(0) as i64)
+        }
+        ("java/math/BigInteger", "doubleValue", _, []) => D(big_text(vm, o).parse::<f64>().unwrap_or(0.0)),
+        ("java/math/BigInteger", "floatValue", _, []) => F(big_text(vm, o).parse::<f64>().unwrap_or(0.0) as f32),
+        ("java/math/BigInteger", "add" | "subtract" | "multiply" | "divide" | "mod", _, [other]) => {
+            let left = big_text(vm, o).parse::<i128>().unwrap_or(0);
+            let right = big_text(vm, *other).parse::<i128>().unwrap_or(0);
+            let result = match n {
+                "add" => left + right,
+                "subtract" => left - right,
+                "multiply" => left * right,
+                "divide" => {
+                    if right == 0 {
+                        return Err(vm.exception("java/lang/ArithmeticException"));
+                    }
+                    left / right
+                }
+                _ => {
+                    if right == 0 {
+                        return Err(vm.exception("java/lang/ArithmeticException"));
+                    }
+                    left % right
+                }
+            };
+            let text = result.to_string();
+            let number = vm.named("java/math/BigInteger", &text)?;
+            let value = vm.string(&text)?;
+            vm.set(number, "#value", value)?;
+            number
+        }
+        ("java/math/BigInteger", "compareTo", _, [other]) => {
+            let left = big_text(vm, o).parse::<i128>().unwrap_or(0);
+            let right = big_text(vm, *other).parse::<i128>().unwrap_or(0);
+            I(left.cmp(&right) as i32)
+        }
+        ("java/math/BigInteger", "equals", _, [other]) => {
+            I((*other != Null && big_text(vm, o) == big_text(vm, *other)) as i32)
+        }
+        ("java/math/BigInteger", "hashCode", _, []) => {
+            let mut hash = 0i32;
+            for c in big_text(vm, o).encode_utf16() {
+                hash = hash.wrapping_mul(31).wrapping_add(c as i32);
+            }
+            I(hash)
+        }
+        ("java/math/BigInteger", "abs" | "negate", _, []) => {
+            let value = big_text(vm, o).parse::<i128>().unwrap_or(0);
+            let result = if n == "abs" { value.abs() } else { -value };
+            let text = result.to_string();
+            let number = vm.named("java/math/BigInteger", &text)?;
+            let value = vm.string(&text)?;
+            vm.set(number, "#value", value)?;
+            number
+        }
+        ("com/google/gson/internal/LazilyParsedNumber", "<init>", _, [value]) => {
+            let text = if vm.kind(*value).ok() == Some("java/lang/String") {
+                vm.text(*value)?.to_owned()
+            } else {
+                vm.display(*value)?
+            };
+            let value = vm.string(&text)?;
+            vm.set(o, "#value", value)?;
+            Void
+        }
+        ("com/google/gson/internal/LazilyParsedNumber", "toString", _, []) => vm.string(&big_text(vm, o))?,
+        ("com/google/gson/internal/LazilyParsedNumber", "intValue", _, []) => {
+            I(big_text(vm, o).parse::<f64>().unwrap_or(0.0) as i32)
+        }
+        ("com/google/gson/internal/LazilyParsedNumber", "longValue", _, []) => {
+            J(big_text(vm, o).parse::<f64>().unwrap_or(0.0) as i64)
+        }
+        ("com/google/gson/internal/LazilyParsedNumber", "floatValue", _, []) => {
+            F(big_text(vm, o).parse::<f64>().unwrap_or(0.0) as f32)
+        }
+        ("com/google/gson/internal/LazilyParsedNumber", "doubleValue", _, []) => {
+            D(big_text(vm, o).parse::<f64>().unwrap_or(0.0))
+        }
+        ("com/google/gson/internal/LazilyParsedNumber", "equals", _, [other]) => {
+            I((*other != Null && big_text(vm, o) == big_text(vm, *other)) as i32)
+        }
+        ("com/google/gson/internal/LazilyParsedNumber", "hashCode", _, []) => {
+            let mut hash = 0i32;
+            for c in big_text(vm, o).encode_utf16() {
+                hash = hash.wrapping_mul(31).wrapping_add(c as i32);
+            }
+            I(hash)
+        }
+        ("java/util/BitSet", "<init>", _, _) => Void,
+        ("java/util/BitSet", "set", _, [I(bit)]) => {
+            let mut bits = bitset_bits(vm, o);
+            if !bits.contains(bit) {
+                bits.push(*bit);
+                bits.sort_unstable();
+                bitset_store(vm, o, &bits)?;
+            }
+            Void
+        }
+        ("java/util/BitSet", "set", _, [I(bit), I(value)]) => {
+            let mut bits = bitset_bits(vm, o);
+            if *value != 0 {
+                if !bits.contains(bit) {
+                    bits.push(*bit);
+                }
+            } else {
+                bits.retain(|b| b != bit);
+            }
+            bits.sort_unstable();
+            bitset_store(vm, o, &bits)?;
+            Void
+        }
+        ("java/util/BitSet", "get", _, [I(bit)]) => I(bitset_bits(vm, o).contains(bit) as i32),
+        ("java/util/BitSet", "clear", _, [I(bit)]) => {
+            let mut bits = bitset_bits(vm, o);
+            bits.retain(|b| b != bit);
+            bitset_store(vm, o, &bits)?;
+            Void
+        }
+        ("java/util/BitSet", "clear", _, []) => {
+            bitset_store(vm, o, &[])?;
+            Void
+        }
+        ("java/util/BitSet", "length", _, []) => {
+            let bits = bitset_bits(vm, o);
+            I(bits.last().map_or(0, |b| b + 1))
+        }
+        ("java/util/BitSet", "size", _, []) => {
+            let bits = bitset_bits(vm, o);
+            let length = bits.last().map_or(0, |b| b + 1);
+            I(((length + 63) / 64 * 64).max(64))
+        }
+        ("java/util/BitSet", "cardinality", _, []) => I(bitset_bits(vm, o).len() as i32),
+        ("java/util/BitSet", "nextSetBit", _, [I(from)]) => {
+            let bits = bitset_bits(vm, o);
+            I(bits.into_iter().find(|b| *b >= *from).unwrap_or(-1))
+        }
+        ("java/util/BitSet", "toString", _, []) => {
+            let bits = bitset_bits(vm, o);
+            let text = format!("{{{}}}", bits.iter().map(|b| b.to_string()).collect::<Vec<_>>().join(", "));
+            vm.string(&text)?
+        }
+        ("java/util/BitSet", "toLongArray", _, []) => {
+            let bits = bitset_bits(vm, o);
+            let words = bits.last().map_or(0, |b| (*b as usize / 64) + 1);
+            let mut out = Vec::new();
+            for word in 0..words {
+                let mut value = 0u64;
+                for bit in &bits {
+                    if (*bit as usize) / 64 == word {
+                        value |= 1u64 << ((*bit as usize) % 64);
+                    }
+                }
+                out.push(J(value as i64));
+            }
+            vm.sequence("[J", &out)?
+        }
+        ("java/util/BitSet", "toByteArray", _, []) => {
+            let bits = bitset_bits(vm, o);
+            let bytes = bits.last().map_or(0, |b| (*b as usize / 8) + 1);
+            let mut out = Vec::new();
+            for byte in 0..bytes {
+                let mut value = 0u8;
+                for bit in &bits {
+                    if (*bit as usize) / 8 == byte {
+                        value |= 1u8 << ((*bit as usize) % 8);
+                    }
+                }
+                out.push(I(value as i32));
+            }
+            vm.sequence("[B", &out)?
+        }
+        ("java/util/Locale", "toString", _, []) => vm.string(&vm.text(o)?.to_owned())?,
+        ("java/util/Locale", "getLanguage", _, []) => {
+            let text = vm.text(o)?.to_owned();
+            vm.string(text.split(['_', '-']).next().unwrap_or(""))?
+        }
+        ("java/util/Locale", "getCountry", _, []) => {
+            let text = vm.text(o)?.to_owned();
+            vm.string(text.split(['_', '-']).nth(1).unwrap_or(""))?
+        }
+        ("java/util/Locale", "forLanguageTag", _, [tag]) => {
+            let text = vm.text(*tag)?.replace('-', "_");
+            vm.intern("java/util/Locale", &text)?
+        }
+        ("java/util/Locale", "getDefault", _, []) => vm.intern("java/util/Locale", "en_US")?,
+        ("java/util/Locale", "equals", _, [other]) => {
+            I((*other != Null && vm.kind(*other).ok() == Some("java/util/Locale") && vm.text(o)? == vm.text(*other)?) as i32)
+        }
+        ("java/util/Locale", "hashCode", _, []) => {
+            let mut hash = 0i32;
+            for c in vm.text(o)?.encode_utf16() {
+                hash = hash.wrapping_mul(31).wrapping_add(c as i32);
+            }
+            I(hash)
+        }
+        ("java/util/concurrent/atomic/AtomicLong", "<init>", _, [J(v)]) => {
+            vm.set(o, "#atomic", J(*v))?;
+            Void
+        }
+        ("java/util/concurrent/atomic/AtomicLong", "<init>", _, []) => {
+            vm.set(o, "#atomic", J(0))?;
+            Void
+        }
+        ("java/util/concurrent/atomic/AtomicLong", "get", _, []) => {
+            J(vm.obj(o)?.get("#atomic").map_or(0, |v| v.long().unwrap_or(0)))
+        }
+        ("java/util/concurrent/atomic/AtomicLong", "set", _, [J(v)]) => {
+            vm.set(o, "#atomic", J(*v))?;
+            Void
+        }
+        ("java/util/concurrent/atomic/AtomicLong", "incrementAndGet" | "getAndIncrement" | "decrementAndGet" | "getAndDecrement", _, []) => {
+            let old = vm.obj(o)?.get("#atomic").map_or(0, |v| v.long().unwrap_or(0));
+            let new = old.wrapping_add(if n.contains("increment") { 1 } else { -1 });
+            vm.set(o, "#atomic", J(new))?;
+            J(if n.starts_with("get") { old } else { new })
+        }
+        ("java/util/concurrent/atomic/AtomicLong", "addAndGet" | "getAndAdd", _, [J(delta)]) => {
+            let old = vm.obj(o)?.get("#atomic").map_or(0, |v| v.long().unwrap_or(0));
+            let new = old.wrapping_add(*delta);
+            vm.set(o, "#atomic", J(new))?;
+            J(if n.starts_with("get") { old } else { new })
+        }
+        ("java/util/concurrent/atomic/AtomicLong", "compareAndSet", _, [J(expect), J(update)]) => {
+            let old = vm.obj(o)?.get("#atomic").map_or(0, |v| v.long().unwrap_or(0));
+            if old == *expect {
+                vm.set(o, "#atomic", J(*update))?;
+                I(1)
+            } else {
+                I(0)
+            }
+        }
+        ("java/util/concurrent/atomic/AtomicIntegerArray", "<init>", _, [I(len)]) => {
+            let values = vec![I(0); (*len).max(0) as usize];
+            vm.obj_mut(o)?.elements = values;
+            Void
+        }
+        ("java/util/concurrent/atomic/AtomicIntegerArray", "length", _, []) => {
+            I(vm.obj(o)?.elements.len() as i32)
+        }
+        ("java/util/concurrent/atomic/AtomicIntegerArray", "get", _, [I(index)]) => {
+            vm.obj(o)?.elements.get((*index).max(0) as usize).copied().unwrap_or(I(0))
+        }
+        ("java/util/concurrent/atomic/AtomicIntegerArray", "set", _, [I(index), I(value)]) => {
+            let idx = (*index).max(0) as usize;
+            if let Some(slot) = vm.obj_mut(o)?.elements.get_mut(idx) {
+                *slot = I(*value);
+            }
+            Void
+        }
+        ("java/util/concurrent/atomic/AtomicIntegerArray", "getAndSet", _, [I(index), I(value)]) => {
+            let idx = (*index).max(0) as usize;
+            let old = vm.obj(o)?.elements.get(idx).copied().unwrap_or(I(0));
+            if let Some(slot) = vm.obj_mut(o)?.elements.get_mut(idx) {
+                *slot = I(*value);
+            }
+            old
+        }
+        ("java/util/concurrent/atomic/AtomicIntegerArray", "incrementAndGet" | "getAndIncrement" | "decrementAndGet" | "getAndDecrement", _, [I(index)]) => {
+            let idx = (*index).max(0) as usize;
+            let old = vm.obj(o)?.elements.get(idx).copied().unwrap_or(I(0)).int()?;
+            let new = old.wrapping_add(if n.contains("increment") { 1 } else { -1 });
+            if let Some(slot) = vm.obj_mut(o)?.elements.get_mut(idx) {
+                *slot = I(new);
+            }
+            I(if n.starts_with("get") { old } else { new })
+        }
+        ("java/util/concurrent/atomic/AtomicIntegerArray", "addAndGet" | "getAndAdd", _, [I(index), I(delta)]) => {
+            let idx = (*index).max(0) as usize;
+            let old = vm.obj(o)?.elements.get(idx).copied().unwrap_or(I(0)).int()?;
+            let new = old.wrapping_add(*delta);
+            if let Some(slot) = vm.obj_mut(o)?.elements.get_mut(idx) {
+                *slot = I(new);
+            }
+            I(if n.starts_with("get") { old } else { new })
+        }
+        ("java/util/concurrent/atomic/AtomicLongArray", "<init>", _, [I(len)]) => {
+            let values = vec![J(0); (*len).max(0) as usize];
+            vm.obj_mut(o)?.elements = values;
+            Void
+        }
+        ("java/util/concurrent/atomic/AtomicLongArray", "length", _, []) => {
+            I(vm.obj(o)?.elements.len() as i32)
+        }
+        ("java/util/concurrent/atomic/AtomicLongArray", "get", _, [I(index)]) => {
+            vm.obj(o)?.elements.get((*index).max(0) as usize).copied().unwrap_or(J(0))
+        }
+        ("java/util/concurrent/atomic/AtomicLongArray", "set", _, [I(index), J(value)]) => {
+            let idx = (*index).max(0) as usize;
+            if let Some(slot) = vm.obj_mut(o)?.elements.get_mut(idx) {
+                *slot = J(*value);
+            }
+            Void
+        }
+        ("java/util/concurrent/atomic/AtomicLongArray", "getAndSet", _, [I(index), J(value)]) => {
+            let idx = (*index).max(0) as usize;
+            let old = vm.obj(o)?.elements.get(idx).copied().unwrap_or(J(0));
+            if let Some(slot) = vm.obj_mut(o)?.elements.get_mut(idx) {
+                *slot = J(*value);
+            }
+            old
+        }
+        ("java/util/concurrent/atomic/AtomicLongArray", "incrementAndGet" | "getAndIncrement" | "decrementAndGet" | "getAndDecrement", _, [I(index)]) => {
+            let idx = (*index).max(0) as usize;
+            let old = vm.obj(o)?.elements.get(idx).copied().unwrap_or(J(0)).long()?;
+            let new = old.wrapping_add(if n.contains("increment") { 1 } else { -1 });
+            if let Some(slot) = vm.obj_mut(o)?.elements.get_mut(idx) {
+                *slot = J(new);
+            }
+            J(if n.starts_with("get") { old } else { new })
+        }
+        ("java/util/concurrent/atomic/AtomicLongArray", "addAndGet" | "getAndAdd", _, [I(index), J(delta)]) => {
+            let idx = (*index).max(0) as usize;
+            let old = vm.obj(o)?.elements.get(idx).copied().unwrap_or(J(0)).long()?;
+            let new = old.wrapping_add(*delta);
+            if let Some(slot) = vm.obj_mut(o)?.elements.get_mut(idx) {
+                *slot = J(new);
+            }
+            J(if n.starts_with("get") { old } else { new })
+        }
+        ("java/lang/StringBuilder", "<init>", _, [value]) => {
+            let text = if vm.kind(*value).ok() == Some("java/lang/String") {
+                vm.text(*value)?.to_owned()
+            } else if let Ok(capacity) = value.int() {
+                String::with_capacity(capacity.max(0) as usize)
+            } else {
+                vm.display(*value)?
+            };
+            vm.obj_mut(o)?.text = text;
+            Void
+        }
+        ("java/lang/StringBuilder", "length", _, []) => I(vm.obj(o)?.text.encode_utf16().count() as i32),
+        ("java/lang/StringBuilder", "isEmpty", _, []) => I(vm.obj(o)?.text.is_empty() as i32),
+        ("java/lang/StringBuilder", "charAt", _, [I(index)]) => {
+            let c = vm.obj(o)?.text.chars().nth((*index).max(0) as usize).ok_or_else(|| vm.exception("java/lang/StringIndexOutOfBoundsException"))?;
+            I(c as i32)
+        }
+        ("java/lang/StringBuilder", "setLength", _, [I(len)]) => {
+            let text = vm.obj(o)?.text.clone();
+            let chars: Vec<char> = text.chars().collect();
+            let len = (*len).max(0) as usize;
+            let mut out: String = chars.iter().take(len).collect();
+            while out.chars().count() < len {
+                out.push(' ');
+            }
+            vm.obj_mut(o)?.text = out;
+            Void
+        }
+        ("java/lang/StringBuilder", "setCharAt", _, [I(index), I(c)]) => {
+            let text = vm.obj(o)?.text.clone();
+            let mut chars: Vec<char> = text.chars().collect();
+            let idx = (*index).max(0) as usize;
+            if let Some(slot) = chars.get_mut(idx) {
+                *slot = char::from_u32(*c as u32).unwrap_or(' ');
+            }
+            vm.obj_mut(o)?.text = chars.into_iter().collect();
+            Void
+        }
+        ("java/lang/StringBuilder", "delete", _, [I(start), I(end)]) => {
+            let text = vm.obj(o)?.text.clone();
+            let chars: Vec<char> = text.chars().collect();
+            let start = (*start).max(0) as usize;
+            let end = (*end).max(0) as usize;
+            let mut out: String = chars.iter().take(start.min(chars.len())).collect();
+            out.extend(chars.iter().skip(end.min(chars.len())));
+            vm.obj_mut(o)?.text = out;
+            o
+        }
+        ("java/lang/StringBuilder", "deleteCharAt", _, [I(index)]) => {
+            let text = vm.obj(o)?.text.clone();
+            let mut chars: Vec<char> = text.chars().collect();
+            let idx = (*index).max(0) as usize;
+            if idx < chars.len() {
+                chars.remove(idx);
+            }
+            vm.obj_mut(o)?.text = chars.into_iter().collect();
+            o
+        }
+        ("java/lang/StringBuilder", "insert", _, [I(index), value]) => {
+            let text = vm.obj(o)?.text.clone();
+            let mut chars: Vec<char> = text.chars().collect();
+            let idx = (*index).max(0) as usize;
+            let insert = vm.display(*value)?;
+            let mut out: String = chars.iter().take(idx.min(chars.len())).collect();
+            out.push_str(&insert);
+            out.extend(chars.iter().skip(idx.min(chars.len())));
+            vm.obj_mut(o)?.text = out;
+            o
+        }
+        ("java/lang/StringBuilder", "reverse", _, []) => {
+            let text = vm.obj(o)?.text.clone();
+            vm.obj_mut(o)?.text = text.chars().rev().collect();
+            o
+        }
+        ("java/lang/StringBuilder", "substring", _, [I(start)]) => {
+            let text = vm.obj(o)?.text.clone();
+            let chars: Vec<char> = text.chars().collect();
+            let start = (*start).max(0) as usize;
+            let out: String = chars.iter().skip(start).collect();
+            vm.string(&out)?
+        }
+        ("java/lang/StringBuilder", "substring", _, [I(start), I(end)]) => {
+            let text = vm.obj(o)?.text.clone();
+            let chars: Vec<char> = text.chars().collect();
+            let start = (*start).max(0) as usize;
+            let end = (*end).max(0) as usize;
+            let out: String = chars.iter().skip(start).take(end.saturating_sub(start)).collect();
+            vm.string(&out)?
+        }
+        ("java/lang/StringBuilder", "indexOf", _, [value]) => {
+            let text = vm.obj(o)?.text.clone();
+            let needle = vm.display(*value)?;
+            I(text.find(&needle).map(|i| i as i32).unwrap_or(-1))
+        }
+        ("java/lang/StringBuffer", "<init>", _, [value]) => {
+            let text = if vm.kind(*value).ok() == Some("java/lang/String") {
+                vm.text(*value)?.to_owned()
+            } else if let Ok(capacity) = value.int() {
+                String::with_capacity(capacity.max(0) as usize)
+            } else {
+                vm.display(*value)?
+            };
+            vm.obj_mut(o)?.text = text;
+            Void
+        }
+        ("java/lang/StringBuffer", "isEmpty", _, []) => I(vm.obj(o)?.text.is_empty() as i32),
+        ("java/lang/StringBuffer", "setCharAt", _, [I(index), I(c)]) => {
+            let text = vm.obj(o)?.text.clone();
+            let mut chars: Vec<char> = text.chars().collect();
+            let idx = (*index).max(0) as usize;
+            if let Some(slot) = chars.get_mut(idx) {
+                *slot = char::from_u32(*c as u32).unwrap_or(' ');
+            }
+            vm.obj_mut(o)?.text = chars.into_iter().collect();
+            Void
+        }
+        ("java/lang/StringBuffer", "delete", _, [I(start), I(end)]) => {
+            let text = vm.obj(o)?.text.clone();
+            let chars: Vec<char> = text.chars().collect();
+            let start = (*start).max(0) as usize;
+            let end = (*end).max(0) as usize;
+            let mut out: String = chars.iter().take(start.min(chars.len())).collect();
+            out.extend(chars.iter().skip(end.min(chars.len())));
+            vm.obj_mut(o)?.text = out;
+            o
+        }
+        ("java/lang/StringBuffer", "reverse", _, []) => {
+            let text = vm.obj(o)?.text.clone();
+            vm.obj_mut(o)?.text = text.chars().rev().collect();
+            o
+        }
+        ("java/lang/StringBuffer", "substring", _, [I(start)]) => {
+            let text = vm.obj(o)?.text.clone();
+            let chars: Vec<char> = text.chars().collect();
+            let start = (*start).max(0) as usize;
+            let out: String = chars.iter().skip(start).collect();
+            vm.string(&out)?
+        }
+        ("java/lang/StringBuffer", "substring", _, [I(start), I(end)]) => {
+            let text = vm.obj(o)?.text.clone();
+            let chars: Vec<char> = text.chars().collect();
+            let start = (*start).max(0) as usize;
+            let end = (*end).max(0) as usize;
+            let out: String = chars.iter().skip(start).take(end.saturating_sub(start)).collect();
+            vm.string(&out)?
+        }
+        ("java/lang/Class", "getModifiers", _, []) => {
+            let name = vm.text(o)?.to_owned();
+            I(vm.classes.class_access(&name).unwrap_or(0) as i32)
+        }
+        ("java/lang/Class", "getInterfaces", _, []) => {
+            let name = vm.text(o)?.to_owned();
+            let interfaces = vm.classes.interfaces(&name).map(|v| v.to_vec()).unwrap_or_default();
+            let mut values = Vec::new();
+            for interface in interfaces {
+                values.push(vm.intern("java/lang/Class", &interface)?);
+            }
+            vm.sequence("[Ljava/lang/Class;", &values)?
+        }
         _ if c.starts_with("java/util/")
             || c == "java/lang/Iterable"
             || c.starts_with("com/google/common/collect/")
@@ -1885,6 +3429,47 @@ fn iterator(vm: &mut Vm, o: Value) -> Result<(Value, usize)> {
         obj.get("#list").ok_or("invalid iterator")?,
         obj.get("#index").unwrap_or(I(0)).int()? as usize,
     ))
+}
+
+fn collection_display(vm: &mut Vm, value: Value, depth: usize) -> Result<String> {
+    if depth > 32 {
+        return Err("display depth".into());
+    }
+    if value == Null {
+        return Ok("null".into());
+    }
+    let class = vm.kind(value)?.to_owned();
+    if class == "java/util/Map$Entry" {
+        let elements = vm.obj(value)?.elements.clone();
+        let key = elements.first().copied().unwrap_or(Null);
+        let val = elements.get(1).copied().unwrap_or(Null);
+        return Ok(format!(
+            "{}={}",
+            collection_display(vm, key, depth + 1)?,
+            collection_display(vm, val, depth + 1)?
+        ));
+    }
+    if is_a(&class, "java/util/Map") {
+        let elements = vm.obj(value)?.elements.clone();
+        let mut parts = Vec::new();
+        for pair in elements.chunks_exact(2) {
+            parts.push(format!(
+                "{}={}",
+                collection_display(vm, pair[0], depth + 1)?,
+                collection_display(vm, pair[1], depth + 1)?
+            ));
+        }
+        return Ok(format!("{{{}}}", parts.join(", ")));
+    }
+    if is_a(&class, "java/util/Collection") {
+        let elements = vm.obj(value)?.elements.clone();
+        let mut parts = Vec::new();
+        for item in elements {
+            parts.push(collection_display(vm, item, depth + 1)?);
+        }
+        return Ok(format!("[{}]", parts.join(", ")));
+    }
+    vm.display(value)
 }
 
 fn collections(
@@ -2058,6 +3643,10 @@ fn collections(
                 }
                 old.unwrap_or(Null)
             }
+        }
+        ("toString", []) if !map || map => {
+            let text = collection_display(vm, o, 0)?;
+            vm.string(&text)?
         }
         _ => return Ok(None),
     };

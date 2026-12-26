@@ -6,12 +6,14 @@ mod execute;
 mod fs;
 mod ir;
 mod math;
+mod nio;
 mod standard;
 mod vm;
 pub use class::{Classes, Method, Signature};
 pub use fs::VirtualFs;
+pub use hzr_bytecode::classfile::{Annotation, AnnotationValue, Annotations};
 pub use hzr_bytecode::mixin;
-pub use vm::{Bindings, Lambda, Limits, Object, Value, Vm};
+pub use vm::{Bindings, Lambda, Limits, Object, Value, Vm, java_double_string, java_float_string};
 
 pub type Result<T> = std::result::Result<T, Error>;
 

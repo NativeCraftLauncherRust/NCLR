@@ -101,6 +101,7 @@ pub struct Object {
     pub fields: BTreeMap<String, Value>,
     pub elements: Vec<Value>,
     pub text: String,
+    pub bytes: Vec<u8>,
     pub lambda: Option<Lambda>,
 }
 impl Object {
@@ -272,25 +273,128 @@ impl Vm {
         self.named("java/lang/String", text)
     }
     pub fn display(&self, x: Value) -> Result<String> {
+        self.display_depth(x, 0)
+    }
+    fn display_depth(&self, x: Value, depth: usize) -> Result<String> {
+        if depth > 32 {
+            return Err("display depth".into());
+        }
         Ok(match x {
             Null => "null".into(),
             I(v) => v.to_string(),
             J(v) => v.to_string(),
-            F(v) => v.to_string(),
-            D(v) => v.to_string(),
+            F(v) => java_float_string(v),
+            D(v) => java_double_string(v),
             Ref(_) => {
                 let obj = self.obj(x)?;
-                if let Some(v) = obj.get("#value") {
-                    if obj.class == "java/lang/Boolean" {
-                        return Ok(v.boolean()?.to_string());
+                let class = obj.class.as_str();
+                match class {
+                    "java/lang/Boolean" => {
+                        return Ok(obj
+                            .get("#value")
+                            .map_or(false, |v| v.boolean().unwrap_or(false))
+                            .to_string());
                     }
+                    "java/lang/Character" => {
+                        let code = obj.get("#value").map_or(0, |v| v.int().unwrap_or(0));
+                        return Ok(char::from_u32(code as u32)
+                            .map(|c| c.to_string())
+                            .unwrap_or_default());
+                    }
+                    "java/math/BigDecimal"
+                    | "java/math/BigInteger"
+                    | "com/google/gson/internal/LazilyParsedNumber" => {
+                        if let Some(v) = obj.get("#value") {
+                            return self.display_depth(v, depth + 1);
+                        }
+                    }
+                    "java/util/UUID" | "java/net/URL" | "java/net/URI" => {
+                        if let Some(v) = obj.get("#value").or_else(|| obj.get("#uri")) {
+                            return self.display_depth(v, depth + 1);
+                        }
+                    }
+                    "java/util/Date" | "java/util/Calendar" => {
+                        if let Some(v) = obj.get("#millis") {
+                            return Ok(v.long().unwrap_or(0).to_string());
+                        }
+                    }
+                    "java/util/Locale"
+                    | "java/lang/Class"
+                    | "java/lang/String"
+                    | "java/lang/StringBuilder"
+                    | "java/lang/StringBuffer"
+                    | "java/io/StringWriter" => return Ok(obj.text.clone()),
+                    "java/io/StringReader" => {
+                        if let Some(v) = obj.get("#content") {
+                            return self.display_depth(v, depth + 1);
+                        }
+                        return Ok(obj.text.clone());
+                    }
+                    "java/lang/reflect/Field" => {
+                        if let Some(v) = obj.get("#name") {
+                            return self.display_depth(v, depth + 1);
+                        }
+                    }
+                    "java/util/concurrent/atomic/AtomicInteger"
+                    | "java/util/concurrent/atomic/AtomicLong"
+                    | "java/util/concurrent/atomic/AtomicBoolean" => {
+                        if let Some(v) = obj.get("#atomic") {
+                            return self.display_depth(v, depth + 1);
+                        }
+                    }
+                    "java/util/BitSet" => {
+                        let mut bits: Vec<i32> = obj
+                            .elements
+                            .iter()
+                            .filter_map(|v| v.int().ok())
+                            .collect();
+                        bits.sort_unstable();
+                        bits.dedup();
+                        return Ok(format!(
+                            "{{{}}}",
+                            bits.iter()
+                                .map(|b| b.to_string())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ));
+                    }
+                    "java/util/Map$Entry" => {
+                        let key = obj.elements.first().copied().unwrap_or(Null);
+                        let value = obj.elements.get(1).copied().unwrap_or(Null);
+                        return Ok(format!(
+                            "{}={}",
+                            self.display_depth(key, depth + 1)?,
+                            self.display_depth(value, depth + 1)?
+                        ));
+                    }
+                    _ if display_is_map(class) => {
+                        let mut parts = Vec::new();
+                        for pair in obj.elements.chunks_exact(2) {
+                            parts.push(format!(
+                                "{}={}",
+                                self.display_depth(pair[0], depth + 1)?,
+                                self.display_depth(pair[1], depth + 1)?
+                            ));
+                        }
+                        return Ok(format!("{{{}}}", parts.join(", ")));
+                    }
+                    _ if display_is_list(class) || class.starts_with('[') => {
+                        let mut parts = Vec::new();
+                        for item in &obj.elements {
+                            parts.push(self.display_depth(*item, depth + 1)?);
+                        }
+                        return Ok(format!("[{}]", parts.join(", ")));
+                    }
+                    _ => {}
+                }
+                if let Some(v) = obj.get("#value") {
                     if !matches!(v, Ref(_)) {
-                        return self.display(v);
+                        return self.display_depth(v, depth + 1);
                     }
                 }
                 if !obj.text.is_empty()
-                    || obj.class == "java/lang/String"
-                    || obj.class == "java/lang/StringBuilder"
+                    || class == "java/lang/String"
+                    || class == "java/lang/StringBuilder"
                 {
                     obj.text.clone()
                 } else {
@@ -312,13 +416,16 @@ impl Vm {
             Err(e) => e,
         }
     }
+    pub fn is_assignable(&self, host: &dyn Bindings, name: &str, parent: &str) -> bool {
+        self.classes.is_a_with(name, parent, |n, p| {
+            host.is_a(n, p) || super::standard::is_a(n, p)
+        })
+    }
     pub fn is_instance(&self, host: &dyn Bindings, v: Value, parent: &str) -> bool {
         let Ok(name) = self.kind(v) else {
             return false;
         };
-        self.classes.is_a_with(name, parent, |n, p| {
-            host.is_a(n, p) || super::standard::is_a(n, p)
-        })
+        self.is_assignable(host, name, parent)
     }
     /// Collect only between callbacks. Host references must be supplied as
     /// roots. IDs are monotonic, so freed handles cannot alias new objects.
@@ -347,6 +454,7 @@ impl Vm {
             .map(|o| {
                 160 + o.class.len()
                     + o.text.capacity()
+                    + o.bytes.capacity()
                     + o.elements.capacity() * size_of::<Value>()
                     + o.fields.keys().map(|k| k.len() + 80).sum::<usize>()
                     + o.lambda.as_ref().map_or(0, Lambda::heap_bytes)
@@ -364,4 +472,109 @@ impl Vm {
                 .sum::<usize>();
         Ok(old - self.heap.len())
     }
+}
+
+pub fn java_double_string(value: f64) -> String {
+    if value.is_nan() {
+        return "NaN".into();
+    }
+    if value.is_infinite() {
+        return if value.is_sign_positive() {
+            "Infinity".into()
+        } else {
+            "-Infinity".into()
+        };
+    }
+    if value == 0.0 {
+        return if value.is_sign_negative() {
+            "-0.0".into()
+        } else {
+            "0.0".into()
+        };
+    }
+    let abs = value.abs();
+    if abs >= 1e7 || abs < 1e-3 {
+        let text = format!("{value:e}");
+        let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+        let mantissa = if mantissa.contains('.') {
+            mantissa.to_owned()
+        } else {
+            format!("{mantissa}.0")
+        };
+        return format!("{mantissa}E{exponent}");
+    }
+    let text = value.to_string();
+    if text.contains('.') || text.contains('e') || text.contains('E') {
+        text
+    } else {
+        format!("{text}.0")
+    }
+}
+
+pub fn java_float_string(value: f32) -> String {
+    if value.is_nan() {
+        return "NaN".into();
+    }
+    if value.is_infinite() {
+        return if value.is_sign_positive() {
+            "Infinity".into()
+        } else {
+            "-Infinity".into()
+        };
+    }
+    if value == 0.0 {
+        return if value.is_sign_negative() {
+            "-0.0".into()
+        } else {
+            "0.0".into()
+        };
+    }
+    let abs = value.abs();
+    if abs >= 1e7 || abs < 1e-3 {
+        let text = format!("{value:e}");
+        let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+        let mantissa = if mantissa.contains('.') {
+            mantissa.to_owned()
+        } else {
+            format!("{mantissa}.0")
+        };
+        return format!("{mantissa}E{exponent}");
+    }
+    let text = value.to_string();
+    if text.contains('.') || text.contains('e') || text.contains('E') {
+        text
+    } else {
+        format!("{text}.0")
+    }
+}
+
+fn display_is_map(class: &str) -> bool {
+    matches!(
+        class,
+        "java/util/Map"
+            | "java/util/HashMap"
+            | "java/util/LinkedHashMap"
+            | "java/util/TreeMap"
+            | "java/util/EnumMap"
+            | "java/util/IdentityHashMap"
+            | "java/util/WeakHashMap"
+            | "java/util/concurrent/ConcurrentHashMap"
+            | "com/google/common/collect/HashBiMap"
+            | "com/google/common/collect/BiMap"
+    )
+}
+
+fn display_is_list(class: &str) -> bool {
+    matches!(
+        class,
+        "java/util/List"
+            | "java/util/ArrayList"
+            | "java/util/LinkedList"
+            | "java/util/Set"
+            | "java/util/HashSet"
+            | "java/util/LinkedHashSet"
+            | "java/util/Collection"
+            | "com/google/common/collect/ImmutableList"
+            | "com/google/common/collect/ImmutableSet"
+    )
 }

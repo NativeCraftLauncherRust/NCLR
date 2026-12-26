@@ -8,7 +8,7 @@ description = "Fabric client bindings and portable mod behaviour data"
 [dependencies]
 hzr-java-runtime = { path = "../hzr-java-runtime" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 toml = "1"
 
 [workspace]

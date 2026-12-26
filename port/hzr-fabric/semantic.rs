@@ -1989,7 +1989,7 @@ fn inspect(
                 }
                 if a.mixins > 0 {
                     features.push(Feature::new("mixins","注入逻辑","PARTIAL",
-                    format!("检测到 {} 个 Mixin 类；导入时应用受限子集（@Accessor/@Invoker/@Shadow、@Inject/@Redirect、@Overwrite、@ModifyVariable/@ModifyArg、MixinExtras 常用注解、构造器和静态初始化块），未支持的选择器或类池外目标会跳过并记录诊断。提供 client.jar 时原版目标类以 overlay 方式加载。",a.mixins),false));
+                    format!("检测到 {} 个 Mixin 类；导入时应用有界 Mixin 语义（refmap/remap、@Accessor/@Invoker/@Shadow(prefix/aliases)、@Inject/@Redirect/@Overwrite(aliases)、@ModifyVariable/@ModifyArg/@ModifyArgs/@ModifyConstant/@ModifyReceiver/@WrapWithCondition、@Desc 目标选择器、命名/多 Slice、require/allow、@Implements/@Pseudo/@Final/priority/setSourceFile、MixinExtras 常用注解、构造器和静态初始化块），未支持的选择器、类池外目标或未覆盖的注解会跳过并记录诊断。提供 client.jar 时原版目标类以 overlay 方式加载。",a.mixins),false));
                 }
                 if !a.state_mixins.is_empty()
                     && !has_state_override

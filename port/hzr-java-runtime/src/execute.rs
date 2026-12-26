@@ -347,14 +347,55 @@ impl Vm {
             }
         } else {
             let value = match (field.owner.as_str(), field.name.as_str()) {
-                ("java/util/Locale", "ENGLISH" | "ROOT" | "US") => {
-                    Some(self.intern("java/util/Locale", &field.name)?)
+                ("java/util/Locale", _) => {
+                    let name = match field.name.as_str() {
+                        "US" => "en_US",
+                        "UK" => "en_GB",
+                        "CANADA" => "en_CA",
+                        "FRANCE" => "fr_FR",
+                        "GERMANY" => "de_DE",
+                        "JAPAN" => "ja_JP",
+                        "CHINA" => "zh_CN",
+                        "TAIWAN" => "zh_TW",
+                        "KOREA" => "ko_KR",
+                        "ITALY" => "it_IT",
+                        "ROOT" => "",
+                        other => other,
+                    };
+                    Some(self.intern("java/util/Locale", name)?)
                 }
                 ("java/lang/Boolean", "TRUE" | "FALSE") => Some(standard::box_primitive(
                     self,
                     "java/lang/Boolean",
                     I((field.name == "TRUE") as i32),
                 )?),
+                (
+                    "java/nio/file/StandardOpenOption"
+                    | "java/nio/file/StandardCopyOption"
+                    | "java/nio/file/LinkOption"
+                    | "java/nio/file/StandardWatchEventKinds"
+                    | "java/nio/file/attribute/PosixFilePermission"
+                    | "java/nio/file/FileVisitResult"
+                    | "java/nio/file/FileVisitOption"
+                    | "java/nio/file/AccessMode"
+                    | "java/nio/ByteOrder"
+                    | "java/nio/channels/FileChannel$MapMode",
+                    _,
+                ) => Some(self.intern(&field.owner, &field.name)?),
+                ("java/nio/charset/StandardCharsets", _) => {
+                    let name = match field.name.as_str() {
+                        "UTF_8" => "UTF-8",
+                        "ISO_8859_1" => "ISO-8859-1",
+                        "US_ASCII" => "US-ASCII",
+                        "UTF_16" => "UTF-16",
+                        "UTF_16BE" => "UTF-16BE",
+                        "UTF_16LE" => "UTF-16LE",
+                        _ => field.name.as_str(),
+                    };
+                    Some(self.intern("java/nio/charset/Charset", name)?)
+                }
+                ("java/io/File", "separator") => Some(self.string("/")?),
+                ("java/io/File", "pathSeparator") => Some(self.string(":")?),
                 _ => host.get_static(self, field)?,
             };
             if let Some(v) = value {

@@ -9,6 +9,7 @@ mod components;
 mod config;
 mod fluid;
 mod game;
+mod gson;
 mod input;
 mod misc;
 mod recipe;

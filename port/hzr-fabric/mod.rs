@@ -206,7 +206,10 @@ fn collect_vanilla_targets(
             {
                 continue;
             }
-            if let Ok(names) = hzr_java_runtime::mixin::target_names(&bytes) {
+            if let Ok(names) = hzr_java_runtime::mixin::target_names_with_refmap(
+                &bytes,
+                config.reference_map.as_ref(),
+            ) {
                 targets.extend(names);
             }
         }
@@ -429,7 +432,23 @@ fn read_mixin_configs<R: std::io::Read + std::io::Seek>(
         let Some(value) = mod_protocol::loader_json(&data) else {
             continue;
         };
-        if let Ok(config) = hzr_java_runtime::mixin::parse_config(file, &value) {
+        if let Ok(mut config) = hzr_java_runtime::mixin::parse_config(file, &value) {
+            if let Some(refmap) = config.refmap.clone() {
+                if let Ok(entry) = jar.by_name(&refmap) {
+                    let size = usize::try_from(entry.size()).unwrap_or(usize::MAX);
+                    if size <= 1024 * 1024 && size <= budget {
+                        budget -= size;
+                        let mut data = Vec::with_capacity(size);
+                        if entry.take((size + 1) as u64).read_to_end(&mut data).is_ok()
+                            && data.len() == size
+                            && let Ok(map) =
+                                hzr_java_runtime::mixin::ReferenceMap::parse(&data)
+                        {
+                            config.reference_map = Some(map);
+                        }
+                    }
+                }
+            }
             configs.push(config);
         }
     }
@@ -804,7 +823,12 @@ fn convert_generic_with_vanilla(
                 for config in &configs {
                     for name in config.mixins.iter().chain(&config.client) {
                         if let Some(bytes) = class_images.get(name) {
-                            if let Ok(names) = hzr_java_runtime::mixin::target_names(bytes) {
+                            if let Ok(names) =
+                                hzr_java_runtime::mixin::target_names_with_refmap(
+                                    bytes,
+                                    config.reference_map.as_ref(),
+                                )
+                            {
                                 for target in names {
                                     if !class_images.contains_key(&target) {
                                         targets.insert(target);
@@ -2081,6 +2105,27 @@ line","version":"1","jars":[{"file":"c.jar"}]}"#),
             resolve_models(&mut bad);
             assert_eq!(bad, original);
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn mixin_config_loads_refmap_resource() {
+        let jar = make_jar(&[
+            (
+                "demo.mixins.json",
+                br#"{"package":"test","mixins":["RemapMixin"],"refmap":"demo-refmap.json"}"#,
+            ),
+            (
+                "demo-refmap.json",
+                br#"{"mappings":{"test/RemapMixin":{"run":"renamedRun"}}}"#,
+            ),
+        ]);
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(jar)).unwrap();
+        let manifest = serde_json::json!({"mixins": ["demo.mixins.json"]});
+        let configs = read_mixin_configs(&mut archive, &manifest);
+        assert_eq!(configs.len(), 1);
+        let map = configs[0].reference_map.as_ref().unwrap();
+        assert_eq!(map.remap("test/RemapMixin", "run"), "renamedRun");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
