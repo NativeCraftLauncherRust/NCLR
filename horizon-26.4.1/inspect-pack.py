@@ -415,6 +415,8 @@ def validate_nbt(transforms, session=False):
             require(read and len(read) == len(write), "missing inverse NBT operations")
             inverse = {"int_to_long":"long_to_int_checked","long_to_int_checked":"int_to_long"}
             paths = {op[k] for op in read for k in ("from","to")}
+            require(transform["scope"] != "chunk" or all(p.split(".")[0] != "DataVersion" for p in paths),
+                    "reserved chunk NBT DataVersion")
             require(len(paths) == 2*len(read) and not any(
                 p.startswith(q+".") for p in paths for q in paths), "overlapping NBT paths")
             for x,y in zip(read,reversed(write)):

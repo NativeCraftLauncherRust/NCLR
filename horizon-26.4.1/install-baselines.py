@@ -55,6 +55,35 @@ def install_ingress(client):
     path.write_bytes(source.encode())
 
 
+def install_record_upgrade(client, modern):
+    path = client/"save.rs"
+    src = path.read_text(encoding="utf8")
+    if "mod record_upgrade;" not in src:
+        begin = src.index("fn upgrade_record<'a>")
+        start = src.index("    let default = if folder == Folder::Poi", begin)
+        stop = src.index("\n}", start)
+        if hashlib.sha256(src[start:stop].encode()).hexdigest() != ['c8ba66ef89c19017098ab4553c491575704a593f35a8ad32d98583953cb3ed41', '4e67a3ad4d3567bcaf1364a0449fa326302b53ac8727cba19e9841beb098fc21'][0 if modern else 1]:
+            raise ValueError("review changed region upgrade")
+        native = "WORLD_DATA_VERSION" if modern else "DATA_VERSION"
+        body = """    let kind = match folder {
+        Folder::Region => RecordKind::Chunk,
+        Folder::Entities => RecordKind::Entities,
+        Folder::Poi => RecordKind::Poi,
+    };
+    let target = crate::hunger::baseline_rules::save_target(NATIVE);
+    record_upgrade::upgrade(&mut record.tag, kind, target,
+        |tag| number(tag.get("DataVersion")),
+        || context().map(|c| (c.dimension.as_str(), c.generator.as_deref())),
+    ).map_err(|message| message.into())""".replace("NATIVE", native)
+        head = src[begin:start].replace("use horizon_world::datafix::{self, schema::Ty};", "use record_upgrade::RecordKind;")
+        src = src[:begin] + head + body + src[stop:]
+        src = src.replace("mod saved_data;", "mod saved_data;\nmod record_upgrade;")
+    if src.count("record_upgrade::upgrade(") != 1 or src.count("mod record_upgrade;") != 1:
+        raise ValueError("incomplete region upgrade integration")
+    shutil.copyfile(HERE/"shared-core/record_upgrade.rs", client/"save/record_upgrade.rs")
+    path.write_bytes(src.encode())
+
+
 def install_saved_data(client, modern):
     path = client/"save/saved_data.rs"
     text = path.read_text(encoding="utf8")
@@ -273,6 +302,7 @@ def install(root, core):
             f.write(b"\npub mod pack_pacing;\n")
     install_nbt(client, modern)
     install_saved_data(client, modern)
+    install_record_upgrade(client, modern)
     install_aliases(client, modern)
     install_registry(client, modern)
     if modern:

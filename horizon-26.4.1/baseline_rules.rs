@@ -186,6 +186,17 @@ pub fn network_session() -> (u64, i32) {
     (0, native_protocol())
 }
 
+/// Both protocols and their profile hashes were checked at admission.
+/// The native codec is the maximum supported upgrade target.
+pub fn save_target(native: i32) -> i32 {
+    match network_session() {
+        (0, _) => native,
+        (_, 777) => 5023,
+        (_, 779) => 5141,
+        _ => native,
+    }
+}
+
 pub fn native_protocol() -> i32 { horizon_protocol::PROTOCOL_VERSION }
 
 pub fn install<F>(

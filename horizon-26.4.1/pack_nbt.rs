@@ -106,6 +106,9 @@ pub fn validate_session(specs: &[NbtTransform]) -> Result<(), String> {
         let mut paths = std::collections::BTreeSet::new();
         for (a,b) in spec.read.iter().zip(spec.write.iter().rev()) {
             for path in [&a.from, &a.to] {
+                if spec.scope == "chunk" && path.split('.').next() == Some("DataVersion") {
+                    return Err("reserved chunk DataVersion".into());
+                }
                 if !paths.insert(path.as_str()) {
                     return Err("overlapping NBT paths".into());
                 }

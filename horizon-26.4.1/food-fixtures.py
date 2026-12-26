@@ -45,6 +45,8 @@ for core, other in [("26.3", "26.4.1"), ("26.4.1", "26.3")]:
             write=[{"from":"value","to":f"old{protocol}","type":"long_to_int_checked"}])
             for scope,name in [("chunk","root"),("world_saved_data","weather")]]
         for bad in [[dict(transforms[0],read=transforms[0]["read"]*2,write=transforms[0]["write"]*2)],
+                    [dict(transforms[0],read=[{"from":"DataVersion","to":"value","type":"rename"}],
+                          write=[{"from":"value","to":"DataVersion","type":"rename"}])],
                     transforms*2, [dict(transforms[0],write=[])],
                     [dict(transforms[0],write=transforms[0]["read"])]]:
             try:

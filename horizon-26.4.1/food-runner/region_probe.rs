@@ -9,7 +9,88 @@ use horizon_world::{
 };
 use std::{fs, path::Path};
 
+#[path = "../shared-core/record_upgrade.rs"]
+mod record_upgrade;
+use record_upgrade::{RecordKind, upgrade};
+
+fn version_of(tag: &Tag) -> Option<i64> {
+    match tag.get("DataVersion") {
+        Some(Tag::Int(n)) => Some(i64::from(*n)),
+        _ => None,
+    }
+}
+
+fn check_upgrade(target: i32) {
+    let sample = |version| {
+        Tag::compound([
+            ("DataVersion", Tag::Int(version)),
+            ("mod:marker", Tag::Long(42)),
+        ])
+    };
+    // Datafix 5116 changes both the stage and section palette key.
+    let palette = Tag::compound([(
+        "palette",
+        Tag::List(vec![Tag::String("minecraft:plains".into())]),
+    )]);
+    let mut biome = Tag::compound([
+        ("DataVersion", Tag::Int(5023)),
+        ("Status", Tag::String("biomes".into())),
+        (
+            "sections",
+            Tag::List(vec![Tag::compound([("biomes", palette.clone())])]),
+        ),
+    ]);
+    let original = biome.clone();
+    upgrade(&mut biome, RecordKind::Chunk, target, version_of, || {
+        Some(("minecraft:overworld", None))
+    })
+    .unwrap();
+    if target == 5023 {
+        assert_eq!(biome, original);
+    } else {
+        assert_eq!(
+            biome.get("status"),
+            Some(&Tag::String("minecraft:noise_biomes".into()))
+        );
+        assert!(biome.get("Status").is_none());
+        let Some(Tag::List(sections)) = biome.get("sections") else {
+            panic!()
+        };
+        assert_eq!(sections[0].get("noise_biomes"), Some(&palette));
+        assert!(sections[0].get("biomes").is_none());
+    }
+    for kind in [RecordKind::Chunk, RecordKind::Entities, RecordKind::Poi] {
+        let mut old = sample(5022);
+        upgrade(&mut old, kind, target, version_of, || {
+            Some(("minecraft:overworld", None))
+        })
+        .unwrap();
+        assert_eq!(version_of(&old), Some(target.into()));
+        assert_eq!(old.get("mod:marker"), Some(&Tag::Long(42)));
+    }
+    for version in [target, 5141, 5142] {
+        let mut current = sample(version);
+        upgrade(
+            &mut current,
+            RecordKind::Chunk,
+            target,
+            version_of,
+            || panic!(),
+        )
+        .unwrap();
+        assert_eq!(current, sample(version));
+    }
+    let mut old = sample(5022);
+    upgrade(&mut old, RecordKind::Chunk, target, version_of, || None).unwrap();
+    assert_eq!(old, sample(5022));
+    assert!(upgrade(&mut old, RecordKind::Chunk, 5142, version_of, || panic!()).is_err());
+    assert_eq!(old, sample(5022));
+}
+
 pub fn check(protocol: i32, dir: &Path) {
+    let target = crate::baseline_rules::save_target(horizon_world::datafix::CURRENT);
+    assert_eq!(target, if protocol == 777 { 5023 } else { 5141 });
+    check_upgrade(target);
     let temp = dir.join(format!("region-test-{}", std::process::id()));
     fs::create_dir(&temp).unwrap();
     let file = temp.join("r.-1.0.mca");
@@ -22,10 +103,7 @@ pub fn check(protocol: i32, dir: &Path) {
         tag: Tag::compound([
             ("xPos", Tag::Int(x)),
             ("zPos", Tag::Int(pos.z)),
-            (
-                "DataVersion",
-                Tag::Int(if protocol == 777 { 5023 } else { 5141 }),
-            ),
+            ("DataVersion", Tag::Int(target)),
             (key.as_str(), Tag::Int(value)),
             (other, Tag::Int(91)),
             (
@@ -53,7 +131,11 @@ pub fn check(protocol: i32, dir: &Path) {
         if i == 0 {
             writer.write(neighbor, &encode(&adjacent)).unwrap();
         }
-        let original = sample(pos.x, -7);
+        let mut original = sample(pos.x, -7);
+        let Tag::Compound(fields) = &mut original.tag else {
+            panic!()
+        };
+        fields.insert("DataVersion".into(), Tag::Int(5022));
         writer.write(pos, &encode(&original)).unwrap();
         writer.sync().unwrap();
         drop(writer);
@@ -62,6 +144,10 @@ pub fn check(protocol: i32, dir: &Path) {
         assert_eq!(root, original);
         drop(reader);
         transform_chunk_read(&mut root.tag);
+        upgrade(&mut root.tag, RecordKind::Chunk, target, version_of, || {
+            Some(("minecraft:overworld", None))
+        })
+        .unwrap();
         assert_eq!(root.tag.get("value"), Some(&Tag::Long(-7)));
         assert_eq!(root.tag.get(other), Some(&Tag::Int(91)));
         let opaque = root.tag.get("mod:opaque").unwrap() as *const Tag;
