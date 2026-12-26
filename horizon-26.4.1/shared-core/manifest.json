@@ -3,8 +3,8 @@
     "area": "world_simulation",
     "path": "crates/horizon-world/src/food.rs",
     "shared": "world_simulation.rs",
-    "sha256": "e6da04c6f8a2e803e3b4a802726a14d5d2eb15b708189d09b6c52c2f79d6f515",
-    "content_sha256": "bfce31a45f9b155a9994116622a468652686843156d0f57a7323ee383ffc46f2"
+    "sha256": "f73e1534423e69fce5fed6405a6f7600166b301d46309e0f62c76ace4318206c",
+    "content_sha256": "0de6a4781dc86d2ad4bbd042168c8dc8782e15bb78be34c4e0baea4f4752f5c5"
   },
   {
     "area": "network_state_machine",

@@ -293,11 +293,11 @@ mod tests {
             self.calls.push("natural_regeneration");
             Ok(self.natural_regeneration)
         }
-        fn is_hurt(&mut self, _: &mut FoodData) -> Result<bool, Infallible> {
+        fn can_heal_naturally(&mut self, _: &mut FoodData) -> Result<bool, Infallible> {
             self.calls.push("is_hurt");
             Ok(self.hurt)
         }
-        fn heal(&mut self, _: &mut FoodData, amount: f32) -> Result<(), Infallible> {
+        fn heal_naturally(&mut self, _: &mut FoodData, amount: f32) -> Result<(), Infallible> {
             self.calls.push("heal");
             self.healed.push(amount);
             Ok(())
