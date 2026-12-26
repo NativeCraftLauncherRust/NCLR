@@ -35,26 +35,34 @@ impl Logic {
             (value.fract() == 0.).then_some(value)
         }))
     }
-    pub fn clock(bytes: &[u8]) -> Result<Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, String> {
+    pub fn clock(bytes: &[u8]) -> Result<(Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, bool), String> {
         let mut names = vec!["clock_step".into()];
         for part in Parser::new(0).parse_all(bytes) {
             if let Payload::ExportSection(exports) = part.map_err(|e| e.to_string())? {
                 for export in exports {
-                    if export.map_err(|e| e.to_string())?.name == "level_flags" {
-                        names.push("level_flags".into());
+                    let name = export.map_err(|e| e.to_string())?.name;
+                    if matches!(name, "level_flags" | "weather_step") {
+                        names.push(name.into());
                     }
                 }
             }
         }
         let module = Self::load(bytes, &names)?;
-        Ok(Box::new(move |mut args| {
-            if args[4] == 1. {
+        let weather = names.iter().any(|n| n == "weather_step");
+        if weather && !names.iter().any(|n| n == "level_flags") {
+            return Err("weather requires level flags".into());
+        }
+        Ok((Box::new(move |mut args| {
+            if args[4] == 2. {
+                args[4] = 0.;
+                module.checked("weather_step", args, 0., 1.)
+            } else if args[4] == 1. {
                 args[4] = 0.;
                 module.checked("level_flags", args, 0., 3.)
             } else {
                 module.checked("clock_step", args, f64::MIN, f64::MAX)
             }
-        }))
+        }), weather))
     }
     pub fn load(bytes: &[u8], names: &[String]) -> Result<Self, String> {
         if bytes.len() > 65536 || names.is_empty() || names.len() > 6 {

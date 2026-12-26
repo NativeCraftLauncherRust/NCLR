@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -102,6 +103,12 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
                     with ZipFile(src) as archive, ZipFile(dst, "w") as out:
                         for name in archive.namelist():
                             data = archive.read(name)
+                            if name == "clock.wasm" and b"weather_step" in data:
+                                # Signed revision two changes precipitation speed in the guest.
+                                for sign in (1, -1):
+                                    before = struct.pack("<f", sign * .01)
+                                    assert data.count(before) == 1
+                                    data = data.replace(before, struct.pack("<f", sign * .025))
                             if name == "ingress.wasm":
                                 # Deliberately reverse the guest comparison in revision two.
                                 # A native-only implementation would select the smaller budget.
@@ -144,6 +151,18 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
                     pack = engine["package"](core, ingress_wasm=altered,
                         ingress=dict(overdue_ms=50, frame_us=1000, catchup_us=4000))
                     (folder / "runtime-v12.nclr").write_bytes(pack)
+                from io import BytesIO
+                weather = engine["package"](core, clock=True, weather=True)
+                for case, op in (("trap", 0), ("invalid", 0x92)):
+                    folder = root / "fallback" / core / ("weather-" + case)
+                    folder.mkdir(parents=True)
+                    with ZipFile(BytesIO(weather)) as src, ZipFile(folder/"runtime-v12.nclr", "w") as dst:
+                        for name in src.namelist():
+                            data = src.read(name)
+                            if name == "clock.wasm":
+                                assert data.endswith(bytes([0x96, 0xbb, 11]))
+                                data = data[:-3] + bytes([op, 0xbb, 11])
+                            dst.writestr(name, data)
             plan = root/"verified-contracts.json"
             plan.write_text(json.dumps(contracts))
             subprocess.run([sys.executable,here/"test-wire.py",sys.argv[4],fixtures],

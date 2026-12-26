@@ -31,7 +31,7 @@ def logic():
             + section(10, vec(body)))
 
 
-def clock_program():
+def clock_program(weather=False):
     # clock_step(partial_tick, delta, rate, reserved, reserved) -> f64
     # local.get 0; local.get 1; local.get 2; f64.mul; f64.add
     def vec(data):
@@ -45,10 +45,20 @@ def clock_program():
     import struct
     flags = (bytes([0, 68]) + struct.pack("<d", 1.) + bytes([32,0,0xa1,32,1,0xa2,68])
              + struct.pack("<d", 2.) + bytes([0xa0,11]))
+    hooks = [(b"clock_step", code), (b"level_flags", flags)]
+    if weather:
+        # Round the addition as f32, exactly like Weather::tick_levels.
+        def f32(value):
+            return bytes([0x43]) + struct.pack("<f", value)
+        step = (bytes([0, 32,0,0xb6]) + f32(0.01) + f32(-0.01)
+                + bytes([32,1,0xaa,0x1b,0x92]) + f32(0) + bytes([0x97])
+                + f32(1) + bytes([0x96,0xbb,11]))
+        hooks.append((b"weather_step", step))
+    count = len(hooks)
     return (bytes.fromhex("0061736d01000000") + section(1, bytes([96,5]+[124]*5+[1,124]))
-            + section(3, bytes(2), 2)
-            + section(7, vec(b"clock_step")+bytes(2)+vec(b"level_flags")+bytes([0,1]), 2)
-            + section(10, vec(code)+vec(flags), 2))
+            + section(3, bytes(count), count)
+            + section(7, b"".join(vec(name)+bytes([0,i]) for i,(name,_) in enumerate(hooks)), count)
+            + section(10, b"".join(vec(body) for _,body in hooks), count))
 
 
 def ingress_program():
@@ -101,7 +111,7 @@ def pacing_program(streaks=(30, 180, 120)):
             + (b"" if streaks is None else b"\0" + vec(vec(b"nclr.streak.v1") + bytes(streaks))))
 
 
-def package(core, *, nbt_transforms=None, pacing=False, streaks=(30, 180, 120), clock=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None, ingress_wasm=None):
+def package(core, *, nbt_transforms=None, pacing=False, streaks=(30, 180, 120), clock=False, weather=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None, ingress_wasm=None):
     profile = (HERE/"website/download/engines"/(core+".json")).read_bytes()
     doc = json.loads(profile)
     data = {"schema":12, "core":core, "protocol":doc["protocol"], "mod_abi":1,
@@ -126,8 +136,10 @@ def package(core, *, nbt_transforms=None, pacing=False, streaks=(30, 180, 120), 
             entries.append(("ingress.wasm", ingress_wasm))
         if pacing:
             entries.append(("pacing.wasm", pacing_program(streaks)))
+        if weather and not clock:
+            raise ValueError("weather requires clock")
         if clock:
-            entries.append(("clock.wasm", clock_program()))
+            entries.append(("clock.wasm", clock_program(weather)))
         if api_wasm is not None:
             entries.append(("api.wasm", api_wasm))
         if food_guest is not None:

@@ -316,6 +316,7 @@ def install_aliases(client, modern):
 
 # Only replace unmodified bridge tails published by the development branch.
 PREVIOUS_BRIDGES = {
+    "1960f91df3b6ab799a7a9d9bd3061c7fc43bf05d1fad95b52c8222927abfef3d",
     "2124d200622f0f645a8b0fdb7946996376b2a6e4220885b2befdde848a36c1cc",
     "7ae827b6331de46b1f011ef682fd5fa04f344b3edd86006502e884bb22bd0c13",  # 94ebb969
     "396785563a4dd21b7ee8289957b9a2c2f70b552c2bf00b0419a8e65345cc0901",  # d4911544
@@ -479,6 +480,25 @@ pub(super) fn restart_inventory(options: &mut super::Options, root: &Path, setti
     runpy.run_path(str(HERE / "install-session-overlay.py"))["install"](client)
 
 
+def install_weather(client):
+    path = client / "game/world/levels.rs"
+    src = path.read_text(encoding="utf8")
+    old = "            self.world.weather.tick_levels();"
+    new = """            let weather = &mut self.world.weather;
+            if let Some((rain, thunder)) = horizon_client::hunger::baseline_rules::weather_levels(
+                weather.rain_level.1, weather.raining, weather.thunder_level.1, weather.thundering,
+            ) {
+                weather.rain_level = (weather.rain_level.1, rain);
+                weather.thunder_level = (weather.thunder_level.1, thunder);
+            } else {
+                weather.tick_levels();
+            }"""
+    if new not in src:
+        if src.count(old) != 1:
+            raise ValueError("review local weather step")
+        path.write_bytes(src.replace(old, new).encode())
+
+
 def install(root, core):
     assert core in ("26.3", "26.4.1")
     modern = core == "26.4.1"
@@ -533,6 +553,7 @@ def install(root, core):
     runpy.run_path(str(HERE / "install-environment.py"))["install"](client, modern)
     install_aliases(client, modern)
     install_registry(client, modern)
+    install_weather(client)
     if modern:
         install_login(client)
         install_restart(client)

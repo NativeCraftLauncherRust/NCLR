@@ -299,3 +299,25 @@ for core in ("26.3", "26.4.1"):
             continue
         raise AssertionError("accepted an unbounded or incorrectly named ingress module")
 print("PASS both budget-only and WASM ingress packages and four invalid combinations")
+
+for core in ("26.3", "26.4.1"):
+    for enabled in (False, True):
+        data = release["package"](core, clock=True, weather=enabled)
+        assert inspect(data) == 12
+        with ZipFile(io.BytesIO(data)) as archive:
+            module = archive.read("clock.wasm")
+            assert api["clock_weather"](module) is enabled
+            if enabled:
+                try:
+                    api["clock_weather"](module.replace(b"weather_step", b"weather_badx"))
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("accepted an unknown clock hook")
+    try:
+        release["package"](core, weather=True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("weather requires a clock")
+print("PASS old clock, weather extension and missing or unknown hooks on both versions")

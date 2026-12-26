@@ -348,3 +348,18 @@ Run `python test-release-cli.py FIXTURES CANDIDATES --pulley FOOD_WASM` with
 a prepared HORIZON_DIR to test signed delta replacement, failed restart,
 rollback and invalid decisions with disposable signing keys. This runs a
 desktop harness with simulated game entry.
+
+### Local weather transitions
+
+Host ABI 21 accepts the optional `weather-wasm-v1` feature with
+`clock-wasm-v1`. The clock module exports `weather_step` alongside
+`clock_step` and `level_flags`. Its five f64 inputs are the current
+strength, the target (0 or 1), the channel (0 rain, 1 thunder), and two
+reserved zeros. The result must be finite and in [0, 1]. Both channels
+commit together. If either fails or the hook is absent, the host performs
+the original weather tick. The game retains the previous levels for
+interpolation and owns weather timers, random events and frozen ticks.
+
+The candidate builder includes this hook. The offline signed-update test
+changes the step from 0.01 to 0.025 and checks both rollback and restart
+failure. This is desktop evidence only.

@@ -93,6 +93,13 @@ fn main() {
                 baseline_rules::clear();
                 assert!(baseline_rules::ingress_turn(Duration::ZERO, 1, true).is_none());
             }
+            for case in ["weather-trap", "weather-invalid"] {
+                let path = std::path::Path::new(&root).join(version).join(case).join("runtime-v12.nclr");
+                install(wire, &path).unwrap();
+                assert_eq!(baseline_rules::weather_levels(0., false, 0.5, true), None);
+                assert_eq!(baseline_rules::clock_step(0., 1, 1.), Some(1.));
+                baseline_rules::clear();
+            }
         }
         println!("PASS ingress trap, oversized decision, native fallback and isolation");
     }
@@ -150,7 +157,7 @@ fn main() {
         let dir = std::path::PathBuf::from(dir);
         for (name, expected) in [("v1", None), ("override", Some(1.)), ("invalid", None)] {
             let bytes = std::fs::read(dir.join(format!("clock-{name}.wasm"))).unwrap();
-            let call = pack_logic::Logic::clock(&bytes).unwrap();
+            let (call, _) = pack_logic::Logic::clock(&bytes).unwrap();
             assert_eq!(call([0., 1., 0., 0., 1.]), expected);
             assert_eq!(call([0.5, 3., 2., 0., 0.]), Some(6.5));
         }

@@ -203,6 +203,15 @@ pub fn check_catalog_launches(plan: &Path) {
         let wrong = if wire == 777 { 779 } else { 777 };
         assert_eq!(RUN_BASELINE_verified(p,p,p,wrong,json.as_ptr()),4);
         assert_eq!(RUN_BASELINE_catalog(p,wire,json.as_ptr()),0);
+        let mut changed = contract.clone();
+        let features = changed["requires"].as_array_mut().unwrap();
+        if features.iter().any(|v| v == "weather-wasm-v1") {
+            features.retain(|v| v != "weather-wasm-v1");
+        } else {
+            features.push("weather-wasm-v1".into());
+        }
+        let bad = CString::new(changed.to_string()).unwrap();
+        assert_ne!(RUN_BASELINE_catalog(p,wire,bad.as_ptr()),0);
         assert_eq!(RUN_BASELINE_verified(p,p,p,wire,json.as_ptr()),17);
         assert_eq!(baseline_rules::network_session().0,0);
         assert!(crate::dynamic_api::bind("ext_protocol@1.0").is_none());
@@ -218,6 +227,13 @@ pub fn check_catalog_launches(plan: &Path) {
         let wire = contract["protocol"].as_i64().unwrap() as i32;
         let metadata = contract.to_string();
         let age = if (2..4).contains(&i) { 51 } else { 50 };
+        let weather = || baseline_rules::weather_levels(0.1, true, 0.9, false);
+        let before = weather();
+        let expected_weather = contract["requires"].as_array().unwrap().iter()
+            .any(|v| v == "weather-wasm-v1").then(|| {
+                let speed = if age == 51 { 0.025_f32 } else { 0.01_f32 };
+                (0.1 + speed, 0.9 - speed)
+            });
         let fresh_budget = || baseline_rules::ingress_turn(std::time::Duration::ZERO, 8, true).unwrap().1;
         let inverted = age == 51 && contract["requires"].as_array().unwrap().iter()
             .any(|feature| feature == "ingress-wasm-v1");
@@ -227,10 +243,12 @@ pub fn check_catalog_launches(plan: &Path) {
             let stage = || ParkedPack::stage(path.as_ptr(), wire, metadata.as_bytes()).unwrap();
             {
                 let _failed = stage();
+                assert_eq!(weather(), expected_weather);
                 assert_eq!(fresh_budget(), expected);
                 assert_eq!(baseline_rules::network_session().1, wire);
                 assert_eq!(old(0.,0.,0.,0.,0.), 0.);
             }
+            assert_eq!(weather(), before);
             assert_eq!(baseline_rules::network_session().1, prior_wire);
             assert_eq!(fresh_budget(), prior_budget);
             assert_eq!(baseline_rules::ingress_budget().unwrap().0.as_millis(), prior_age);
@@ -241,6 +259,11 @@ pub fn check_catalog_launches(plan: &Path) {
             assert_eq!(RUN_BASELINE_load(path.as_ptr(),wire,false,Some(metadata.as_bytes())),0);
         }
         assert_eq!(baseline_rules::network_session().1, wire);
+        assert_eq!(weather(), expected_weather);
+        if expected_weather.is_some() {
+            assert_eq!(baseline_rules::weather_levels(0., false, 1., true), Some((0., 1.)));
+            println!("PASS signed weather step {wire} revision age {age}");
+        }
         assert_eq!(baseline_rules::ingress_budget().unwrap().0.as_millis(), age);
         let api = crate::dynamic_api::bind("ext_protocol@1.0").unwrap();
         assert_eq!(api(0.,0.,0.,0.,0.), f64::from(wire));

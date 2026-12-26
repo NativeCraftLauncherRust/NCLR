@@ -533,6 +533,17 @@ def validate(data):
     return doc["schema"]
 
 
+def clock_weather(clock):
+    for names in (["clock_step", "level_flags", "weather_step"], ["clock_step", "level_flags"]):
+        try:
+            logic_abi(clock, names)
+            return "weather_step" in names
+        except ValueError:
+            pass
+    logic_abi(clock, ["clock_step"])
+    return False
+
+
 def baseline(z):
     extended = "api.wasm" in z.namelist()
     expected = ["logic.wasm","nclr-engine.json"] + (["api.wasm"] if extended else [])
@@ -545,10 +556,7 @@ def baseline(z):
     if "clock.wasm" in z.namelist():
         expected.append("clock.wasm")
         clock = z.read("clock.wasm")
-        try:
-            logic_abi(clock, ["clock_step", "level_flags"])
-        except ValueError:
-            logic_abi(clock, ["clock_step"])
+        clock_weather(clock)
     has_food = "food_guest.wasm" in z.namelist()
     if has_food:
         expected.append("food_guest.wasm")
@@ -663,6 +671,8 @@ if __name__ == "__main__":
         with ZipFile(io.BytesIO(raw)) as z:
             info = {"core":baseline(z),"abi":abi}
             features = []
+            if "clock.wasm" in z.namelist() and clock_weather(z.read("clock.wasm")):
+                features.append("weather-wasm-v1")
             for entry, feature in (("food_guest.wasm","food-wasm-v1"), ("clock.wasm","clock-wasm-v1"), ("pacing.wasm","frame-pacing-v1"), ("ingress.wasm","ingress-wasm-v1")):
                 if entry in z.namelist():
                     features.append(feature)

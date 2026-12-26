@@ -190,6 +190,18 @@ pub fn level_flags(running: bool, still: bool) -> Option<(bool, bool)> {
     Some((!running && bits as u8 & 1 != 0, bits as u8 & 2 != 0))
 }
 
+// Both samples use the same admitted guest and the same input tick. The
+// caller commits neither channel if a trap or invalid result occurs.
+pub fn weather_levels(rain: f32, raining: bool, thunder: f32, thundering: bool) -> Option<(f32, f32)> {
+    let slot = ACTIVE.read().ok()?;
+    let call = slot.as_ref()?.4.as_ref()?;
+    let step = |level: f32, rising: bool, channel: f64| {
+        let next = call([level.into(), rising as u8 as f64, channel, 0., 2.])?;
+        (0.0..=1.0).contains(&next).then_some(next as f32)
+    };
+    Some((step(rain, raining, 0.)?, step(thunder, thundering, 1.)?))
+}
+
 pub fn clock_step(partial: f32, delta: i64, rate: f32) -> Option<f64> {
     let slot = ACTIVE.read().ok()?;
     let call = slot.as_ref()?.4.as_ref()?;
@@ -246,7 +258,7 @@ pub fn install<F>(
     register: impl FnOnce(Vec<(String, u16, u16, String)>, &[u8]) -> Result<(), String>,
     dispatch: Dispatch,
     load_food: impl FnOnce(&[u8]) -> Result<Food, String>,
-    load_clock: impl FnOnce(&[u8]) -> Result<Clock, String>,
+    load_clock: impl FnOnce(&[u8]) -> Result<(Clock, bool), String>,
     load_pacing: impl FnOnce(&[u8]) -> Result<horizon_client_render::pack_pacing::Policy, String>,
     load_ingress: impl FnOnce(&[u8]) -> Result<Clock, String>,
 ) -> Result<(), String>
@@ -265,7 +277,7 @@ pub fn install_selected<F>(
     register: impl FnOnce(Vec<(String, u16, u16, String)>, &[u8]) -> Result<(), String>,
     dispatch: Dispatch,
     load_food: impl FnOnce(&[u8]) -> Result<Food, String>,
-    load_clock: impl FnOnce(&[u8]) -> Result<Clock, String>,
+    load_clock: impl FnOnce(&[u8]) -> Result<(Clock, bool), String>,
     load_pacing: impl FnOnce(&[u8]) -> Result<horizon_client_render::pack_pacing::Policy, String>,
     load_ingress: impl FnOnce(&[u8]) -> Result<Clock, String>,
 ) -> Result<(), String>
@@ -299,14 +311,14 @@ struct CatalogContract {
 // Keep this in sync with inspect-pack.py --identity. Compare sets, including
 // cardinality, so a duplicate cannot stand in for a missing declaration.
 fn verify_catalog(bytes: &[u8], manifest: &[u8], rules: &Rules, food: bool, clock: bool,
-                  pacing: bool, ingress_hook: bool) -> Result<(), String> {
+                  pacing: bool, ingress_hook: bool, weather: bool) -> Result<(), String> {
     let catalog: CatalogContract = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let fields: serde_json::Value = serde_json::from_slice(manifest).map_err(|e| e.to_string())?;
     let mut features = vec!["engine-rules-v12", "regeneration-wasm-v1"];
     for (present, feature) in [
         (rules.schema >= 13, "numeric-api-v1"),
         (rules.schema >= 14, "text-api-v1"),
-        (ingress_hook, "ingress-wasm-v1"), (food, "food-wasm-v1"), (clock, "clock-wasm-v1"), (pacing, "frame-pacing-v1"),
+        (weather, "weather-wasm-v1"), (ingress_hook, "ingress-wasm-v1"), (food, "food-wasm-v1"), (clock, "clock-wasm-v1"), (pacing, "frame-pacing-v1"),
         (fields.get("aliases").is_some(), "registry-aliases-v1"),
         (fields.get("ingress").is_some(), "chunk-ingress-v1"),
         (fields.get("nbt_transforms").is_some(), "session-nbt-v1"),
@@ -333,7 +345,7 @@ pub fn load_selected<F>(
     register: impl FnOnce(Vec<(String, u16, u16, String)>, &[u8]) -> Result<(), String>,
     dispatch: Dispatch,
     load_food: impl FnOnce(&[u8]) -> Result<Food, String>,
-    load_clock: impl FnOnce(&[u8]) -> Result<Clock, String>,
+    load_clock: impl FnOnce(&[u8]) -> Result<(Clock, bool), String>,
     load_pacing: impl FnOnce(&[u8]) -> Result<horizon_client_render::pack_pacing::Policy, String>,
     load_ingress: impl FnOnce(&[u8]) -> Result<Clock, String>,
     preflight: bool,
@@ -397,9 +409,6 @@ where
     };
     let manifest = read("nclr-engine.json")?;
     let mut rules: Rules = serde_json::from_slice(&manifest).map_err(|e| e.to_string())?;
-    if let Some(metadata) = metadata {
-        verify_catalog(metadata, &manifest, &rules, has_food, has_clock, has_pacing, has_ingress)?;
-    }
     pack_nbt::validate_session(&rules.nbt_transforms)?;
     let expected = match selected {
         777 => (
@@ -442,7 +451,13 @@ where
         rules.ingress_hook = Some(load_ingress(&read("ingress.wasm")?)?);
     }
     let food = if has_food { Some(load_food(&read("food_guest.wasm")?)?) } else { None };
-    let clock = if has_clock { Some(load_clock(&read("clock.wasm")?)?) } else { None };
+    let (clock, weather) = if has_clock {
+        let (call, weather) = load_clock(&read("clock.wasm")?)?;
+        (Some(call), weather)
+    } else { (None, false) };
+    if let Some(metadata) = metadata {
+        verify_catalog(metadata, &manifest, &rules, has_food, has_clock, has_pacing, has_ingress, weather)?;
+    }
     let pacing = if has_pacing { Some(load_pacing(&read("pacing.wasm")?)?) } else { None };
     let schedule = load(&read("logic.wasm")?)?;
     if preflight {

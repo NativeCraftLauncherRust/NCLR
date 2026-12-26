@@ -131,7 +131,10 @@ fn stage_session_components(dir: &std::path::Path, protocol: i32) {
     assert_eq!(api(0.,0.,0.,0.,0.), f64::from(protocol));
     let logic = Logic::load(&read("logic.wasm"), &["regeneration".into()]).unwrap();
     assert_eq!(logic.checked("regeneration", [3.,20.,20.,10.,0.], 0., 3.), Some(3.));
-    let clock = Logic::clock(&read("clock.wasm")).unwrap();
+    let (clock, weather) = Logic::clock(&read("clock.wasm")).unwrap();
+    if weather {
+        assert_eq!(clock([0., 1., 0., 0., 2.]), Some(f64::from(0.01_f32)));
+    }
     assert!(clock([0.,1.,1.,1.,0.]).is_some());
     if dir.join("ingress.wasm").exists() {
         let ingress = Logic::ingress(&read("ingress.wasm")).unwrap();
