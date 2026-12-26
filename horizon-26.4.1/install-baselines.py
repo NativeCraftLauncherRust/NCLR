@@ -109,7 +109,10 @@ pub extern "C" fn RUN_BASELINE(resources: *const c_char, home: *const c_char, pa
     let result = baseline_rules::install(path, |bytes| {
         let module = horizon_mod_wasm::pack_logic::Logic::load(bytes, &["regeneration".into()])?;
         Ok(move |args| module.call("regeneration", args, 3.0))
-    }, horizon_mod_wasm::dynamic_api::install, horizon_mod_wasm::dynamic_api::dispatch);
+    }, horizon_mod_wasm::dynamic_api::install, horizon_mod_wasm::dynamic_api::dispatch, |bytes| {
+        let guest = horizon_mod_wasm::pack_logic::food_host::FoodModule::load(bytes)?;
+        Ok(Box::new(move |input, queries| guest.step(input, queries)))
+    });
     if let Err(e) = result {
         eprintln!("NCLR engine pack refused: {e}");
         return 4;

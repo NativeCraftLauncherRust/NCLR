@@ -8,7 +8,44 @@ mod runtime {
     }
 }
 
+extern crate self as horizon_protocol;
+pub const PROTOCOL_VERSION: i32 = 779;
+#[path = "../baseline_rules.rs"]
+mod baseline_rules;
+#[path = "../pack_logic.rs"]
+mod pack_logic;
+
+fn install(path: &std::path::Path) -> Result<(), String> {
+    baseline_rules::install(
+        path,
+        |bytes| {
+            let logic = pack_logic::Logic::load(bytes, &["regeneration".into()])?;
+            Ok(move |args| logic.call("regeneration", args, 3.))
+        },
+        |_, _| Err("unexpected extension".into()),
+        |_, args| args[0],
+        |bytes| {
+            let guest = food_host::FoodModule::load(bytes)?;
+            Ok(Box::new(move |input, queries| guest.step(input, queries)))
+        },
+    )
+}
+
 fn main() {
+    if let Some(dir) = std::env::args_os().nth(2) {
+        let dir = std::path::PathBuf::from(dir);
+        let step = || baseline_rules::food_step((20, 5., 6., 0, 20, 18), 2);
+        assert!(install(&dir.join("wrong.nclr")).is_err());
+        for name in ["new.nclr", "old.nclr", "new.nclr"] {
+            install(&dir.join(name)).unwrap();
+            assert!(install(&dir.join("old.nclr")).is_err());
+            assert_eq!(step(), (name == "new.nclr").then_some((20, 4., 2., 0, 0.)));
+            baseline_rules::clear();
+            assert_eq!(step(), None);
+        }
+        println!("PASS baseline reload and isolation");
+    }
+
     let bytes = std::fs::read(std::env::args_os().nth(1).expect("guest wasm path")).unwrap();
     let module = food_host::FoodModule::load(&bytes).unwrap();
     let mut snapshot = (20, 6., 0., 0, 20, 18);

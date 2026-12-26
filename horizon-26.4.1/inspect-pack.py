@@ -511,9 +511,15 @@ def validate(data):
 def baseline(z):
     extended = "api.wasm" in z.namelist()
     expected = ["logic.wasm","nclr-engine.json"] + (["api.wasm"] if extended else [])
+    has_food = "food_guest.wasm" in z.namelist()
+    if has_food:
+        expected.append("food_guest.wasm")
     require(sorted(z.namelist()) == sorted(expected), "unexpected engine files")
     require(all(i.file_size <= 65536 and i.compress_type == 0 for i in z.infolist()), "engine size")
     doc = json.loads(z.read("nclr-engine.json"), object_pairs_hook=unique)
+    if has_food:
+        require(doc.get("core") == "26.4.1", "unsupported food core")
+        logic_abi(z.read("food_guest.wasm"), FOOD_TYPES, food=True)
     if extended:
         rows = doc.pop("apis", None)
         require(type(rows) is list and 1 <= len(rows) <= 11, "API count")

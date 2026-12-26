@@ -20,13 +20,20 @@ struct Rules {
 
 type Schedule = Box<dyn Fn([f64; 5]) -> f64 + Send + Sync>;
 type Dispatch = fn(&str, [f64; 5]) -> f64;
-static ACTIVE: RwLock<Option<(Rules, Schedule, Dispatch)>> = RwLock::new(None);
+pub type Food = Box<dyn Fn((i32,f32,f32,i32,i32,i32), (i32,i32,i32,f32)) -> Option<(i32,f32,f32,i32,f32)> + Send + Sync>;
+pub(crate) fn food_step(input:(i32,f32,f32,i32,i32,i32), mode:i32) -> Option<(i32,f32,f32,i32,f32)> {
+    let slot = ACTIVE.read().ok()?;
+    let call = slot.as_ref()?.3.as_ref()?;
+    call(input, (mode,0,0,0.0))
+}
+static ACTIVE: RwLock<Option<(Rules, Schedule, Dispatch, Option<Food>)>> = RwLock::new(None);
 
 pub fn install<F>(
     path: &std::path::Path,
     load: impl FnOnce(&[u8]) -> Result<F, String>,
     register: impl FnOnce(Vec<(String, u16, u16, String)>, &[u8]) -> Result<(), String>,
     dispatch: Dispatch,
+    load_food: impl FnOnce(&[u8]) -> Result<Food, String>,
 ) -> Result<(), String>
 where
     F: Fn([f64; 5]) -> f64 + Send + Sync + 'static,
@@ -37,7 +44,9 @@ where
     // caches and old release objects so existing installations can recover.
     let typed = path.ends_with("runtime-v14.nclr");
     let extended = typed || path.ends_with("runtime-v13.nclr") || path.ends_with("runtime-v13.hmod");
-    if archive.len() != if extended { 3 } else { 2 } {
+    let has_food = archive.by_name("food_guest.wasm").is_ok();
+    if (has_food && horizon_protocol::PROTOCOL_VERSION != 779)
+        || archive.len() != 2 + usize::from(extended) + usize::from(has_food) {
         return Err("unexpected engine files".into());
     }
     let mut read = |name: &str| -> Result<Vec<u8>, String> {
@@ -89,6 +98,7 @@ where
     {
         return Err("wrong engine or invalid schedule".into());
     }
+    let food = if has_food { Some(load_food(&read("food_guest.wasm")?)?) } else { None };
     let schedule = load(&read("logic.wasm")?)?;
     let mut slot = ACTIVE.write().map_err(|_| "engine schedule unavailable")?;
     if slot.is_some() {
@@ -97,7 +107,7 @@ where
     if extended {
         register(rules.apis.clone(), &read("api.wasm")?)?;
     }
-    *slot = Some((rules, Box::new(schedule), dispatch));
+    *slot = Some((rules, Box::new(schedule), dispatch, food));
     Ok(())
 }
 
@@ -111,7 +121,7 @@ pub(super) fn event(name: &str, amount: f32, tick: i32, food: i32, saturation: f
     let Ok(slot) = ACTIVE.read() else {
         return amount;
     };
-    let Some((r, _, dispatch)) = slot.as_ref() else {
+    let Some((r, _, dispatch, _)) = slot.as_ref() else {
         return amount;
     };
     if r.schema < 13 {
@@ -131,7 +141,7 @@ pub(super) fn event(name: &str, amount: f32, tick: i32, food: i32, saturation: f
 
 pub(crate) fn observe(name: &str, data: [i32; 3]) {
     if let Ok(slot) = ACTIVE.read() {
-        if let Some((r, _, dispatch)) = slot.as_ref() {
+        if let Some((r, _, dispatch, _)) = slot.as_ref() {
             if r.schema == 14 {
                 dispatch(
                     name,
@@ -152,7 +162,7 @@ pub(super) fn due(tick: i32, heal: i32, food: i32) -> u8 {
     let Ok(slot) = ACTIVE.read() else {
         return regeneration::due(tick, heal, food, None);
     };
-    let Some((r, schedule, _)) = slot.as_ref() else {
+    let Some((r, schedule, _, _)) = slot.as_ref() else {
         return regeneration::due(tick, heal, food, None);
     };
     regeneration::due(tick, heal, food, Some((r.heal_ticks, r.food_ticks, &**schedule)))

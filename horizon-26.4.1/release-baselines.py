@@ -31,18 +31,27 @@ def logic():
             + section(10, vec(body)))
 
 
-def package(core):
+def package(core, *, food_guest=None):
     profile = (HERE/"website/download/engines"/(core+".json")).read_bytes()
     doc = json.loads(profile)
     data = {"schema":12, "core":core, "protocol":doc["protocol"], "mod_abi":1,
             "profile_sha256":hashlib.sha256(profile).hexdigest(), "heal_ticks":20, "food_ticks":10}
     buf = io.BytesIO()
     with ZipFile(buf, "w") as archive:
-        for name, content in [("nclr-engine.json",json.dumps(data, sort_keys=True).encode()),("logic.wasm",logic())]:
+        entries = [("nclr-engine.json",json.dumps(data, sort_keys=True).encode()),("logic.wasm",logic())]
+        if food_guest is not None:
+            if core != "26.4.1":
+                raise ValueError("unsupported food core")
+            entries.append(("food_guest.wasm", food_guest))
+        for name, content in entries:
             entry = ZipInfo(name)
             entry.create_system = 0
             archive.writestr(entry,content)
-    return buf.getvalue()
+    raw = buf.getvalue()
+    if food_guest is not None:
+        import runpy
+        runpy.run_path(str(HERE / "inspect-pack.py"))["inspect"](raw)
+    return raw
 
 
 if __name__ == "__main__":

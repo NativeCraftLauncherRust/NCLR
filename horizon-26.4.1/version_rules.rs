@@ -363,14 +363,18 @@ pub type FoodOutput = (i32, f32, f32, i32, f32);
 // Only non-regenerating ticks with no possible starvation callback.
 // Commit all fields together. Otherwise let the native tick run once.
 pub(crate) fn food_decay(data: &mut horizon_world::food::FoodData, mode: i32) -> bool {
-    let Some(call) = ACTIVE.get().and_then(|p| p.food.as_ref()) else { return false };
+
     if data.food < 2 || data.food > 20 || !(4.0..=40.0).contains(&data.exhaustion)
         || data.exhaustion == 4.0 || !(0.0..=20.0).contains(&data.saturation) {
         return false;
     }
     let input = (data.food, data.saturation, data.exhaustion, data.timer,
         data.rules.saturated_regen_min_food, data.rules.natural_regen_min_food);
-    let Some((food, sat, ex, 0, 0.0)) = call(input, (mode, 0, 0, 0.0)) else { return false };
+    let result = match ACTIVE.get() {
+        Some(profile) => profile.food.as_ref().and_then(|call| call(input, (mode, 0, 0, 0.0))),
+        None => crate::hunger::baseline_rules::food_step(input, mode),
+    };
+    let Some((food, sat, ex, 0, 0.0)) = result else { return false };
     if !(1..=data.food).contains(&food) || !(0.0..=data.saturation).contains(&sat)
         || !(0.0..data.exhaustion).contains(&ex) {
         return false;
