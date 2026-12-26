@@ -307,3 +307,15 @@ ABI 14 延用 ABI 13 的 apis 数组，保留 1–6 个数值导出，另加 1�
 依赖 ABI 14 的客户端需要首次更新宿主。包可增加已支持的操作绑定和数值 WASM 实现。新的原生回调、文本操作类型和协议布局仍需宿主支持。
 
 - 原生核心准备阶段安装共享的 `food_storage.rs`，统一玩家食物字段和 `horizon:food_rules` Compound 的读写。该实现仍编译进原生核心，不能通过下载 .nclr 独立替换。完整注册表构建和世界、区块 NBT 存档仍未迁移。
+
+### Frame generation timing in downloadable packs
+
+With `pacing=True`, `release-baselines.py` accepts `streaks=(30, 180, 120)` in
+reduce, improve, native order. Each value counts consecutive frames in the same
+trend. The optional `nclr.streak.v1` custom section of `pacing.wasm` contains
+exactly three unsigned bytes in that order, each from 5 through 240. Duplicate
+sections and invalid bounds fail admission. Use `streaks=None` to reproduce the
+old module. An absent section uses the original timings. Older hosts ignore the
+section and retain those timings. The host still requires GPU timing before
+returning to native presentation. Run `python test-version-packs.py` and
+`python test-shared-core.py` for package validation and renderer behavior.

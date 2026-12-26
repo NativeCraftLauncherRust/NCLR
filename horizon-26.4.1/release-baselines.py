@@ -51,8 +51,11 @@ def clock_program():
             + section(10, vec(code)+vec(flags), 2))
 
 
-def pacing_program():
-    """Pure frame trend decision. Preserve the renderer's f32 threshold arithmetic."""
+def pacing_program(streaks=(30, 180, 120)):
+    """Streaks are reduce, improve, native. None reproduces the original module."""
+    if streaks is not None and (len(streaks) != 3 or
+            any(type(n) is not int or not 5 <= n <= 240 for n in streaks)):
+        raise ValueError("invalid frame streaks")
     import struct
     def length(n):
         return bytes([n]) if n < 128 else bytes([128 | (n & 127), n >> 7])
@@ -81,10 +84,11 @@ def pacing_program():
     code = bytes([0]) + choose(flag(1),active,choose(slow,reduce,hold)) + bytes([11])
     return (bytes.fromhex("0061736d01000000") + section(1, bytes([96,5]+[124]*5+[1,124]))
             + section(3, bytes([0])) + section(7, vec(b"frame_trend")+bytes(2))
-            + section(10, vec(code)))
+            + section(10, vec(code))
+            + (b"" if streaks is None else b"\0" + vec(vec(b"nclr.streak.v1") + bytes(streaks))))
 
 
-def package(core, *, nbt_transforms=None, pacing=False, clock=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None):
+def package(core, *, nbt_transforms=None, pacing=False, streaks=(30, 180, 120), clock=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None):
     profile = (HERE/"website/download/engines"/(core+".json")).read_bytes()
     doc = json.loads(profile)
     data = {"schema":12, "core":core, "protocol":doc["protocol"], "mod_abi":1,
@@ -104,7 +108,7 @@ def package(core, *, nbt_transforms=None, pacing=False, clock=False, aliases=Non
     with ZipFile(buf, "w") as archive:
         entries = [("nclr-engine.json",json.dumps(data, sort_keys=True).encode()),("logic.wasm",logic())]
         if pacing:
-            entries.append(("pacing.wasm", pacing_program()))
+            entries.append(("pacing.wasm", pacing_program(streaks)))
         if clock:
             entries.append(("clock.wasm", clock_program()))
         if api_wasm is not None:

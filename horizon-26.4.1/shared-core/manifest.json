@@ -39,7 +39,8 @@
     "path": "crates/horizon-client-render/src/gfx/frame_gen/pacing.rs",
     "shared": "render_pacing.rs",
     "sha256": "412b38b71f50f39725cfa4ed97a214fe7f8b8d16c94ea7b359c30f0c52035353",
-    "content_sha256": "06c683b01c54f6dc1949a9acfd2ccf8becdc650a9f0bc30c4a4199265743240a"
+    "content_sha256": "a9097030bc6fb9c7493104127662e3db33c8939c1cd7a88b73c22b5c85e24544",
+    "previous_sha256": "06c683b01c54f6dc1949a9acfd2ccf8becdc650a9f0bc30c4a4199265743240a"
   },
   {
     "area": "save_nbt",

@@ -126,7 +126,18 @@ fn stage_session_components(dir: &std::path::Path, protocol: i32) {
     assert_eq!(logic.checked("regeneration", [3.,20.,20.,10.,0.], 0., 3.), Some(3.));
     let clock = Logic::clock(&read("clock.wasm")).unwrap();
     assert!(clock([0.,1.,1.,1.,0.]).is_some());
-    let pacing = Logic::pacing(&read("pacing.wasm")).unwrap();
+    let bytes = read("pacing.wasm");
+    let (pacing, frames) = Logic::pacing(&bytes).unwrap();
+    assert_eq!(frames, [30, 180, 120]);
+    let marker = b"nclr.streak.v1";
+    if let Some(i) = bytes.windows(marker.len()).position(|w| w == marker) {
+        let mut changed = bytes.clone();
+        changed[i + marker.len()] = 7;
+        assert_eq!(Logic::pacing(&changed).unwrap().1, [7, 180, 120]);
+        changed[i + marker.len()] = 0;
+        assert!(Logic::pacing(&changed).is_err());
+        assert_eq!(Logic::pacing(&bytes[..i-3]).unwrap().1, [30, 180, 120]);
+    }
     assert!(pacing([3.,1.,16.,20.,22.]).is_some());
     let food = FoodModule::load(&read("food_guest.wasm")).unwrap();
     assert!(food.step((20,5.,0.,0,20,18), (2,1,1,16.)).is_some());

@@ -11,9 +11,22 @@ pub struct Logic {
     hooks: Vec<(String, Hook, std::sync::atomic::AtomicBool)>,
 }
 impl Logic {
-    pub fn pacing(bytes: &[u8]) -> Result<Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, String> {
+    pub fn pacing(bytes: &[u8]) -> Result<(Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, [u8; 3]), String> {
+        // Optional custom section keeps old hosts able to run the same trend export.
+        let mut streaks = None;
+        for part in Parser::new(0).parse_all(bytes) {
+            if let Payload::CustomSection(s) = part.map_err(|e| e.to_string())?
+                && s.name() == "nclr.streak.v1" {
+                if streaks.is_some() || s.data().len() != 3 ||
+                    !s.data().iter().all(|v| (5..=240).contains(v)) {
+                    return Err("invalid frame streak policy".into());
+                }
+                streaks = Some([s.data()[0], s.data()[1], s.data()[2]]);
+            }
+        }
         let module = Self::load(bytes, &["frame_trend".into()])?;
-        Ok(Box::new(move |args| module.checked("frame_trend", args, 0., 3.)))
+        Ok((Box::new(move |args| module.checked("frame_trend", args, 0., 3.)),
+            streaks.unwrap_or([30, 180, 120])))
     }
     pub fn clock(bytes: &[u8]) -> Result<Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, String> {
         let mut names = vec!["clock_step".into()];

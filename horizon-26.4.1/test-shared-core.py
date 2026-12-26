@@ -99,12 +99,22 @@ fn session_policy() {
     let mut t = renderer::Tuning::default();
     t.set(graphics::FrameGeneration::Auto);
     // Force a reduction in an otherwise idle frame, then drop the session.
-    pack_pacing::replace(Some(Box::new(|_| Some(1.))));
-    for _ in 0..29 { assert!(!t.observe(false, 60, None, 1., 1.)); }
+    pack_pacing::replace(Some((Box::new(|_| Some(1.)), [7, 180, 120])));
+    for _ in 0..6 { assert!(!t.observe(false, 60, None, 1., 1.)); }
     assert!(t.observe(false, 60, None, 1., 1.));
     pack_pacing::replace(None);
     for _ in 0..60 { assert!(!t.observe(false, 60, None, 1., 1.)); }
-    pack_pacing::replace(Some(Box::new(|_| Some(3.))));
+    pack_pacing::replace(Some((Box::new(|_| Some(2.)), [7, 9, 12])));
+    for _ in 0..8 {
+        assert!(t.observe(true, 60, None, 1., 1.));
+        assert_eq!(t.extent([800, 400]), [600, 300]);
+    }
+    assert!(t.observe(true, 60, None, 1., 1.));
+    assert_eq!(t.extent([800, 400]), [800, 400]);
+    pack_pacing::replace(Some((Box::new(|_| Some(3.)), [7, 9, 12])));
+    for _ in 0..11 { assert!(t.observe(true, 60, Some(1.), 1., 1.)); }
+    assert!(!t.observe(true, 60, Some(1.), 1., 1.));
+    // A pack cannot request native presentation without a GPU sample.
     for _ in 0..150 { assert!(t.observe(true, 60, None, 1., 1.)); }
     pack_pacing::replace(None);
 }

@@ -6,7 +6,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent / 'shared-core'
 
 
-TREND = b"""let trend = match crate::pack_pacing::trend(active, self.level, budget, gpu.is_some(), work, frame) {
+TREND = b"""let decision = crate::pack_pacing::decision(active, self.level, budget, gpu.is_some(), work, frame);
+        let trend = match decision.map(|d| d.0) {
             Some(0) => Trend::Hold,
             Some(1) => Trend::Reduce,
             Some(2) => Trend::Improve,
@@ -15,6 +16,11 @@ TREND = b"""let trend = match crate::pack_pacing::trend(active, self.level, budg
 
 
 def render_adapter(body):
+    for frames in (30, 180, 120):
+        guard = f"self.streak >= {frames} =>".encode()
+        if body.count(guard) != 1:
+            raise ValueError("unexpected frame trend guard")
+        body = body.replace(guard, f"self.streak >= decision.map_or({frames}, |d| d.1) =>".encode())
     return body.replace(b"let trend = if !active {", TREND).replace(
         b"        };\n        if self.trend != trend", b"        }\n        };\n        if self.trend != trend")
 

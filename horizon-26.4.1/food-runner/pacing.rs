@@ -19,7 +19,7 @@ pub fn compare(enabled: bool) {
                             } else if level > 0 && work < budget * 1.35 && frame < budget * 2.10 {
                                 2
                             } else { 0 };
-                            assert_eq!(pack_pacing::trend(active, level, budget, gpu, work, frame),
+                            assert_eq!(pack_pacing::decision(active, level, budget, gpu, work, frame).map(|d| d.0),
                                 enabled.then_some(expected));
                         }
                     }
@@ -27,5 +27,5 @@ pub fn compare(enabled: bool) {
             }
         }
     }
-    assert!(pack_pacing::trend(true, 1, 10., true, f32::NAN, 10.).is_none());
+    assert!(pack_pacing::decision(true, 1, 10., true, f32::NAN, 10.).is_none());
 }

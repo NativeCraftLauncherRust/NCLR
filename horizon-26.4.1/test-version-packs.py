@@ -264,3 +264,25 @@ for core in ("26.3","26.4.1"):
         raise AssertionError("accepted malformed baseline")
 print("PASS v12 dual-core baseline and 16 invalid package cases")
 print(f"PASS {len(samples)} existing archives, 38 legacy and 15 modern layouts, {len(invalid)+len(bad_v3)+len(bad_v4)+len(bad_v5)+len(bad_v6)+len(bad_v7)+len(bad_v8)+len(bad_v9)+len(bad_v10)+len(bad_logic)} refusals")
+
+# Only the optional section changes. Old hosts execute the identical trend export.
+pacing = release["pacing_program"]
+original = pacing(None)
+adjusted = pacing((5, 240, 90))
+assert adjusted.startswith(original) and adjusted[-3:] == bytes([5, 240, 90])
+for module in (original, adjusted, pacing()):
+    api["logic_abi"](module, ["frame_trend"])
+for bad in (adjusted + adjusted[len(original):], adjusted[:-1], adjusted[:-1]+bytes([241]),
+            adjusted[:-3]+bytes([4, 90, 80]), adjusted[:-3]+bytes([30, 0, 120])):
+    try:
+        api["logic_abi"](bad, ["frame_trend"])
+    except ValueError:
+        continue
+    raise AssertionError("invalid pacing module accepted")
+for core in ("26.3", "26.4.1"):
+    for thresholds in (None, (7, 60, 90)):
+        data = release["package"](core, pacing=True, streaks=thresholds)
+        with ZipFile(io.BytesIO(data)) as archive:
+            assert archive.read("pacing.wasm") == pacing(thresholds)
+        assert inspect(data) == 12
+print("PASS both legacy and configurable frame policies and five malformed sections")
