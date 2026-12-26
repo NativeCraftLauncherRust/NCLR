@@ -305,6 +305,15 @@
  pub(crate) static CALL_BUDGET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
  fn note(reason: String) {
      LAST_REFUSAL.with(|last| *last.borrow_mut() = Some(reason));
+@@ -944,7 +952,7 @@
+             let legacy_profile = match profiles {
+                 // Current standard libraries use named CALLS, even for a shared layout.
+-                Some(profiles) if legacy_std && mod_abi == 1 => profiles.get(&name).copied(),
++                Some(profiles) if legacy_std && (mod_abi == 1 || allow_mismatch) => profiles.get(&name).copied(),
+                 Some(_) => None,
+                 // Synthetic WAT tests lack generated Guest method exports.
+                 None => crate::legacy_abi1::profile_by_layout(layout),
+             };
 @@ -1068,6 +1076,7 @@
          )
      }
