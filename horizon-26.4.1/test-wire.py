@@ -30,6 +30,43 @@ pub fn generate(path: &Path, version: &str) -> u64 {
     let stamp: Value = serde_json::from_slice(&fs::read(path.join("horizon-resources.json")).unwrap()).unwrap();
     assert_eq!(stamp["minecraft"], version);
     assert_eq!(stamp["data_version"], horizon_world::save_session::version());
+    use horizon_world::{holder_set::HolderLookup, worldgen::fluid_predicate::FluidPredicateBindings};
+    let fluids = FluidPredicateBindings::new(registry(path).unwrap()).unwrap();
+    let legacy = version == "26.3";
+    assert_eq!(stamp["nclr_table_schema"], 2);
+    let read = |file: &str| -> Value {
+        serde_json::from_slice(&fs::read(path.join(file)).unwrap()).unwrap()
+    };
+    let render = read("render-definitions.json");
+    let blocks = render.as_object().unwrap();
+    assert_eq!(blocks.len(), if legacy { 1286 } else { 1311 });
+    assert_eq!(render["minecraft:ice"]["rule"], if legacy { "same_block" } else { "ice" });
+    for (id, row) in blocks {
+        let tagged = !legacy && matches!(id.as_str(),
+            "minecraft:ice" | "minecraft:brittle_ice" | "minecraft:frosted_ice");
+        assert_eq!(row["face_occluding_ice_tag"], tagged, "{id}");
+    }
+    let models = read("entity-models.json");
+    assert_eq!(models.as_object().unwrap().len(), if legacy { 361 } else { 372 });
+    if !legacy {
+        let stand = &models["minecraft:armor_stand_small#main"]["children"];
+        assert_eq!(stand["head"]["pose"][6], 0.75);
+        assert_eq!(stand["body"]["pose"][6], 0.5);
+    }
+    let names = fluids.all_keys().unwrap();
+    for base in ["water", "lava"] {
+        let source = fluids.entry(&format!("minecraft:{base}")).unwrap();
+        let flowing = format!("minecraft:flowing_{base}");
+        assert_eq!(names.contains(&flowing), legacy);
+        if legacy {
+            let other = fluids.entry(&flowing).unwrap();
+            assert_eq!((source.len(), other.len()), (1, 1));
+            assert_ne!(source, other);
+        } else {
+            assert_eq!(source.len(), 2);
+            assert!(fluids.entry(&flowing).is_err());
+        }
+    }
     let run = || run_once(path, 1234, 1, "minecraft:overworld").unwrap();
     let first = run();
     assert_eq!(first.column_hashes.len(), 9);

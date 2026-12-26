@@ -7384,7 +7384,7 @@ static BOOL NCLRResourcesMatch(NSString *root, NSString *version) {
     NSNumber *expected = [version isEqual:@"26.3"] ? @5023 : [version isEqual:@"26.4.1"] ? @5141 : nil;
     if (!expected || ![doc isKindOfClass:NSDictionary.class]) return NO;
 #if NCLR_SINGLE_CORE
-    if (![doc[@"schema"] isEqual:@7] || ![doc[@"nclr_table_schema"] isEqual:@1]) return NO;
+    if (![doc[@"schema"] isEqual:@7] || ![doc[@"nclr_table_schema"] isEqual:@2]) return NO;
 #endif
     return [doc[@"minecraft"] isEqual:version] && [doc[@"data_version"] isEqual:expected];
 }

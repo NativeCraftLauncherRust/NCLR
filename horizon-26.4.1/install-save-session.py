@@ -57,6 +57,170 @@ fn fluid(name:""")
     jar = root / "crates/hzr-fetch/src/jar.rs"
     shutil.copyfile(Path(__file__).with_name("resource_identity.rs"), jar.with_name("resource_identity.rs"))
     change(jar, 'use std::path::Path;', 'use std::path::Path;\ninclude!("resource_identity.rs");')
+    # 26.4.1 constructs armor slot tables directly in HumanoidModel.<clinit>.
+    models = root / "crates/hzr-export/src/models.rs"
+    change(models, '            "EntityModelSet" => Ok(Val::Unknown),',
+           """            "EnumMap" if arguments.len() == 1 => {
+                let entries = match &arguments[0] {
+                    Val::Map(map) => map.borrow().clone(),
+                    _ => Vec::new(),
+                };
+                Ok(Val::Map(Rc::new(RefCell::new(entries))))
+            }
+            "EntityModelSet" => Ok(Val::Unknown),""")
+    change(models, '            "EnumMap" if arguments.len() == 1 => {',
+           """            "HashSet" if arguments.is_empty() => Ok(Val::MSet(Rc::new(RefCell::new(Vec::new())))),
+            "EnumMap" if arguments.len() == 1 => {""")
+    for method in ("get", "put", "containsKey"):
+        call = f'("Map", "{method}") =>'
+        change(models, call, f'("EnumMap", "{method}") | {call}')
+    change(models, "    Transformer(f32),", "    Transformer(f32),\n    SmallStand(bool),")
+    change(models, 'Val::Transformer(_) => "MeshTransformer"', 'Val::Transformer(_) | Val::SmallStand(_) => "MeshTransformer"')
+    change(models, '            "HashSet" if arguments.is_empty() =>',
+           """            "ArmorStandModelTransformer" => match arguments.as_slice() {
+                [Val::Int(flag)] => Ok(Val::SmallStand(*flag != 0)),
+                _ => Err("invalid armor stand transformer".into()),
+            },
+            "HashSet" if arguments.is_empty() =>""")
+    change(models, '            Val::BabyTransform(baby) => Ok(baby_transform(baby, mesh)),',
+           """            Val::SmallStand(armor) => Ok(small_stand(*armor, mesh)),
+            Val::BabyTransform(baby) => Ok(baby_transform(baby, mesh)),""")
+    change(models, '            ("MeshTransformer", "apply") => match receiver {',
+           """            ("MeshTransformer", "apply") => match receiver {
+                Val::SmallStand(armor) => match &arguments[0] {
+                    Val::Mesh(mesh) => Some(small_stand(*armor, mesh.clone())),
+                    _ => return Err("invalid small stand mesh".into()),
+                },""")
+    change(models, "fn baby_transform(baby:", """fn small_stand(armor: bool, mesh: Rc<RefCell<MeshState>>) -> Val {
+    let mut root = PartState::default();
+    for (name, part) in &mesh.borrow().root.borrow().children {
+        let part = part.borrow();
+        let mut cubes = part.cubes.clone();
+        let pose = if name == "head" {
+            if !armor {
+                for cube in &mut cubes {
+                    for axis in [0, 2] {
+                        let size = cube.dims[axis];
+                        cube.grow[axis] += (size * (2.0 / 3.0) - size) / 2.0;
+                    }
+                }
+            }
+            part.pose.translated(0.0, 16.0, 0.0).scaled(0.75)
+        } else {
+            part.pose.translated(0.0, 24.0, 0.0).scaled(0.5)
+        };
+        root.children.push((name.clone(), Rc::new(RefCell::new(PartState {
+            pose, cubes, children: part.children.clone(),
+        }))));
+    }
+    Val::Mesh(Rc::new(RefCell::new(MeshState { root: Rc::new(RefCell::new(root)) })))
+}
+
+fn baby_transform(baby:""")
+    # Both rotate and mirror dispatch through FACING in the new shared superclass.
+    change(root / "crates/hzr-export/src/structure.rs", '| "AmethystClusterBlock"',
+           '| "AmethystClusterBlock" | "AbstractCrystalClusterBlock"', 2)
+    flags = root / "crates/hzr-export/src/shape_flags.rs"
+    change(flags, "    if seen != 1_286 {",
+           """    let expected = hzr_export_shapes::block::registry(jar_path)?.len();
+    if seen != expected {""")
+    change(flags, "produced {seen} blocks, expected 1,286", "produced {seen} blocks, expected {expected}")
+    for module in ("commands_data.rs", "commands_more.rs"):
+        commands = root / "crates/hzr-export/src" / module
+        change(commands, "    let class = jar.class(ARGUMENT_INFOS)?;",
+               """    let modern = !jar.files.contains_key(&format!("{ARGUMENT_INFOS}.class"));
+    let class = jar.class(if modern {
+        "net/minecraft/commands/arguments/SerializableArgumentTypes"
+    } else {
+        ARGUMENT_INFOS
+    })?;""")
+        change(commands, '                    if owner == class.name && name == "register" {',
+               """                    let registry = if modern { "net/minecraft/core/Registry" } else { class.name.as_str() };
+                    if owner == registry && name == "register" {""")
+        anchor = """            0xb8 => {
+                let index = u16_at(bytes, at + 1)?;
+                if let Some((owner, name, _)) = classfile::method_ref(&class.constants, index) {
+                    let registry ="""
+        change(commands, anchor, """            0xb2 if modern => {
+                let index = u16_at(bytes, at + 1)?;
+                last_class = classfile::field_ref(&class.constants, index)
+                    .filter(|(_, name, _)| name == "TYPE")
+                    .map(|(owner, _, _)| owner);
+            }
+""" + anchor)
+        change(commands, '    let initializer = commands_class\n        .method("<init>")',
+               """    let registration = commands_class.method("registerVanillaCommands");
+    let initializer = registration.or_else(|| commands_class.method("<init>"))""")
+        change(commands, '    let instance = machine.heap.new_object(COMMANDS);',
+               """    let instance = if registration.is_some() {
+        let dispatcher = machine.heap.new_object(DISPATCHER);
+        let root = machine.heap.new_node(Node {
+            kind: NodeKind::Root, children: Vec::new(), command: false,
+            permission: None, redirect: None,
+        });
+        machine.heap.set(&dispatcher, "root", Value::Node(root));
+        dispatcher
+    } else {
+        machine.heap.new_object(COMMANDS)
+    };""")
+        change(commands, '    let dispatcher = machine.heap.get(&instance, "dispatcher");',
+               """    let dispatcher = if registration.is_some() {
+        instance
+    } else {
+        machine.heap.get(&instance, "dispatcher")
+    };""")
+        change(commands, '        if let Err(_error) = self.init_class(&owner) {',
+               '        if owner != "net/minecraft/commands/CommandPermissionLevels" && self.init_class(&owner).is_err() {')
+        change(commands, '            COMMANDS => match name.as_str() {',
+               '            COMMANDS | "net/minecraft/commands/CommandPermissionLevels" => match name.as_str() {')
+    sounds = root / "crates/hzr-export/src/behaviour_fields_finish.rs"
+    change(sounds, "struct Jar {", "struct Jar {\n    archive: std::sync::Arc<hzr_export_shapes::JarFiles>,")
+    change(sounds, "        Ok(Jar {", "        Ok(Jar {\n            archive: hzr_export_shapes::JarFiles::open(path)?,")
+    change(sounds, "    let class = jar\n        .class(SOUND_TYPE)", """    if !jar.files.contains_key(SOUND_TYPE) {
+        let mut sets = BTreeMap::new();
+        for (path, bytes) in jar.archive.iter() {
+            let Some(id) = path.strip_prefix("data/minecraft/block_sound_set/")
+                .and_then(|p| p.strip_suffix(".json")) else { continue };
+            let data: Value = serde_json::from_slice(bytes).map_err(|e| format!("{path}: {e}"))?;
+            // Only complete break/place pairs can populate a block-set record.
+            // Optional events (e.g. dried_ghast) must not acquire a synthetic sound.
+            if data.get("break_sound").is_none() || data.get("place_sound").is_none() {
+                continue;
+            }
+            let event = |key: &str| data[key].as_str().or_else(|| data[key]["sound_id"].as_str())
+                .map(str::to_owned).ok_or_else(|| format!("{path}: invalid {key}"));
+            sets.insert(id.to_ascii_uppercase(), SoundTypeRecord {
+                volume: data["volume"].as_f64().unwrap_or(1.0) as f32,
+                pitch: data["pitch"].as_f64().unwrap_or(1.0) as f32,
+                break_id: event("break_sound")?,
+                place_id: event("place_sound")?,
+            });
+        }
+        if sets.is_empty() { return Err("missing block sound sets".into()); }
+        return Ok(sets);
+    }
+    let class = jar
+        .class(SOUND_TYPE)""")
+    render = root / "crates/hzr-export/src/render_full.rs"
+    change(render, '            "IronBarsBlock" => Ok("bars"),',
+           '            "IceBlock" => Ok("ice"),\n            "IronBarsBlock" => Ok("bars"),')
+    change(render, "    pub bars_tag: bool,", "    pub bars_tag: bool,\n    pub face_occluding_ice_tag: bool,")
+    change(render, "    let bars = bars_members(&files)?;", """    let bars = bars_members(&files)?;
+    let mut ice = std::collections::BTreeSet::new();
+    if let Some(data) = files.text("data/minecraft/tags/block/face_occluding_ice_blocks.json") {
+        let tag: Value = serde_json::from_slice(data).map_err(|e| e.to_string())?;
+        for value in tag["values"].as_array().ok_or("invalid ice tag")? {
+            let id = value.as_str().filter(|id| !id.starts_with('#')).ok_or("unsupported ice tag member")?;
+            ice.insert(id.to_owned());
+        }
+    }""")
+    change(render, "                bars_tag,\n                default,",
+           "                bars_tag,\n                face_occluding_ice_tag: ice.contains(&block.id),\n                default,")
+    change(render, '        row.insert("bars_tag".into(), Value::Bool(definition.bars_tag));',
+           """        row.insert("bars_tag".into(), Value::Bool(definition.bars_tag));
+        row.insert("face_occluding_ice_tag".into(), Value::Bool(definition.face_occluding_ice_tag));""")
+    change(render, r'\"bars_tag\":{},', r'\"bars_tag\":{},\"face_occluding_ice_tag\":{},')
+    change(render, "definition.bars_tag, definition.rule", "definition.bars_tag, definition.face_occluding_ice_tag, definition.rule")
     device = root / "crates/hzr-device/src/lib.rs"
     change(device, '    let manifest = serde_json::json!({\n        "schema": 7,\n        "minecraft": "26.4.1",\n        "data_version": 5141,',
            '    let (game, data_version) = jar::resource_identity(client_jar)?;\n    let manifest = serde_json::json!({\n        "schema": 7,\n        "minecraft": game,\n        "data_version": data_version,')
@@ -203,5 +367,8 @@ fn simultaneous_resource_versions() {
 mod tests {""")
     # Invalidate old shared-host caches whose manifest was correct but whose
     # individual tables could still be stamped with the other game's version.
+    # Schema 1 omitted the ice visibility flag required by the renderer.
+    if '"nclr_table_schema": 1,' in device.read_text(encoding="utf8"):
+        change(device, '"nclr_table_schema": 1,', '"nclr_table_schema": 2,')
     change(device, '        "minecraft": game,\n        "data_version": data_version,',
-           '        "minecraft": game,\n        "data_version": data_version,\n        "nclr_table_schema": 1,')
+           '        "minecraft": game,\n        "data_version": data_version,\n        "nclr_table_schema": 2,')

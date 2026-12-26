@@ -298,7 +298,7 @@ fn fixture_resources(root: &Path, wire: i32) -> CString {
     let path = root.join(format!("resources-{game}"));
     std::fs::create_dir_all(&path).unwrap();
     let doc = serde_json::json!({"minecraft":game, "data_version":data,
-        "schema":7, "nclr_table_schema":1});
+        "schema":7, "nclr_table_schema":2});
     std::fs::write(path.join("horizon-resources.json"), doc.to_string()).unwrap();
     CString::new(path.to_str().unwrap()).unwrap()
 }

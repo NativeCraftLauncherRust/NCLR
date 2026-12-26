@@ -139,6 +139,9 @@ int main(int argc, char **argv) {
             fresh[@"schema"] = @7;
             fresh[@"nclr_table_schema"] = @1;
             assert([[NSJSONSerialization dataWithJSONObject:fresh options:0 error:nil] writeToFile:manifest atomically:YES]);
+            assert(!NCLRResourcesMatch(testRoot(),v));
+            fresh[@"nclr_table_schema"] = @2;
+            assert([[NSJSONSerialization dataWithJSONObject:fresh options:0 error:nil] writeToFile:manifest atomically:YES]);
 #endif
             assert(NCLRResourcesMatch(testRoot(),v));
             assert(!NCLRResourcesMatch(testRoot(),[v isEqual:@"26.3"] ? @"26.4.1" : @"26.3"));
