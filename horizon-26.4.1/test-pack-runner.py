@@ -10,6 +10,15 @@ source = r'''
 #include <assert.h>
 #include "NCLRPackRunner.h"
 int main(void) {
+    assert(!nclr_pack_fallback("A", NULL, "builtin"));
+    assert(!nclr_pack_fallback("B", "", "A"));
+    const char *prior = nclr_pack_fallback("B", "A", NULL);
+    assert(!strcmp(prior, "A"));
+    prior = nclr_pack_fallback("C", "A", prior);
+    assert(!strcmp(prior, "A"));
+    assert(!nclr_pack_fallback("A", "A", prior));
+    assert(!strcmp(nclr_pack_fallback("C", "C", prior), "A"));
+    assert(!strcmp(nclr_pack_fallback("A", "C", prior), "C"));
     for (unsigned abi = 1; abi <= 20; ++abi) {
         for (unsigned scope = 0; scope < 4; ++scope) {
             unsigned host = (scope << 30) | abi;

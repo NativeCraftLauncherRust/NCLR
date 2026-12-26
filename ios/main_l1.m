@@ -5455,6 +5455,7 @@ static BOOL NCLRRealDirectory(NSString *path) {
 }
 
 static uint32_t NCLRPackABI(void);
+static uint32_t NCLRPackABIForSelection(BOOL javaNativeServer);
 @interface NCLRStore : NSObject
 @property(nonatomic, copy) NSString *packPreviousID;
 @property(nonatomic, copy) NSString *packTrialID;
@@ -5615,6 +5616,9 @@ static uint32_t NCLRPackABI(void);
     self.packPreviousID = NCLRString(json[@"packPreviousID"]);
     self.packReadyID = NCLRString(json[@"packReadyID"]);
     self.packTrialID = NCLRString(json[@"packTrialID"]);
+#if NCLR_SINGLE_CORE
+    [self resolveFallbackFor:self.selected];
+#endif
     if (self.packTrialID.length && [self.packTrialID isEqual:self.selected.storageID]) {
         [self rollbackPack];
     }
@@ -5961,10 +5965,14 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
     NCLRVersion *previous = self.selected;
     if (previous != version) {
         self.packTrialID = nil;
+#if NCLR_SINGLE_CORE
+        [self resolveFallbackFor:version];
+#else
         if (version.runtimeHash.length && previous && [self.versions containsObject:previous] &&
             (!previous.runtimeHash.length || [previous.storageID isEqual:self.packReadyID] || !self.packPreviousID.length)) {
             self.packPreviousID = previous.storageID;
         }
+#endif
     }
     self.selectedVersion = version.identifier;
     if (![self persistInstances]) {
@@ -5978,6 +5986,14 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
     return YES;
 }
 
+#if NCLR_SINGLE_CORE
+- (void)resolveFallbackFor:(NCLRVersion *)version {
+    const char *fallback = nclr_pack_fallback(version.storageID.UTF8String,
+        self.packReadyID.UTF8String, self.packPreviousID.UTF8String);
+    self.packPreviousID = fallback ? [NSString stringWithUTF8String:fallback] : nil;
+}
+#endif
+
 - (void)confirmPack:(NSString *)storageID {
     if (!storageID.length || ![storageID isEqual:self.packTrialID] ||
         ![self.selected.storageID isEqual:storageID]) return;
@@ -5990,6 +6006,10 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
     if (!self.selected.runtimeHash.length || !self.packPreviousID.length ||
         ![self captureSharedSettings]) return NO;
     for (NCLRVersion *candidate in self.versions) {
+#if NCLR_SINGLE_CORE
+        if (!candidate.runtimeHash.length || candidate.javaProfile ||
+            ![candidate.gameVersion isEqual:NCLRLinkedGame]) continue;
+#endif
         if (candidate == self.selected || ![candidate.storageID isEqual:self.packPreviousID] ||
             ![self ownsInstanceDirectory:candidate]) continue;
         NSString *path = [[self.versionsDirectory stringByAppendingPathComponent:candidate.identifier]
@@ -5997,12 +6017,16 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
         if ([NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:path error:nil]) continue;
         if (candidate.runtimeHash.length) {
             if (![[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] isEqual:candidate.runtimeHash] ||
-                ![NCLRVersionPacks verifiedPath:candidate.runtimeHash hostABI:NCLRPackABI()]) continue;
+                ![NCLRVersionPacks verifiedPath:candidate.runtimeHash hostABI:NCLRPackABIForSelection(self.javaNativeServer)]) continue;
         } else if ([NSFileManager.defaultManager fileExistsAtPath:path]) continue;
         NSString *selected = self.selectedVersion, *trial = self.packTrialID;
         self.selectedVersion = candidate.identifier;
         self.packTrialID = nil;
+#if NCLR_SINGLE_CORE
+        [self resolveFallbackFor:candidate];
+#else
         self.packPreviousID = nil;
+#endif
         if (![self persistInstances]) {
             self.selectedVersion = selected;
             self.packPreviousID = candidate.storageID;
@@ -7362,11 +7386,14 @@ extern int nclr_run_baseline_263(const char *, const char *, const char *) __att
 extern uint32_t nclr_run_baseline_263_abi(void) __attribute__((weak_import));
 #endif
 static NCLRDisplayCadence *NCLRGameSessions[2];
-static BOOL NCLRCanStartShared(void) {
+static BOOL NCLRCanStartShared(BOOL javaNativeServer) {
     return !NCLRGameSessions[0] && !NCLRGameSessions[1] &&
-        !NCLRStore.shared.javaNativeServer && NCLRAvailableSharedHost();
+        !javaNativeServer && NCLRAvailableSharedHost();
 }
 static uint32_t NCLRPackABI(void) {
+    return NCLRPackABIForSelection(NCLRStore.shared.javaNativeServer);
+}
+static uint32_t NCLRPackABIForSelection(BOOL javaNativeServer) {
 #if NCLR_SINGLE_CORE
     void *host = NCLRAvailableSharedHost();
     if (!host) return 0;
@@ -7374,7 +7401,7 @@ static uint32_t NCLRPackABI(void) {
     LinkedABI linked = (LinkedABI)dlsym(host, "nclr_run_baseline_264_abi");
     return (NCLRSlot ? 0 : 0x40000000u) | linked();
 #else
-    if (!NCLRSlot && NCLRCanStartShared()) {
+    if (!NCLRSlot && NCLRCanStartShared(javaNativeServer)) {
         typedef uint32_t (*ABI)(void);
         ABI abi = (ABI)dlsym(NCLRAvailableSharedHost(), "nclr_run_baseline_264_abi");
         return 0x40000000u | abi();
@@ -7977,7 +8004,7 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
             gameHome:(NSString *)game sessionPath:(NSString *)sessionPath loading:(NCLRGameLoading *)loading {
     // Bind only after resource preparation. Cancellation must not change execution.
     if (loading.restartIdentity && nclr_shared_candidate(loading.runtimePath.lastPathComponent.UTF8String)
-        && NCLRCanStartShared()) {
+        && NCLRCanStartShared(NCLRStore.shared.javaNativeServer)) {
         atomic_store(&NCLRSharedSelected, true);
     }
     NSFileManager *files = NSFileManager.defaultManager;
@@ -8611,7 +8638,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         }
     }
     BOOL sharedCandidate = nclr_shared_candidate(runtimePath.lastPathComponent.UTF8String)
-        && NCLRCanStartShared();
+        && NCLRCanStartShared(NCLRStore.shared.javaNativeServer);
     NSData *restartIdentity = (NCLRSharedHost() || sharedCandidate) ? NCLRGameIdentity(account, token, YES) : nil;
     // A downloaded revision can replace the parked instance in the same scope.
     // Only an exact instance resume may reuse its existing mod callbacks.

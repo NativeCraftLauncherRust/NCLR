@@ -5,6 +5,13 @@
 #include <stdint.h>
 #include <string.h>
 
+// Only a successful launch establishes a fallback. Never promote a pending selection.
+static inline const char *nclr_pack_fallback(const char *target, const char *ready, const char *prior) {
+    if (!target || !*target || !ready || !*ready) return NULL;
+    if (strcmp(target, ready)) return ready;
+    return prior && *prior && strcmp(prior, target) ? prior : NULL;
+}
+
 // Keep this decision independent of Foundation so the same production routing
 // rules can be exercised by portable tests.
 static inline bool nclr_pack_uses_baseline_runner(const char *name) {

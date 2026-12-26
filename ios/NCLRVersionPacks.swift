@@ -225,40 +225,51 @@ final class NCLRVersionPacks: NSObject {
             try fm.moveItem(at: tmp, to: dir)
         }
     }
-    private static func migrateLegacyPackage(_ dir: URL, _ release: Release) {
-        let canonical = dir.appendingPathComponent(release.filename)
-        guard !FileManager.default.fileExists(atPath: canonical.path) else { return }
-        let legacyName = release.runtimeABI >= 2 ? "runtime-v\(release.runtimeABI).hmod" : "runtime.hmod"
-        let legacy = dir.appendingPathComponent(legacyName)
-        guard FileManager.default.fileExists(atPath: legacy.path) else { return }
-        try? FileManager.default.moveItem(at: legacy, to: canonical)
-    }
-    private static func packageURL(_ dir: URL, _ release: Release) -> URL? {
-        migrateLegacyPackage(dir, release)
-        let canonical = dir.appendingPathComponent(release.filename)
-        if FileManager.default.fileExists(atPath: canonical.path) { return canonical }
-        return nil
-    }
     private static func verifiedRelease(_ hash: String, hostABI: UInt32) -> (URL, Release, Data)? {
         guard validDigest(hash) else { return nil }
+        saveLock.lock()
+        defer { saveLock.unlock() }
+        let fm = FileManager.default
         let dir = root.appendingPathComponent(hash, isDirectory: true)
-        guard (try? dir.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
-              let data = try? Data(contentsOf: dir.appendingPathComponent("catalog.json")),
+        let index = dir.appendingPathComponent("catalog.json")
+        guard let folder = try? fm.attributesOfItem(atPath: dir.path),
+              folder[.type] as? FileAttributeType == .typeDirectory,
+              let info = try? fm.attributesOfItem(atPath: index.path),
+              info[.type] as? FileAttributeType == .typeRegular,
+              let count = (info[.size] as? NSNumber)?.intValue, (1...131072).contains(count),
+              let data = try? Data(contentsOf: index), data.count == count,
               let catalog = try? verify(data),
               let release = catalog.releases.first(where: { $0.sha256 == hash && $0.compatible(with: hostABI) })
         else { return nil }
-        guard let path = packageURL(dir, release),
-              let attrs = try? FileManager.default.attributesOfItem(atPath: path.path),
+        let canonical = dir.appendingPathComponent(release.filename)
+        var path = canonical
+        if !fm.fileExists(atPath: canonical.path) {
+            guard release.runtimeABI < 14 else { return nil }
+            let legacy = release.runtimeABI >= 2 ? "runtime-v\(release.runtimeABI).hmod" : "runtime.hmod"
+            path = dir.appendingPathComponent(legacy)
+        }
+        guard let attrs = try? fm.attributesOfItem(atPath: path.path),
               attrs[.type] as? FileAttributeType == .typeRegular,
               (attrs[.size] as? NSNumber)?.intValue == release.size,
               let bytes = try? Data(contentsOf: path, options: .uncached),
               bytes.count == release.size, digest(bytes) == hash else { return nil }
-        return (path, release, bytes)
+        if path != canonical {
+            do { try fm.moveItem(at: path, to: canonical) }
+            catch { return nil }
+        }
+        return (canonical, release, bytes)
+    }
+
+    private static func verifiedPath(_ hash: String, hostABI: UInt32) -> String? {
+        verifiedRelease(hash, hostABI: hostABI)?.0.path
     }
 
     @objc(verifiedPath:hostABI:)
-    static func verifiedPath(_ hash: String, hostABI: UInt32) -> String? {
-        verifiedRelease(hash, hostABI: hostABI)?.0.path
+    static func verifiedRollbackPath(_ hash: String, hostABI: UInt32) -> String? {
+        guard let (path, release, _) = verifiedRelease(hash, hostABI: hostABI) else { return nil }
+        do { try checkContract(release, path: path.path, hostABI: hostABI) }
+        catch { return nil }
+        return path.path
     }
 
     // One verification yields the path and contract; the engine rechecks the bytes.
