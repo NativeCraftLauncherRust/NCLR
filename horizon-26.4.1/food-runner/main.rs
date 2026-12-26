@@ -80,6 +80,27 @@ fn main() {
     let mut first = None;
     #[cfg(feature = "wire")]
     horizon_world::save_session::bind(baseline_rules::save_target);
+    if let Some(dir) = std::env::var_os("NCLR_CANDIDATES") {
+        let root = std::path::PathBuf::from(dir);
+        for (version, protocol) in [("26.3",777), ("26.4.1",779), ("26.3",777)] {
+            let file = root.join(format!("{version}.nclr"));
+            assert!(install(if protocol == 777 {779} else {777}, &file).is_err());
+            install(protocol, &file).unwrap();
+            assert_eq!(baseline_rules::protocol_name(protocol), Some(version));
+            let (age, normal, overdue) = baseline_rules::ingress_budget().unwrap();
+            assert_eq!((age.as_millis(), normal.as_micros(), overdue.as_micros()),
+                (50, if protocol == 777 {1000} else {1250}, 4000));
+            parity::compare(true);
+            clock::compare(true);
+            pacing::compare(true);
+            registry::check(protocol, false);
+            save_probe::check(protocol, false);
+            #[cfg(feature = "wire")]
+            wire::roundtrip(network::fallback(), protocol, false);
+            network::check_and_end(protocol);
+            println!("PASS unsigned gameplay candidate {version}");
+        }
+    }
     if let Some(dir) = std::env::args_os().nth(2) {
         let dir = std::path::PathBuf::from(dir);
         for (name, expected) in [("v1", None), ("override", Some(1.)), ("invalid", None)] {
