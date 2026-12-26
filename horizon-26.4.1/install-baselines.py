@@ -308,6 +308,34 @@ def install_bridge(ios, modern):
     ios.write_bytes((existing + "\n" + bridge).encode())
 
 
+def install_restart(client):
+    entry = client / "entry.rs"
+    loading = client / "game/runtime/loading_screen.rs"
+    src = entry.read_text(encoding="utf8")
+    body = loading.read_text(encoding="utf8")
+    anchor = "pub mod ios_launcher {"
+    include = '    include!("parked_restart.rs");'
+    if include not in src:
+        if src.count(anchor) != 1:
+            raise ValueError("launcher state machine changed")
+        src = src.replace(anchor, anchor + "\n" + include)
+    if "ios_launcher::restart_inputs()" not in body:
+        old = "next.options.clone(), settings, next.root.clone(), None, Instant::now(),"
+        marker = "let App::Dormant(next) = self else { return false };"
+        ready = "*self = App::Loading(loading);"
+        if any(body.count(k) != 1 for k in (old, marker, ready)):
+            raise ValueError("review changed dormant restart")
+        body = body.replace(marker, marker + """
+            let (options, root, commit) = match ios_launcher::restart_inputs() {
+                Some((options, root, commit)) => (options, root, Some(commit)),
+                None => (next.options.clone(), next.root.clone(), None),
+            };""").replace(old, "options, settings, root, None, Instant::now(),")
+        body = body.replace(ready, ready + "\n            if let Some(commit) = commit { commit(); }")
+    shutil.copyfile(HERE / "parked_restart.rs", client / "parked_restart.rs")
+    entry.write_bytes(src.encode())
+    loading.write_bytes(body.encode())
+
+
 def install(root, core):
     assert core in ("26.3", "26.4.1")
     modern = core == "26.4.1"
@@ -364,6 +392,7 @@ def install(root, core):
     install_registry(client, modern)
     if modern:
         install_login(client)
+        install_restart(client)
     install_ingress(client)
     path = client/"hunger.rs"
     shutil.copyfile(HERE/"food_tick.inc",client/"food_tick.inc")

@@ -1,0 +1,25 @@
+// UIKit stages a replacement on the same main thread as the dormant Winit
+// loop. Dropping the completion closure drops the uncommitted pack guard.
+struct Pending {
+    options: super::game::Options,
+    root: std::path::PathBuf,
+    commit: Box<dyn FnOnce()>,
+}
+thread_local! {
+    static PENDING: std::cell::RefCell<Option<Pending>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn resume_pack(startup: super::Startup, root: std::path::PathBuf, commit: Box<dyn FnOnce()>) -> bool {
+    if !parked() || !root.is_absolute() || !root.is_dir() { return false; }
+    PENDING.with(|cell| {
+        if cell.borrow().is_some() { return false; }
+        cell.replace(Some(Pending { options: startup.options, root, commit }));
+        if resume() { return true; }
+        cell.take();
+        false
+    })
+}
+
+pub(crate) fn restart_inputs() -> Option<(super::game::Options, std::path::PathBuf, Box<dyn FnOnce()>)> {
+    PENDING.with(|cell| cell.take().map(|p| (p.options, p.root, p.commit)))
+}
