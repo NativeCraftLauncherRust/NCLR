@@ -211,7 +211,9 @@ pub fn check_catalog_launches(plan: &Path) {
 
     // Keep one active host across original, reconstructed and restored catalogs.
     let mut previous = None;
-    for (i, (file, contract)) in rows.iter().enumerate() {
+    // Exercise each same-core upgrade and rollback before alternating cores.
+    for i in [0usize, 2, 4, 1, 3, 5, 0, 1, 2, 3, 4, 5] {
+        let (file, contract) = &rows[i];
         let path = CString::new(file.as_str()).unwrap();
         let wire = contract["protocol"].as_i64().unwrap() as i32;
         let metadata = contract.to_string();

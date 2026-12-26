@@ -8501,9 +8501,15 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         }
     }
     NSData *restartIdentity = NCLRSharedHost() ? NCLRGameIdentity(account, token, YES) : nil;
-    if (NCLRSharedHost() && NCLRGameSessions[!NCLRSlot] &&
-        (!runtimePath.length || ![NCLRGameSessions[!NCLRSlot].restartIdentity isEqual:restartIdentity])) {
-        [self showLaunchError:@"另一版本仍占用共享引擎，请返回原版本。"];
+    // A downloaded revision can replace the parked instance in the same scope.
+    // Only an exact instance resume may reuse its existing mod callbacks.
+    BOOL replaceInstance = NCLRSharedHost() && NCLRActiveGame &&
+        ![NCLRRunningInstanceID isEqual:selectedRuntime.storageID];
+    NCLRDisplayCadence *replacementSource = NCLRSharedHost()
+        ? (replaceInstance ? NCLRActiveGame : NCLRGameSessions[!NCLRSlot]) : nil;
+    if (replacementSource && (!runtimePath.length ||
+        ![replacementSource.restartIdentity isEqual:restartIdentity])) {
+        [self showLaunchError:@"共享引擎切换需要相同账号和启动配置，且两个实例均未启用模组。"];
         return;
     }
     if (NCLRSharedHost() && !runtimePath.length) {
@@ -8511,7 +8517,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         return;
     }
     NSData *identity = NCLRGameIdentity(account, token, NO);
-    if (NCLRActiveGame) {
+    if (NCLRActiveGame && !replaceInstance) {
         NSString *home = NCLRStore.shared.instanceDirectory;
         if (![NCLRRunningInstanceID isEqual:selectedRuntime.storageID] ||
             ![NCLRStore.shared ownsInstanceDirectory:selectedRuntime]) {
@@ -8661,11 +8667,12 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                 return;
             }
         }
-        NCLRDisplayCadence *parked = NCLRSharedHost() ? NCLRGameSessions[!NCLRSlot] : nil;
+        NCLRDisplayCadence *parked = replacementSource;
         if (parked) {
             typedef int (*Resume)(const char *, const char *, const char *, int32_t, const char *);
             Resume resume = (Resume)dlsym(NCLRSharedHost(), "nclr_run_baseline_264_resume");
             const int target = NCLRSlot;
+            const int source = parked.frameworkSlot;
             NSString *previousDirectory = files.currentDirectoryPath;
             __block NCLRSessionEnvironment candidate = {0};
             void (^failed)(void) = ^{
@@ -8679,7 +8686,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                 [library save];
                 [self showLaunchError:@"无法切换版本，原游戏会话已保留。"];
             };
-            if (!resume || !dlsym(NCLRSharedHost(), "nclr_run_baseline_264_resume_status") ||
+            if (NCLRGameSessions[source] != parked || (source != target && NCLRGameSessions[target]) ||
+                !resume || !dlsym(NCLRSharedHost(), "nclr_run_baseline_264_resume_status") ||
                 !parked.display.paused || !parked.game.hidden || parked.launcher != window ||
                 parked.game.windowScene != window.windowScene || !horizon_ios_launcher_parked() ||
                 ![parked.restartIdentity isEqual:loading.restartIdentity] ||
@@ -8695,7 +8703,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                 NCLRPendingEngineLaunch = NO;
                 if (!success) {
                     parked.display.paused = YES;
-                    parked.frameworkSlot = !target;
+                    parked.frameworkSlot = source;
                     NCLRPauseGameServices();
                     window.userInteractionEnabled = YES;
                     [window makeKeyAndVisible];
@@ -8706,8 +8714,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                 nclr_session_dispose(&parked->launchEnvironment);
                 parked->launchEnvironment = candidate;
                 candidate = (NCLRSessionEnvironment){0};
-                NCLRGameSessions[!target] = nil;
-                NCLRRunningIDs[!target] = nil;
+                NCLRGameSessions[source] = nil;
+                NCLRRunningIDs[source] = nil;
                 NCLRGameSessions[target] = parked;
                 NCLRRunningIDs[target] = selectedRuntime.storageID;
                 parked.gameIdentity = loading.gameIdentity;
