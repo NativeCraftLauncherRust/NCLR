@@ -8,6 +8,10 @@ mod runtime {
     }
 }
 
+extern crate self as horizon_core;
+#[allow(dead_code)]
+pub mod nbt { include!(concat!(env!("OUT_DIR"), "/binary_nbt.rs")); }
+mod save_probe;
 extern crate self as horizon_client_render;
 #[path = "../pack_pacing.rs"]
 pub mod pack_pacing;
@@ -67,6 +71,7 @@ fn main() {
                 let other = if protocol == 777 { 779 } else { 777 };
                 assert!(install(other, &dir.join("wrong.nclr")).is_err());
                 assert_eq!(step(), (name == "new.nclr").then_some((20, 4., 2., 0, 0.)));
+                save_probe::check(protocol,false);
                 pacing::compare(false);
                 registry::check(protocol, false);
                 clock::compare(false);
@@ -106,6 +111,7 @@ fn main() {
                 assert!(dynamic_api::bind("ext_cap@1.2").is_none());
                 assert_eq!(baseline_rules::event("heal", 25., 1, 18, 0.), 20.);
                 registry::check(protocol, true);
+                save_probe::check(protocol,true);
                 pacing::compare(true);
                 clock::compare(true);
                 parity::compare(true);
@@ -125,6 +131,7 @@ fn main() {
                 }
                 baseline_rules::clear();
                 dynamic_api::clear();
+                save_probe::check(protocol,false);
                 pacing::compare(false);
                 registry::check(protocol, false);
                 assert!(baseline_rules::ingress_budget().is_none());

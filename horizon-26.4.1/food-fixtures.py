@@ -40,7 +40,20 @@ for core, other in [("26.3", "26.4.1"), ("26.4.1", "26.3")]:
                 assert "alias" in str(exc)
             else:
                 raise AssertionError(bad)
-        raw = package(core, pacing=True, clock=True, aliases=aliases, food_guest=guest, apis=rows, api_wasm=api, ingress=policy)
+        transforms = [dict(scope=scope,name=name,
+            read=[{"from":f"old{protocol}","to":"value","type":"int_to_long"}],
+            write=[{"from":"value","to":f"old{protocol}","type":"long_to_int_checked"}])
+            for scope,name in [("chunk","root"),("world_saved_data","weather")]]
+        for bad in [[dict(transforms[0],read=transforms[0]["read"]*2,write=transforms[0]["write"]*2)],
+                    transforms*2, [dict(transforms[0],write=[])],
+                    [dict(transforms[0],write=transforms[0]["read"])]]:
+            try:
+                package(core,nbt_transforms=bad)
+            except ValueError as exc:
+                assert "NBT" in str(exc)
+            else:
+                raise AssertionError(bad)
+        raw = package(core, nbt_transforms=transforms, pacing=True, clock=True, aliases=aliases, food_guest=guest, apis=rows, api_wasm=api, ingress=policy)
         name = f"runtime-v{abi}.nclr"
         (folder / name).write_bytes(raw)
         invalid = folder / "invalid"

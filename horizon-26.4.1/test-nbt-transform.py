@@ -49,8 +49,10 @@ def main():
     assert admit({**good, "nbt_transforms": [{**good["nbt_transforms"][0], "read": [{"from": "a." , "to": "b", "type": "rename"}]}]}) is False
     assert admit({**good, "nbt_transforms": [{**good["nbt_transforms"][0], "read": [{"from": "a", "to": "b", "type": "eval"}]}]}) is False
     assert admit({**good, "nbt_transforms": [{**good["nbt_transforms"][0], "read": [{"from": "a", "to": "b", "type": "rename"}] * 65}]}) is False
-    assert "let mut candidate = data.clone();" in SOURCE
-    assert "if apply_nbt_ops(&mut candidate, ops).is_ok() { candidate } else { data }" in SOURCE
+    shared = (HERE/"pack_nbt.rs").read_text(encoding="utf8")
+    assert "let mut candidate = root.clone();" in shared
+    assert "apply_nbt_ops_in_place(&mut candidate, ops)?;" in shared
+    assert "baseline_rules::transform_nbt" in SOURCE
     assert "transform_saved_data_read" in PATCH and "transform_saved_data_write" in PATCH
     assert "transform_chunk_read" in PATCH and "transform_chunk_write" in PATCH
     assert "encode_saved" not in PATCH

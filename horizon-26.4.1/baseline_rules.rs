@@ -20,6 +20,17 @@ struct Rules {
     ingress: Option<Ingress>,
     #[serde(default)]
     aliases: Vec<Alias>,
+    #[serde(default)]
+    nbt_transforms: Vec<pack_nbt::NbtTransform>,
+}
+
+#[path = "pack_nbt.rs"]
+pub mod pack_nbt;
+
+pub fn transform_nbt(scope: &str, name: &str, data: horizon_core::nbt::Tag, write: bool) -> horizon_core::nbt::Tag {
+    let Ok(slot) = ACTIVE.read() else { return data };
+    let Some(session) = slot.as_ref() else { return data };
+    pack_nbt::transform(&session.0.nbt_transforms, scope, name, data, write)
 }
 
 #[path = "shared-core/registry_snapshot.rs"]
@@ -206,6 +217,7 @@ where
     };
     let rules: Rules =
         serde_json::from_slice(&read("nclr-engine.json")?).map_err(|e| e.to_string())?;
+    pack_nbt::validate_session(&rules.nbt_transforms)?;
     let expected = match selected {
         777 => (
             "26.3",

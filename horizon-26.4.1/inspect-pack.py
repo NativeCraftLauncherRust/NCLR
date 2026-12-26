@@ -390,6 +390,38 @@ def logic_abi(data, hooks, *, food=False):
     require(not order and exports == (set(hooks) | ({"memory"} if food else set())), "incomplete logic module")
 
 
+def validate_nbt(transforms, session=False):
+    require(type(transforms) is list and len(transforms) <= 128, "NBT transforms")
+    seen_transforms = set()
+    for transform in transforms:
+        require(type(transform) is dict and transform.keys() <= {"scope", "name", "read", "write"}
+                and transform.get("scope") in ("world_saved_data", "chunk")
+                and type(transform.get("name")) is str and 0 < len(transform["name"].encode("utf8")) <= 128,
+                "NBT transform profile")
+        key = (transform["scope"], transform["name"])
+        require((key[0] != "chunk" or key[1] == "root") and key not in seen_transforms,
+                "duplicate or invalid NBT transform scope")
+        seen_transforms.add(key)
+        for side in ("read", "write"):
+            rows = transform.get(side, [])
+            require(type(rows) is list and len(rows) <= 64, "NBT transform operations")
+            for op in rows:
+                require(type(op) is dict and op.keys() == {"from", "to", "type"}
+                        and path(op["from"]) and path(op["to"])
+                        and op["type"] in ("rename", "int_to_long", "long_to_int_checked", "string_to_string"),
+                        "NBT transform operation")
+        if session:
+            read, write = transform.get("read",[]), transform.get("write",[])
+            require(read and len(read) == len(write), "missing inverse NBT operations")
+            inverse = {"int_to_long":"long_to_int_checked","long_to_int_checked":"int_to_long"}
+            paths = {op[k] for op in read for k in ("from","to")}
+            require(len(paths) == 2*len(read) and not any(
+                p.startswith(q+".") for p in paths for q in paths), "overlapping NBT paths")
+            for x,y in zip(read,reversed(write)):
+                require(x["from"] == y["to"] and x["to"] == y["from"] and
+                        y["type"] == inverse.get(x["type"],x["type"]), "non-invertible NBT operations")
+
+
 def validate(data):
     require(len(data) <= LIMIT, "oversize profile")
     doc = json.loads(data.decode("utf8"), object_pairs_hook=unique)
@@ -405,26 +437,7 @@ def validate(data):
         require(registry in ("minecraft:block", "minecraft:fluid") and type(aliases) is dict
                 and len(aliases) <= 4096 and all(ident(a) and ident(b) and a != b
                 for a, b in aliases.items()), "saved tick alias")
-    transforms = doc.get("nbt_transforms", [])
-    require(type(transforms) is list and len(transforms) <= 128, "NBT transforms")
-    seen_transforms = set()
-    for transform in transforms:
-        require(type(transform) is dict and transform.keys() <= {"scope", "name", "read", "write"}
-                and transform.get("scope") in ("world_saved_data", "chunk")
-                and type(transform.get("name")) is str and 0 < len(transform["name"]) <= 128,
-                "NBT transform profile")
-        key = (transform["scope"], transform["name"])
-        require((key[0] != "chunk" or key[1] == "root") and key not in seen_transforms,
-                "duplicate or invalid NBT transform scope")
-        seen_transforms.add(key)
-        for side in ("read", "write"):
-            rows = transform.get(side, [])
-            require(type(rows) is list and len(rows) <= 64, "NBT transform operations")
-            for op in rows:
-                require(type(op) is dict and op.keys() == {"from", "to", "type"}
-                        and path(op["from"]) and path(op["to"])
-                        and op["type"] in ("rename", "int_to_long", "long_to_int_checked", "string_to_string"),
-                        "NBT transform operation")
+    validate_nbt(doc.get("nbt_transforms", []))
     network = {"incoming_fields", "outgoing_fields", "registry_aliases"} if v3 else set()
     if v4:
         extra.update(("density", "lightmap"))
@@ -543,6 +556,8 @@ def baseline(z):
         require(1 <= len(numeric) <= 6 and len(names-numeric)<=5 and
                 (doc["schema"]==14)==bool(names-numeric), "typed API count")
         logic_abi(z.read("api.wasm"),numeric)
+    if "nbt_transforms" in doc:
+        validate_nbt(doc.pop("nbt_transforms"), session=True)
     if "aliases" in doc:
         rows = doc.pop("aliases")
         require(type(rows) is list and len(rows) <= 64, "alias rows")
@@ -630,6 +645,8 @@ if __name__ == "__main__":
             for entry, feature in (("food_guest.wasm","food-wasm-v1"), ("clock.wasm","clock-wasm-v1"), ("pacing.wasm","frame-pacing-v1")):
                 if entry in z.namelist():
                     features.append(feature)
+            if "nbt_transforms" in json.loads(z.read("nclr-engine.json")):
+                features.append("session-nbt-v1")
             if "aliases" in json.loads(z.read("nclr-engine.json")):
                 features.append("registry-aliases-v1")
             if "ingress" in json.loads(z.read("nclr-engine.json")):

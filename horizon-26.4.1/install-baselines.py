@@ -34,6 +34,46 @@ def install_ingress(client):
     path.write_bytes(source.encode())
 
 
+def install_nbt(client, modern):
+    shutil.copyfile(HERE/"pack_nbt.rs", client/"pack_nbt.rs")
+    if modern:
+        return
+    call = "crate::hunger::baseline_rules::transform_nbt"
+    edits = {
+        "save/saved_data.rs": [
+            ('root.get("data").cloned().or_else', 'root.get("data").cloned().map(|data| '+call+'("world_saved_data", name, data, false)).or_else',1),
+            ('    write_dat(\n        &saved_data_path(world, name),', '    let data = '+call+'("world_saved_data", name, data, true);\n    write_dat(\n        &saved_data_path(world, name),',1)],
+        "save.rs": [
+            ('    }\n    root\n}', '    }\n    root.tag = '+call+'("chunk", "root", root.tag, true);\n    root\n}',3),
+            ('    let default = if folder == Folder::Poi { 1945 } else { -1 };',
+             '    if folder == Folder::Region {\n        record.tag = '+call+'("chunk", "root", std::mem::replace(&mut record.tag, Tag::Int(0)), false);\n    }\n    let default = if folder == Folder::Poi { 1945 } else { -1 };',1),
+            ('return Ok(record.tag().map(|tag| BackendChunk::Tag((*tag).clone())));',
+             """return record.tag().map(|tag| {
+                let mut root = (*tag).clone();
+                self.upgrade_record(Folder::Region, &mut root)?;
+                Ok(BackendChunk::Tag(root))
+            }).transpose();""",1)],
+        "save/far_regions.rs": [
+            ('return record.tag().map(|tag| (*tag).clone());',
+             """let mut root = record.tag().map(|tag| (*tag).clone())?;
+            self.upgrade_record(Folder::Region, &mut root).ok()?;
+            return Some(root);""",1)],
+    }
+    plan = {}
+    for name, changes in edits.items():
+        path = client/name
+        text = path.read_text(encoding="utf8")
+        if "// NCLR session NBT" in text:
+            continue
+        for old,new,count in changes:
+            if text.count(old) != count:
+                raise ValueError(f"unexpected {name} NBT anchor {old}: {text.count(old)}")
+            text = text.replace(old,new)
+        plan[path] = text+"\n// NCLR session NBT\n"
+    for path,text in plan.items():
+        path.write_bytes(text.encode())
+
+
 def install_aliases(client, modern):
     folder = client/"shared-core"
     folder.mkdir(exist_ok=True)
@@ -113,6 +153,7 @@ def install(root, core):
     if "pub mod pack_pacing;" not in render_lib.read_text(encoding="utf8"):
         with render_lib.open("ab") as f:
             f.write(b"\npub mod pack_pacing;\n")
+    install_nbt(client, modern)
     install_aliases(client, modern)
     install_ingress(client)
     path = client/"hunger.rs"
