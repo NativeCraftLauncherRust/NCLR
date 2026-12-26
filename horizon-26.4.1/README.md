@@ -319,3 +319,24 @@ old module. An absent section uses the original timings. Older hosts ignore the
 section and retain those timings. The host still requires GPU timing before
 returning to native presentation. Run `python test-version-packs.py` and
 `python test-shared-core.py` for package validation and renderer behavior.
+
+### Per-frame network scheduling
+
+Host ABI 20 adds the optional `ingress-wasm-v1` capability to package schemas
+12 through 14. It requires `chunk-ingress-v1`. Catalog clients on earlier hosts
+must keep the compatible release. A budget-only pack continues to use its own
+limits and the native age comparison.
+
+The optional `ingress.wasm` exports `ingress_us` with five f64 parameters and
+one f64 result. Parameters are the oldest backlog age in microseconds, overdue
+threshold in microseconds, normal and catch-up budgets in microseconds, and
+pending event count. Age and count saturate at u32::MAX. The host calls this
+once per nonempty frame poll. Only integer results between the two signed
+limits are accepted. A failed decision falls back to the native comparison.
+Individual overdue items still get the catch-up budget. Packet ordering,
+bundle boundaries and transport flow control stay in the host.
+
+Run `python test-release-cli.py FIXTURES CANDIDATES --pulley FOOD_WASM` with
+a prepared HORIZON_DIR to test signed delta replacement, failed restart,
+rollback and invalid decisions with disposable signing keys. This runs a
+desktop harness with simulated game entry.

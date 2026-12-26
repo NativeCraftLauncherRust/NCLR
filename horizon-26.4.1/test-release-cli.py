@@ -102,6 +102,11 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
                     with ZipFile(src) as archive, ZipFile(dst, "w") as out:
                         for name in archive.namelist():
                             data = archive.read(name)
+                            if name == "ingress.wasm":
+                                # Deliberately reverse the guest comparison in revision two.
+                                # A native-only implementation would select the smaller budget.
+                                assert data.endswith(bytes([0x66, 0x1b, 11]))
+                                data = data[:-3] + bytes([0x65, 0x1b, 11])
                             if name == "nclr-engine.json":
                                 doc = json.loads(data)
                                 doc["ingress"]["overdue_ms"] += 1
@@ -125,10 +130,24 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
         assert restored == original
         collect("small-back", restored)
         if "--pulley" in sys.argv[3:]:
+            # Executable but invalid decisions: one trap and one budget above the ceiling.
+            import runpy
+            engine = runpy.run_path(str(here / "release-baselines.py"))
+            program = engine["ingress_program"]()
+            for core in cores:
+                for case, replacement in (("trap", bytes([0, 0])), ("oversize", bytes([32, 1]))):
+                    folder = root / "fallback" / core / case
+                    folder.mkdir(parents=True)
+                    # The catchup branch either traps or returns the overdue age (50000 us).
+                    assert program.endswith(bytes([0,32,3,32,2,32,0,32,1,0x66,0x1b,11]))
+                    altered = program[:-11] + replacement + program[-9:]
+                    pack = engine["package"](core, ingress_wasm=altered,
+                        ingress=dict(overdue_ms=50, frame_us=1000, catchup_us=4000))
+                    (folder / "runtime-v12.nclr").write_bytes(pack)
             plan = root/"verified-contracts.json"
             plan.write_text(json.dumps(contracts))
             subprocess.run([sys.executable,here/"test-wire.py",sys.argv[4],fixtures],
-                env=dict(os.environ,NCLR_VERIFIED_CONTRACTS=str(plan)),check=True)
+                env=dict(os.environ,NCLR_VERIFIED_CONTRACTS=str(plan),NCLR_INGRESS_FAILURES=str(root/"fallback")),check=True)
     publish(1)
     first = releases("repo")
     cli("--export-site","repo","snapshot")

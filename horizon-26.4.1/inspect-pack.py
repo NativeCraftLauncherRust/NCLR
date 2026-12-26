@@ -536,6 +536,9 @@ def validate(data):
 def baseline(z):
     extended = "api.wasm" in z.namelist()
     expected = ["logic.wasm","nclr-engine.json"] + (["api.wasm"] if extended else [])
+    if "ingress.wasm" in z.namelist():
+        expected.append("ingress.wasm")
+        logic_abi(z.read("ingress.wasm"), ["ingress_us"])
     if "pacing.wasm" in z.namelist():
         expected.append("pacing.wasm")
         logic_abi(z.read("pacing.wasm"), ["frame_trend"])
@@ -588,6 +591,8 @@ def baseline(z):
             require(type(names) is dict and 1 <= len(names) <= 4096 and
                     all(ident(a) and ident(b) and b not in names for a,b in names.items())
                     and len(set(names.values())) == len(names), "alias targets")
+    if "ingress.wasm" in expected:
+        require("ingress" in doc, "missing ingress limits")
     if "ingress" in doc:
         policy = doc.pop("ingress")
         require(type(policy) is dict and set(policy) == {"overdue_ms","frame_us","catchup_us"}
@@ -658,7 +663,7 @@ if __name__ == "__main__":
         with ZipFile(io.BytesIO(raw)) as z:
             info = {"core":baseline(z),"abi":abi}
             features = []
-            for entry, feature in (("food_guest.wasm","food-wasm-v1"), ("clock.wasm","clock-wasm-v1"), ("pacing.wasm","frame-pacing-v1")):
+            for entry, feature in (("food_guest.wasm","food-wasm-v1"), ("clock.wasm","clock-wasm-v1"), ("pacing.wasm","frame-pacing-v1"), ("ingress.wasm","ingress-wasm-v1")):
                 if entry in z.namelist():
                     features.append(feature)
             if "nbt_transforms" in json.loads(z.read("nclr-engine.json")):

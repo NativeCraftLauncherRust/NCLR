@@ -23,6 +23,8 @@ if len(sys.argv) > 2:
         dest.mkdir()
         with zipfile.ZipFile(Path(sys.argv[2]) / (version + ".nclr")) as pack:
             names = {"nclr-engine.json", "api.wasm", "logic.wasm", "clock.wasm", "pacing.wasm", "food_guest.wasm"}
+            if "ingress.wasm" in pack.namelist():
+                names.add("ingress.wasm")
             if len(pack.infolist()) != len(names) or set(pack.namelist()) != names:
                 raise ValueError("unexpected ABI14 components")
             for member in pack.infolist():

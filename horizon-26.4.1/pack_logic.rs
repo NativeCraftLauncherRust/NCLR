@@ -28,6 +28,13 @@ impl Logic {
         Ok((Box::new(move |args| module.checked("frame_trend", args, 0., 3.)),
             streaks.unwrap_or([30, 180, 120])))
     }
+    pub fn ingress(bytes: &[u8]) -> Result<Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, String> {
+        let module = Self::load(bytes, &["ingress_us".into()])?;
+        Ok(Box::new(move |args| {
+            let value = module.checked("ingress_us", args, args[2], args[3])?;
+            (value.fract() == 0.).then_some(value)
+        }))
+    }
     pub fn clock(bytes: &[u8]) -> Result<Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, String> {
         let mut names = vec!["clock_step".into()];
         for part in Parser::new(0).parse_all(bytes) {

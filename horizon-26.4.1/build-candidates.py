@@ -36,6 +36,7 @@ with tempfile.TemporaryDirectory(dir=out) as temp:
         def build():
             rows, api = extensions(777 if version == "26.3" else 779)
             return package(version, apis=rows, api_wasm=api, food_guest=food, clock=True, pacing=True,
+                ingress_wasm=package.__globals__["ingress_program"](),
                 ingress=dict(overdue_ms=50, frame_us=1000 if version=="26.3" else 1250, catchup_us=4000))
         data = build()
         if data != build():

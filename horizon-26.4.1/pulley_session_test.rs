@@ -126,6 +126,14 @@ fn stage_session_components(dir: &std::path::Path, protocol: i32) {
     assert_eq!(logic.checked("regeneration", [3.,20.,20.,10.,0.], 0., 3.), Some(3.));
     let clock = Logic::clock(&read("clock.wasm")).unwrap();
     assert!(clock([0.,1.,1.,1.,0.]).is_some());
+    if dir.join("ingress.wasm").exists() {
+        let ingress = Logic::ingress(&read("ingress.wasm")).unwrap();
+        let normal = if protocol == 777 { 1000. } else { 1250. };
+        for age in [0., 49999., 50000., 50001.] {
+            assert_eq!(ingress([age, 50000., normal, 4000., 8.]),
+                Some(if age >= 50000. { 4000. } else { normal }));
+        }
+    }
     let bytes = read("pacing.wasm");
     let (pacing, frames) = Logic::pacing(&bytes).unwrap();
     assert_eq!(frames, [30, 180, 120]);

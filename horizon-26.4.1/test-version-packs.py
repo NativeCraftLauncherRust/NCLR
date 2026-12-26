@@ -286,3 +286,16 @@ for core in ("26.3", "26.4.1"):
             assert archive.read("pacing.wasm") == pacing(thresholds)
         assert inspect(data) == 12
 print("PASS both legacy and configurable frame policies and five malformed sections")
+
+limits = dict(overdue_ms=50, frame_us=1000, catchup_us=4000)
+for core in ("26.3", "26.4.1"):
+    for hook in (None, release["ingress_program"]()):
+        data = release["package"](core, ingress=limits, ingress_wasm=hook)
+        assert inspect(data) == 12
+    for policy, hook in ((None, release["ingress_program"]()), (limits, pacing())):
+        try:
+            release["package"](core, ingress=policy, ingress_wasm=hook)
+        except ValueError:
+            continue
+        raise AssertionError("accepted an unbounded or incorrectly named ingress module")
+print("PASS both budget-only and WASM ingress packages and four invalid combinations")

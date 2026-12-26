@@ -51,6 +51,19 @@ def clock_program():
             + section(10, vec(code)+vec(flags), 2))
 
 
+def ingress_program():
+    # (oldest_us, overdue_us, normal_us, catchup_us, queued) -> budget_us.
+    # select(catchup, normal, oldest >= overdue), matching Duration comparison.
+    def vec(data):
+        return bytes([len(data)]) + data
+    def section(i, data):
+        return bytes([i]) + vec(bytes([1]) + data)
+    code = bytes([0, 32,3, 32,2, 32,0, 32,1, 0x66, 0x1b, 11])
+    return (bytes.fromhex("0061736d01000000") + section(1, bytes([96,5]+[124]*5+[1,124]))
+            + section(3, bytes(1)) + section(7, vec(b"ingress_us")+bytes(2))
+            + section(10, vec(code)))
+
+
 def pacing_program(streaks=(30, 180, 120)):
     """Streaks are reduce, improve, native. None reproduces the original module."""
     if streaks is not None and (len(streaks) != 3 or
@@ -88,7 +101,7 @@ def pacing_program(streaks=(30, 180, 120)):
             + (b"" if streaks is None else b"\0" + vec(vec(b"nclr.streak.v1") + bytes(streaks))))
 
 
-def package(core, *, nbt_transforms=None, pacing=False, streaks=(30, 180, 120), clock=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None):
+def package(core, *, nbt_transforms=None, pacing=False, streaks=(30, 180, 120), clock=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None, ingress_wasm=None):
     profile = (HERE/"website/download/engines"/(core+".json")).read_bytes()
     doc = json.loads(profile)
     data = {"schema":12, "core":core, "protocol":doc["protocol"], "mod_abi":1,
@@ -107,6 +120,10 @@ def package(core, *, nbt_transforms=None, pacing=False, streaks=(30, 180, 120), 
     buf = io.BytesIO()
     with ZipFile(buf, "w") as archive:
         entries = [("nclr-engine.json",json.dumps(data, sort_keys=True).encode()),("logic.wasm",logic())]
+        if ingress_wasm is not None:
+            if ingress is None:
+                raise ValueError("missing ingress limits")
+            entries.append(("ingress.wasm", ingress_wasm))
         if pacing:
             entries.append(("pacing.wasm", pacing_program(streaks)))
         if clock:
@@ -122,7 +139,7 @@ def package(core, *, nbt_transforms=None, pacing=False, streaks=(30, 180, 120), 
             entry.create_system = 0
             archive.writestr(entry,content)
     raw = buf.getvalue()
-    if nbt_transforms is not None or pacing or aliases is not None or clock or food_guest is not None or api_wasm is not None or ingress is not None:
+    if ingress_wasm is not None or nbt_transforms is not None or pacing or aliases is not None or clock or food_guest is not None or api_wasm is not None or ingress is not None:
         import runpy
         runpy.run_path(str(HERE / "inspect-pack.py"))["inspect"](raw)
     return raw

@@ -218,15 +218,21 @@ pub fn check_catalog_launches(plan: &Path) {
         let wire = contract["protocol"].as_i64().unwrap() as i32;
         let metadata = contract.to_string();
         let age = if (2..4).contains(&i) { 51 } else { 50 };
-        if let Some((prior_wire, prior_age)) = previous {
+        let fresh_budget = || baseline_rules::ingress_turn(std::time::Duration::ZERO, 8, true).unwrap().1;
+        let inverted = age == 51 && contract["requires"].as_array().unwrap().iter()
+            .any(|feature| feature == "ingress-wasm-v1");
+        let expected = std::time::Duration::from_micros(if inverted {4000} else if wire == 777 {1000} else {1250});
+        if let Some((prior_wire, prior_age, prior_budget)) = previous {
             let old = crate::dynamic_api::bind("ext_protocol@1.0").unwrap();
             let stage = || ParkedPack::stage(path.as_ptr(), wire, metadata.as_bytes()).unwrap();
             {
                 let _failed = stage();
+                assert_eq!(fresh_budget(), expected);
                 assert_eq!(baseline_rules::network_session().1, wire);
                 assert_eq!(old(0.,0.,0.,0.,0.), 0.);
             }
             assert_eq!(baseline_rules::network_session().1, prior_wire);
+            assert_eq!(fresh_budget(), prior_budget);
             assert_eq!(baseline_rules::ingress_budget().unwrap().0.as_millis(), prior_age);
             assert_eq!(old(0.,0.,0.,0.,0.), f64::from(prior_wire));
             stage().commit();
@@ -238,7 +244,11 @@ pub fn check_catalog_launches(plan: &Path) {
         assert_eq!(baseline_rules::ingress_budget().unwrap().0.as_millis(), age);
         let api = crate::dynamic_api::bind("ext_protocol@1.0").unwrap();
         assert_eq!(api(0.,0.,0.,0.,0.), f64::from(wire));
-        previous = Some((wire,age));
+        assert_eq!(fresh_budget(), expected);
+        let (_, normal, _) = baseline_rules::ingress_budget().unwrap();
+        assert_eq!(baseline_rules::ingress_turn(std::time::Duration::ZERO, 0, true).unwrap().1, normal);
+        assert_eq!(baseline_rules::ingress_turn(std::time::Duration::ZERO, 8, false).unwrap().1, normal);
+        previous = Some((wire, age, expected));
     }
     baseline_rules::clear();
     crate::dynamic_api::clear();

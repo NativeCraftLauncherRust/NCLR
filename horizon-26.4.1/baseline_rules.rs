@@ -18,6 +18,8 @@ struct Rules {
     food_ticks: i32,
     #[serde(default)]
     ingress: Option<Ingress>,
+    #[serde(skip)]
+    ingress_hook: Option<Clock>,
     #[serde(default)]
     aliases: Vec<Alias>,
     #[serde(default)]
@@ -115,6 +117,28 @@ pub fn ingress_budget() -> Option<(std::time::Duration, std::time::Duration, std
     Some((Duration::from_millis(policy.overdue_ms.into()),
           Duration::from_micros(policy.frame_us.into()),
           Duration::from_micros(policy.catchup_us.into())))
+}
+
+// One bounded guest call per nonempty frame, never per packet or inside a bundle.
+pub fn ingress_turn(age: std::time::Duration, queued: usize, frame: bool)
+    -> Option<(std::time::Duration, std::time::Duration, std::time::Duration)> {
+    use std::time::Duration;
+    let slot = ACTIVE.read().ok()?;
+    let rules = &slot.as_ref()?.0;
+    let policy = rules.ingress?;
+    let limit = Duration::from_millis(policy.overdue_ms.into());
+    let fallback = if age >= limit { policy.catchup_us } else { policy.frame_us };
+    let mut budget = fallback;
+    if frame && queued != 0 && let Some(hook) = &rules.ingress_hook {
+        let args = [age.as_micros().min(u32::MAX as u128) as f64,
+            f64::from(policy.overdue_ms) * 1000., policy.frame_us.into(),
+            policy.catchup_us.into(), queued.min(u32::MAX as usize) as f64];
+        if let Some(value) = hook(args)
+            && value.fract() == 0. && (args[2]..=args[3]).contains(&value) {
+            budget = value as u32;
+        }
+    }
+    Some((limit, Duration::from_micros(budget.into()), Duration::from_micros(policy.catchup_us.into())))
 }
 
 type Schedule = Box<dyn Fn([f64; 5]) -> f64 + Send + Sync>;
@@ -224,11 +248,12 @@ pub fn install<F>(
     load_food: impl FnOnce(&[u8]) -> Result<Food, String>,
     load_clock: impl FnOnce(&[u8]) -> Result<Clock, String>,
     load_pacing: impl FnOnce(&[u8]) -> Result<horizon_client_render::pack_pacing::Policy, String>,
+    load_ingress: impl FnOnce(&[u8]) -> Result<Clock, String>,
 ) -> Result<(), String>
 where
     F: Fn([f64; 5]) -> f64 + Send + Sync + 'static,
 {
-    install_selected(horizon_protocol::PROTOCOL_VERSION, path, load, register, dispatch, load_food, load_clock, load_pacing)
+    install_selected(horizon_protocol::PROTOCOL_VERSION, path, load, register, dispatch, load_food, load_clock, load_pacing, load_ingress)
 }
 
 /// The caller supplies the selected protocol independently of the package.
@@ -242,11 +267,12 @@ pub fn install_selected<F>(
     load_food: impl FnOnce(&[u8]) -> Result<Food, String>,
     load_clock: impl FnOnce(&[u8]) -> Result<Clock, String>,
     load_pacing: impl FnOnce(&[u8]) -> Result<horizon_client_render::pack_pacing::Policy, String>,
+    load_ingress: impl FnOnce(&[u8]) -> Result<Clock, String>,
 ) -> Result<(), String>
 where
     F: Fn([f64; 5]) -> f64 + Send + Sync + 'static,
 {
-    load_selected(selected, path, load, register, dispatch, load_food, load_clock, load_pacing, false, None)
+    load_selected(selected, path, load, register, dispatch, load_food, load_clock, load_pacing, load_ingress, false, None)
 }
 
 #[derive(serde::Deserialize)]
@@ -273,14 +299,14 @@ struct CatalogContract {
 // Keep this in sync with inspect-pack.py --identity. Compare sets, including
 // cardinality, so a duplicate cannot stand in for a missing declaration.
 fn verify_catalog(bytes: &[u8], manifest: &[u8], rules: &Rules, food: bool, clock: bool,
-                  pacing: bool) -> Result<(), String> {
+                  pacing: bool, ingress_hook: bool) -> Result<(), String> {
     let catalog: CatalogContract = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let fields: serde_json::Value = serde_json::from_slice(manifest).map_err(|e| e.to_string())?;
     let mut features = vec!["engine-rules-v12", "regeneration-wasm-v1"];
     for (present, feature) in [
         (rules.schema >= 13, "numeric-api-v1"),
         (rules.schema >= 14, "text-api-v1"),
-        (food, "food-wasm-v1"), (clock, "clock-wasm-v1"), (pacing, "frame-pacing-v1"),
+        (ingress_hook, "ingress-wasm-v1"), (food, "food-wasm-v1"), (clock, "clock-wasm-v1"), (pacing, "frame-pacing-v1"),
         (fields.get("aliases").is_some(), "registry-aliases-v1"),
         (fields.get("ingress").is_some(), "chunk-ingress-v1"),
         (fields.get("nbt_transforms").is_some(), "session-nbt-v1"),
@@ -309,6 +335,7 @@ pub fn load_selected<F>(
     load_food: impl FnOnce(&[u8]) -> Result<Food, String>,
     load_clock: impl FnOnce(&[u8]) -> Result<Clock, String>,
     load_pacing: impl FnOnce(&[u8]) -> Result<horizon_client_render::pack_pacing::Policy, String>,
+    load_ingress: impl FnOnce(&[u8]) -> Result<Clock, String>,
     preflight: bool,
     metadata: Option<&[u8]>,
 ) -> Result<(), String>
@@ -351,7 +378,8 @@ where
     let has_food = archive.by_name("food_guest.wasm").is_ok();
     let has_clock = archive.by_name("clock.wasm").is_ok();
     let has_pacing = archive.by_name("pacing.wasm").is_ok();
-    if archive.len() != 2 + usize::from(has_pacing) + usize::from(has_clock) + usize::from(extended) + usize::from(has_food) {
+    let has_ingress = archive.by_name("ingress.wasm").is_ok();
+    if archive.len() != 2 + usize::from(has_ingress) + usize::from(has_pacing) + usize::from(has_clock) + usize::from(extended) + usize::from(has_food) {
         return Err("unexpected engine files".into());
     }
     let mut read = |name: &str| -> Result<Vec<u8>, String> {
@@ -368,9 +396,9 @@ where
         Ok(bytes)
     };
     let manifest = read("nclr-engine.json")?;
-    let rules: Rules = serde_json::from_slice(&manifest).map_err(|e| e.to_string())?;
+    let mut rules: Rules = serde_json::from_slice(&manifest).map_err(|e| e.to_string())?;
     if let Some(metadata) = metadata {
-        verify_catalog(metadata, &manifest, &rules, has_food, has_clock, has_pacing)?;
+        verify_catalog(metadata, &manifest, &rules, has_food, has_clock, has_pacing, has_ingress)?;
     }
     pack_nbt::validate_session(&rules.nbt_transforms)?;
     let expected = match selected {
@@ -408,6 +436,10 @@ where
         || !(1..=12000).contains(&rules.food_ticks)
     {
         return Err("wrong engine or invalid schedule".into());
+    }
+    if has_ingress {
+        if rules.ingress.is_none() { return Err("missing ingress limits".into()); }
+        rules.ingress_hook = Some(load_ingress(&read("ingress.wasm")?)?);
     }
     let food = if has_food { Some(load_food(&read("food_guest.wasm")?)?) } else { None };
     let clock = if has_clock { Some(load_clock(&read("clock.wasm")?)?) } else { None };

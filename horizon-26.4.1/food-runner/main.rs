@@ -56,6 +56,7 @@ fn install(protocol: i32, path: &std::path::Path) -> Result<(), String> {
         },
         pack_logic::Logic::clock,
         pack_logic::Logic::pacing,
+        pack_logic::Logic::ingress,
     )
 }
 
@@ -79,6 +80,22 @@ fn main() {
     if let Some(plan) = std::env::var_os("NCLR_VERIFIED_CONTRACTS") {
         bridge::check_catalog_launches(std::path::Path::new(&plan));
     }
+    if let Some(root) = std::env::var_os("NCLR_INGRESS_FAILURES") {
+        use std::time::Duration;
+        for (version, wire) in [("26.3", 777), ("26.4.1", 779)] {
+            for case in ["trap", "oversize"] {
+                let path = std::path::Path::new(&root).join(version).join(case).join("runtime-v12.nclr");
+                install(wire, &path).unwrap();
+                for (age, expected) in [(50, 4000), (0, 1000), (100, 4000)] {
+                    let turn = baseline_rules::ingress_turn(Duration::from_millis(age), 2, true).unwrap();
+                    assert_eq!(turn.1, Duration::from_micros(expected));
+                }
+                baseline_rules::clear();
+                assert!(baseline_rules::ingress_turn(Duration::ZERO, 1, true).is_none());
+            }
+        }
+        println!("PASS ingress trap, oversized decision, native fallback and isolation");
+    }
     let environments = launch_environment::Environments::new();
     let mut first = None;
     #[cfg(feature = "wire")]
@@ -101,6 +118,9 @@ fn main() {
             let (age, normal, overdue) = baseline_rules::ingress_budget().unwrap();
             assert_eq!((age.as_millis(), normal.as_micros(), overdue.as_micros()),
                 (50, if protocol == 777 {1000} else {1250}, 4000));
+            for (elapsed, expected) in [(age - std::time::Duration::from_nanos(1), normal), (age, overdue)] {
+                assert_eq!(baseline_rules::ingress_turn(elapsed, 16, true), Some((age, expected, overdue)));
+            }
             let wire_api = dynamic_api::bind("ext_protocol@1.0").unwrap();
             assert_eq!(wire_api(0.,0.,0.,0.,0.), f64::from(protocol));
             assert_eq!(dynamic_api::bind("ext_cap@1.1").unwrap()(8.,3.,0.,0.,0.), 3.);

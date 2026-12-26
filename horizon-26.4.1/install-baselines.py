@@ -35,7 +35,7 @@ def install_login(client):
 def install_ingress(client):
     path = client / "game/network/remote/raw_ingress.rs"
     source = path.read_text(encoding="utf8")
-    if "baseline_rules::ingress_budget()" in source:
+    if "baseline_rules::ingress_turn(" in source:
         return
     edits = [
         ("        let overdue = r", """        let (max_age, normal_budget, catchup_budget) =
@@ -49,10 +49,32 @@ def install_ingress(client):
          "if queued_at.elapsed() >= max_age {\n                catchup_budget"),
         ("#[inline(always)]\nfn backlog_item_overdue", "#[cfg(test)]\n#[inline(always)]\nfn backlog_item_overdue"),
     ]
-    for before, after in edits:
-        if source.count(before) != 1:
-            raise ValueError("unexpected network ingress: " + before)
-        source = source.replace(before, after)
+    if "baseline_rules::ingress_budget()" not in source:
+        for before, after in edits:
+            if source.count(before) != 1:
+                raise ValueError("unexpected network ingress: " + before)
+            source = source.replace(before, after)
+    prior = """        let (max_age, normal_budget, catchup_budget) =
+            horizon_client::hunger::baseline_rules::ingress_budget()
+                .unwrap_or((BACKLOG_LIMIT, CHUNK_PACKETS_PER_FRAME, OVERDUE_CHUNK_PACKETS_PER_FRAME));
+        let overdue = r
+            .backlog_since
+            .is_some_and(|since| since.elapsed() >= max_age);"""
+    turn = """        let age = r.backlog_since.map(|since| since.elapsed()).unwrap_or_default();
+        let (max_age, budget, catchup_budget) =
+            horizon_client::hunger::baseline_rules::ingress_turn(age, events.len(), phase == Ingress::Frame)
+                .unwrap_or_else(|| (BACKLOG_LIMIT, if age >= BACKLOG_LIMIT {
+                    OVERDUE_CHUNK_PACKETS_PER_FRAME
+                } else { CHUNK_PACKETS_PER_FRAME }, OVERDUE_CHUNK_PACKETS_PER_FRAME));"""
+    old_budget = """        let budget = if overdue {
+            catchup_budget
+        } else {
+            normal_budget
+        };
+"""
+    if source.count(prior) != 1 or source.count(old_budget) != 1:
+        raise ValueError("unexpected frame budget selection")
+    source = source.replace(prior, turn).replace(old_budget, "")
     path.write_bytes(source.encode())
 
 
@@ -281,6 +303,7 @@ def install_aliases(client, modern):
 
 # Only replace unmodified bridge tails published by the development branch.
 PREVIOUS_BRIDGES = {
+    "2124d200622f0f645a8b0fdb7946996376b2a6e4220885b2befdde848a36c1cc",
     "7ae827b6331de46b1f011ef682fd5fa04f344b3edd86006502e884bb22bd0c13",  # 94ebb969
     "396785563a4dd21b7ee8289957b9a2c2f70b552c2bf00b0419a8e65345cc0901",  # d4911544
     "743f7416274f4f737f75865a7bbd002b640b1c51992cb2c5a6f7077f80bd3727",  # 3f06eb45
