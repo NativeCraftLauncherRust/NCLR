@@ -10,6 +10,38 @@ fn load_mobile_mods(
     ),
     String,
 > {
+    let prepared = prepare_mobile_mods(native, launch)?;
+    prepared.publish()
+}
+
+// Resolve and initialize guests before publishing any callbacks or save metadata.
+struct PreparedMobileMods {
+    packages: horizon_mod_package::selection::StartupPackages,
+    wasm: horizon_mod_wasm::Loaded,
+    mods: mod_api::Mods,
+    profile: Option<horizon_client::version_rules::Pending>,
+    unrecorded: Vec<String>,
+    records: Vec<horizon_client::save::level_mods::ModRecord>,
+}
+
+impl PreparedMobileMods {
+    fn publish(self) -> Result<(horizon_mod_package::selection::StartupPackages, horizon_mod_wasm::Loaded), String> {
+        use horizon_client::save::level_mods;
+        if let Some(profile) = self.profile { profile.activate()?; }
+        level_mods::set_unrecorded(Some(self.unrecorded));
+        level_mods::set_loaded(Some(self.records));
+        level_mods::leave_out(self.wasm.refused.iter().map(|(id, _)| id.clone()));
+        self.wasm.report(&[]);
+        self.wasm.publish();
+        mod_api::__private::install(self.mods);
+        Ok((self.packages, self.wasm))
+    }
+}
+
+fn prepare_mobile_mods(
+    native: &horizon_mod_package::runtime::Runtime,
+    launch: &horizon_mod_package::selection::LaunchArguments,
+) -> Result<PreparedMobileMods, String> {
     use mod_api::__private::game::Fields as _;
     use horizon_mod_package::{dependencies as deps, mod_list, selection};
     horizon_client::version_rules::Pending::ensure_inactive()?;
@@ -156,29 +188,14 @@ fn load_mobile_mods(
             return Err("Incomplete WASM dispatch order".into());
         }
         use horizon_client::save::level_mods;
-        level_mods::set_unrecorded(Some(
-            loaded
-                .iter()
-                .filter(|m| m.builtin && m.side == horizon_mod_package::manifest::Side::Client)
-                .map(|m| m.id.clone())
-                .collect(),
-        ));
-        level_mods::set_loaded(Some(
-            loaded
-                .iter()
-                .map(|m| level_mods::ModRecord {
-                    id: m.id.clone(),
-                    version: m.version.clone(),
-                })
-                .collect(),
-        ));
-        level_mods::leave_out(wasm.refused.iter().map(|(id, _)| id.clone()));
-        wasm.report(&[]);
-        if let Some(profile) = pending {
-            profile.activate()?;
-        }
-        wasm.publish();
-        mod_api::__private::install(mods.into());
-        return Ok((packages, wasm));
+        let unrecorded = loaded.iter()
+            .filter(|m| m.builtin && m.side == horizon_mod_package::manifest::Side::Client)
+            .map(|m| m.id.clone()).collect();
+        let records = loaded.iter().map(|m| level_mods::ModRecord {
+            id: m.id.clone(), version: m.version.clone(),
+        }).collect();
+        return Ok(PreparedMobileMods {
+            packages, wasm, mods: mods.into(), profile: pending, unrecorded, records,
+        });
     }
 }
