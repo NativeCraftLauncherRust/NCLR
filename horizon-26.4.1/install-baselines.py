@@ -374,6 +374,20 @@ pub(super) fn capture_session_registration(root: &Path) -> horizon_client::Resul
                 Some(pending)
             } else { None };""")
         body = body.replace(done, "if let Some(pending) = pending_inventory { pending.commit(); }\n            " + done)
+    save = client / "save/level_mods.rs"
+    include = 'include!("pending_world_answer.rs");'
+    shutil.copyfile(HERE / "pending_world_answer.rs", save.parent / "pending_world_answer.rs")
+    if include not in save.read_text(encoding="utf8"):
+        with save.open("ab") as f:
+            f.write(("\n" + include + "\n").encode())
+    if "let pending_answer =" not in body:
+        marker = "let pending_inventory = if commit.is_some() {"
+        done = "if let Some(pending) = pending_inventory { pending.commit(); }"
+        if body.count(marker) != 1 or body.count(done) != 1:
+            raise ValueError("review changed world transition")
+        body = body.replace(marker, """let pending_answer = commit.as_ref().map(|_| horizon_client::save::level_mods::stage_world_answer());
+            """ + marker)
+        body = body.replace(done, done + "\n            if let Some(answer) = pending_answer { answer.commit(); }")
     mods.write_bytes(code.encode())
     shutil.copyfile(HERE / "parked_restart.rs", client / "parked_restart.rs")
     entry.write_bytes(src.encode())
