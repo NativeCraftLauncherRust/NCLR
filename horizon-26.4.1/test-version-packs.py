@@ -333,6 +333,17 @@ for core in ("26.3", "26.4.1"):
             continue
         raise AssertionError("invalid fluid tick policy accepted")
 print("PASS bounded water, lava and fast lava intervals")
+split = [[i,i] for i in range(5)]
+merged = [[0,0],[1,2],[3,4]]
+for core, rows, wrong in (("26.3",split,merged), ("26.4.1",merged,split)):
+    assert inspect(release["package"](core, fluid_registry=rows)) == 12
+    for invalid in (wrong, rows[:-1], [[False,0]] + rows[1:], [[0,9]] + rows[1:]):
+        try:
+            release["package"](core, fluid_registry=invalid)
+        except ValueError:
+            continue
+        raise AssertionError("invalid fluid layout accepted")
+print("PASS both fluid registry layouts and cross-version rejection")
 
 limits = dict(overdue_ms=50, frame_us=1000, catchup_us=4000)
 for core in ("26.3", "26.4.1"):

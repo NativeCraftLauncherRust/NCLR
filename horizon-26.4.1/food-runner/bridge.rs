@@ -224,6 +224,15 @@ pub fn check_catalog_launches(plan: &Path) {
         let wrong = if wire == 777 { 779 } else { 777 };
         assert_eq!(RUN_BASELINE_verified(p,p,p,wrong,json.as_ptr()),4);
         assert_eq!(RUN_BASELINE_catalog(p,wire,json.as_ptr()),0);
+        let mut registry_contract = contract.clone();
+        let features = registry_contract["requires"].as_array_mut().unwrap();
+        if features.iter().any(|v| v == "fluid-registry-v1") {
+            features.retain(|v| v != "fluid-registry-v1");
+        } else {
+            features.push("fluid-registry-v1".into());
+        }
+        let bad = CString::new(registry_contract.to_string()).unwrap();
+        assert_ne!(RUN_BASELINE_catalog(p,wire,bad.as_ptr()),0);
         let mut fluid_contract = contract.clone();
         let features = fluid_contract["requires"].as_array_mut().unwrap();
         if features.iter().any(|v| v == "fluid-ticks-v1") {

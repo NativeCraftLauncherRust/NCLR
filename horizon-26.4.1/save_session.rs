@@ -14,6 +14,23 @@ pub fn bind_fluid_ticks(resolve: fn() -> [u16; 3]) {
     FLUID_TICKS.get_or_init(|| resolve);
 }
 
+type FluidMap = Vec<[u8; 2]>;
+static FLUID_MAP: OnceLock<fn() -> Option<FluidMap>> = OnceLock::new();
+
+pub fn bind_fluid_registry(resolve: fn() -> Option<FluidMap>) {
+    FLUID_MAP.get_or_init(|| resolve);
+}
+
+pub fn fluid_registry() -> FluidMap {
+    FLUID_MAP.get().and_then(|resolve| resolve()).unwrap_or_else(|| {
+        if version() == 5023 {
+            vec![[0,0],[1,1],[2,2],[3,3],[4,4]]
+        } else {
+            vec![[0,0],[1,2],[3,4]]
+        }
+    })
+}
+
 pub fn fluid_delay(lava: bool, fast: bool) -> i32 {
     let delays = FLUID_TICKS.get().map_or([5, 30, 10], |resolve| resolve());
     i32::from(

@@ -374,6 +374,15 @@ failure. This is desktop evidence only.
 
 ### Pack-controlled liquid scheduling
 
+Host ABI 24 accepts the optional signed capability `fluid-registry-v1`.
+Each `fluid_registry` row maps a prepared fluid ID to its flowing and
+source indices in FluidKind::ALL. Protocol 777 has five separate holders.
+Protocol 779 uses three holders and selects the source column for full,
+non-falling states. The host checks the table against the pinned resource
+profile at admission and snapshots it once per behaviour table build.
+Omitted maps retain legacy defaults. Set NCLR_TEST_REGISTRY=1 in the
+two-version test-wire.py run to require packaged maps.
+
 Host ABI 23 accepts the optional signed capability `fluid-ticks-v1`.
 The engine manifest's `fluid_ticks` array gives three integer delays in game
 ticks for water, lava and fast lava, respectively. Each must be 1 through

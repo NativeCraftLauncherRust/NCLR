@@ -87,6 +87,8 @@ def install(root):
     if "bind_fluid_ticks(fluid_ticks)" not in rules.read_text(encoding="utf8"):
         change(rules, "    horizon_client_render::pack_pacing::replace(pacing);\n    GENERATION.fetch_add",
                "    horizon_world::save_session::bind(save_target);\n    horizon_world::save_session::bind_fluid_ticks(fluid_ticks);\n    horizon_client_render::pack_pacing::replace(pacing);\n    GENERATION.fetch_add")
+    change(rules, "    horizon_world::save_session::bind_fluid_ticks(fluid_ticks);",
+           "    horizon_world::save_session::bind_fluid_ticks(fluid_ticks);\n    horizon_world::save_session::bind_fluid_registry(fluid_registry);")
     # 26.3 has distinct source and flowing holders. Keep mod keys appended.
     fluid = world / "worldgen/fluid_predicate.rs"
     change(fluid, "fn fluid(name:", """fn holder_mask(kind: FluidKind) -> u8 {
@@ -118,22 +120,41 @@ fn fluid(name:""")
     change(world / "level/data/cache.rs", "    hasher.update(label);",
            "    hasher.update(label);\n    hasher.update(crate::save_session::version().to_le_bytes());")
     data = world / "level/data.rs"
-    change(data, "    let kind = FluidKind::from_registry_id(u8::try_from(id).ok()?, amount == 8 && !falling)?;",
-           """    let kind = if crate::save_session::version() == 5023 {
+    def migrate(old, prior, new):
+        if prior in data.read_text(encoding="utf8"):
+            change(data, prior, new)
+        else:
+            change(data, old, new)
+    migrate("    let kind = FluidKind::from_registry_id(u8::try_from(id).ok()?, amount == 8 && !falling)?;",
+            """    let kind = if crate::save_session::version() == 5023 {
         *FluidKind::ALL.get(usize::try_from(id).ok()?)?
     } else {
         FluidKind::from_registry_id(u8::try_from(id).ok()?, amount == 8 && !falling)?
-    };""")
-    change(data, "    if fluids\n        .iter()\n        .copied()\n        .ne(FluidKind::REGISTRY.iter().map(|k| k.name()))",
-           """    let expected: &[FluidKind] = if crate::save_session::version() == 5023 {
+    };""",
+            """    mapped_fluid(&crate::save_session::fluid_registry(), id, amount, falling)
+}
+
+fn mapped_fluid(rows: &[[u8; 2]], id: i64, amount: u8, falling: bool) -> Option<FluidState> {
+    let row = rows.get(usize::try_from(id).ok()?)?;
+    let index = row[usize::from(amount == 8 && !falling)];
+    let kind = *FluidKind::ALL.get(usize::from(index))?;""")
+    migrate("    if fluids\n        .iter()\n        .copied()\n        .ne(FluidKind::REGISTRY.iter().map(|k| k.name()))",
+            """    let expected: &[FluidKind] = if crate::save_session::version() == 5023 {
         &FluidKind::ALL
     } else {
         &FluidKind::REGISTRY
     };
     if behaviour["fluids"].as_array().unwrap().len() != expected.len()
-        || fluids.iter().copied().ne(expected.iter().map(|k| k.name()))""")
+        || fluids.iter().copied().ne(expected.iter().map(|k| k.name()))""",
+            """    let fluid_rows = crate::save_session::fluid_registry();
+    let separate_holders = fluid_rows.len() == FluidKind::ALL.len();
+    if behaviour["fluids"].as_array().unwrap().len() != fluid_rows.len()
+        || fluids.iter().copied().ne(fluid_rows.iter().map(|row| FluidKind::ALL[row[1] as usize].name()))""")
+    if "let fluid_state_definitions = if crate::save_session::version() == 5023" in data.read_text(encoding="utf8"):
+        change(data, "let fluid_state_definitions = if crate::save_session::version() == 5023",
+               "let fluid_state_definitions = if separate_holders")
     change(data, "    let fluid_state_definitions = crate::fluid_definitions::load(behaviour, &fluids)?;",
-           """    let fluid_state_definitions = if crate::save_session::version() == 5023 {
+           """    let fluid_state_definitions = if separate_holders {
         crate::fluid_definitions::load_prepared(behaviour)?
     } else if behaviour.get("fluid_state_definitions").is_none() {
         let mut defs = serde_json::json!({"fluid_state_definitions": {
@@ -167,14 +188,18 @@ fn fluid(name:""")
     change(liquid, 'b.default_of(b.named.brittle_ice)', 'b.default_of(brittle_ice)')
     # A schema-2 export before the merged-fluid fix used slot 3 for flowing lava.
     # Limit recovery to real lava states, never reinterpret another block's invalid ID.
+    if "3 if crate::save_session::version() == 5141" in data.read_text(encoding="utf8"):
+        change(data, "3 if crate::save_session::version() == 5141", "3 if !separate_holders")
+    if "let fluid = exported_fluid(\n            fluid_id," in data.read_text(encoding="utf8"):
+        change(data, "let fluid = exported_fluid(\n            fluid_id,", "let fluid = mapped_fluid(&fluid_rows,\n            fluid_id,")
     change(data, "        let fluid = exported_fluid(\n            int(2),",
            """        let fluid_id = match int(2) {
-            3 if crate::save_session::version() == 5141 && registry.state(BlockStateId(id as u32))
+            3 if !separate_holders && registry.state(BlockStateId(id as u32))
                 .is_some_and(|s| s.name == "minecraft:lava" && s.properties.get("level")
                     .and_then(|v| v.parse::<u8>().ok()).is_some_and(|level| (1..=15).contains(&level))) => 2,
             value => value,
         };
-        let fluid = exported_fluid(
+        let fluid = mapped_fluid(&fluid_rows,
             fluid_id,""")
     change(liquid, "FluidKind::Water | FluidKind::FlowingWater => 5,",
            "FluidKind::Water | FluidKind::FlowingWater => crate::save_session::fluid_delay(false, false),")

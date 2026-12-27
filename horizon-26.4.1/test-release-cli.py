@@ -177,8 +177,10 @@ try Client.check()
                             if name == "ingress.wasm":
                                 # Deliberately reverse the guest comparison in revision two.
                                 # A native-only implementation would select the smaller budget.
-                                assert data.endswith(bytes([0x66, 0x1b, 11]))
-                                data = data[:-3] + bytes([0x65, 0x1b, 11])
+                                # The batch-aware module wraps the budget in an extra if.
+                                budget = bytes([32,3,32,2,32,0,32,1,0x66,0x1b])
+                                assert data.count(budget) == 1
+                                data = data.replace(budget, budget[:-2] + bytes([0x65,0x1b]))
                             if name == "nclr-engine.json":
                                 doc = json.loads(data)
                                 doc["ingress"]["overdue_ms"] += 1
@@ -227,8 +229,9 @@ try Client.check()
                         for name in src.namelist():
                             data = src.read(name)
                             if name == "clock.wasm":
-                                assert data.endswith(bytes([0x96, 0xbb, 11]))
-                                data = data[:-3] + bytes([op, 0xbb, 11])
+                                end = bytes([0x96, 0xbb, 11, 11])
+                                assert data.endswith(end)
+                                data = data[:-4] + bytes([op]) + end[1:]
                             dst.writestr(name, data)
                 # Replace delta * rate with delta - rate (hold), + (oversize), or unreachable.
                 original = bytes([32,0,32,1,32,2,0xa2,0xa0,11])

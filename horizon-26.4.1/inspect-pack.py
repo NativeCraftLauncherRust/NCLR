@@ -619,6 +619,11 @@ def baseline(z):
             require(type(names) is dict and 1 <= len(names) <= 4096 and
                     all(ident(a) and ident(b) and b not in names for a,b in names.items())
                     and len(set(names.values())) == len(names), "alias targets")
+    if "fluid_registry" in doc:
+        table = doc.pop("fluid_registry")
+        expected_rows = [[i,i] for i in range(5)] if doc.get("core") == "26.3" else [[0,0],[1,2],[3,4]]
+        require(table == expected_rows and all(type(n) is int for row in table for n in row),
+                "fluid registry incompatible with resource profile")
     if "fluid_ticks" in doc:
         delays = doc.pop("fluid_ticks")
         require(type(delays) is list and len(delays) == 3 and
@@ -709,6 +714,8 @@ if __name__ == "__main__":
             manifest = json.loads(z.read("nclr-engine.json"))
             if "autosave" in manifest:
                 features.append("autosave-v1")
+            if "fluid_registry" in manifest:
+                features.append("fluid-registry-v1")
             if "fluid_ticks" in manifest:
                 features.append("fluid-ticks-v1")
             if "known_core" in manifest:

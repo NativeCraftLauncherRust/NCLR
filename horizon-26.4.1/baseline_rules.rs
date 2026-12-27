@@ -23,6 +23,8 @@ struct Rules {
     #[serde(default = "default_fluid_ticks")]
     fluid_ticks: [u16; 3],
     #[serde(default)]
+    fluid_registry: Option<Vec<[u8; 2]>>,
+    #[serde(default)]
     ingress: Option<Ingress>,
     #[serde(skip)]
     ingress_hook: Option<Clock>,
@@ -305,6 +307,11 @@ pub fn save_target(native: i32) -> i32 {
 
 fn default_fluid_ticks() -> [u16; 3] { [5, 30, 10] }
 
+// One validated snapshot per behaviour table, never a lock per block.
+pub fn fluid_registry() -> Option<Vec<[u8; 2]>> {
+    ACTIVE.read().ok()?.as_ref()?.0.fluid_registry.clone()
+}
+
 pub fn fluid_ticks() -> [u16; 3] {
     ACTIVE.read().ok().and_then(|slot| slot.as_ref().map(|s| s.0.fluid_ticks))
         .unwrap_or_else(default_fluid_ticks)
@@ -435,6 +442,7 @@ fn verify_catalog(bytes: &[u8], manifest: &[u8], rules: &Rules, food: bool, cloc
         (rules.schema >= 13, "numeric-api-v1"),
         (rules.schema >= 14, "text-api-v1"),
         (weather, "weather-wasm-v1"), (ingress_hook, "ingress-wasm-v1"), (food, "food-wasm-v1"), (clock, "clock-wasm-v1"), (pacing, "frame-pacing-v1"),
+        (rules.fluid_registry.is_some(), "fluid-registry-v1"),
         (fields.get("fluid_ticks").is_some(), "fluid-ticks-v1"),
         (fields.get("autosave").is_some(), "autosave-v1"),
         (fields.get("known_core").is_some(), "known-core-v1"),
@@ -561,6 +569,11 @@ where
         || !valid_aliases(&rules.aliases)
         || rules.ingress.is_some_and(|v| !v.valid())
         || rules.mod_abi != 1
+        || rules.fluid_registry.as_ref().is_some_and(|rows| match selected {
+            777 => rows.as_slice() != [[0,0],[1,1],[2,2],[3,3],[4,4]],
+            779 => rows.as_slice() != [[0,0],[1,2],[3,4]],
+            _ => true,
+        })
         || rules.fluid_ticks.iter().any(|v| !(1..=1200).contains(v))
         || !valid_autosave(&rules.autosave)
         || !(1..=12000).contains(&rules.heal_ticks)

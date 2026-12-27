@@ -100,6 +100,8 @@ fn main() {
     #[cfg(feature = "wire")]
     horizon_world::save_session::bind(resolve_save_target);
     #[cfg(feature = "wire")]
+    horizon_world::save_session::bind_fluid_registry(baseline_rules::fluid_registry);
+    #[cfg(feature = "wire")]
     horizon_world::save_session::bind_fluid_ticks(baseline_rules::fluid_ticks);
     if let Some(plan) = std::env::var_os("NCLR_VERIFIED_CONTRACTS") {
         bridge::check_catalog_launches(std::path::Path::new(&plan));
@@ -215,6 +217,17 @@ fn main() {
                 assert_eq!(batch_ack(f32::NAN, 9., false, 1), None);
                 assert_eq!(batch_ack(64., 9., false, 0), None);
                 println!("PASS {version} chunk batch ACK");
+            }
+            #[cfg(feature = "wire")]
+            if std::env::var_os("NCLR_TEST_REGISTRY").is_some() {
+                let expected = if protocol == 777 {
+                    vec![[0,0],[1,1],[2,2],[3,3],[4,4]]
+                } else {
+                    vec![[0,0],[1,2],[3,4]]
+                };
+                assert_eq!(baseline_rules::fluid_registry().as_ref(), Some(&expected));
+                assert_eq!(horizon_world::save_session::fluid_registry(), expected);
+                println!("PASS packaged fluid registry {protocol}");
             }
             #[cfg(feature = "wire")]
             if std::env::var_os("NCLR_TEST_TIMERS").is_some() {
