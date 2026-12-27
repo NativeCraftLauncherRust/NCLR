@@ -120,6 +120,46 @@ fn baby_transform(baby:""")
     # Both rotate and mirror dispatch through FACING in the new shared superclass.
     change(root / "crates/hzr-export/src/structure.rs", '| "AmethystClusterBlock"',
            '| "AmethystClusterBlock" | "AbstractCrystalClusterBlock"', 2)
+    change(root / "crates/hzr-export/src/render.rs",
+           """                if let Val::Str(text) = ldc_value(&class, index as usize)? {
+                    pending_key = Some(text);""",
+           """                // Codec setup also loads a class literal, never a serialized name.
+                if let Some(text) = classfile::string_constant(&class.constants, index as usize) {
+                    pending_key = Some(text);""")
+    # NEW + DUP must share the map populated by EnumMap(Map) in <clinit>.
+    for module in ("shape_methods.rs", "shape_static.rs"):
+        vm = root / "crates/hzr-export/src" / module
+        alloc = """                    stack.push(Value::Object(Rc::new(RefCell::new(Instance {
+                        class: class_name,
+                        fields: BTreeMap::new(),
+                        enum_name: None,
+                        enum_ordinal: 0,
+                    }))));"""
+        change(vm, alloc, """                    if class_name == "java/util/EnumMap" {
+                        stack.push(Value::Map(Rc::new(RefCell::new(Vec::new()))));
+                    } else {
+""" + alloc + """
+                    }""")
+        change(vm, '                ("java/lang/Object", _) => return Ok(Value::Unit),',
+               """                ("java/util/EnumMap", Some(Value::Map(dest))) => {
+                    if let Some(Value::Map(src)) = arguments.first() {
+                        let entries = src.borrow().clone();
+                        *dest.borrow_mut() = entries;
+                    }
+                    return Ok(Value::Unit);
+                }
+                ("java/lang/Object", _) => return Ok(Value::Unit),""")
+    height = root / "crates/hzr-export/src/mob_height.rs"
+    change(height, '        "minecraft:pointed_dripstone" | "minecraft:sulfur_spike" => {',
+           """        "minecraft:big_dripleaf" => match values.get("tilt")?.as_str() {
+            "none" | "unstable" => Some(column(16.0, 11.0, 15.0)),
+            "partial" => Some(column(16.0, 11.0, 13.0)),
+            "full" => Some(empty_shape()),
+            _ => None,
+        },
+        "minecraft:icicle" | "minecraft:pointed_dripstone" | "minecraft:sulfur_spike" => {""")
+    change(height, '            | "minecraft:sulfur_spike"',
+           '            | "minecraft:sulfur_spike"\n            | "minecraft:icicle"\n            | "minecraft:big_dripleaf"')
     flags = root / "crates/hzr-export/src/shape_flags.rs"
     change(flags, "    if seen != 1_286 {",
            """    let expected = hzr_export_shapes::block::registry(jar_path)?.len();

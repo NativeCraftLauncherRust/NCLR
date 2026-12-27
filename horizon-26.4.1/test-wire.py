@@ -53,6 +53,38 @@ pub fn generate(path: &Path, version: &str) -> u64 {
         assert_eq!(stand["head"]["pose"][6], 0.75);
         assert_eq!(stand["body"]["pose"][6], 0.5);
     }
+    let commands = read("commands.json");
+    assert_eq!(commands["children"]["give"]["permissions"]["permission"]["level"], "gamemasters");
+    let facts = read("facts.json");
+    let mobs = read("mob-data.json");
+    let states = facts["states"].as_array().unwrap();
+    assert_eq!(states.len(), mobs["states"].as_array().unwrap().len());
+    let mut icicles = 0;
+    let mut leaves = 0;
+    for (index, state) in states.iter().enumerate() {
+        let props = &state[4]["properties"];
+        let expected = match state[0].as_str().unwrap() {
+            "minecraft:big_dripleaf" => {
+                leaves += 1;
+                match props["tilt"].as_str().unwrap() {
+                    "none" | "unstable" => 15.0 / 16.0,
+                    "partial" => 13.0 / 16.0,
+                    "full" => 0.0,
+                    _ => panic!("unexpected dripleaf tilt"),
+                }
+            }
+            "minecraft:icicle" => {
+                icicles += 1;
+                if props["thickness"] == "tip" && props["vertical_direction"] == "up" {
+                    11.0 / 16.0
+                } else { 1.0 }
+            }
+            _ => continue,
+        };
+        assert_eq!(mobs["states"][index][2].as_f64(), Some(expected), "state {index}");
+    }
+    assert_eq!(leaves, 32);
+    assert_eq!(icicles > 0, !legacy);
     let names = fluids.all_keys().unwrap();
     for base in ["water", "lava"] {
         let source = fluids.entry(&format!("minecraft:{base}")).unwrap();
