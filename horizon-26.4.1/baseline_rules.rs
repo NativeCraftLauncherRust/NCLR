@@ -337,6 +337,11 @@ pub fn negotiated_core() -> Option<&'static str> {
     match wire { 777 => Some("26.3"), 779 => Some("26.4.1"), _ => None }
 }
 
+/// Only advertise resources this host can actually supply.
+pub fn offer_core(native_resource: &str) -> bool {
+    negotiated_core() == Some(native_resource)
+}
+
 pub fn game_identity() -> (i32, &'static str) {
     match network_session().1 {
         777 => (777, "26.3"),

@@ -326,7 +326,12 @@ fn main() {
             registry::check(protocol, false);
             save_probe::check(protocol, false);
             #[cfg(feature = "wire")]
-            wire::roundtrip(network::fallback(), protocol, false);
+            {
+                if std::env::var_os("NCLR_DISABLE_KNOWN_CORE").as_deref() == Some(std::ffi::OsStr::new("1")) {
+                    assert_eq!(baseline_rules::negotiated_core(), None);
+                }
+                wire::roundtrip(network::fallback(), protocol, false);
+            }
             network::check_and_end(protocol);
             dynamic_api::clear();
             assert_eq!(wire_api(0.,0.,0.,0.,0.), 0.);

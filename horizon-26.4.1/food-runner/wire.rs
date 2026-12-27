@@ -29,7 +29,7 @@ pub fn roundtrip(selected: i32, expected: i32, aliases: bool) {
         connection(selected, expected, compressed, aliases, true);
     }
     println!(
-        "PASS TCP independent and hosted pack {expected} login/registry(aliases={aliases})/play with and without compression"
+        "PASS TCP independent and hosted pack {expected} known_core={:?} login/registry(aliases={aliases})/play with and without compression", crate::baseline_rules::negotiated_core()
     );
 }
 
@@ -189,6 +189,7 @@ mod registry_install;
 
 fn known_packs(peer: &mut Connection, client: &mut Connection, wire: i32, hosted: bool) {
     let game = crate::baseline_rules::game_identity().1;
+    let negotiated = crate::baseline_rules::negotiated_core();
     let server = if hosted || wire == 779 { "26.4.1" } else { "26.3" };
     let pack = |namespace: &str, id: &str, version: &str| cfg::KnownPack {
         namespace: namespace.into(), id: id.into(), version: version.into(),
@@ -200,18 +201,27 @@ fn known_packs(peer: &mut Connection, client: &mut Connection, wire: i32, hosted
         offers.push(pack("minecraft", "core", if wire == 777 { "26.4.1" } else { "26.3" }));
     }
     assert!(registry_install::known_core(offers.clone(), game).is_empty());
-    offers.extend([core.clone(), core.clone()]);
+    if hosted {
+        // A shared 779 host may not promise native resources to a 777 client.
+        offers = if crate::baseline_rules::offer_core(server) { vec![core.clone()] } else { Vec::new() };
+    } else {
+        offers.extend([core.clone(), core.clone()]);
+    }
     peer.send(&cfg::Clientbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: offers }).encode()).unwrap();
     let (id, bytes) = client.recv().unwrap();
     let cfg::Clientbound::SelectKnownPacks(request) = cfg::Clientbound::decode(id, &bytes).unwrap()
         else { panic!("missing core offer") };
-    let packs = registry_install::known_core(request.packs, game);
-    assert_eq!(packs, vec![pack("minecraft", "core", game)]);
+    let packs = match negotiated {
+        Some(name) => registry_install::known_core(request.packs, name),
+        None => Vec::new(),
+    };
+    let elide = negotiated.is_some() && (!hosted || wire == 779);
+    assert_eq!(packs, if elide { vec![pack("minecraft", "core", game)] } else { Vec::new() });
     client.send(&cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs }).encode()).unwrap();
     let (id, bytes) = peer.recv().unwrap();
     assert_eq!(id, 7);
     assert_eq!(cfg::Serverbound::decode(id, &bytes).unwrap(),
-        cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: vec![core] }));
+        cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: if elide { vec![core] } else { Vec::new() } }));
 }
 
 fn registry(peer: &mut Connection, client: &mut Connection, expected: i32, aliases: bool) {

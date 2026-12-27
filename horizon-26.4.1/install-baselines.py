@@ -316,9 +316,12 @@ def install_registry(client, modern):
     # Server resources belong to the native host. A legacy session on the
     # shared host must send full registry NBT, never relabel modern data.
     conn = client/"lan/conn.rs"
-    server = conn.read_text(encoding="utf8")
+    server = conn.read_text(encoding="utf8").replace(
+        "let offer_core = crate::hunger::baseline_rules::negotiated_core() == Some(CORE_PACK.2);",
+        "let offer_core = crate::hunger::baseline_rules::offer_core(CORE_PACK.2);",
+    )
     for before, after in (
-        ("    let core = KnownPack {", """    let offer_core = crate::hunger::baseline_rules::negotiated_core() == Some(CORE_PACK.2);
+        ("    let core = KnownPack {", """    let offer_core = crate::hunger::baseline_rules::offer_core(CORE_PACK.2);
     let core = KnownPack {"""),
         ("packs: vec![core.clone()],", "packs: if offer_core { vec![core.clone()] } else { Vec::new() },"),
         ("break p.packs == vec![core.clone()];", "break offer_core && p.packs == vec![core.clone()];"),

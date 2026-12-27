@@ -40,18 +40,26 @@ with tempfile.TemporaryDirectory(dir=horizon.parent) as temp:
                        .replace("// ACK_BODY", body), encoding="utf8")
     else:
         ack.write_text("pub fn check(_: i32) {}", encoding="utf8")
-    if os.environ.get("NCLR_CUSTOM_FLUID_TEST") == "1":
+    disable_core = os.environ.get("NCLR_DISABLE_KNOWN_CORE") == "1"
+    custom_ticks = os.environ.get("NCLR_CUSTOM_FLUID_TEST") == "1"
+    if disable_core or custom_ticks:
         from zipfile import ZipFile
         source = Path(os.environ["NCLR_CANDIDATES"])
         for version, ticks in [("26.3", [3,11,6]), ("26.4.1", [7,15,8])]:
-            if not os.environ.get("NCLR_RESOURCES_" + version.replace(".", "_")):
+            if custom_ticks and not os.environ.get("NCLR_RESOURCES_" + version.replace(".", "_")):
                 raise SystemExit("custom fluid tests need both resource trees")
             name = version + ".nclr"
             with ZipFile(source / name) as original, ZipFile(root / name, "w") as fixture:
                 for entry in original.namelist():
                     data = original.read(entry)
                     if entry == "nclr-engine.json":
-                        data = json.dumps(dict(json.loads(data), fluid_ticks=ticks),
+                        manifest_data = json.loads(data)
+                        if custom_ticks:
+                            manifest_data["fluid_ticks"] = ticks
+                        if disable_core:
+                            assert manifest_data["known_core"] == [777 if version == "26.3" else 779]
+                            manifest_data["known_core"] = []
+                        data = json.dumps(manifest_data,
                                           separators=(",", ":")).encode()
                     fixture.writestr(entry, data)
         os.environ["NCLR_CANDIDATES"] = str(root)
