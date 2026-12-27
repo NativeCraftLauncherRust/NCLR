@@ -4,7 +4,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 NCLR = 'a46aca2db77617b383acdc11092201e2e21ee9d0'
-HORIZON = '8a310de7e5c4bf08ed2840957fccd520fd7d92cb'
+HORIZON = 'f3ccbed8a74da516cb7b3d8941d1e643541cec67'
 
 def run(root, *args):
     subprocess.run(args, cwd=root, check=True)

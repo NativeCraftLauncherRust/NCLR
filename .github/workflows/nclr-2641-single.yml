@@ -24,7 +24,7 @@ jobs:
         with:
           toolchain: 1.100.0
           targets: aarch64-apple-ios, wasm32-unknown-unknown
-      - name: Prepare Horizon 8a310de7 (Minecraft 26.4.1)
+      - name: Prepare Horizon f3ccbed8 (Minecraft 26.4.1)
         env:
           HORIZON_DIR: ${{ runner.temp }}/horizon
         run: |
@@ -32,7 +32,7 @@ jobs:
           echo "HORIZON_DIR=$HORIZON_DIR" >> "$GITHUB_ENV"
           xcodebuild -version
           git init "$HORIZON_DIR"
-          git -C "$HORIZON_DIR" fetch --depth=1 https://github.com/horizon-rust/horizon.git 8a310de7e5c4bf08ed2840957fccd520fd7d92cb
+          git -C "$HORIZON_DIR" fetch --depth=1 https://github.com/horizon-rust/horizon.git f3ccbed8a74da516cb7b3d8941d1e643541cec67
           git -C "$HORIZON_DIR" checkout --detach FETCH_HEAD
           python3 horizon-26.4.1/prepare.py "$PWD" "$HORIZON_DIR"
       - name: Compile arm64 iOS engine
@@ -51,7 +51,7 @@ jobs:
           export BUILD_DIR="$RUNNER_TEMP/build-nclr-2641"
           export BUILD_NUMBER="$(TZ=Asia/Shanghai date +%Y%m%d%H%M)"
           bash scripts/build-launcher.sh
-          unzip -l "$DIST_DIR/$IPA_NAME" | head -30
+          unzip -l "$DIST_DIR/$IPA_NAME" | sed -n '1,30p'
       - uses: actions/upload-artifact@v4
         with:
           name: NCLR-26.4.1-single-core-unsigned
