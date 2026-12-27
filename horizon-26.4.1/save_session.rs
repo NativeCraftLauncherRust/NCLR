@@ -78,3 +78,38 @@ pub fn pack_formats() -> PackFormats {
         },
     }
 }
+
+/// Build all level.dat version fields from a single admitted session.
+/// Refuse newer data even if only one of the two version markers survived.
+pub fn level_stamp(data: &horizon_core::nbt::Tag) -> Result<[horizon_core::nbt::Tag; 3], &'static str> {
+    use horizon_core::nbt::Tag;
+    let profile = pack_formats();
+    let target = profile.data_version;
+    for marker in [data.get("DataVersion"), data.get("Version").and_then(|v| v.get("Id"))]
+        .into_iter().flatten()
+    {
+        let saved = match marker {
+            Tag::Byte(n) => i64::from(*n),
+            Tag::Short(n) => i64::from(*n),
+            Tag::Int(n) => i64::from(*n),
+            Tag::Long(n) => *n,
+            _ => return Err("Invalid level version marker"),
+        };
+        if saved > i64::from(target) {
+            return Err("Refusing to overwrite level metadata from a newer game version");
+        }
+    }
+    let mut history = match data.get("version_history") {
+        Some(Tag::List(l)) => l.clone(),
+        _ => Vec::new(),
+    };
+    if history.last() != Some(&Tag::Int(target)) {
+        history.push(Tag::Int(target));
+    }
+    Ok([Tag::Int(target), Tag::compound([
+        ("Name", Tag::String(profile.game.into())),
+        ("Id", Tag::Int(target)),
+        ("Snapshot", Tag::Byte(0)),
+        ("Series", Tag::String("main".into())),
+    ]), Tag::List(history)])
+}

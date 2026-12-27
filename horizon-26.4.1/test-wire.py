@@ -18,6 +18,12 @@ for crate in ["horizon-core", "horizon-world"]:
 manifest += '\n[dependencies.xxhash-rust]\nversion="0.8"\nfeatures=["xxh3"]\n[dependencies.flate2]\nversion="1"\n[dependencies.log]\nversion="0.4"\n'
 with tempfile.TemporaryDirectory(dir=horizon.parent) as temp:
     root = Path(temp)
+    save = (horizon/"crates/horizon-client/src/save.rs").read_text(encoding="utf8")
+    start = save.index("        let mut root = match try_read_dat(&path)", save.index("    fn build_level_files("))
+    end = save.index("        if is_native_guard(&root)", start)
+    guard = root / "level_read.rs"
+    guard.write_text("{\n" + save[start:end] + "Ok(root)\n}", encoding="utf8")
+    os.environ["NCLR_LEVEL_READ"] = str(guard)
     ack = root / "batch_ack.rs"
     os.environ["NCLR_BATCH_ACK"] = str(ack)
     if os.environ.get("NCLR_TEST_BATCH"):

@@ -29,6 +29,45 @@ def pin_single_target(path):
     path.write_bytes(src.encode())
 
 
+def pin_level_stamp(path):
+    src = path.read_text(encoding="utf8")
+    start = src.index("    fn build_level_files(")
+    old = '        let mut history: Vec<Tag> = match data.get("version_history") {'
+    stamp = "        let [level_version, release, history] = horizon_world::save_session::level_stamp(&data)?;"
+    fields = """            ("DataVersion", level_version),
+            ("Version", release),
+            ("version_history", history),"""
+    original = "        let mut root = compound_or_empty(read_dat(&path));"
+    guarded = """        let mut root = match try_read_dat(&path) {
+            Ok(tag @ Tag::Compound(_)) if matches!(tag.get("Data"), Some(Tag::Compound(_))) => tag,
+            Ok(_) => return Err("Invalid level metadata; refusing to overwrite".into()),
+            Err(DatIssue::Missing) => compound_or_empty(None),
+            Err(DatIssue::Unreadable(reason)) => return Err(format!("Cannot read level metadata: {reason}").into()),
+        };"""
+    end = src.index("        if is_native_guard(&root)", start)
+    if guarded not in src[start:end]:
+        if src[start:end].count(original) != 1:
+            raise ValueError("review level.dat read before write")
+        src = src[:start] + src[start:end].replace(original, guarded) + src[end:]
+    if stamp in src:
+        if src.count(stamp) != 1 or src.count(fields) != 1:
+            raise ValueError("incomplete level stamp")
+        path.write_bytes(src.encode())
+        return
+    a = src.index(old, start)
+    b = src.index("        let mut brands:", a)
+    c = src.index('            ("DataVersion", Tag::Int(', b)
+    d = src.index('            ("version", Tag::Int(19133)),', c)
+    if (src[a:b].count("save_session::version()") != 2 or
+            src[c:d].count("save_session::version()") != 2 or
+            src[c:d].count("save_session::name()") != 1 or
+            '("version_history", Tag::List(history))' not in src[c:d]):
+        raise ValueError("review level.dat metadata")
+    insert = src.index("        if let Tag::Compound(map) = &mut data {", start)
+    path.write_bytes((src[:insert] + stamp + "\n" + src[insert:a] +
+                      src[b:c] + fields + "\n" + src[d:]).encode())
+
+
 def install(root):
     world = root / "crates/horizon-world/src"
     client = root / "crates/horizon-client/src"
@@ -504,9 +543,12 @@ fn baby_transform(baby:""")
     change(client / "save.rs", "|| VERSION_NAME.to_string()", "|| horizon_world::save_session::name().to_string()")
     target = "horizon_world::save_session::version()"
     save = client / "save.rs"
-    change(save, "Tag::Int(WORLD_DATA_VERSION)", f"Tag::Int({target})", 11)
+    stamped = "save_session::level_stamp(&data)" in save.read_text(encoding="utf8")
+    change(save, "Tag::Int(WORLD_DATA_VERSION)", f"Tag::Int({target})", 7 if stamped else 11)
     change(save, "i64::from(WORLD_DATA_VERSION)", f"i64::from({target})", 3)
-    change(save, "string(horizon_world::WORLD_VERSION_NAME)", "string(horizon_world::save_session::name())")
+    if not stamped:
+        change(save, "string(horizon_world::WORLD_VERSION_NAME)", "string(horizon_world::save_session::name())")
+    pin_level_stamp(save)
     change(client / "save/saved_data.rs", "pack_nbt::pack_saved(data, WORLD_DATA_VERSION,",
            f"pack_nbt::pack_saved(data, {target},")
     change(client / "save/saved_data.rs", "use super::{Tag, WORLD_DATA_VERSION, read_saved_dat, write_dat};",

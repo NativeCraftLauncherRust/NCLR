@@ -215,6 +215,7 @@ pub fn check(protocol: i32, dir: &Path) {
     check_upgrade(target);
     let temp = dir.join(format!("region-test-{}", std::process::id()));
     fs::create_dir(&temp).unwrap();
+    check_level_stamp(target, &temp);
     check_dat(target, &temp);
     check_bulk(target, &temp.join("bulk"));
     let file = temp.join("r.-1.0.mca");
@@ -410,4 +411,50 @@ impl Drop for CacheProbe {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+fn check_level_stamp(target: i32, dir: &Path) {
+    use horizon_world::save_session::level_stamp;
+    let path = dir.join("level-stamp.dat");
+    // Compile the installed pre-write branch with controlled read outcomes.
+    #[allow(unused_mut)]
+    fn read(path: Result<Tag, DatIssue>) -> Result<Tag, String> {
+        fn try_read_dat(result: &Result<Tag, DatIssue>) -> Result<Tag, DatIssue> { result.clone() }
+        fn compound_or_empty(_: Option<Tag>) -> Tag { Tag::compound([("empty", Tag::Int(1))]) }
+        include!(env!("NCLR_LEVEL_READ"))
+    }
+    #[derive(Clone)]
+    enum DatIssue { Missing, Unreadable(String) }
+    assert!(read(Err(DatIssue::Missing)).is_ok());
+    assert!(read(Err(DatIssue::Unreadable("truncated".into()))).is_err());
+    assert!(read(Ok(Tag::Int(0))).is_err());
+    assert!(read(Ok(Tag::compound([("Data", Tag::Int(0))]))).is_err());
+    let mut data = Tag::compound([
+        ("version_history", Tag::List(vec![Tag::Int(5000)])),
+        ("mod:opaque", Tag::Long(71)),
+    ]);
+    for _ in 0..2 {
+        crate::FIX_TARGET.with(|v| v.set(Some(target)));
+        let [version, release, history] = level_stamp(&data).unwrap();
+        crate::FIX_TARGET.with(|v| v.set(None));
+        assert_eq!(crate::FIX_READS.with(|r| r.replace(0)), 1);
+        assert_eq!(version, Tag::Int(target));
+        assert_eq!(release.get("Id"), Some(&version));
+        let game = if target == 5023 { "26.3" } else { "26.4.1" };
+        assert_eq!(release.get("Name"), Some(&Tag::String(game.into())));
+        assert_eq!(history, Tag::List(vec![Tag::Int(5000), Tag::Int(target)]));
+        let Tag::Compound(map) = &mut data else { unreachable!() };
+        map.insert("DataVersion".into(), version);
+        map.insert("Version".into(), release);
+        map.insert("version_history".into(), history);
+        let saved = dat_roundtrip(&path, Tag::compound([("Data", data.clone())]));
+        data = read(Ok(saved)).unwrap().get("Data").unwrap().clone();
+        assert_eq!(data.get("mod:opaque"), Some(&Tag::Long(71)));
+    }
+    for marker in [Tag::Int(target + 1), Tag::Long(i64::MAX), Tag::String("bad".into())] {
+        assert!(level_stamp(&Tag::compound([("DataVersion", marker.clone())])).is_err());
+        assert!(level_stamp(&Tag::compound([("Version", Tag::compound([("Id", marker)]))])).is_err());
+    }
+    fs::remove_file(path).unwrap();
+    println!("PASS level stamp isolation and overwrite guard {target}");
 }
