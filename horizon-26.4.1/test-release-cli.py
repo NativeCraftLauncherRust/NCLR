@@ -39,44 +39,12 @@ with tempfile.TemporaryDirectory(dir=fixtures) as tmp:
         "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(here.parent / "ios"),
         str(here / "test-delta.c"), "-o", str(decoder)], check=True)
 
-    swift_decoder = root / "swift-decoder"
-    if sys.platform == "darwin":
-        ios = here.parent / "ios"
-        swift = (ios / "NCLRVersionPacks.swift").read_text(encoding="utf8")
-        def section(start, end):
-            pos = swift.index(start)
-            return swift[pos:swift.index(end, pos)]
-        fixture = """import Foundation
-import CryptoKit
-enum Client {
-""" + section("    struct Delta:", "        func canUpgrade") + "    }\n" + section(
-            "    enum Failure:", "    private static let endpoint") + section(
-            "    private static let limit", "    private static let saveLock") + section(
-            "    private static func digest(", "    private static func validDigest(") + section(
-            "    private static func applyDelta(", "    private static func install(") + """
-    static func check() throws {
-        func read(_ i: Int) throws -> Data {
-            try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[i]))
-        }
-        let release = try JSONDecoder().decode(Release.self, from: read(1))
-        let base = try read(2), patch = try read(3), full = try read(4)
-        let result = try applyDelta(patch, base: base, release: release)
-        precondition(result == full)
-        var corrupt = patch
-        corrupt[0] ^= 1
-        precondition((try? applyDelta(corrupt, base: base, release: release)) == nil)
-        var other = base
-        other[0] ^= 1
-        precondition((try? applyDelta(patch, base: other, release: release)) == nil)
-    }
-}
-try Client.check()
-"""
-        (root / "client.swift").write_text(fixture, encoding="utf8")
-        subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-import-objc-header",
-                        ios / "NCLRDelta.h", root / "client.swift", "-o", swift_decoder], check=True)
+    swift_decoder = None
+    if sys.platform == "darwin" or os.environ.get("NCLR_TEST_SWIFT_INSTALL") == "1":
+        import runpy
+        swift_decoder = runpy.run_path(str(here/"swift-install-test.py"))["build"](root)
     else:
-        print("SKIP Swift/C delta integration (macOS CryptoKit required)")
+        print("SKIP Swift/C installation (set NCLR_TEST_SWIFT_INSTALL=1 on Windows)")
 
     def client_delta(row, base, patch, full, magic):
         descriptor = row["delta"]
@@ -86,10 +54,12 @@ try Client.check()
         assert patch.stat().st_size == descriptor["size"]
         result = subprocess.check_output([decoder, base, patch, str(row["size"])])
         assert result == full.read_bytes()
-        if sys.platform == "darwin":
-            metadata = root / "release.json"
-            metadata.write_text(json.dumps(row), encoding="utf8")
-            subprocess.run([swift_decoder, metadata, base, patch, full], check=True)
+        if swift_decoder:
+            current, prior = ("small", "small-site") if magic == b"NCD2" else ("repo", "snapshot")
+            key = (root/"ios/Info-launcher.plist").read_text().split("<string>")[1].split("</string>")[0]
+            cache = root / ("swift-" + magic.decode() + "-" + row["core"])
+            subprocess.run([swift_decoder, root/current/"catalog.json", base, patch, full, cache,
+                            root/prior/"catalog.json", key, row["sha256"]], check=True)
         print("PASS iOS decoder", magic.decode(), row["core"], len(result))
         return result
 
@@ -196,6 +166,7 @@ try Client.check()
             if rev == 1:
                 original = rows
                 cli("--export-site","small","small-site")
+                assert releases("small-site") == original
             else:
                 for row in rows:
                     patch = root/"small"/(row["delta"]["sha256"]+".ncd")
@@ -252,6 +223,7 @@ try Client.check()
     publish(1)
     first = releases("repo")
     cli("--export-site","repo","snapshot")
+    assert releases("snapshot") == first
     publish(2,{c+"-r2":c+"-r1" for c in cores})
     second = releases("repo")
     assert len(first) == len(second) == 2
