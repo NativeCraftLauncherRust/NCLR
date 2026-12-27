@@ -369,6 +369,7 @@ pub fn generate(path: &Path, version: &str) -> (u64, Box<dyn Fn()>) {
         assert_eq!(FluidState::from_json(&json).unwrap(), fluid);
     }
     crate::liquid::check(&sim, blocks_registry, version);
+    crate::liquid::structure_water::check(path, blocks_registry, version);
     println!("PASS {version} world behaviours and fluid states");
     let mut icicles = 0;
     let mut leaves = 0;

@@ -5,6 +5,9 @@ use horizon_world::{
 };
 use std::collections::HashMap;
 
+#[path = "structure_water.rs"]
+pub mod structure_water;
+
 struct TestLevel {
     cells: HashMap<BlockPos, BlockStateId>,
     time: i64,
