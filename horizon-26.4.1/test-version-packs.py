@@ -300,6 +300,16 @@ for bad in (limited + limit_marker, original + b"\x00\x0f\x0dnclr.limit.v1\x01")
         raise AssertionError("invalid frame limit marker accepted")
 print("PASS optional frame limit marker and duplicate or malformed section refusal")
 
+for core in ("26.3", "26.4.1"):
+    assert inspect(release["package"](core, fluid_ticks=[1,1200,10])) == 12
+    for delays in ([], [1,2], [1,2,3,4], [0,30,10], [5,1201,10], [True,30,10], [1.5,2,3]):
+        try:
+            release["package"](core, fluid_ticks=delays)
+        except ValueError:
+            continue
+        raise AssertionError("invalid fluid tick policy accepted")
+print("PASS bounded water, lava and fast lava intervals")
+
 limits = dict(overdue_ms=50, frame_us=1000, catchup_us=4000)
 for core in ("26.3", "26.4.1"):
     for hook in (None, release["ingress_program"]()):

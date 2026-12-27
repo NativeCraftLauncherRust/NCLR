@@ -363,3 +363,18 @@ interpolation and owns weather timers, random events and frozen ticks.
 The candidate builder includes this hook. The offline signed-update test
 changes the step from 0.01 to 0.025 and checks both rollback and restart
 failure. This is desktop evidence only.
+
+### Pack-controlled liquid scheduling
+
+Host ABI 23 accepts the optional signed capability `fluid-ticks-v1`.
+The engine manifest's `fluid_ticks` array gives three integer delays in game
+ticks for water, lava and fast lava, respectively. Each must be 1 through
+1200. Omission retains `[5,30,10]`. Mod fluid rules remain independent.
+Changing the interval affects newly scheduled updates only.
+
+For desktop coverage set `NCLR_CANDIDATES`, `NCLR_RESOURCES_26_3` and
+`NCLR_RESOURCES_26_4_1` to the unsigned candidate directory and the two
+prepared resource roots. Run `test-wire.py` with its usual guest and fixtures,
+then repeat with `NCLR_CUSTOM_FLUID_TEST=1`. The second run writes disposable
+packs and checks the first downward flow tick before and after switching.
+It also checks the fast-lava delay directly. These tests do not start Metal.

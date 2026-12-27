@@ -117,7 +117,7 @@ def pacing_program(streaks=(30, 180, 120), frame_limit=False):
             + (b"" if streaks is None else b"\0" + vec(vec(b"nclr.streak.v1") + bytes(streaks))))
 
 
-def package(core, *, frame_limit=False, known_core=None, autosave=None, nbt_transforms=None, pacing=False, streaks=(30, 180, 120), clock=False, weather=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None, ingress_wasm=None):
+def package(core, *, frame_limit=False, fluid_ticks=None, known_core=None, autosave=None, nbt_transforms=None, pacing=False, streaks=(30, 180, 120), clock=False, weather=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None, ingress_wasm=None):
     profile = (HERE/"website/download/engines"/(core+".json")).read_bytes()
     doc = json.loads(profile)
     data = {"schema":12, "core":core, "protocol":doc["protocol"], "mod_abi":1,
@@ -130,6 +130,8 @@ def package(core, *, frame_limit=False, known_core=None, autosave=None, nbt_tran
         data["nbt_transforms"] = nbt_transforms
     if aliases is not None:
         data["aliases"] = aliases
+    if fluid_ticks is not None:
+        data["fluid_ticks"] = fluid_ticks
     if ingress is not None:
         data["ingress"] = ingress
     if (apis is None) != (api_wasm is None):
@@ -161,7 +163,7 @@ def package(core, *, frame_limit=False, known_core=None, autosave=None, nbt_tran
             entry.create_system = 0
             archive.writestr(entry,content)
     raw = buf.getvalue()
-    if ingress_wasm is not None or nbt_transforms is not None or pacing or aliases is not None or clock or food_guest is not None or api_wasm is not None or ingress is not None:
+    if fluid_ticks is not None or ingress_wasm is not None or nbt_transforms is not None or pacing or aliases is not None or clock or food_guest is not None or api_wasm is not None or ingress is not None:
         import runpy
         runpy.run_path(str(HERE / "inspect-pack.py"))["inspect"](raw)
     return raw

@@ -20,6 +20,8 @@ struct Rules {
     known_core: Vec<i32>,
     heal_ticks: i32,
     food_ticks: i32,
+    #[serde(default = "default_fluid_ticks")]
+    fluid_ticks: [u16; 3],
     #[serde(default)]
     ingress: Option<Ingress>,
     #[serde(skip)]
@@ -266,6 +268,13 @@ pub fn save_target(native: i32) -> i32 {
     }
 }
 
+fn default_fluid_ticks() -> [u16; 3] { [5, 30, 10] }
+
+pub fn fluid_ticks() -> [u16; 3] {
+    ACTIVE.read().ok().and_then(|slot| slot.as_ref().map(|s| s.0.fluid_ticks))
+        .unwrap_or_else(default_fluid_ticks)
+}
+
 fn default_known_core() -> Vec<i32> { vec![777, 779] }
 
 // A pack can decline registry elision, never claim a different resource set.
@@ -384,6 +393,7 @@ fn verify_catalog(bytes: &[u8], manifest: &[u8], rules: &Rules, food: bool, cloc
         (rules.schema >= 13, "numeric-api-v1"),
         (rules.schema >= 14, "text-api-v1"),
         (weather, "weather-wasm-v1"), (ingress_hook, "ingress-wasm-v1"), (food, "food-wasm-v1"), (clock, "clock-wasm-v1"), (pacing, "frame-pacing-v1"),
+        (fields.get("fluid_ticks").is_some(), "fluid-ticks-v1"),
         (fields.get("autosave").is_some(), "autosave-v1"),
         (fields.get("known_core").is_some(), "known-core-v1"),
         (fields.get("aliases").is_some(), "registry-aliases-v1"),
@@ -509,6 +519,7 @@ where
         || !valid_aliases(&rules.aliases)
         || rules.ingress.is_some_and(|v| !v.valid())
         || rules.mod_abi != 1
+        || rules.fluid_ticks.iter().any(|v| !(1..=1200).contains(v))
         || !valid_autosave(&rules.autosave)
         || !(1..=12000).contains(&rules.heal_ticks)
         || !(1..=12000).contains(&rules.food_ticks)

@@ -18,6 +18,23 @@ for crate in ["horizon-core", "horizon-world"]:
 manifest += '\n[dependencies.xxhash-rust]\nversion="0.8"\nfeatures=["xxh3"]\n[dependencies.flate2]\nversion="1"\n[dependencies.log]\nversion="0.4"\n'
 with tempfile.TemporaryDirectory(dir=horizon.parent) as temp:
     root = Path(temp)
+    if os.environ.get("NCLR_CUSTOM_FLUID_TEST") == "1":
+        from zipfile import ZipFile
+        source = Path(os.environ["NCLR_CANDIDATES"])
+        for version, ticks in [("26.3", [3,11,6]), ("26.4.1", [7,15,8])]:
+            if not os.environ.get("NCLR_RESOURCES_" + version.replace(".", "_")):
+                raise SystemExit("custom fluid tests need both resource trees")
+            name = version + ".nclr"
+            with ZipFile(source / name) as original, ZipFile(root / name, "w") as fixture:
+                for entry in original.namelist():
+                    data = original.read(entry)
+                    if entry == "nclr-engine.json":
+                        data = json.dumps(dict(json.loads(data), fluid_ticks=ticks),
+                                          separators=(",", ":")).encode()
+                    fixture.writestr(entry, data)
+        os.environ["NCLR_CANDIDATES"] = str(root)
+    else:
+        os.environ.pop("NCLR_CUSTOM_FLUID_TEST", None)
     # Reuse the pinned generator and its full column hash oracle.
     bench = (horizon / "crates/horizon-world/examples/first_chunk_bench.rs").read_text()
     body = bench[bench.index("use horizon_core::"):bench.index("fn main()")]

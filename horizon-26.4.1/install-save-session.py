@@ -18,8 +18,10 @@ def install(root):
         path.write_bytes(text.replace(old, new).encode())
 
     change(world / "lib.rs", "pub mod chunk;", "pub mod save_session;\npub mod chunk;")
-    change(client / "baseline_rules.rs", "    horizon_client_render::pack_pacing::replace(pacing);\n    GENERATION.fetch_add",
-           "    horizon_world::save_session::bind(save_target);\n    horizon_client_render::pack_pacing::replace(pacing);\n    GENERATION.fetch_add")
+    rules = client / "baseline_rules.rs"
+    if "bind_fluid_ticks(fluid_ticks)" not in rules.read_text(encoding="utf8"):
+        change(rules, "    horizon_client_render::pack_pacing::replace(pacing);\n    GENERATION.fetch_add",
+               "    horizon_world::save_session::bind(save_target);\n    horizon_world::save_session::bind_fluid_ticks(fluid_ticks);\n    horizon_client_render::pack_pacing::replace(pacing);\n    GENERATION.fetch_add")
     # 26.3 has distinct source and flowing holders. Keep mod keys appended.
     fluid = world / "worldgen/fluid_predicate.rs"
     change(fluid, "fn fluid(name:", """fn holder_mask(kind: FluidKind) -> u8 {
@@ -109,6 +111,13 @@ fn fluid(name:""")
         };
         let fluid = exported_fluid(
             fluid_id,""")
+    change(liquid, "FluidKind::Water | FluidKind::FlowingWater => 5,",
+           "FluidKind::Water | FluidKind::FlowingWater => crate::save_session::fluid_delay(false, false),")
+    change(liquid, """            if fast_lava {
+                10
+            } else {
+                30
+            }""", "            crate::save_session::fluid_delay(true, fast_lava)")
     codec = world / "fluid.rs"
     change(codec, '.filter(|kind| !matches!(kind, FluidKind::FlowingWater | FluidKind::FlowingLava))',
            '.filter(|kind| crate::save_session::version() == 5023 || !matches!(kind, FluidKind::FlowingWater | FluidKind::FlowingLava))')

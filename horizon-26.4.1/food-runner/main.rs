@@ -118,6 +118,8 @@ fn main() {
     let mut first = None;
     #[cfg(feature = "wire")]
     horizon_world::save_session::bind(baseline_rules::save_target);
+    #[cfg(feature = "wire")]
+    horizon_world::save_session::bind_fluid_ticks(baseline_rules::fluid_ticks);
     if let Some(dir) = std::env::var_os("NCLR_CANDIDATES") {
         let root = std::path::PathBuf::from(dir);
         #[cfg(feature = "wire")]

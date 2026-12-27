@@ -603,6 +603,10 @@ def baseline(z):
             require(type(names) is dict and 1 <= len(names) <= 4096 and
                     all(ident(a) and ident(b) and b not in names for a,b in names.items())
                     and len(set(names.values())) == len(names), "alias targets")
+    if "fluid_ticks" in doc:
+        delays = doc.pop("fluid_ticks")
+        require(type(delays) is list and len(delays) == 3 and
+                all(type(v) is int and 1 <= v <= 1200 for v in delays), "invalid fluid ticks")
     if "ingress.wasm" in expected:
         require("ingress" in doc, "missing ingress limits")
     if "ingress" in doc:
@@ -689,6 +693,8 @@ if __name__ == "__main__":
             manifest = json.loads(z.read("nclr-engine.json"))
             if "autosave" in manifest:
                 features.append("autosave-v1")
+            if "fluid_ticks" in manifest:
+                features.append("fluid-ticks-v1")
             if "known_core" in manifest:
                 features.append("known-core-v1")
             if "clock.wasm" in z.namelist() and clock_weather(z.read("clock.wasm")):
