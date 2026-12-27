@@ -50,6 +50,17 @@ instances = (
 symbols = re.findall(r'^            "(\w+)",$', selector, re.M)
 assert len(symbols)==51
 
+# Exercise the exact directory expression used by the community service.
+# Both games may have the same non-null host, even for a background job.
+community = (repo/'ios/NCLRModCommunity.m').read_text()
+support = re.search(r'self.support = .*URLByAppendingPathComponent:(.+) isDirectory:YES', community)[1]
+assert 'serviceEngine' not in support and 'self.home' in support
+assert support in (repo/'horizon-26.4.1/launcher-dual.patch').read_text()
+download = (repo/'ios/NCLRDownloadCenter.swift').read_text()
+for directory in ('nclr-mod-community', 'nclr-mod-community-26.4.1'):
+    assert f'"{directory}/staging"' in download and f'@"{directory}"' in support
+scope_driver = 'static NSString *supportForHome(NSString *home) { return ' + support.replace('self.home', 'home') + '; }\n'
+
 # Preprocess both production branches even on hosts without UIKit. Headers
 # are intentionally excluded. This checks routing, not Apple SDK compilation.
 plain = re.sub(r"^#(?:import|include) .*", "", src, flags=re.M)
@@ -97,9 +108,12 @@ int32_t nclr_run_baseline_263_catalog(const char *p,int32_t w,const char *m){ret
 void NCLRAssemblyProgress(int d,int t){progress=d+t;}
 int32_t nclr_glass_frame(const uint8_t *b,size_t n){return (int)n;}
 int32_t nclr_present_mod_panel(const uint8_t *i,size_t n,const uint8_t *b,size_t l){return (int)(n+l);}
-''' + selector + documents + instances + profile + r'''
+''' + selector + documents + instances + profile + scope_driver + r'''
 int main(int argc, char **argv) {
     @autoreleasepool {
+        assert([supportForHome(@"/Documents/instances/old") isEqual:@"nclr-mod-community"]);
+        assert([supportForHome(@"/Documents/NCLR-26.4.1/instances/new") isEqual:@"nclr-mod-community-26.4.1"]);
+        assert([supportForHome(@"/Documents/instances/NCLR-26.4.1") isEqual:@"nclr-mod-community"]);
         NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
         [prefs removeObjectForKey:NCLRNextEngineKey];
         assert(NCLRShouldChooseAtLaunch()==[NSFileManager.defaultManager fileExistsAtPath:NCLREngineBinary()]);

@@ -50,7 +50,13 @@ fn nclr_pulley_session_legacy_guests() {
             &root.join("ios/wasm-std"), &root.join("ios/horizon-wasm-std.wasm"));
         let mut previous: Option<WasmMod> = None;
         let packs = std::env::var_os("NCLR_SESSION_COMPONENTS").map(std::path::PathBuf::from);
-        for (game, protocol, version) in [("26.3", 777, "0.1.0"), ("26.4.1", 779, "0.2.0"), ("26.3", 777, "0.1.0")] {
+        for (game, protocol, version) in [
+            ("26.3", 777, "0.1.0"),
+            ("26.4.1", 779, "0.1.0"),
+            ("26.4.1", 779, "0.2.0"),
+            ("26.3", 777, "0.2.0"),
+            ("26.3", 777, "0.1.0"),
+        ] {
             if let Some(dir) = &packs {
                 stage_session_components(&dir.join(game), protocol);
             }

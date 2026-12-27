@@ -222,7 +222,7 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
         NSURL *directory = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
                                                                inDomains:NSUserDomainMask].firstObject;
         if (!directory) return @{@"error": @"无法访问应用的私有存储。"};
-        self.support = [directory URLByAppendingPathComponent:(serviceEngine ? @"nclr-mod-community-26.4.1" : @"nclr-mod-community") isDirectory:YES];
+        self.support = [directory URLByAppendingPathComponent:([self.home.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent.lastPathComponent isEqual:@"NCLR-26.4.1"] ? @"nclr-mod-community-26.4.1" : @"nclr-mod-community") isDirectory:YES];
         BOOL hasWasmStandardLibrary =
             [NSBundle.mainBundle URLForResource:@"horizon-wasm-std" withExtension:@"wasm"] != nil ||
             [NSFileManager.defaultManager fileExistsAtPath:[NSBundle.mainBundle.bundlePath
