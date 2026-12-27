@@ -46750,10 +46750,10 @@ index 69a23a1..4ec6c3f 100644
  
      #[cfg(target_os = "android")]
      fn suspended(&mut self, event_loop: &ActiveEventLoop) {
-@@ -488,6 +548,24 @@ impl Loading {
+@@ -488,6 +548,23 @@ impl Loading {
              return;
          }
-         if let Err(error) = self
+-        if let Err(error) = self
 +        #[cfg(target_os = "ios")]
 +        crate::entry::ios_report_boot_stage(self.progress.checkpoint().0.min(9) + 1);
 +        let beat = LOADING_HEARTBEAT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
