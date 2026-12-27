@@ -80,6 +80,41 @@ for mode in (0, 1):
 print("PASS single and legacy launcher preprocessor routing")
 
 with tempfile.TemporaryDirectory() as tmp:
+    # Run the actual owner selection and assignment with a simulated framework
+    # change. A null handle is the linked host, not an uninitialized owner.
+    select = re.search(r"    void \*engine = .*NCLRFrameworkForHome\(self.home\);", community)[0]
+    remember = re.search(r"    if .*_coreEngine = engine;", community)[0]
+    owner = Path(tmp)/('owner.exe' if os.name == 'nt' else 'owner')
+    harness = r"""
+#include <assert.h>
+#include <stddef.h>
+static void *current, *_coreEngine;
+static struct { void *core; int home; } self;
+static void *NCLRFrameworkForHome(int home) { (void)home; return current; }
+static void *resolve(void) {
+""" + select + "\n" + remember + r"""
+    return engine;
+}
+int main(void) {
+    int shared, core;
+    for (int i = 0; i < 2; ++i) {
+        void *first = i ? NULL : &shared;
+        void *second = i ? &shared : NULL;
+        self.core = NULL;
+        current = second;
+        assert(resolve() == second); /* open fails */
+        current = first;
+        assert(resolve() == first);
+        self.core = &core;
+        current = second;
+        assert(resolve() == first);
+    }
+}
+"""
+    subprocess.run(['gcc' if os.name == 'nt' else 'cc', '-std=c11', '-Wall', '-Werror',
+                    '-x', 'c', '-', '-o', str(owner)], input=harness.encode(), check=True)
+    subprocess.run([str(owner)], check=True)
+    print('PASS community core owner across host changes and failed opens')
     binary = Path(tmp)/('session.exe' if os.name == 'nt' else 'session')
     subprocess.run(['gcc' if os.name == 'nt' else 'cc', '-std=c11', '-Wall', '-Wextra',
                     '-Werror', '-I', str(repo/'ios'), str(Path(__file__).with_name('test-session-environment.c')),

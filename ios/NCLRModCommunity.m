@@ -183,7 +183,9 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
 - (void)install:(NSDictionary *)selection completion:(NCLRCommunityResult)completion;
 @end
 
-@implementation NCLRCommunityService
+@implementation NCLRCommunityService {
+    void *_coreEngine; // NULL also identifies a valid owner (linked host).
+}
 + (instancetype)forHome:(NSString *)home {
     static NSMutableDictionary *services;
     @synchronized (self) {
@@ -201,9 +203,10 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
 }
 
 - (NSDictionary *)invoke:(NSDictionary *)request {
-    void *engine = NCLRFrameworkForHome(self.home);
+    void *engine = self.core ? _coreEngine : NCLRFrameworkForHome(self.home);
     if (!engine && [self.home.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent.lastPathComponent isEqual:@"NCLR-26.4.1"])
         return @{@"error": @"对应的游戏引擎不可用"};
+    if (!self.core) _coreEngine = engine;
     serviceEngine = engine;
     servicePinned = YES;
     @try {

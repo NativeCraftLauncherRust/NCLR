@@ -1132,9 +1132,12 @@ index b42d1a9..208cc52 100644
  
  typedef void (^NCLRCommunityResult)(NSDictionary *, NSString *);
  typedef void (^NCLRCommunityTransferResult)(NSData *, NSString *);
-@@ -161,18 +185,36 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
+@@ -161,18 +185,39 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
  
- @implementation NCLRCommunityService
+-@implementation NCLRCommunityService
++@implementation NCLRCommunityService {
++    void *_coreEngine; // NULL also identifies a valid owner (linked host).
++}
  + (instancetype)forHome:(NSString *)home {
 -    static NCLRCommunityService *service;
 -    static dispatch_once_t once;
@@ -1161,9 +1164,10 @@ index b42d1a9..208cc52 100644
  }
  
  - (NSDictionary *)invoke:(NSDictionary *)request {
-+    void *engine = NCLRFrameworkForHome(self.home);
++    void *engine = self.core ? _coreEngine : NCLRFrameworkForHome(self.home);
 +    if (!engine && [self.home.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent.lastPathComponent isEqual:@"NCLR-26.4.1"])
 +        return @{@"error": @"对应的游戏引擎不可用"};
++    if (!self.core) _coreEngine = engine;
 +    serviceEngine = engine;
 +    servicePinned = YES;
 +    @try {
@@ -1178,7 +1182,7 @@ index b42d1a9..208cc52 100644
      if (!self.core) {
          NSDictionary *bundle = NSBundle.mainBundle.infoDictionary;
          NSString *key = CommunityString(bundle[@"NCLRCommunityRegistryPublicKey"]);
-@@ -180,7 +222,7 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
+@@ -180,7 +225,7 @@ NSDictionary *NCLRCommunityLink(NSURL *url) {
          NSURL *directory = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
                                                                 inDomains:NSUserDomainMask].firstObject;
          if (!directory) return @{@"error": @"无法访问应用的私有存储。"};
