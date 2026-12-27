@@ -240,7 +240,7 @@ pub mod registry_probe {
 """
     probe = root / "world_probe.rs"
     probe.write_text(body + """
-pub fn generate(path: &Path, version: &str) -> u64 {
+pub fn generate(path: &Path, version: &str) -> (u64, Box<dyn Fn()>) {
     map_probe::check();
     registry_probe::exercise();
     variants::exercise(version);
@@ -385,12 +385,33 @@ pub fn generate(path: &Path, version: &str) -> u64 {
             assert!(fluids.entry(&flowing).is_err());
         }
     }
+    let tag = "minecraft:test_water";
+    let bindings = fluids.with_resolved_tags(&std::collections::BTreeMap::from([
+        (tag.to_owned(), vec!["minecraft:water".to_owned()]),
+    ])).unwrap();
+    let holder = bindings.resolve(&serde_json::to_string("minecraft:water").unwrap()).unwrap();
+    let cases: Vec<_> = states.iter().enumerate().filter_map(|(i, row)| {
+        if row[0].as_str()? != "minecraft:water" { return None; }
+        let source = row[4]["properties"]["level"].as_str()? == "0";
+        Some((BlockStateId(i as u32), source || !legacy))
+    }).collect();
+    assert_eq!(cases.len(), 16);
+    let retained = move || {
+        assert_eq!(bindings.all_keys().unwrap(), names);
+        assert!(bindings.entry("probe:late").is_err());
+        assert_eq!(bindings.entry("minecraft:flowing_water").is_ok(), legacy);
+        for &(state, matches) in &cases {
+            assert_eq!(holder.contains(state), matches);
+            assert_eq!(bindings.state_matches_tag(state, tag), matches);
+        }
+    };
+    retained();
     let run = || run_once(path, 1234, 1, "minecraft:overworld").unwrap();
     let first = run();
     assert_eq!(first.column_hashes.len(), 9);
     assert_eq!(first.column_hashes, run().column_hashes);
     println!("PASS {version} world {:016x}", first.hash);
-    first.hash
+    (first.hash, Box::new(retained))
 }
 """)
     os.environ["NCLR_WORLD_PROBE"] = str(probe)

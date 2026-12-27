@@ -68,6 +68,41 @@ def pin_level_stamp(path):
                       src[b:c] + fields + "\n" + src[d:]).encode())
 
 
+def install_fluid_predicates(path):
+    import hashlib
+    src = path.read_text(encoding="utf8")
+    digest = hashlib.sha256(src.encode()).hexdigest()
+    if "struct FluidHolders {" in src:
+        if Path(__file__).with_name("fluid_holders.rs").read_text(encoding="utf8") not in src:
+            raise ValueError("review installed fluid holder snapshot")
+        return
+    if digest == "6a52ef54c356afd850d1275cd75321670668479f5f6916a3364ef482a60c53a8":
+        src = src[:src.index("fn holder_mask(")] + src[src.index("fn fluid(name:"):]
+        src = src.replace("holder_mask(fluid(name)?)", "fluid(name)?.mask()")
+        src = src.replace("holder_mask(kind)", "kind.mask()")
+        for obj in ("state", "value"):
+            src = src.replace(f"holder_mask({obj}.kind())", f"{obj}.kind().mask()")
+        src = src.replace("crate::save_session::version() == 5023 || !matches!", "!matches!")
+    elif digest != "0aa15cf2ab87fdb27866a43cd062b5fd5cf830f0400316ae1925ebdd4d3c87a2":
+        raise ValueError("review worldgen fluid holder layout")
+    start = src.index("        let mods = crate::fluid::mod_fluids();")
+    end = src.index("        Ok(keys)", start)
+    src = src[:start] + "        let keys = self.holders.keys.iter().map(|(name, _)| (*name).to_owned()).collect();\n" + src[end:]
+    src = src.replace("pub struct FluidPredicateBindings {", """pub struct FluidPredicateBindings {
+    holders: FluidHolders,""").replace("        Ok(Self {", """        Ok(Self {
+            holders: FluidHolders::snapshot(),""", 1)
+    src = src.replace("fluid(name)?.mask()", "self.holders.mask(self.holders.lookup(name)?)")
+    src = src.replace("fluid(id)", "self.holders.lookup(id)").replace("bits(kind.mask())", "bits(self.holders.mask(kind))")
+    src = src.replace("state.kind().mask()", "self.holders.mask(state.kind())")
+    src = src.replace("Ok(BoundFluidSet {", "Ok(BoundFluidSet {\n            masks: self.holders.masks,")
+    src = src.replace("pub struct BoundFluidSet {", "pub struct BoundFluidSet {\n    masks: [u8; 5],")
+    src = src.replace("value.kind().mask()", "value.kind().vanilla_index().map_or(0, |i| self.masks[i as usize])")
+    start = src.index("fn fluid(name:")
+    end = src.index("/// A fluid-family mask", start)
+    src = src[:start] + Path(__file__).with_name("fluid_holders.rs").read_text(encoding="utf8") + "\n" + src[end:]
+    path.write_bytes(src.encode())
+
+
 def install(root):
     world = root / "crates/horizon-world/src"
     client = root / "crates/horizon-client/src"
@@ -91,27 +126,7 @@ def install(root):
            "    horizon_world::save_session::bind_fluid_ticks(fluid_ticks);\n    horizon_world::save_session::bind_fluid_registry(fluid_registry);")
     # 26.3 has distinct source and flowing holders. Keep mod keys appended.
     fluid = world / "worldgen/fluid_predicate.rs"
-    change(fluid, "fn fluid(name:", """fn holder_mask(kind: FluidKind) -> u8 {
-    if crate::save_session::version() == 5023 {
-        kind.vanilla_index().map_or(0, |index| 1u8 << index)
-    } else {
-        kind.mask()
-    }
-}
-
-fn fluid(name:""")
-    change(fluid, "mask |= fluid(name)?.mask()", "mask |= holder_mask(fluid(name)?)")
-    change(fluid, "bits(kind.mask())", "bits(holder_mask(kind))")
-    for obj in ("state", "value"):
-        change(fluid, f"{obj}.kind().mask()", f"holder_mask({obj}.kind())")
-    change(fluid, ".filter(|kind| !matches!(kind, FluidKind::FlowingWater",
-           ".filter(|kind| crate::save_session::version() == 5023 || !matches!(kind, FluidKind::FlowingWater")
-    change(fluid, "keys.extend(FluidKind::REGISTRY.map(|kind| kind.name().to_owned()));",
-           """if crate::save_session::version() == 5023 {
-            keys.extend(FluidKind::ALL.map(|kind| kind.name().to_owned()));
-        } else {
-            keys.extend(FluidKind::REGISTRY.map(|kind| kind.name().to_owned()));
-        }""")
+    install_fluid_predicates(fluid)
     export = root / "crates/hzr-export/src/behaviour_states.rs"
     change(export, 'ids.get("flowing_lava").unwrap_or(&3)',
            'ids.get("flowing_lava").or_else(|| ids.get("lava")).unwrap_or(&3)')

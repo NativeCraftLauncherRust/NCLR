@@ -172,6 +172,8 @@ fn main() {
         let root = std::path::PathBuf::from(dir);
         #[cfg(feature = "wire")]
         let mut worlds = std::collections::HashMap::new();
+        #[cfg(feature = "wire")]
+        let mut retained: Vec<Box<dyn Fn()>> = Vec::new();
         for (version, protocol) in [("26.3",777), ("26.4.1",779), ("26.3",777)] {
             use sha2::{Digest, Sha256};
             let raw = std::fs::read(root.join(format!("{version}.nclr"))).unwrap();
@@ -188,7 +190,10 @@ fn main() {
             if let Some(path) = std::env::var_os(format!("NCLR_RESOURCES_{}", version.replace('.', "_"))) {
                 #[allow(dead_code, unused_imports)]
                 mod probe { include!(env!("NCLR_WORLD_PROBE")); }
-                let hash = probe::generate(std::path::Path::new(&path), version);
+                for check in &retained { check(); }
+                let (hash, check) = probe::generate(std::path::Path::new(&path), version);
+                retained.push(check);
+                println!("PASS {} retained world fluid predicates on {version}", retained.len());
                 if let Some(previous) = worlds.insert(version, hash) {
                     assert_eq!(previous, hash, "world changed after switching back");
                 }
@@ -313,6 +318,16 @@ fn main() {
             dynamic_api::clear();
             assert_eq!(wire_api(0.,0.,0.,0.,0.), 0.);
             println!("PASS unsigned gameplay candidate {version}");
+        }
+        #[cfg(feature = "wire")]
+        if !retained.is_empty() {
+            use horizon_world::fluid::{register_mod_fluid, ModFluidRules, ModFluidType};
+            register_mod_fluid(ModFluidType {
+                id: "probe:late".into(), flowing_id: "probe:flowing_late".into(), bucket: None,
+                rules: ModFluidRules { tick_delay: 5, drop_off: 1, slope_find_distance: 4, converts_to_source: false },
+            }).unwrap();
+            for check in retained { check(); }
+            println!("PASS prior predicates isolated from later mod fluid registration");
         }
     }
     if let Some(dir) = std::env::args_os().nth(2) {
