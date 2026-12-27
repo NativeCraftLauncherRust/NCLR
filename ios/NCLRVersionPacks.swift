@@ -47,6 +47,16 @@ final class NCLRVersionPacks: NSObject {
             }
         }
 
+        // A delta base describes byte reuse only. Only signed update links
+        // identify predecessors whose mod contracts should be compared.
+        func incompatiblePredecessors(_ installed: [Release]) -> [String] {
+            let sources = Set(updates ?? [])
+            return installed.compactMap { previous in
+                guard sources.contains(previous.sha256), !canUpgrade(previous) else { return nil }
+                return previous.version
+            }
+        }
+
         func compatible(with hostABI: UInt32) -> Bool {
             incompatibility(hostABI) == nil
         }
@@ -432,10 +442,9 @@ final class NCLRVersionPacks: NSObject {
                 }
                 let worker = Task.detached(priority: .utility) {
                     try Task.checkCancellation()
-                    guard let previousPath = verifiedPath(hash, hostABI: hostABI),
-                          let previous = localReleases(hostABI: hostABI).first(where: { $0.sha256 == hash }),
+                    guard let (previousURL, previous, _) = verifiedRelease(hash, hostABI: hostABI),
                           target.canUpgrade(previous) else { throw Failure.invalid }
-                    try checkContract(previous, path: previousPath, hostABI: hostABI)
+                    try checkContract(previous, path: previousURL.path, hostABI: hostABI)
                     try await install(target, index: data, hostABI: hostABI, automatic: true)
                 }
                 try await withTaskCancellationHandler(operation: { try await worker.value },
@@ -513,7 +522,8 @@ final class NCLRVersionPacks: NSObject {
                 let state = cached ? "本地" : (patch != nil ? "增量 " : "完整 ") + size
                 let kind = release.incompatibility(hostABI) ?? state
                 let title = "\(release.version) · v\(release.runtimeABI) · \(kind) · \(release.sha256.prefix(8))"
-                let action = UIAlertAction(title: title, style: .default) { _ in
+                let conflicts = release.incompatiblePredecessors(installed)
+                let start: @MainActor () -> Void = {
                     guard !busy else { return }
                     busy = true
                     Task { @MainActor in
@@ -544,6 +554,20 @@ final class NCLRVersionPacks: NSObject {
                         }
                         if progress.presentingViewController != nil { progress.dismiss(animated: true, completion: finish) }
                         else { finish() }
+                    }
+                }
+                let action = UIAlertAction(title: conflicts.isEmpty ? title : "兼容性提醒 · " + title,
+                                           style: .default) { [weak box] _ in
+                    guard !conflicts.isEmpty else { start(); return }
+                    let names = conflicts.joined(separator: "、")
+                    let warning = alert("旧模组可能无法运行",
+                        "与已安装的 " + names + " 相比，此包的协议或模组 API 不兼容。建议保留原实例，使用独立实例测试。")
+                    warning.addAction(UIAlertAction(title: "取消", style: .cancel))
+                    warning.addAction(UIAlertAction(title: "继续选择", style: .default) { _ in start() })
+                    if let box = box, box.presentingViewController != nil {
+                        box.dismiss(animated: true) { present(warning) }
+                    } else {
+                        present(warning)
                     }
                 }
                 action.isEnabled = release.compatible(with: hostABI)

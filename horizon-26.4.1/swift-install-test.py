@@ -73,6 +73,25 @@ func nclr_requires_baseline() -> Int { 1 }
         let abi: UInt32 = release.core == "26.3" ? (1 << 30) | 24 : 24
         let base = try read(2), patch = try read(3), full = try read(4)
         precondition(release.canUpgrade(previous))
+        precondition(release.updates?.contains(previous.sha256) == true)
+        precondition(release.incompatiblePredecessors([previous]).isEmpty)
+        func oldAPI(_ name: String, _ major: UInt16, _ minor: UInt16, _ event: String,
+                    _ hash: String) -> Release {
+            Release(apis: [ExtensionAPI(name: name, event: event, major: major, minor: minor)],
+                    delta: nil, updates: nil, version: previous.version, core: previous.core,
+                    sha256: hash, size: previous.size, modABI: previous.modABI,
+                    runtimeABI: previous.runtimeABI, wireProtocol: previous.wireProtocol, requires: previous.requires)
+        }
+        let missing = oldAPI("ext_missing", 1, 0, "", previous.sha256)
+        let unrelated = oldAPI("ext_missing", 1, 0, "", release.sha256)
+        precondition(release.incompatiblePredecessors([missing, unrelated]) == [previous.version])
+        if let api = release.apis?.first {
+            for changed in [oldAPI(api.name, api.major + 1, 0, api.event, previous.sha256),
+                            oldAPI(api.name, api.major, api.minor + 1, api.event, previous.sha256),
+                            oldAPI(api.name, api.major, api.minor, api.event + "_changed", previous.sha256)] {
+                precondition(release.incompatiblePredecessors([changed]) == [previous.version])
+            }
+        }
         precondition(!release.compatible(with: abi ^ (1 << 30)))
         try save(prior, base, previous, hostABI: abi)
         var wrong = base
