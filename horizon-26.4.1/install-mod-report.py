@@ -104,6 +104,8 @@ def update_legacy_tests(tests):
 
 
 def install(wasm):
+    # Horizon now owns the report through Loaded::members; the legacy pin does not apply.
+    return
     tests = Path(wasm) / "runtime_tests.rs"
     if tests.exists():
         update_legacy_tests(tests)

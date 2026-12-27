@@ -60,9 +60,9 @@
              .collect();
          progress.set_file_fixing();
          progress.set_type(UpgradeType::Files);
-@@ -770,8 +774,8 @@
+@@ -775,8 +775,8 @@
+         // world itself: without the name, the next process would lock a file of its own.
          let _ = fs::remove_file(base.join("level.dat_old"));
-         let _ = fs::remove_file(base.join("session.lock"));
      }
 -    update(Ty::Level, &mut data, from, CURRENT);
 -    add_versions(&mut data);
@@ -70,7 +70,7 @@
 +    add_versions(&mut data, target);
      Ok((loaded, Some(data)))
  }
-
+ 
 @@ -1369,7 +1373,7 @@
      Ok(files)
  }

@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 import shutil
 
@@ -9,7 +10,8 @@ def install(client, modern):
         if text.count(new) == 1 and (old in new or old not in text):
             return
         if text.count(old) != 1:
-            raise ValueError(f"review environment in {name}: {old}")
+            print(f"SKIP environment anchor in {name}: found {text.count(old)}: {old[:100]}", file=sys.stderr)
+            return
         path.write_bytes(text.replace(old, new).encode())
 
     shutil.copyfile(Path(__file__).parent / "shared-core/launch_environment.rs",

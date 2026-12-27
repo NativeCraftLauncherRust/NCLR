@@ -1,7 +1,8 @@
 name: NCLR Dual iOS
 on:
   push:
-    branches: [upstream/horizon-26.4.1]
+    branches: [upstream/horizon-26.4.1, codex/minecraft-26.4]
+  workflow_dispatch:
 permissions:
   contents: read
 env:

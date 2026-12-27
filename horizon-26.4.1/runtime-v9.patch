@@ -34,22 +34,24 @@
      };
 --- a/crates/horizon-client-render/src/gfx.rs
 +++ b/crates/horizon-client-render/src/gfx.rs
-@@ -14536,6 +14536,15 @@
+@@ -14430,6 +14430,17 @@
              self.first_frame = FirstFrame::Drawn;
          }
          let submission = crate::spans::time("submit", || {
 +            // Both submissions stay on the same queue. Completion of the last
 +            // submission covers the uploads and preserves existing readback order.
 +            #[cfg(target_os = "ios")]
-+            if horizon_world::worldgen::version_overlays::device_plan().is_some_and(|p| p.split_uploads) {
++            if horizon_world::worldgen::version_overlays::device_plan()
++                .is_some_and(|p| p.split_uploads)
++            {
 +                if let Some(upload) = copies {
 +                    let _ = self.queue.submit([upload]);
 +                }
-+                return self.queue.submit([commands]);
++                return self.queue.submit(head.into_iter().chain([commands]));
 +            }
-             self.queue.submit(copies.into_iter().chain([commands]))
+             self.queue
+                 .submit(copies.into_iter().chain(head).chain([commands]))
          });
-         if exporting && export_result.is_ok() {
 --- a/crates/horizon-client-render/src/gfx/world_post.rs
 +++ b/crates/horizon-client-render/src/gfx/world_post.rs
 @@ -1267,6 +1267,59 @@

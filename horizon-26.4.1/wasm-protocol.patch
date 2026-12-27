@@ -1,14 +1,6 @@
 --- a/crates/horizon-protocol/Cargo.toml
 +++ b/crates/horizon-protocol/Cargo.toml
-@@ -16,7 +16,6 @@
- idna_adapter = "1.2.2"
- log = "0.4"
- # The shared secret and RSA padding (OS randomness) and the server hash.
--getrandom = "0.3"
- sha1 = "0.10"
- # Secure chat: SHA256withRSA message signatures.
- sha2 = "0.10"
-@@ -26,6 +25,9 @@
+@@ -25,6 +25,9 @@
  curve25519-dalek = "4.1"
  hkdf = "0.12"
  hmac = "0.12"
@@ -16,8 +8,9 @@
 +[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 +getrandom = "0.3"
  socket2 = { version = "0.5", features = ["all"] }
+ mio = { version = "1.2.4", features = ["os-poll", "net"] }
+ 
 
- # The name servers of Windows' network adapters, for Minecraft SRV redirects.
 --- a/crates/horizon-protocol/src/connection.rs
 +++ b/crates/horizon-protocol/src/connection.rs
 @@ -234,6 +234,7 @@

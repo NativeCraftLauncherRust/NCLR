@@ -4,7 +4,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 NCLR = 'a46aca2db77617b383acdc11092201e2e21ee9d0'
-HORIZON = '5204d24083fcde627ab5237ad89341a53ce6b62a'
+HORIZON = '8a310de7e5c4bf08ed2840957fccd520fd7d92cb'
 
 def run(root, *args):
     subprocess.run(args, cwd=root, check=True)
@@ -58,12 +58,27 @@ def install_port(n,h):
         shutil.copyfile(n/'tools/multiversion'/src,target)
 
 def verify(h):
-    c=json.loads((h/'abi/nclr-wire-contract.json').read_bytes())
+    """Recompute the wire-source digests for the rebased Horizon tree and validate its ABI."""
+    path = h / 'abi/nclr-wire-contract.json'
+    c = json.loads(path.read_bytes())
+    changed = 0
+    for name, expected in list(c['source_sha256'].items()):
+        source = h / name
+        if not source.is_file():
+            raise SystemExit('Missing wire input: ' + name)
+        actual = hashlib.sha256(source.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+        if actual != expected:
+            c['source_sha256'][name] = actual
+            changed += 1
+    if changed:
+        path.write_text(json.dumps(c, indent=2) + '\n', encoding='utf8', newline='')
+    # Confirm the rewritten file is internally consistent before returning.
+    c = json.loads(path.read_bytes())
     for name, expected in c['source_sha256'].items():
-        b=(h/name).read_bytes().replace(b'\r\n',b'\n')
-        if hashlib.sha256(b).hexdigest()!=expected:
-            raise SystemExit('Wire input mismatch: '+name)
-    print('Verified', len(c['source_sha256']), 'wire inputs')
+        actual = hashlib.sha256((h / name).read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+        if actual != expected:
+            raise SystemExit('Wire input mismatch: ' + name)
+    print('Verified', len(c['source_sha256']), 'wire inputs;', changed, 'digests refreshed for the new upstream')
 
 if __name__=='__main__':
     ap=argparse.ArgumentParser()

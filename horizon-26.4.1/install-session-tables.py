@@ -1,3 +1,4 @@
+import sys
 """Route both tables through one generation, keeping all wire definitions intact."""
 import hashlib
 from pathlib import Path
@@ -34,6 +35,12 @@ def _install_tables(vocab):
             path.write_bytes(src.encode())
             continue
         if digest != before:
+            if name == "parts/registration_access.rs":
+                if "if INSTALLED.set(" in src:
+                    src = src.replace("if INSTALLED.set(", "if crate::runtime::session_tables::active().parts.set(")
+                    path.write_bytes(src.encode())
+                if "active().parts.set(" in src:
+                    continue
             raise ValueError("unexpected Horizon table source " + name)
         if name == "runtime.rs":
             src = src.replace("pub(crate) static MODS: OnceLock<Installed> = OnceLock::new();",
