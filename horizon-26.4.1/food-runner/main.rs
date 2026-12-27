@@ -71,6 +71,8 @@ mod network;
 #[cfg(feature = "wire")]
 mod wire;
 mod registry;
+#[cfg(feature = "wire")]
+mod liquid;
 mod probe;
 
 #[path = "../shared-core/launch_environment.rs"]

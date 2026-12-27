@@ -85,6 +85,25 @@ pub fn generate(path: &Path, version: &str) -> u64 {
     let mobs = read("mob-data.json");
     let states = facts["states"].as_array().unwrap();
     assert_eq!(states.len(), mobs["states"].as_array().unwrap().len());
+    use horizon_world::{level::Behaviours, registry::BlockStateId, fluid::FluidState};
+    let sim = Behaviours::load(blocks_registry, path).unwrap();
+    assert_eq!(sim.fluid_definitions().len(), if legacy { 5 } else { 3 });
+    for (i, row) in states.iter().enumerate() {
+        let name = row[0].as_str().unwrap();
+        if !matches!(name, "minecraft:water" | "minecraft:lava") { continue; }
+        let fluid = sim.fluid(BlockStateId(i as u32));
+        let level: u8 = row[4]["properties"]["level"].as_str().unwrap().parse().unwrap();
+        assert_eq!(fluid.is_source(), level == 0);
+        assert_eq!(fluid.falling(), level >= 8);
+        assert_eq!(fluid.amount(), if level >= 8 { 8 } else { 8 - level });
+        let json = fluid.to_json().unwrap();
+        let value: Value = serde_json::from_str(&json).unwrap();
+        let expected = if legacy && level != 0 { name.replace(":", ":flowing_") } else { name.to_owned() };
+        assert_eq!(value["id"], expected);
+        assert_eq!(FluidState::from_json(&json).unwrap(), fluid);
+    }
+    crate::liquid::check(&sim, blocks_registry, version);
+    println!("PASS {version} world behaviours and fluid states");
     let mut icicles = 0;
     let mut leaves = 0;
     for (index, state) in states.iter().enumerate() {

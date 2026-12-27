@@ -43,6 +43,97 @@ fn fluid(name:""")
         } else {
             keys.extend(FluidKind::REGISTRY.map(|kind| kind.name().to_owned()));
         }""")
+    export = root / "crates/hzr-export/src/behaviour_states.rs"
+    change(export, 'ids.get("flowing_lava").unwrap_or(&3)',
+           'ids.get("flowing_lava").or_else(|| ids.get("lava")).unwrap_or(&3)')
+    change(export, 'ids.get("flowing_water").unwrap_or(&1)',
+           'ids.get(if level == 0 { "water" } else { "flowing_water" }).or_else(|| ids.get("water")).unwrap_or(&1)')
+    change(world / "level/data/cache.rs", "    hasher.update(label);",
+           "    hasher.update(label);\n    hasher.update(crate::save_session::version().to_le_bytes());")
+    data = world / "level/data.rs"
+    change(data, "    let kind = FluidKind::from_registry_id(u8::try_from(id).ok()?, amount == 8 && !falling)?;",
+           """    let kind = if crate::save_session::version() == 5023 {
+        *FluidKind::ALL.get(usize::try_from(id).ok()?)?
+    } else {
+        FluidKind::from_registry_id(u8::try_from(id).ok()?, amount == 8 && !falling)?
+    };""")
+    change(data, "    if fluids\n        .iter()\n        .copied()\n        .ne(FluidKind::REGISTRY.iter().map(|k| k.name()))",
+           """    let expected: &[FluidKind] = if crate::save_session::version() == 5023 {
+        &FluidKind::ALL
+    } else {
+        &FluidKind::REGISTRY
+    };
+    if behaviour["fluids"].as_array().unwrap().len() != expected.len()
+        || fluids.iter().copied().ne(expected.iter().map(|k| k.name()))""")
+    change(data, "    let fluid_state_definitions = crate::fluid_definitions::load(behaviour, &fluids)?;",
+           """    let fluid_state_definitions = if crate::save_session::version() == 5023 {
+        crate::fluid_definitions::load_prepared(behaviour)?
+    } else if behaviour.get("fluid_state_definitions").is_none() {
+        let mut defs = serde_json::json!({"fluid_state_definitions": {
+            "minecraft:empty": {"properties": {}, "default": {"id": "minecraft:empty"}}
+        }});
+        for id in ["minecraft:water", "minecraft:lava"] {
+            defs["fluid_state_definitions"][id] = serde_json::json!({
+                "properties": {"level": ["1","2","3","4","5","6","7","8"], "source": ["true","false"]},
+                "default": {"id": id, "properties": {"level":"8","source":"true"}}
+            });
+        }
+        crate::fluid_definitions::load(&defs, &fluids)?
+    } else {
+        crate::fluid_definitions::load(behaviour, &fluids)?
+    };""")
+    change(data, '    brittle_ice = "brittle_ice",', '    // Brittle ice is resolved separately for versions that have it.')
+    change(data, 'pub struct Named { $(pub $field: BlockId,)* }',
+           'pub struct Named { pub brittle_ice: Option<BlockId>, $(pub $field: BlockId,)* }')
+    change(data, '                Ok(Self { $($field: table.block_by_name',
+           """                let brittle_ice = if crate::save_session::version() == 5023 {
+                    None
+                } else {
+                    Some(table.block_by_name("minecraft:brittle_ice")
+                        .ok_or_else(|| invalid("missing block brittle_ice"))?)
+                };
+                Ok(Self { brittle_ice, $($field: table.block_by_name""")
+    liquid = world / "level/fluids.rs"
+    change(liquid, '    fn water_beside_blue_ice(&mut self, pos: BlockPos) -> bool {',
+           """    fn water_beside_blue_ice(&mut self, pos: BlockPos) -> bool {
+        let Some(brittle_ice) = self.b.named.brittle_ice else { return true };""")
+    change(liquid, 'b.default_of(b.named.brittle_ice)', 'b.default_of(brittle_ice)')
+    # A schema-2 export before the merged-fluid fix used slot 3 for flowing lava.
+    # Limit recovery to real lava states, never reinterpret another block's invalid ID.
+    change(data, "        let fluid = exported_fluid(\n            int(2),",
+           """        let fluid_id = match int(2) {
+            3 if crate::save_session::version() == 5141 && registry.state(BlockStateId(id as u32))
+                .is_some_and(|s| s.name == "minecraft:lava" && s.properties.get("level")
+                    .and_then(|v| v.parse::<u8>().ok()).is_some_and(|level| (1..=15).contains(&level))) => 2,
+            value => value,
+        };
+        let fluid = exported_fluid(
+            fluid_id,""")
+    codec = world / "fluid.rs"
+    change(codec, '.filter(|kind| !matches!(kind, FluidKind::FlowingWater | FluidKind::FlowingLava))',
+           '.filter(|kind| crate::save_session::version() == 5023 || !matches!(kind, FluidKind::FlowingWater | FluidKind::FlowingLava))')
+    change(codec, '        let mut source = None;', """        if crate::save_session::version() == 5023 && kind.vanilla_index().is_some() {
+            let props = &value["properties"];
+            state.falling = props["falling"].as_str() == Some("true");
+            if flowing {
+                state.amount = props["level"].as_str().and_then(crate::registry::java_integer)
+                    .filter(|v| (1..=8).contains(v)).unwrap_or(1) as u8;
+            }
+            return Ok(state);
+        }
+        let mut source = None;""")
+    change(codec, '        // 26.4 keeps water and lava as one registry entry each; source/level say whether it flows.',
+           """        if crate::save_session::version() == 5023 && self.kind.vanilla_index().is_some() {
+            let mut value = serde_json::json!({"id": self.kind.name()});
+            if self.kind != FluidKind::Empty {
+                value["properties"] = serde_json::json!({"falling": self.falling.to_string()});
+                if matches!(self.kind, FluidKind::FlowingWater | FluidKind::FlowingLava) {
+                    value["properties"]["level"] = self.amount.to_string().into();
+                }
+            }
+            return Ok(value.to_string());
+        }
+        // 26.4 keeps water and lava as one registry entry each; source/level say whether it flows.""")
     chunk = world / "chunk.rs"
     change(chunk, "        WORLD_DATA_VERSION,", "        save_session,")
     change(chunk, "if *version != WORLD_DATA_VERSION {",
