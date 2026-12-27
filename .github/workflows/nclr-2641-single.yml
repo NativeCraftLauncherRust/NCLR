@@ -23,6 +23,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.100.0
+          components: llvm-tools-preview
           targets: aarch64-apple-ios, wasm32-unknown-unknown
       - name: Prepare Horizon f3ccbed8 (Minecraft 26.4.1)
         env:
@@ -35,14 +36,27 @@ jobs:
           git -C "$HORIZON_DIR" fetch --depth=1 https://github.com/horizon-rust/horizon.git f3ccbed8a74da516cb7b3d8941d1e643541cec67
           git -C "$HORIZON_DIR" checkout --detach FETCH_HEAD
           python3 horizon-26.4.1/prepare.py "$PWD" "$HORIZON_DIR"
+      - uses: actions/cache/restore@v4
+        id: engine
+        with:
+          path: ${{ runner.temp }}/horizon/target/aarch64-apple-ios/fast/libhorizon_ios.a
+          key: ios-fast-1.100-f3ccbed8-${{ hashFiles('horizon-26.4.1/**', 'port/**', 'assets/**', 'patches/**') }}
       - name: Compile arm64 iOS engine
+        if: steps.engine.outputs.cache-hit != 'true' 
         run: |
           set -euxo pipefail
           cd "$HORIZON_DIR"
           IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo +1.100.0 build --target-dir target --profile fast --target aarch64-apple-ios -p horizon-ios
+      - uses: actions/cache/save@v4
+        if: steps.engine.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/horizon/target/aarch64-apple-ios/fast/libhorizon_ios.a
+          key: ${{ steps.engine.outputs.cache-primary-key }}
       - name: Build unsigned NCLR 26.4.1 single-core IPA
         run: |
           set -euxo pipefail
+          export NCLR_ARCHIVE_NM="$(rustc +1.100.0 --print target-libdir)/../bin/llvm-nm"
+          "$NCLR_ARCHIVE_NM" --version
           export PROFILE=fast
           export NCLR_SINGLE_CORE=1
           export CARGO_TARGET_DIR="$HORIZON_DIR/target"

@@ -68,7 +68,11 @@ STATIC_LIB="$TARGET_DIR/$RUST_TARGET/$PROFILE/libhorizon_ios.a"
 test -f "$STATIC_LIB"
 if [[ "${NCLR_SINGLE_CORE:-0}" == 1 ]]; then
     # Reject a wrong checkout or archive before replacing any output.
-    xcrun nm -gjU "$STATIC_LIB" | nclr_verify_archive
+    if [[ -n "${NCLR_ARCHIVE_NM:-}" ]]; then
+        "$NCLR_ARCHIVE_NM" --extern-only --defined-only --format=just-symbols "$STATIC_LIB" | nclr_verify_archive
+    else
+        xcrun nm -gjU "$STATIC_LIB" | nclr_verify_archive
+    fi
 fi
 HORIZON_DIR="$HORIZON_DIR" CARGO_TARGET_DIR="$TARGET_DIR" \
     bash "$ROOT/scripts/verify-wasm-std.sh" "$WASM_STD_DIR" ${STD_ARGS[@]+"${STD_ARGS[@]}"}
