@@ -7,11 +7,11 @@ import UIKit
 final class NCLRVersionPacks: NSObject {
     struct Envelope: Codable { let payload, signature: String }
     struct Catalog: Codable { let schema, revision: Int; let releases: [Release] }
-    struct Delta: Codable {
+    struct Delta: Codable, Equatable {
         let base, sha256: String
         let size: Int
     }
-    struct ExtensionAPI: Codable {
+    struct ExtensionAPI: Codable, Equatable {
         let name, event: String
         let major, minor: UInt16
     }
@@ -26,7 +26,7 @@ final class NCLRVersionPacks: NSObject {
             case wireProtocol = "protocol"
         }
     }
-    struct Release: Codable {
+    struct Release: Codable, Equatable {
         let apis: [ExtensionAPI]?
         let delta: Delta?
         let updates: [String]?
@@ -231,6 +231,7 @@ final class NCLRVersionPacks: NSObject {
         try pack.write(to: staged)
         try checkContract(release, path: staged.path, hostABI: hostABI)
         try index.write(to: tmp.appendingPathComponent("catalog.json"))
+        try Task.checkCancellation()
         if fm.fileExists(atPath: dir.path) {
             _ = try fm.replaceItemAt(dir, withItemAt: tmp)
         } else {
@@ -241,6 +242,33 @@ final class NCLRVersionPacks: NSObject {
         guard validDigest(hash) else { return nil }
         saveLock.lock()
         defer { saveLock.unlock() }
+        guard let (path, release, bytes, _, _) = readLocked(hash, hostABI: hostABI) else { return nil }
+        return (path, release, bytes)
+    }
+
+    // A reissued release can carry a corrected catalog entry without changing
+    // the engine bytes. Validate both under the same lock as publication.
+    private static func reuseCached(_ release: Release, index: Data, hostABI: UInt32) throws -> Bool {
+        saveLock.lock()
+        defer { saveLock.unlock() }
+        try Task.checkCancellation()
+        guard let (path, _, bytes, prior, cached) = readLocked(release.sha256, hostABI: hostABI) else { return false }
+        guard path.lastPathComponent == release.filename, bytes.count == release.size,
+              release.compatible(with: hostABI) else { throw Failure.invalid }
+        let file = path.deletingLastPathComponent().appendingPathComponent("catalog.json")
+        let fresh = try verify(index)
+        guard fresh.releases.contains(release), fresh.revision >= cached.revision,
+              fresh.revision != cached.revision || cached.releases.contains(release)
+        else { throw Failure.invalid }
+        try checkContract(release, path: path.path, hostABI: hostABI)
+        try Task.checkCancellation()
+        if index != prior { try index.write(to: file, options: .atomic) }
+        return true
+    }
+
+    // Caller holds saveLock. Only migrate a legacy name after digest verification.
+    private static func readLocked(_ hash: String, hostABI: UInt32) -> (URL, Release, Data, Data, Catalog)? {
+        guard validDigest(hash) else { return nil }
         let fm = FileManager.default
         let dir = root.appendingPathComponent(hash, isDirectory: true)
         let index = dir.appendingPathComponent("catalog.json")
@@ -269,7 +297,7 @@ final class NCLRVersionPacks: NSObject {
             do { try fm.moveItem(at: path, to: canonical) }
             catch { return nil }
         }
-        return (canonical, release, bytes)
+        return (canonical, release, bytes, data, catalog)
     }
 
     private static func verifiedPath(_ hash: String, hostABI: UInt32) -> String? {
@@ -319,11 +347,7 @@ final class NCLRVersionPacks: NSObject {
 
     private static func install(_ release: Release, index: Data, hostABI: UInt32, automatic: Bool = false) async throws {
         guard release.compatible(with: hostABI) else { throw Failure.invalid }
-        if let cached = verifiedPath(release.sha256, hostABI: hostABI) {
-            guard URL(fileURLWithPath: cached).lastPathComponent == release.filename else { throw Failure.invalid }
-            try checkContract(release, path: cached, hostABI: hostABI)
-            return
-        }
+        if try reuseCached(release, index: index, hostABI: hostABI) { return }
         var result: Data?
         if let patch = release.delta,
            let (_, previous, base) = verifiedRelease(patch.base, hostABI: hostABI),
