@@ -372,6 +372,23 @@ pub fn resources_match(root: &std::path::Path, selected: i32) -> bool {
     if doc.schema != 7 || (native_protocol() == 779 && doc.nclr_table_schema != Some(2)) {
         return false;
     }
+    if native_protocol() == 779 {
+        // Older schema-2 caches could stamp a modern catalog with the legacy default.
+        #[derive(serde::Deserialize)]
+        struct DamageStamp { data_version: i32 }
+        let table = root.join("damage-catalog.json");
+        if !table.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= 1048576) {
+            return false;
+        }
+        let Ok(file) = std::fs::File::open(table) else { return false };
+        bytes.clear();
+        if file.take(1048577).read_to_end(&mut bytes).is_err() || bytes.len() > 1048576 {
+            return false;
+        }
+        if !serde_json::from_slice::<DamageStamp>(&bytes).is_ok_and(|s| s.data_version == doc.data_version) {
+            return false;
+        }
+    }
     matches!((selected, doc.minecraft.as_str(), doc.data_version),
         (777, "26.3", 5023) | (779, "26.4.1", 5141))
 }

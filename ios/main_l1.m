@@ -7392,6 +7392,13 @@ static BOOL NCLRResourcesMatch(NSString *root, NSString *version) {
     if (!expected || ![doc isKindOfClass:NSDictionary.class]) return NO;
 #if NCLR_SINGLE_CORE
     if (![doc[@"schema"] isEqual:@7] || ![doc[@"nclr_table_schema"] isEqual:@2]) return NO;
+    NSString *catalog = [root stringByAppendingPathComponent:@"damage-catalog.json"];
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:catalog error:nil];
+    if (![attrs[NSFileType] isEqual:NSFileTypeRegular] || [attrs[NSFileSize] unsignedLongLongValue] > 1048576) return NO;
+    NSData *raw = [NSData dataWithContentsOfFile:catalog];
+    if (!raw.length || raw.length > 1048576) return NO;
+    id damage = [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil];
+    if (![damage isKindOfClass:NSDictionary.class] || ![damage[@"data_version"] isEqual:expected]) return NO;
 #endif
     return [doc[@"minecraft"] isEqual:version] && [doc[@"data_version"] isEqual:expected];
 }

@@ -205,6 +205,7 @@ pub fn check(dir: &Path) {
     for game in ["26.3", "26.4.1"] {
         let dir = root.join(format!("resources-{game}"));
         std::fs::remove_file(dir.join("horizon-resources.json")).unwrap();
+        std::fs::remove_file(dir.join("damage-catalog.json")).unwrap();
         std::fs::remove_dir(dir).unwrap();
     }
     std::fs::remove_dir(root).unwrap();
@@ -350,5 +351,6 @@ fn fixture_resources(root: &Path, wire: i32) -> CString {
     let doc = serde_json::json!({"minecraft":game, "data_version":data,
         "schema":7, "nclr_table_schema":2});
     std::fs::write(path.join("horizon-resources.json"), doc.to_string()).unwrap();
+    std::fs::write(path.join("damage-catalog.json"), doc.to_string()).unwrap();
     CString::new(path.to_str().unwrap()).unwrap()
 }

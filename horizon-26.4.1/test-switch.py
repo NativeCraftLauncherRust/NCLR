@@ -232,6 +232,11 @@ int main(int argc, char **argv) {
             assert(!NCLRResourcesMatch(testRoot(),v));
             fresh[@"nclr_table_schema"] = @2;
             assert([[NSJSONSerialization dataWithJSONObject:fresh options:0 error:nil] writeToFile:manifest atomically:YES]);
+            NSString *catalog = [testRoot() stringByAppendingPathComponent:@"damage-catalog.json"];
+            NSDictionary *mixed = @{@"data_version":[v isEqual:@"26.3"] ? @5141 : @5023};
+            assert([[NSJSONSerialization dataWithJSONObject:mixed options:0 error:nil] writeToFile:catalog atomically:YES]);
+            assert(!NCLRResourcesMatch(testRoot(),v));
+            assert([[NSJSONSerialization dataWithJSONObject:resource options:0 error:nil] writeToFile:catalog atomically:YES]);
 #endif
             assert(NCLRResourcesMatch(testRoot(),v));
             assert(!NCLRResourcesMatch(testRoot(),[v isEqual:@"26.3"] ? @"26.4.1" : @"26.3"));

@@ -103,6 +103,32 @@ def install_fluid_predicates(path):
     path.write_bytes(src.encode())
 
 
+def install_damage_session(device):
+    tables = device.with_name("tables.rs")
+    old = """    hzr_export::export_metadata(
+        &client_jar.to_string_lossy(),
+        paths.each_ref().map(String::as_str),
+    )?;"""
+    new = """    session.enter(|| hzr_export::export_metadata(
+        &client_jar.to_string_lossy(),
+        paths.each_ref().map(String::as_str),
+    ))?;"""
+    verify = '            let render = serde_json::from_slice(&read(&out.join("render-definitions.json"))?)'
+    checked = """            let damage: serde_json::Value = serde_json::from_slice(&read(&out.join("damage-catalog.json"))?)
+                .map_err(|e| format!("damage-catalog.json: {e}"))?;
+            if damage["data_version"].as_i64() != Some(i64::from(version)) {
+                return Err("damage catalog resource identity mismatch".into());
+            }
+""" + verify
+    for path, before, after in [(tables, old, new), (device, verify, checked)]:
+        src = path.read_text("utf8")
+        if src.count(after) == 1:
+            continue
+        if src.count(before) != 1:
+            raise ValueError(f"review resource damage metadata in {path}")
+        path.write_bytes(src.replace(before, after).encode())
+
+
 def install_water_ticks(world):
     # Only these water-only branches use the standard water delay. Springs
     # and carvers deliberately enqueue immediate ticks, including for lava.
@@ -510,7 +536,7 @@ fn baby_transform(baby:""")
            '    let (game, data_version) = jar::resource_identity(client_jar)?;\n    let manifest = serde_json::json!({\n        "schema": 7,\n        "minecraft": game,\n        "data_version": data_version,')
     shutil.copyfile(Path(__file__).with_name("verify_render.rs"), device.with_name("verify_render.rs"))
     change(device, 'use hzr_fetch::{bundle as staging,', 'mod verify_render;\nuse hzr_fetch::{bundle as staging,')
-    change(device, "        counts.tables += 1;", """        if table == "occlusion.nbt" {
+    render_check = """        if table == "occlusion.nbt" {
             let manifest: serde_json::Value = serde_json::from_slice(&read(&out.join("horizon-resources.json"))?)
                 .map_err(|e| e.to_string())?;
             let version = match (manifest["minecraft"].as_str(), manifest["data_version"].as_i64()) {
@@ -522,7 +548,12 @@ fn baby_transform(baby:""")
                 .map_err(|e| format!("render-definitions.json: {e}"))?;
             verify_render::verify(&bytes, &entries, version, &blocks, blocks_with_states, &render)?;
         }
-        counts.tables += 1;""")
+        counts.tables += 1;"""
+    current = device.read_text("utf8")
+    if 'if table == "occlusion.nbt" {' not in current:
+        change(device, "        counts.tables += 1;", render_check)
+    elif current.count("verify_render::verify(&bytes, &entries, version, &blocks, blocks_with_states, &render)?;") != 1:
+        raise ValueError("review resource table verification")
     shutil.copyfile(Path(__file__).with_name("resource_recovery.rs"), device.with_name("resource_recovery.rs"))
     change(device, "mod verify_render;", "mod resource_recovery;\nmod verify_render;")
     change(device, '    for leftover in [&staging, &parent.join(format!(".{name}.previous"))] {',
@@ -698,6 +729,7 @@ fn baby_transform(baby:""")
     pub fn new(jar: &Path) -> Arc<Self> {""")
     change(device.with_name("tables.rs"), "let session = hzr_export_shapes::Session::new(client_jar);",
            "let (_, version) = hzr_fetch::jar::resource_identity(client_jar)?;\n    let session = hzr_export_shapes::Session::for_game(client_jar, version);")
+    install_damage_session(device)
     export = crates / "hzr-export/src"
     stamp = "hzr_export_shapes::Session::data_version()"
     change(export / "lib.rs", "Value::Number(5023.into())", f"Value::Number({stamp}.into())")

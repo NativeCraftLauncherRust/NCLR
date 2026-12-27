@@ -271,6 +271,12 @@ pub fn generate(path: &Path, version: &str) -> (u64, Box<dyn Fn()>) {
     variants::exercise(version);
     let stamp: Value = serde_json::from_slice(&fs::read(path.join("horizon-resources.json")).unwrap()).unwrap();
     assert_eq!(stamp["minecraft"], version);
+    let table = |name: &str| -> Value { serde_json::from_slice(&fs::read(path.join(name)).unwrap()).unwrap() };
+    let damage = horizon_world::damage_source::Catalog::from_json(
+        &table("damage-catalog.json"), &table("damage-tags.json")).unwrap();
+    assert!(damage.id("minecraft:fall").is_some());
+    assert!(crate::baseline_rules::resources_match(path, crate::baseline_rules::game_identity().0));
+    println!("PASS {version} actual damage catalog and tags");
     assert_eq!(stamp["data_version"], horizon_world::save_session::version());
     use horizon_world::{holder_set::HolderLookup, worldgen::fluid_predicate::FluidPredicateBindings};
     let blocks_registry = registry(path).unwrap();

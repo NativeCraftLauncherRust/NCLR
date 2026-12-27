@@ -507,6 +507,7 @@ fn resource_binding() {
     let file = root.join("horizon-resources.json");
     assert!(!resources_match(&root, 777));
     for (wire, name, data) in [(777, "26.3", 5023), (779, "26.4.1", 5141)] {
+        std::fs::write(root.join("damage-catalog.json"), serde_json::json!({"data_version":data}).to_string()).unwrap();
         for version in [data, 10164 - data] {
             let doc = serde_json::json!({"minecraft":name,"data_version":version,"schema":7,"nclr_table_schema":2});
             std::fs::write(&file, doc.to_string()).unwrap();
@@ -517,5 +518,6 @@ fn resource_binding() {
     std::fs::write(&file, vec![32u8;65537]).unwrap();
     assert!(!resources_match(&root, 779));
     std::fs::remove_file(file).unwrap();
+    std::fs::remove_file(root.join("damage-catalog.json")).unwrap();
     std::fs::remove_dir(root).unwrap();
 }

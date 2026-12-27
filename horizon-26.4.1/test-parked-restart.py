@@ -129,6 +129,13 @@ fn main() {
         assert_eq!(STAGES.load(Ordering::Relaxed), 0);
     }
     std::fs::write(identity, modern).unwrap();
+    let catalog = "damage-catalog.json";
+    for wrong in [legacy, "{}", "invalid"] {
+        std::fs::write(catalog, wrong).unwrap();
+        assert!(!submit() && parked() && restart_inputs().is_none());
+        assert_eq!(STAGES.load(Ordering::Relaxed), 0);
+    }
+    std::fs::write(catalog, modern).unwrap();
     MODS.store(1, Ordering::Release);
     assert!(!submit() && parked() && restart_inputs().is_none());
     assert_eq!(STAGES.load(Ordering::Relaxed), 0);
@@ -188,6 +195,9 @@ fn main() {
     assert!(!submit() && parked());
     assert_eq!(STAGES.load(Ordering::Relaxed), stages);
     std::fs::write(identity, legacy).unwrap();
+    assert!(!submit() && parked());
+    assert_eq!(STAGES.load(Ordering::Relaxed), stages);
+    std::fs::write(catalog, legacy).unwrap();
     assert!(submit());
     assert!(!wait_in_launcher(&mut Renderer(true)));
     assert!(playing());
