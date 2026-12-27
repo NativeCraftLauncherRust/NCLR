@@ -368,6 +368,28 @@ impl CacheProbe {
         assert_eq!(store.get(dim, 7, key).unwrap().stripped, payload);
         assert!(version.is_dir());
         assert!(self.0.join("v1-777").is_dir());
+        use crate::chunk_ref_net as refs;
+        use horizon_protocol::{chunk_ref, packets::configuration::Serverbound};
+        let query = chunk_ref::query(42);
+        let session = crate::baseline_rules::network_session();
+        assert_eq!(session.1, protocol);
+        // A previous connection on this thread must not be revived even
+        // when the protocol number comes back after a pack replacement.
+        assert!(!refs::current());
+        assert!(refs::answer(&query).is_err());
+        refs::connect_at("same.invalid:25565", session, None);
+        assert!(refs::answer(&query).unwrap().is_none());
+        refs::connect_at("same.invalid:25565", session, Some(self.0.clone()));
+        assert!(refs::current());
+        for _ in 0..2 {
+            refs::close();
+            let Some(Serverbound::CustomPayload(reply)) = refs::answer(&query).unwrap() else {
+                panic!("cache negotiation failed")
+            };
+            assert_eq!(reply.data, chunk_ref::answer(&[7]));
+            assert_eq!(reply.channel, chunk_ref::CHANNEL);
+        }
+        println!("PASS {protocol} cache negotiation, reconfiguration and stale session refusal");
     }
 }
 

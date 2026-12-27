@@ -20,7 +20,11 @@ fn main() {
         }
         let store = source.parent().unwrap().join("../../horizon-client/src/chunk_store.rs").canonicalize().unwrap();
         println!("cargo:rerun-if-changed={}", store.display());
-        fs::write(output_path("store.rs"), format!("#[path = {:?}] mod chunk_store;", store)).unwrap();
+        let refs = store.with_file_name("chunk_ref_net.rs");
+        println!("cargo:rerun-if-changed={}", refs.display());
+        fs::write(output_path("store.rs"), format!(
+            "#[path = {store:?}] mod chunk_store; #[allow(dead_code)] #[path = {refs:?}] mod chunk_ref_net;"
+        )).unwrap();
     }
     let network = PathBuf::from(file!()).parent().unwrap().join("../../port/hzr-legacy/client/mod.rs");
     println!("cargo:rerun-if-changed={}", network.display());

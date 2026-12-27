@@ -82,7 +82,83 @@ pub fn root() -> Option<PathBuf> {
 }
 """ + source[end:]
             cache.write_bytes(source.encode())
-        change("chunk_ref_net.rs", "Store::open(root, &s.address", "Store::open(&root, &s.address")
+        # Resolve the instance directory before discovery, never from a delayed
+        # configuration packet. Store::open remains available to older callers.
+        change("chunk_store.rs", "        let version = version_dir(root);", """        Self::open_at(version_dir(root), address, world, cap)
+    }
+
+    pub(crate) fn open_at(version: PathBuf, address: &str, world: u64, cap: u64) -> Self {""")
+        refs = client / "chunk_ref_net.rs"
+        code = refs.read_text(encoding="utf8")
+        if "fn connect_at(" not in code:
+            if code.count("pub fn connect(address: &str)") != 1 or code.count("pub fn answer(") != 1:
+                raise ValueError("review chunk cache session")
+            code = code.replace("struct State {", """struct State {
+    session: Option<(u64, i32)>,
+    version: Option<std::path::PathBuf>,""")
+            start = code.index("pub fn connect(")
+            end = code.index("/// A configuration starts", start)
+            code = code[:start] + """pub fn connect(address: &str) {
+    let session = crate::hunger::baseline_rules::network_session();
+    connect_at(address, session, chunk_store::root());
+}
+
+pub(crate) fn connect_at(address: &str, session: (u64, i32), root: Option<std::path::PathBuf>) {
+    STATE.set(State {
+        session: Some(session),
+        version: root.map(|dir| dir.join(format!("v1-{}", session.1))),
+        address: address.to_owned(),
+        ..State::default()
+    });
+}
+
+pub(crate) fn current() -> bool {
+    STATE.with_borrow(|s| s.session == Some(crate::hunger::baseline_rules::network_session()))
+}
+
+""" + code[end:]
+            start = code.index("    Ok(world.zip(")
+            end = code.index("/// What becomes", start)
+            code = code[:start] + """    if !current() {
+        close();
+        return Err("engine changed during chunk cache negotiation".into());
+    }
+    Ok(STATE.with_borrow_mut(|s| {
+        s.tag = None;
+        s.store = None;
+        let store = Store::open_at(s.version.clone()?, &s.address, world?, chunk_store::CAP);
+        let held = store.held(chunk_ref::MAX_HELD);
+        s.store = Some(store);
+        Some(cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+            channel: chunk_ref::CHANNEL.into(),
+            data: chunk_ref::answer(&held),
+        }))
+    }))
+}
+
+""" + code[end:]
+            refs.write_bytes(code.encode())
+        # Capture on the submitting thread. The worker may not start until
+        # after the launcher has moved the process to another instance.
+        net = client / "net.rs"
+        code = net.read_text(encoding="utf8")
+        original = "    crate::chunk_ref_net::connect(address);\n"
+        if original in code:
+            if code.count(original) != 1:
+                raise ValueError("review network connection registration")
+            net.write_bytes(code.replace(original, "").encode())
+        spawn = '        let thread = horizon_guest_stack::spawn("horizon-net".into(), move || {'
+        change("net.rs", spawn, """        let session = crate::hunger::baseline_rules::network_session();
+        let cache_root = crate::chunk_store::root();
+""" + spawn)
+        call = "                run(\n                    local,"
+        change("net.rs", call, """                crate::chunk_ref_net::connect_at(&address_owned, session, cache_root);
+                if !crate::chunk_ref_net::current() { return Err(aborted(&lang)); }
+""" + call)
+        for marker in ("        let mut guess = None;", "    // ConnectScreen's connect thread hands the open connection to",
+                       "    status(send, &tr(lang, \"connect.joining\"));"):
+            pad = marker[:len(marker) - len(marker.lstrip())]
+            change("net.rs", marker, pad + "if !crate::chunk_ref_net::current() { return Err(aborted(lang)); }\n" + marker)
         shutil.copyfile(Path(__file__).parent / "shared-core/peer_protocol.rs", client / "lan/peer_protocol.rs")
         rules = "crate::hunger::baseline_rules::"
         active = rules + "network_session().1"
