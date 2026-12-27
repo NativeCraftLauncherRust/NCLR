@@ -1,0 +1,29 @@
+--- a/crates/horizon-mod-wasm/src/bin/nclr-wasm-verify.rs
++++ b/crates/horizon-mod-wasm/src/bin/nclr-wasm-verify.rs
+@@ -102,7 +102,7 @@
+             .map_err(|errors| format!("package initialization refused: {errors:?}"))?;
+         println!(
+             "package linking, API and initialization passed for {} packages",
+-            loaded.mods.len()
++            loaded.manifests().len()
+         );
+         // Hash registration is not initialization: the real game runs
+         // Hooks::register through install_parts after initialize. A wrong legacy import
+@@ -113,7 +113,7 @@
+         // not dimension semantics, so use the same schema with a permissive shape
+         // validator; the real client still runs its real validator.
+         let registered = mod_api::__private::install_parts(
+-            &loaded.mods,
++            &loaded.clone_mods(),
+             &mod_api::__private::part_tests::rule_schema(),
+             |_| true,
+         );
+@@ -126,7 +126,7 @@
+         }
+         println!(
+             "package registration passed for {} packages",
+-            loaded.mods.len()
++            loaded.manifests().len()
+         );
+     }
+     Ok(())

@@ -52,6 +52,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/horizon/target/aarch64-apple-ios/fast/libhorizon_ios.a
           key: ${{ steps.engine.outputs.cache-primary-key }}
+      - name: Adapt host verifier to Loaded members
+        run: git -C "$HORIZON_DIR" apply "$PWD/scripts/verify-2641.patch"
       - name: Build unsigned NCLR 26.4.1 single-core IPA
         run: |
           set -euxo pipefail
