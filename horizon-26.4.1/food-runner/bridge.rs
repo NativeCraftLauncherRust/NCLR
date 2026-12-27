@@ -176,6 +176,21 @@ pub fn check(dir: &Path) {
             let json = CString::new(changed.to_string()).unwrap();
             assert_eq!(verify(selected, json.as_ptr()), 4, "changed {field}");
         }
+        let manifest = std::path::Path::new(resources.to_str().unwrap()).join("horizon-resources.json");
+        let saved = std::fs::read(&manifest).unwrap();
+        for (schema, tables) in [(7, None), (7, Some(1)), (8, Some(2)), (7, Some(3))] {
+            let mut doc: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+            doc["schema"] = schema.into();
+            if let Some(value) = tables {
+                doc["nclr_table_schema"] = value.into();
+            } else {
+                doc.as_object_mut().unwrap().remove("nclr_table_schema");
+            }
+            std::fs::write(&manifest, doc.to_string()).unwrap();
+            assert_eq!(verify(selected, c), 4, "stale resource tables");
+            assert_eq!(baseline_rules::network_session().0, 0);
+        }
+        std::fs::write(&manifest, saved).unwrap();
         // Valid modern/legacy selection reaches the engine and releases its state.
         assert_eq!(verify(selected, c), expected);
         assert!(baseline_rules::food_step((20, 5., 6., 0, 20, 18), 2).is_none());

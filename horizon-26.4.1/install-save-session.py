@@ -379,6 +379,17 @@ fn baby_transform(baby:""")
             verify_render::verify(&bytes, &entries, version, &blocks, blocks_with_states, &render)?;
         }
         counts.tables += 1;""")
+    shutil.copyfile(Path(__file__).with_name("resource_recovery.rs"), device.with_name("resource_recovery.rs"))
+    change(device, "mod verify_render;", "mod resource_recovery;\nmod verify_render;")
+    change(device, '    for leftover in [&staging, &parent.join(format!(".{name}.previous"))] {',
+           """    resource_recovery::recover(out, &parent.join(format!(".{name}.previous")))?;
+    for leftover in [&staging] {""", 2)
+    change(device, '    let backup = parent.join(format!(".{name}.previous"));',
+           """    let backup = parent.join(format!(".{name}.previous"));
+    resource_recovery::recover(out, &backup)?;""")
+    change(device, "            let _ = fs::rename(&backup, out);",
+           """            fs::rename(&backup, out).map_err(|restore|
+                format!("{}: {error}; restore {}: {restore}", out.display(), backup.display()))?;""")
     assets = root / "crates/horizon-client-render/src/assets.rs"
     change(assets, '    DATA_VERSION,', '    save_session,')
     change(assets, 'manifest.data_version != i64::from(DATA_VERSION)',

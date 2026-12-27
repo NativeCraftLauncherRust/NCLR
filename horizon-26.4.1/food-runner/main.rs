@@ -345,7 +345,7 @@ fn resource_binding() {
     assert!(!resources_match(&root, 777));
     for (wire, name, data) in [(777, "26.3", 5023), (779, "26.4.1", 5141)] {
         for version in [data, 10164 - data] {
-            let doc = serde_json::json!({"minecraft":name,"data_version":version,"schema":7});
+            let doc = serde_json::json!({"minecraft":name,"data_version":version,"schema":7,"nclr_table_schema":2});
             std::fs::write(&file, doc.to_string()).unwrap();
             assert_eq!(resources_match(&root, wire), version == data);
             assert!(!resources_match(&root, 1556-wire));

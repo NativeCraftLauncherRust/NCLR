@@ -430,9 +430,7 @@ void NCLRAssemblyProgress(int done, int total) {
 }
 extern const char *horizon_ios_assemble_from_jar(const char *client_jar, const char *index,
                                                   const char *store, const char *out);
-#define horizon_ios_assemble_from_jar (*(__typeof__(&horizon_ios_assemble_from_jar))NCLREngineSymbol("horizon_ios_assemble_from_jar", (void *)&horizon_ios_assemble_from_jar))
 extern void horizon_ios_free_string(char *value);
-#define horizon_ios_free_string (*(__typeof__(&horizon_ios_free_string))NCLREngineSymbol("horizon_ios_free_string", (void *)&horizon_ios_free_string))
 
 
 static NSString *const kNCLRService = @"dev.zrxmaxlnx.nclr.launcher";
@@ -8971,9 +8969,14 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 
 - (void)prepareResources {
     if (NCLRResourcePreparer.shared.preparing) return;
+    NCLRVersion *requested = NCLRStore.shared.selected;
+    NSString *requestedHash = [requested.runtimeHash copy];
+    NSString *requestedGame = NCLRLinkedGame;
     self.prepareStatus = @"正在检查游戏资源…";
     [[NCLRResourcePreparer shared] prepareWithProgress:nil completion:^(NSString *error) {
         if (!self.viewIfLoaded.window || [error isEqualToString:@"下载已取消"]) return;
+        if (requested != NCLRStore.shared.selected || ![requestedGame isEqual:NCLRLinkedGame] ||
+            ![(requestedHash ?: @"") isEqual:(requested.runtimeHash ?: @"")]) return;
         if (error.length > 0) {
             UIAlertController *fail = [UIAlertController alertControllerWithTitle:@"资源准备失败"
                                                                            message:error
@@ -13042,9 +13045,9 @@ static BOOL NCLRValidResourceMetadata(id metadata) {
            size.unsignedLongLongValue <= UINT32_MAX;
 }
 
-static NSDictionary *NCLRParseResourceVersion(NSData *data) {
+static NSDictionary *NCLRParseResourceVersion(NSData *data, NSString *preparedGame) {
     id version = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    if (![version isKindOfClass:NSDictionary.class] || ![NCLRString(version[@"id"]) isEqualToString:NCLRLinkedGame]) return nil;
+    if (![version isKindOfClass:NSDictionary.class] || ![NCLRString(version[@"id"]) isEqualToString:preparedGame]) return nil;
     id downloads = version[@"downloads"];
     if (![downloads isKindOfClass:NSDictionary.class] || !NCLRValidResourceMetadata(downloads[@"client"]) ||
         !NCLRValidResourceMetadata(version[@"assetIndex"])) return nil;
@@ -13080,14 +13083,14 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     [self.downloader invalidate];
 }
 
-- (NSDictionary *)resourceVersionInCache:(NSString *)cache
+- (NSDictionary *)resourceVersionInCache:(NSString *)cache game:(NSString *)preparedGame
                                   report:(NCLRResourceReport)report error:(NSString **)error {
-    NSString *path = [cache stringByAppendingPathComponent:[NSString stringWithFormat:@"version-%@.plist", NCLRLinkedGame]];
+    NSString *path = [cache stringByAppendingPathComponent:[NSString stringWithFormat:@"version-%@.plist", preparedGame]];
     NSDictionary *record = [NSDictionary dictionaryWithContentsOfFile:path];
     NSData *bytes = [record[@"bytes"] isKindOfClass:NSData.class] ? record[@"bytes"] : nil;
     NSString *sha1 = NCLRString(record[@"sha1"]);
     NSDictionary *cached = NCLRIsResourceSHA1(sha1) && NCLRResourceDataMatches(bytes, sha1, nil)
-        ? NCLRParseResourceVersion(bytes) : nil;
+        ? NCLRParseResourceVersion(bytes, preparedGame) : nil;
     NSDate *modified = [[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil] fileModificationDate];
     NSTimeInterval age = -modified.timeIntervalSinceNow;
     if (cached && modified && age >= 0 && age < 6 * 60 * 60) return cached;
@@ -13095,20 +13098,20 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     report(@"读取 Mojang 版本清单…", 0.01);
     NSURL *manifestURL = [NSURL URLWithString:@"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"];
     NSError *problem = nil;
-    NSData *profile = [NSUserDefaults.standardUserDefaults dataForKey:NCLRProfileKey(NCLRLinkedGame)];
-    NSData *manifestData = NCLRValidProfile(profile,NCLRLinkedGame) ? profile : [self.downloader fetchResource:manifestURL toPath:nil sha1:nil size:nil
+    NSData *profile = [NSUserDefaults.standardUserDefaults dataForKey:NCLRProfileKey(preparedGame)];
+    NSData *manifestData = NCLRValidProfile(profile,preparedGame) ? profile : [self.downloader fetchResource:manifestURL toPath:nil sha1:nil size:nil
                                              preferMirror:NO usedMirror:NULL progress:nil error:&problem];
     id manifest = manifestData ? [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:nil] : nil;
     id versions = [manifest isKindOfClass:NSDictionary.class] ? manifest[@"versions"] : nil;
     for (id entry in [versions isKindOfClass:NSArray.class] ? versions : @[]) {
-        if (![entry isKindOfClass:NSDictionary.class] || ![NCLRString(entry[@"id"]) isEqualToString:NCLRLinkedGame]) continue;
+        if (![entry isKindOfClass:NSDictionary.class] || ![NCLRString(entry[@"id"]) isEqualToString:preparedGame]) continue;
         NSString *expected = NCLRString(entry[@"sha1"]);
         NSString *address = NCLRString(entry[@"url"]);
         if (!NCLRIsResourceSHA1(expected) || !address.length) break;
-        report([NSString stringWithFormat:@"读取 %@ 版本信息…", NCLRLinkedGame], 0.02);
+        report([NSString stringWithFormat:@"读取 %@ 版本信息…", preparedGame], 0.02);
         NSData *versionData = [self.downloader fetchResource:[NSURL URLWithString:address] toPath:nil
                         sha1:expected size:nil preferMirror:NO usedMirror:NULL progress:nil error:&problem];
-        NSDictionary *version = NCLRParseResourceVersion(versionData);
+        NSDictionary *version = NCLRParseResourceVersion(versionData, preparedGame);
         if (version) {
             [@{@"sha1": expected, @"bytes": versionData} writeToFile:path atomically:YES];
             return version;
@@ -13117,11 +13120,11 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     }
 
     if (cached && !self.cancelRequested) {
-        NCLRLog(@"resource metadata: reused validated %@ cache (%@)", NCLRLinkedGame, problem.localizedDescription ?: @"invalid version data");
+        NCLRLog(@"resource metadata: reused validated %@ cache (%@)", preparedGame, problem.localizedDescription ?: @"invalid version data");
         report(@"暂时无法刷新版本信息，使用已校验的缓存…", 0.02);
         return cached;
     }
-    if (error) *error = problem.localizedDescription ?: [NSString stringWithFormat:@"Mojang 版本清单或 %@ 版本信息无效", NCLRLinkedGame];
+    if (error) *error = problem.localizedDescription ?: [NSString stringWithFormat:@"Mojang 版本清单或 %@ 版本信息无效", preparedGame];
     return nil;
 }
 
@@ -13172,6 +13175,23 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
 - (void)prepareWithProgress:(void (^)(NSString *))progress
                  completion:(void (^)(NSString *))completion {
     if (self.preparing) return;
+    // Take a single scope snapshot before queueing any work. A switch during a
+    // download must not redirect metadata, the client JAR or publication.
+    void *scope = NCLRScopeFramework();
+    NSString *preparedGame = scope ? @"26.4.1" : @"26.3";
+    NSString *preparedHome = NCLRHomeForEngine(scope);
+    // The message must be released by the exact same binary that allocated it.
+    void *engine = scope ?: NCLRSharedHost();
+    __typeof__(&horizon_ios_assemble_from_jar) assemble = engine
+        ? (__typeof__(&horizon_ios_assemble_from_jar))dlsym(engine, "horizon_ios_assemble_from_jar")
+        : &horizon_ios_assemble_from_jar;
+    __typeof__(&horizon_ios_free_string) releaseMessage = engine
+        ? (__typeof__(&horizon_ios_free_string))dlsym(engine, "horizon_ios_free_string")
+        : &horizon_ios_free_string;
+    if (!assemble || !releaseMessage) {
+        if (completion) completion(@"当前引擎缺少资源组装接口");
+        return;
+    }
     self.preparing = YES;
     // Generating the tables from the jar takes minutes on a phone; a locked
     // screen would suspend the app and stall it, so keep the display awake.
@@ -13211,16 +13231,16 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
                 if (progress) progress(line);
             });
         };
-        NSString *cache = [NCLRDocuments() stringByAppendingPathComponent:@".nclr-cache"];
+        NSString *cache = [preparedHome stringByAppendingPathComponent:@".nclr-cache"];
         NSString *jarPath = [cache stringByAppendingPathComponent:@"client.jar"];
         NSString *indexPath = [cache stringByAppendingPathComponent:@"index.json"];
         NSString *objects = [cache stringByAppendingPathComponent:@"objects"];
-        NSString *out = [NCLRDocuments() stringByAppendingPathComponent:[NSString stringWithFormat:@"horizon-client/%@", NCLRLinkedGame]];
+        NSString *out = [preparedHome stringByAppendingPathComponent:[NSString stringWithFormat:@"horizon-client/%@", preparedGame]];
         NCLRCreateDirectory(cache);
         NCLRCreateDirectory(objects);
         NSString *error = nil;
 
-        NSDictionary *version = [self resourceVersionInCache:cache report:report error:&error];
+        NSDictionary *version = [self resourceVersionInCache:cache game:preparedGame report:report error:&error];
         if (!version) { finish(error); return; }
 
         NSDictionary *client = version[@"downloads"][@"client"];
@@ -13415,13 +13435,13 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
             return;
         }
         NCLRCreateDirectory([out stringByDeletingLastPathComponent]);
-        const char *message = horizon_ios_assemble_from_jar(jarPath.UTF8String,
+        const char *message = assemble(jarPath.UTF8String,
                                                            indexPath.UTF8String,
                                                            objects.UTF8String,
                                                            out.UTF8String);
         if (message != NULL) {
             NSString *messageText = [NSString stringWithUTF8String:message];
-            horizon_ios_free_string((char *)message);
+            releaseMessage((char *)message);
             finish(messageText);
             return;
         }
@@ -13450,7 +13470,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
                 return;
             }
         }
-        if (!NCLRResourcesMatch(out, NCLRLinkedGame)) {
+        if (!NCLRResourcesMatch(out, preparedGame)) {
             finish(@"组装后的资源清单与所选游戏版本不匹配，已保留原有资源。");
             return;
         }

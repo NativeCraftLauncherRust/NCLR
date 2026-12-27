@@ -165,6 +165,8 @@ if single_core:
         "ios/NCLRPackRunner.h", "horizon-26.4.1/prepare.py",
         "horizon-26.4.1/install-save-session.py", "horizon-26.4.1/resource_identity.rs",
         "horizon-26.4.1/baseline_bridge.rs", "horizon-26.4.1/baseline_rules.rs",
+        "horizon-26.4.1/resource_recovery.rs", "horizon-26.4.1/verify_render.rs",
+        "horizon-26.4.1/save_session.rs",
     ))
 with zipfile.ZipFile(ipa) as archive:
     if single_core and any("/Frameworks/Horizon264.framework/" in name for name in archive.namelist()):

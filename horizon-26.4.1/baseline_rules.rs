@@ -302,6 +302,9 @@ pub fn resources_match(root: &std::path::Path, selected: i32) -> bool {
     struct Identity {
         minecraft: String,
         data_version: i32,
+        schema: u32,
+        #[serde(default)]
+        nclr_table_schema: Option<u32>,
     }
     let path = root.join("horizon-resources.json");
     if !root.is_absolute() || !path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= 65536) {
@@ -311,6 +314,10 @@ pub fn resources_match(root: &std::path::Path, selected: i32) -> bool {
     let mut bytes = Vec::new();
     if file.take(65537).read_to_end(&mut bytes).is_err() || bytes.len() > 65536 { return false; }
     let Ok(doc) = serde_json::from_slice::<Identity>(&bytes) else { return false };
+    // A dedicated 26.3 engine predates the shared table layout.
+    if doc.schema != 7 || (native_protocol() == 779 && doc.nclr_table_schema != Some(2)) {
+        return false;
+    }
     matches!((selected, doc.minecraft.as_str(), doc.data_version),
         (777, "26.3", 5023) | (779, "26.4.1", 5141))
 }
