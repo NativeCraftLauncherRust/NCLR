@@ -264,6 +264,21 @@ fn baby_transform(baby:""")
     device = root / "crates/hzr-device/src/lib.rs"
     change(device, '    let manifest = serde_json::json!({\n        "schema": 7,\n        "minecraft": "26.4.1",\n        "data_version": 5141,',
            '    let (game, data_version) = jar::resource_identity(client_jar)?;\n    let manifest = serde_json::json!({\n        "schema": 7,\n        "minecraft": game,\n        "data_version": data_version,')
+    shutil.copyfile(Path(__file__).with_name("verify_render.rs"), device.with_name("verify_render.rs"))
+    change(device, 'use hzr_fetch::{bundle as staging,', 'mod verify_render;\nuse hzr_fetch::{bundle as staging,')
+    change(device, "        counts.tables += 1;", """        if table == "occlusion.nbt" {
+            let manifest: serde_json::Value = serde_json::from_slice(&read(&out.join("horizon-resources.json"))?)
+                .map_err(|e| e.to_string())?;
+            let version = match (manifest["minecraft"].as_str(), manifest["data_version"].as_i64()) {
+                (Some("26.3"), Some(5023)) => 5023,
+                (Some("26.4.1"), Some(5141)) => 5141,
+                _ => return Err("resource identity mismatch".into()),
+            };
+            let render = serde_json::from_slice(&read(&out.join("render-definitions.json"))?)
+                .map_err(|e| format!("render-definitions.json: {e}"))?;
+            verify_render::verify(&bytes, &entries, version, &blocks, blocks_with_states, &render)?;
+        }
+        counts.tables += 1;""")
     assets = root / "crates/horizon-client-render/src/assets.rs"
     change(assets, '    DATA_VERSION,', '    save_session,')
     change(assets, 'manifest.data_version != i64::from(DATA_VERSION)',

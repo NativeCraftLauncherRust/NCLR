@@ -24,6 +24,15 @@ with tempfile.TemporaryDirectory(dir=horizon.parent) as temp:
     if body.count("Tag::Int(DATA_VERSION)") != 1:
         raise RuntimeError("unexpected registry builder in first_chunk_bench")
     body = body.replace("Tag::Int(DATA_VERSION)", "Tag::Int(horizon_world::save_session::version())")
+    # Exercise the actual client loader without requiring a GPU or window.
+    models = (horizon / "crates/horizon-client-render/src/models.rs").read_text()
+    start = models.index("pub fn load_occlusion<'r>")
+    loader = models[start:models.index("#[cfg(test)]", start)]
+    body += """
+mod visibility {
+    use super::{BlockRegistry, Error, Path, Value};
+    type Result<T> = std::result::Result<T, Error>;
+""" + loader + "}\n"
     probe = root / "world_probe.rs"
     probe.write_text(body + """
 pub fn generate(path: &Path, version: &str) -> u64 {
@@ -31,9 +40,26 @@ pub fn generate(path: &Path, version: &str) -> u64 {
     assert_eq!(stamp["minecraft"], version);
     assert_eq!(stamp["data_version"], horizon_world::save_session::version());
     use horizon_world::{holder_set::HolderLookup, worldgen::fluid_predicate::FluidPredicateBindings};
-    let fluids = FluidPredicateBindings::new(registry(path).unwrap()).unwrap();
+    let blocks_registry = registry(path).unwrap();
+    let fluids = FluidPredicateBindings::new(blocks_registry).unwrap();
     let legacy = version == "26.3";
     assert_eq!(stamp["nclr_table_schema"], 2);
+    use horizon_core::geometry::Direction::*;
+    let mut faces = visibility::load_visibility(path, blocks_registry).unwrap();
+    let id = |name: &str| blocks_registry.default_state(&format!("minecraft:{name}")).unwrap();
+    for direction in [Down, Up, North, South, West, East] {
+        let mut visible = |a, b| faces.should_render_face(id(a), id(b), direction, true).unwrap();
+        assert!(visible("stone", "air"));
+        assert!(!visible("stone", "stone"));
+        assert!(!visible("ice", "ice"));
+        assert!(visible("big_dripleaf", "air"));
+        assert_eq!(visible("ice", "frosted_ice"), legacy);
+        if !legacy {
+            assert!(!visible("ice", "brittle_ice"));
+            assert!(!visible("brittle_ice", "ice"));
+        }
+    }
+    println!("PASS {version} render face visibility");
     let read = |file: &str| -> Value {
         serde_json::from_slice(&fs::read(path.join(file)).unwrap()).unwrap()
     };
