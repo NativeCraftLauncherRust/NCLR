@@ -103,6 +103,21 @@ mod variants {
         "super::pack_variants", "crate::pack_variants") + """
     pub fn exercise(version: &str) {
         use horizon_protocol::registry::Dynamic;
+        let registry = "frog_variant";
+        let custom = if version == "26.3" { "mod:ice" } else { "mod:water" };
+        assert_eq!(added_name(registry, 0), None);
+        assert_eq!(added_index(registry, "mod:ice"), None);
+        assert_eq!(added_index(registry, "mod:water"), None);
+        assert_eq!(add(registry, "minecraft:warm", |n| n == "warm", 1), None);
+        assert_eq!(add(registry, custom, |_| false, 1), Some(0));
+        assert_eq!(add(registry, custom, |_| false, 1), Some(0));
+        assert_eq!(add(registry, "mod:overflow", |_| false, 1), None);
+        let id = added_name(registry, 0).unwrap();
+        assert_eq!(id, custom);
+        static FIRST: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+        let original = *FIRST.get_or_init(|| id);
+        if original == id { assert!(std::ptr::eq(original, id)); }
+        println!("PASS {version} isolated entity indices and shared identifier storage");
         let mob = Mob { extra: Extra { variant: 0 } };
         assert!(variant_look(&mob).is_none());
         assert!(sound_names("cow_sound_variant").is_none());
@@ -125,6 +140,8 @@ mod variants {
         let (epoch, wire) = crate::baseline_rules::network_session();
         std::thread::spawn(move || {
             crate::chunk_ref_net::connect_at("old", (epoch-1, wire), None);
+            assert!(added_name("frog_variant", 0).is_none());
+            assert!(add("frog_variant", "mod:stale", |_| false, 2).is_none());
             install_synced_looks(&Dynamic::default());
             install_sound_registry("cow_sound_variant", SoundRegistry::default());
         }).join().unwrap();

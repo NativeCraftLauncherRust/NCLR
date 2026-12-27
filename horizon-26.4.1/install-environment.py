@@ -298,6 +298,34 @@ pub fn accept_chunk(packet: &[u8]) -> Result<(), String> {
 
 
         variants = "mobs/pack_variants.rs"
+        change(variants, "the rest of the process, so a name maps to the same index whichever world added",
+               "the active engine session, so a name keeps its index across worlds that added")
+        # Keep legacy static string references valid without consuming another
+        # leaked copy each time a world is re-opened. Do not share texture quota.
+        change(variants, "static ADDED: RwLock<BTreeMap<&'static str, Vec<&'static str>>> = RwLock::new(BTreeMap::new());",
+               """static ADDED: RwLock<BTreeMap<&'static str, OwnedVariant<Vec<&'static str>>>> =
+    RwLock::new(BTreeMap::new());
+
+fn variant_id(name: &str) -> Option<&'static str> {
+    use std::collections::BTreeSet;
+    static IDS: RwLock<BTreeSet<&'static str>> = RwLock::new(BTreeSet::new());
+    let mut pool = IDS.write().unwrap_or_else(PoisonError::into_inner);
+    if let Some(existing) = pool.get(name) { return Some(*existing); }
+    if pool.len() >= MAX_INTERNED || name.len() > 32767 { return None; }
+    let id: &'static str = Box::leak(name.to_owned().into_boxed_str());
+    pool.insert(id);
+    Some(id)
+}""")
+        change(variants, "added.get(registry)?.iter()", "visible(added.get(registry)?)?.iter()")
+        change(variants, "added.get(registry)?.get(index)", "visible(added.get(registry)?)?.get(index)")
+        change(variants, "    let names = added.entry(registry).or_default();", """    let owner = crate::chunk_ref_net::registry_session()?;
+    let (previous, names) = added.entry(registry).or_insert_with(|| (owner, Vec::new()));
+    if *previous != owner {
+        names.clear();
+        *previous = owner;
+    }""")
+        change(variants, "names.push(Box::leak(name.to_owned().into_boxed_str()));",
+               "names.push(variant_id(name)?);")
         change(variants, "static SOUND_REGISTRIES: RwLock<BTreeMap<&'static str, SoundRegistry>> =",
                """type OwnedVariant<T> = ((u64, i32), T);
 
