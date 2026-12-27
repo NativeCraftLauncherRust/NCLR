@@ -1,0 +1,1659 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index bba88d4..7a9e846 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2780,8 +2780,9 @@ dependencies = [
+  "objc2-foundation 0.3.2",
+  "png",
+  "pollster",
+- "rustix 1.1.6",
++ "rustix 1.1.7",
+  "sdl3",
++ "self_cell",
+  "serde",
+  "serde_json",
+  "sha1 0.10.7",
+@@ -7104,12 +7105,68 @@ dependencies = [
+  "windows-sys 0.52.0",
+ ]
+ 
++[[package]]
++name = "rkyv"
++version = "0.8.18"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d9776093b7ca170454ab1406954f7b7d97a57c51dc6c0642957fb2ef25c2d399"
++dependencies = [
++ "bytecheck",
++ "bytes",
++ "hashbrown 0.17.2",
++ "indexmap",
++ "munge",
++ "ptr_meta",
++ "rancor",
++ "rend",
++ "rkyv_derive",
++ "tinyvec",
++ "uuid",
++]
++
++[[package]]
++name = "rkyv_derive"
++version = "0.8.18"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1c25ef604ac7dd839d44d64648952ea23c97866f124ff671b0ed2cf3ad9bb06e"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 3.0.10",
++]
++
+ [[package]]
+ name = "rpkg-config"
+ version = "0.1.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3f68021f55790e02c96e9400cf0efb213796842e7d7ce4cc5d33c6d45fd176e0"
+ 
++[[package]]
++name = "rtcp"
++version = "0.17.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6b3e1736930b02383df4f7ae6c8e0cb305587815cf5477aa8dee3c9e323bd1d5"
++dependencies = [
++ "bytes",
++ "thiserror 1.0.69",
++ "webrtc-util",
++]
++
++[[package]]
++name = "rtp"
++version = "0.17.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "85cf989db65139c8773bc4159573d74fa6f9465f728516e498d7cf8f05ceb207"
++dependencies = [
++ "bytes",
++ "memchr",
++ "portable-atomic",
++ "rand 0.9.5",
++ "serde",
++ "thiserror 1.0.69",
++ "webrtc-util",
++]
++
+ [[package]]
+ name = "rusqlite"
+ version = "0.41.1"
+@@ -7446,6 +7503,38 @@ dependencies = [
+  "vcpkg",
+ ]
+ 
++[[package]]
++name = "sdp"
++version = "0.17.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e10e75252603a4ec25477a89f543c760b6604187cc189bc93af78f88b6776fc2"
++dependencies = [
++ "rand 0.9.5",
++ "substring",
++ "thiserror 1.0.69",
++ "url",
++]
++
++[[package]]
++name = "sec1"
++version = "0.8.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "d56d437c2f19203ce5f7122e507831de96f3d2d4d3be5af44a0b0a09d8a80e4d"
++dependencies = [
++ "base16ct",
++ "ctutils",
++ "der 0.8.3",
++ "hybrid-array",
++ "subtle",
++ "zeroize",
++]
++
++[[package]]
++name = "self_cell"
++version = "1.2.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b12e76d157a900eb52e81bc6e9f3069344290341720e9178cde2407113ac8d89"
++
+ [[package]]
+ name = "semver"
+ version = "1.0.28"
+@@ -10401,9 +10490,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "zip"
+-version = "9.10.1"
++version = "9.9.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
++checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
+ dependencies = [
+  "constant_time_eq",
+  "crc32fast",
+@@ -10414,7 +10503,7 @@ dependencies = [
+  "memchr",
+  "nix 0.32.0",
+  "typed-path",
+- "windows-sys 0.101.0",
++ "windows-sys 0.61.2",
+  "zeroize",
+  "zopfli",
+ ]
+diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+index cd9808b..2649a1d 100644
+--- a/abi/nclr-wire-contract.json
++++ b/abi/nclr-wire-contract.json
+@@ -1864,7 +1864,7 @@
+     "crates/horizon-mod-wasm/src/calls.rs": "5071a16b88c29e3c50b5942fe4b2736e1576899254806af81c1f464889ef59e6",
+     "crates/horizon-stage/src/main.rs": "c89a2bcec3d3b937322fd5ab69f43eb4b3c50cbf7b91401f6412a06556bcec3b"
+   },
+-  "generated_host_sha256": "6fc3fd2ee4fcd556d0cb8ffd8b770611a454d94fd072662155007dc1d2164bc3",
++  "generated_host_sha256": "64f73f12417cf80005eeb0115df6877da2e18b58bf6e3dd1f09de2e7e2b2301c",
+   "imports": [
+     {
+       "id": 0,
+diff --git a/crates/horizon-client/src/game/interface/debug_keys.rs b/crates/horizon-client/src/game/interface/debug_keys.rs
+index 6c50a4f..decdf87 100644
+--- a/crates/horizon-client/src/game/interface/debug_keys.rs
++++ b/crates/horizon-client/src/game/interface/debug_keys.rs
+@@ -491,8 +491,8 @@ impl Game<'_> {
+                 )
+             });
+         d.priority(format!(
+-            "Real {real:.0} Output {output:.0} fps T: {} ({}){present} @{refresh}Hz",
+-            limit.value, limit.reason,
++            "{} fps{generated} T: {limit}{present} @{refresh}Hz",
++            self.fps.round() as i32,
+         ));
+     }
+     /// `DebugEntrySimplePerformanceImpactors`.
+diff --git a/crates/horizon-client/src/game/interface/inventory_slots.rs b/crates/horizon-client/src/game/interface/inventory_slots.rs
+index 0fd301e..21e0cea 100644
+--- a/crates/horizon-client/src/game/interface/inventory_slots.rs
++++ b/crates/horizon-client/src/game/interface/inventory_slots.rs
+@@ -595,8 +595,12 @@ impl Game<'_> {
+         };
+         let browser_tip = self.draw_mod_browser(batch);
+         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
+-        if let Some(lines) = book_tip {
+-            self.draw_tooltip_lines(batch, &lines, cursor.0, cursor.1);
++        match book_tip {
++            Some((lines, Some(stack))) if !lines.is_empty() => {
++                self.draw_item_tooltip(batch, &stack, lines, cursor, true);
++            }
++            Some((lines, _)) => self.draw_tooltip_lines(batch, &lines, cursor.0, cursor.1),
++            None => {}
+         }
+         self.draw_carried(batch);
+         if !compact_book {
+@@ -791,31 +795,6 @@ impl Game<'_> {
+         }
+         self.draw_inventory_slots(batch, ox, oy);
+         self.draw_hovered_slot_highlight(batch, true, ox, oy);
+-        let book_tip = self.draw_recipe_book(batch);
+-        let effect_tip = if self.container.is_none() && self.craft_size == 2 && !self.mount_active()
+-        {
+-            self.draw_inventory_effects(batch, (ox, oy), 176)
+-        } else {
+-            None
+-        };
+-        let browser_tip = self.draw_mod_browser(batch);
+-        self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
+-        match book_tip {
+-            Some((lines, Some(stack))) if !lines.is_empty() => {
+-                self.draw_item_tooltip(batch, &stack, lines, cursor, true);
+-            }
+-            Some((lines, _)) => self.draw_tooltip_lines(batch, &lines, cursor.0, cursor.1),
+-            None => {}
+-        }
+-        self.draw_carried(batch);
+-        self.draw_slot_tooltip(batch);
+-        self.draw_native_screen_tooltip(batch);
+-        if let Some(lines) = effect_tip {
+-            self.draw_tooltip_lines(batch, &lines, cursor.0, cursor.1);
+-        }
+-        if let Some(tooltip) = browser_tip {
+-            self.draw_mod_browser_tooltip(batch, tooltip);
+-        }
+     }
+ }
+ 
+diff --git a/crates/horizon-client/src/game/modding/native_stand_draw.rs b/crates/horizon-client/src/game/modding/native_stand_draw.rs
+index 9de727e..4c40f4a 100644
+--- a/crates/horizon-client/src/game/modding/native_stand_draw.rs
++++ b/crates/horizon-client/src/game/modding/native_stand_draw.rs
+@@ -121,9 +121,19 @@ impl Game<'_> {
+             return Some(hidden);
+         }
+         let mut canceled = false;
++        let mut transform = mod_api::LivingModelTransform::identity();
+         self.stand_draw(a, frame, out, |game, render, draw| {
+-            game.native_render_living_pre(render, draw, &mut hidden, &mut canceled);
++            game.native_render_living_pre(
++                render,
++                draw,
++                &mut hidden,
++                &mut transform,
++                &mut canceled,
++            );
+         });
++        if !canceled && !transform.is_identity() {
++            horizon_client::mobs::render::set_model_transform(a.id, transform);
++        }
+         if canceled {
+             self.cancel_render(a.id);
+             return None;
+diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
+index bce00c1..07390ba 100644
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -547,7 +547,6 @@ impl Loading {
+             event_loop.set_control_flow(ControlFlow::Wait);
+             return;
+         }
+-        if let Err(error) = self
+         #[cfg(target_os = "ios")]
+         crate::entry::ios_report_boot_stage(self.progress.checkpoint().0.min(9) + 1);
+         let beat = LOADING_HEARTBEAT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+diff --git a/crates/horizon-client/src/multiplayer.rs b/crates/horizon-client/src/multiplayer.rs
+index 7c5c727..a2b2a56 100644
+--- a/crates/horizon-client/src/multiplayer.rs
++++ b/crates/horizon-client/src/multiplayer.rs
+@@ -2682,13 +2682,15 @@ fn remember_entry(saves: &Path, address: &str, selection: Option<Option<i32>>) -
+     let mut result = selection.flatten();
+     update_servers(&file, |mut list| {
+         if let Some(row) = list.hidden.iter_mut().find(|s| s.ip == address) {
+-            if let Some(protocol) = selection
+-                && row.protocol != protocol
+-            {
++            let changed = selection.is_some_and(|protocol| row.protocol != protocol);
++            if let Some(protocol) = selection {
+                 row.protocol = protocol;
+-                list.save()?;
+             }
+             result = row.protocol;
++            drop(row);
++            if changed {
++                list.save()?;
++            }
+             return Ok(());
+         }
+         if list.shown.iter().any(|s| s.ip == address) && selection.flatten().is_none() {
+diff --git a/crates/horizon-client-render/src/gfx/frame_gen/interpolation.rs b/crates/horizon-client-render/src/gfx/frame_gen/interpolation.rs
+index b6746fa..a001c73 100644
+--- a/crates/horizon-client-render/src/gfx/frame_gen/interpolation.rs
++++ b/crates/horizon-client-render/src/gfx/frame_gen/interpolation.rs
+@@ -72,8 +72,6 @@ pub struct Inputs<'a> {
+     /// The optical flow from the previous frame's `color` to this one's
+     /// (`OpticalFlow::vectors`, `scene_change`).
+     pub flow_vectors: &'a wgpu::TextureView,
+-    /// The optical-flow luma extent, in whose pixels the vectors are measured.
+-    pub flow_extent: [u32; 2],
+     pub scene_change: &'a wgpu::Buffer,
+ }
+ 
+@@ -90,6 +88,8 @@ struct Params {
+     optical_flow_size: [i32; 2],
+     reset: u32,
+     tan_half_fov: f32,
++    level_size: [i32; 2],
++    _pad: [u32; 2],
+     motion: WarpedMotion,
+ }
+ 
+@@ -119,8 +119,6 @@ struct Pyramid {
+     all: wgpu::TextureView,
+     levels: Vec<wgpu::TextureView>,
+     sizes: Vec<[u32; 2]>,
+-    // A resize replaces the pyramid and all of its dependent bindings together.
+-    groups: std::sync::OnceLock<Vec<wgpu::BindGroup>>,
+ }
+ 
+ /// What is sized like the world's render.
+@@ -142,14 +140,16 @@ pub struct Interpolation {
+     display: [u32; 2],
+     pipelines: Pipelines,
+     sampler: wgpu::Sampler,
+-    /// Frame constants shared by all passes.
++    /// The passes' constants, and each pyramid level's.
+     params: wgpu::Buffer,
++    game_level_params: Vec<wgpu::Buffer>,
++    inpainting_level_params: Vec<wgpu::Buffer>,
+     counters: wgpu::Buffer,
+     interpolated: wgpu::TextureView,
+     output: wgpu::TextureView,
+     inpainting_pyramid: Pyramid,
+     /// The last dispatch's colour (`PREVIOUS_INTERPOLATION_SOURCE`), made on the first.
+-    previous: Option<wgpu::TextureView>,
++    previous: Option<wgpu::Texture>,
+     render: Option<RenderTargets>,
+ }
+ 
+@@ -223,34 +223,6 @@ fn pyramid(device: &wgpu::Device, label: &str, base: [u32; 2], max: u32) -> Pyra
+             })
+             .collect(),
+         sizes,
+-        groups: Default::default(),
+-    }
+-}
+-
+-impl Pyramid {
+-    // Each output view exposes exactly one mip. Its dimensions supply the
+-    // dispatch bounds in WGSL, avoiding one uniform upload per level per frame.
+-    fn bindings(
+-        &self,
+-        device: &wgpu::Device,
+-        first: &wgpu::ComputePipeline,
+-        rest: &wgpu::ComputePipeline,
+-        inputs: &[(u32, wgpu::BindingResource<'_>)],
+-    ) -> &[wgpu::BindGroup] {
+-        self.groups.get_or_init(|| {
+-            (0..self.sizes.len())
+-                .map(|i| {
+-                    let output = (26, view(&self.levels[i]));
+-                    if i == 0 {
+-                        let mut entries = inputs.to_vec();
+-                        entries.push(output);
+-                        bind(device, first, &entries)
+-                    } else {
+-                        bind(device, rest, &[(25, view(&self.levels[i - 1])), output])
+-                    }
+-                })
+-                .collect()
+-        })
+     }
+ }
+ 
+@@ -380,6 +352,8 @@ impl Interpolation {
+                 ..Default::default()
+             }),
+             params: uniform(device),
++            game_level_params: (0..GAME_LEVELS).map(|_| uniform(device)).collect(),
++            inpainting_level_params: (0..INPAINTING_LEVELS).map(|_| uniform(device)).collect(),
+             counters: storage(device, "Frame interpolation counters", 8),
+             interpolated: view(texture(
+                 device,
+@@ -420,11 +394,9 @@ impl Interpolation {
+         if self
+             .previous
+             .as_ref()
+-            .is_none_or(|p| {
+-                p.texture().size() != color.size() || p.texture().format() != color.format()
+-            })
++            .is_none_or(|p| p.size() != color.size() || p.format() != color.format())
+         {
+-            let history = device.create_texture(&wgpu::TextureDescriptor {
++            self.previous = Some(device.create_texture(&wgpu::TextureDescriptor {
+                 label: Some("Frame interpolation previous frame"),
+                 size: color.size(),
+                 mip_level_count: 1,
+@@ -434,8 +406,7 @@ impl Interpolation {
+                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                 view_formats: &[],
+                 texture_binding_view_dimension: None,
+-            });
+-            self.previous = Some(history.create_view(&Default::default()));
++            }));
+             reset = true;
+         }
+         if self
+@@ -447,11 +418,12 @@ impl Interpolation {
+             reset = true;
+         }
+         let r = self.render.as_ref().expect("made above");
+-        let previous = self.previous.as_ref().expect("made above");
++        let previous_texture = self.previous.as_ref().expect("made above");
++        let previous = previous_texture.create_view(&Default::default());
+         let display = self.display.map(|v| v as i32);
+         let render = inputs.render_size.map(|v| v as i32);
+-        let flow_size = inputs
+-            .flow_extent
++        let flow_size = self
++            .display
+             .map(|v| v.div_ceil(super::optical_flow::BLOCK_SIZE) as i32);
+         let base = Params {
+             reproject: inputs.reproject.to_cols_array_2d(),
+@@ -464,13 +436,29 @@ impl Interpolation {
+             render_size: render,
+             display_size: display,
+             jitter: inputs.jitter,
+-            optical_flow_scale: inputs.flow_extent.map(|v| 1.0 / v as f32),
++            optical_flow_scale: self.display.map(|v| 1.0 / v as f32),
+             optical_flow_size: flow_size,
+             reset: u32::from(reset),
+             tan_half_fov: (0.5 * inputs.fov_y).tan() * render[0] as f32 / render[1].max(1) as f32,
++            level_size: [0; 2],
++            _pad: [0; 2],
+             motion: inputs.motion,
+         };
+         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&base));
++        let level_params = |buffers: &[wgpu::Buffer], sizes: &[[u32; 2]]| {
++            for (buffer, size) in buffers.iter().zip(sizes) {
++                let params = Params {
++                    level_size: size.map(|v| v as i32),
++                    ..base
++                };
++                queue.write_buffer(buffer, 0, bytemuck::bytes_of(&params));
++            }
++        };
++        level_params(&self.game_level_params, &r.game_pyramid.sizes);
++        level_params(
++            &self.inpainting_level_params,
++            &self.inpainting_pyramid.sizes,
++        );
+         for b in [
+             &r.rec_prev_depth,
+             &r.rec_interp_depth,
+@@ -511,7 +499,7 @@ impl Interpolation {
+         let colors = || {
+             [
+                 (3, view(inputs.color)),
+-                (4, view(previous)),
++                (4, view(&previous)),
+                 (1, sampler()),
+             ]
+         };
+@@ -533,12 +521,21 @@ impl Interpolation {
+         ];
+         entries.extend(colors());
+         let game_field = groups(&p.game_motion_vector_field, &entries);
+-        let game_pyramid = r.game_pyramid.bindings(
+-            device,
+-            &p.game_field_pyramid_first,
+-            &p.game_field_pyramid,
+-            &[(0, params()), (15, whole(&r.game_x)), (16, whole(&r.game_y))],
+-        );
++        let game_pyramid: Vec<_> = (0..r.game_pyramid.sizes.len())
++            .map(|i| {
++                let mut entries = vec![
++                    (0, whole(&self.game_level_params[i])),
++                    (26, view(&r.game_pyramid.levels[i])),
++                ];
++                if i == 0 {
++                    entries.extend([(15, whole(&r.game_x)), (16, whole(&r.game_y))]);
++                    groups(&p.game_field_pyramid_first, &entries)
++                } else {
++                    entries.push((25, view(&r.game_pyramid.levels[i - 1])));
++                    groups(&p.game_field_pyramid, &entries)
++                }
++            })
++            .collect();
+         let mut entries = vec![
+             (0, params()),
+             (21, view(inputs.flow_vectors)),
+@@ -574,12 +571,21 @@ impl Interpolation {
+         entries.extend(game_mv());
+         entries.extend(colors());
+         let interpolate = groups(&p.interpolate, &entries);
+-        let inpainting_pyramid = self.inpainting_pyramid.bindings(
+-            device,
+-            &p.inpainting_pyramid_first,
+-            &p.inpainting_pyramid,
+-            &[(0, params()), (32, view(&self.interpolated))],
+-        );
++        let inpainting_pyramid: Vec<_> = (0..self.inpainting_pyramid.sizes.len())
++            .map(|i| {
++                let mut entries = vec![
++                    (0, whole(&self.inpainting_level_params[i])),
++                    (26, view(&self.inpainting_pyramid.levels[i])),
++                ];
++                if i == 0 {
++                    entries.push((32, view(&self.interpolated)));
++                    groups(&p.inpainting_pyramid_first, &entries)
++                } else {
++                    entries.push((25, view(&self.inpainting_pyramid.levels[i - 1])));
++                    groups(&p.inpainting_pyramid, &entries)
++                }
++            })
++            .collect();
+         let inpainting = groups(
+             &p.inpainting,
+             &[
+@@ -638,7 +644,7 @@ impl Interpolation {
+         drop(pass);
+         encoder.copy_texture_to_texture(
+             color.as_image_copy(),
+-            previous.texture().as_image_copy(),
++            previous_texture.as_image_copy(),
+             color.size(),
+         );
+     }
+@@ -686,7 +692,6 @@ mod tests {
+         reproject: Mat4,
+         object: Option<[f32; 2]>,
+         expected: [i32; 2],
+-        flow_extent: [u32; 2],
+     ) -> Option<[f32; 3]> {
+         let (device, queue) = of::device()?;
+         let size = [512, 288];
+@@ -751,7 +756,7 @@ mod tests {
+             );
+         }
+         let object_motion = object_motion.create_view(&Default::default());
+-        let mut flow = OpticalFlow::new(&device, flow_extent);
++        let mut flow = OpticalFlow::new(&device, size);
+         let mut interpolation = Interpolation::new(&device, size);
+         let frames: Vec<_> = shifts
+             .iter()
+@@ -808,7 +813,6 @@ mod tests {
+                     fov_y: 1.2,
+                     reset: i == 0,
+                     flow_vectors: flow.vectors(),
+-                    flow_extent: flow.display,
+                     scene_change: flow.scene_change(),
+                 },
+             );
+@@ -851,7 +855,7 @@ mod tests {
+         let mut shifts = vec![[0, 0]; 20];
+         shifts.push([16, 8]);
+         let Some([made, previous, current]) =
+-            interpolate(100, &shifts, Mat4::IDENTITY, None, [8, 4], [512, 288])
++            interpolate(100, &shifts, Mat4::IDENTITY, None, [8, 4])
+         else {
+             return;
+         };
+@@ -871,7 +875,7 @@ mod tests {
+         // What is at a pixel now was 16 pixels to its right last frame.
+         let reproject = Mat4::from_translation(glam::Vec3::new(32.0 / size[0], 0.0, 0.0));
+         let shifts = [[0, 0], [-16, 0], [-32, 0], [-48, 0]];
+-        let Some([made, previous, current]) = interpolate(1, &shifts, reproject, None, [-40, 0], [512, 288])
++        let Some([made, previous, current]) = interpolate(1, &shifts, reproject, None, [-40, 0])
+         else {
+             return;
+         };
+@@ -890,7 +894,7 @@ mod tests {
+         let shifts = [[0, 0], [16, 8], [32, 16], [48, 24]];
+         let mv = [-16.0 / size[0], -8.0 / size[1]];
+         let Some([made, previous, current]) =
+-            interpolate(1, &shifts, Mat4::IDENTITY, Some(mv), [40, 20], [512, 288])
++            interpolate(1, &shifts, Mat4::IDENTITY, Some(mv), [40, 20])
+         else {
+             return;
+         };
+@@ -899,19 +903,4 @@ mod tests {
+             "{made} against {previous} and {current}"
+         );
+     }
+-
+-    #[test]
+-    fn reduced_flow_still_moves_the_full_size_picture_halfway() {
+-        let _gpu = crate::gfx::test_gpu::lock();
+-        let mut shifts = vec![[0, 0]; 20];
+-        shifts.push([24, 12]);
+-        for extent in [[256, 144], [384, 216]] {
+-            let Some([made, previous, current]) =
+-                interpolate(100, &shifts, Mat4::IDENTITY, None, [12, 6], extent)
+-            else {
+-                return;
+-            };
+-            assert!(made < previous.min(current), "{extent:?}: {made} vs {previous}, {current}");
+-        }
+-    }
+ }
+diff --git a/crates/horizon-client-render/src/gfx/frame_gen/interpolation.wgsl b/crates/horizon-client-render/src/gfx/frame_gen/interpolation.wgsl
+index ad75272..76c3ed1 100644
+--- a/crates/horizon-client-render/src/gfx/frame_gen/interpolation.wgsl
++++ b/crates/horizon-client-render/src/gfx/frame_gen/interpolation.wgsl
+@@ -45,6 +45,9 @@ struct Params {
+     optical_flow_size: vec2<i32>,
+     reset: u32,
+     tan_half_fov: f32,
++    // A mip level's size, for the pyramid passes.
++    level_size: vec2<i32>,
++    _pad: vec2<u32>,
+     // The camera motion through a world warp (gfx/world_warp.rs `WarpedMotion`), when either
+     // frame is bent: `reproject` is a flat world's.
+     unproject: mat4x4<f32>,
+@@ -507,7 +510,7 @@ fn reduce_game_field(v: array<vec4<f32>, 4>) -> vec4<f32> {
+ @compute @workgroup_size(8, 8)
+ fn game_field_pyramid_first_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
+     let p = vec2<i32>(gid.xy);
+-    if any(gid.xy >= textureDimensions(pyramid_out)) {
++    if !is_on_screen(p, params.level_size) {
+         return;
+     }
+     var v: array<vec4<f32>, 4>;
+@@ -521,7 +524,7 @@ fn game_field_pyramid_first_pass(@builtin(global_invocation_id) gid: vec3<u32>)
+ @compute @workgroup_size(8, 8)
+ fn game_field_pyramid_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
+     let p = vec2<i32>(gid.xy);
+-    if any(gid.xy >= textureDimensions(pyramid_out)) {
++    if !is_on_screen(p, params.level_size) {
+         return;
+     }
+     var v: array<vec4<f32>, 4>;
+@@ -751,7 +754,7 @@ fn reduce_inpainting(v: array<vec4<f32>, 4>) -> vec4<f32> {
+ @compute @workgroup_size(8, 8)
+ fn inpainting_pyramid_first_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
+     let p = vec2<i32>(gid.xy);
+-    if any(gid.xy >= textureDimensions(pyramid_out)) {
++    if !is_on_screen(p, params.level_size) {
+         return;
+     }
+     var v: array<vec4<f32>, 4>;
+@@ -770,7 +773,7 @@ fn inpainting_pyramid_first_pass(@builtin(global_invocation_id) gid: vec3<u32>)
+ @compute @workgroup_size(8, 8)
+ fn inpainting_pyramid_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
+     let p = vec2<i32>(gid.xy);
+-    if any(gid.xy >= textureDimensions(pyramid_out)) {
++    if !is_on_screen(p, params.level_size) {
+         return;
+     }
+     var v: array<vec4<f32>, 4>;
+diff --git a/crates/horizon-client-render/src/gfx/frame_gen/optical_flow.rs b/crates/horizon-client-render/src/gfx/frame_gen/optical_flow.rs
+index 7bb4961..75fd95d 100644
+--- a/crates/horizon-client-render/src/gfx/frame_gen/optical_flow.rs
++++ b/crates/horizon-client-render/src/gfx/frame_gen/optical_flow.rs
+@@ -77,7 +77,7 @@ struct Frame {
+ }
+ 
+ pub struct OpticalFlow {
+-    pub(super) display: [u32; 2],
++    display: [u32; 2],
+     pipelines: Pipelines,
+     /// One per level, the level's constants (the passes outside the search use level 0's).
+     params: Vec<wgpu::Buffer>,
+@@ -407,19 +407,15 @@ impl OpticalFlow {
+             (h.div_ceil(2)).div_ceil(16),
+             1,
+         );
+-        // Search reports zero through index 5. Build the first complete
+-        // pyramid at index 5 so index 6 has valid history at every level.
+-        if self.frame_index >= 5 {
+-            for (k, group) in frame.luma_pyramid.iter().enumerate() {
+-                let size = self.display.map(|v| (v >> (k + 1)).max(1));
+-                run(
+-                    &p.luma_pyramid,
+-                    group,
+-                    size[0].div_ceil(8),
+-                    size[1].div_ceil(8),
+-                    1,
+-                );
+-            }
++        for (k, group) in frame.luma_pyramid.iter().enumerate() {
++            let size = self.display.map(|v| (v >> (k + 1)).max(1));
++            run(
++                &p.luma_pyramid,
++                group,
++                size[0].div_ceil(8),
++                size[1].div_ceil(8),
++                1,
++            );
+         }
+         run(
+             &p.scd_histogram,
+@@ -430,20 +426,16 @@ impl OpticalFlow {
+         );
+         run(&p.scd_divergence, &self.scd_divergence, 9, 3, 1);
+         run(&p.scd_finalize, &self.scd_finalize, 9, 1, 1);
+-        // Keep scene detection and the final zero-vector write on reset.
+-        let levels = if self.frame_index <= 5 { 1 } else { LEVELS };
+-        for level in (0..levels).rev() {
+-            let size = self.flow_sizes[level];
+-            // Preserve the original 16x16 tile footprint at odd mip edges.
+-            // The flow texture rounds up while the luma pyramid rounds down.
+-            let blocks = self.display.map(|v| (v >> level).max(1).div_ceil(16) * 2);
++        for level in (0..LEVELS).rev() {
++            let luma = self.display.map(|v| (v >> level).max(1));
+             run(
+                 &p.search,
+                 &frame.search[level],
+-                size[0].min(blocks[0]),
+-                size[1].min(blocks[1]),
++                (luma[0].div_ceil(4) * 16).div_ceil(64),
++                luma[1].div_ceil(16),
+                 1,
+             );
++            let size = self.flow_sizes[level];
+             run(
+                 &p.filter,
+                 &self.filter[level],
+@@ -732,28 +724,4 @@ pub(super) mod tests {
+             assert_eq!(scd(&device, &queue, &flow) & 1, 0, "stable frame {frame}");
+         }
+     }
+-
+-    #[test]
+-    fn odd_edges_and_reset_do_not_keep_stale_motion() {
+-        let _gpu = crate::gfx::test_gpu::lock();
+-        let Some((device, queue)) = device() else {
+-            return;
+-        };
+-        let size = [513, 289];
+-        let a = upload(&device, &queue, size, &pattern(size, 1, [0, 0]));
+-        let b = upload(&device, &queue, size, &pattern(size, 1, [16, 8]));
+-        let mut flow = OpticalFlow::new(&device, size);
+-        for (first, second) in [(&a, &b), (&b, &a)] {
+-            for index in 0..6 {
+-                run(&device, &queue, &mut flow, first, index == 0);
+-                assert!(vectors(&device, &queue, &flow).iter().all(|v| *v == [0, 0]));
+-            }
+-            // The first search needs the last warmup frame's complete pyramid.
+-            run(&device, &queue, &mut flow, second, false);
+-            let moving = vectors(&device, &queue, &flow);
+-            assert!(moving.iter().filter(|v| **v != [0, 0]).count() > moving.len() / 2);
+-            run(&device, &queue, &mut flow, second, false);
+-            assert!(vectors(&device, &queue, &flow).iter().all(|v| *v == [0, 0]));
+-        }
+-    }
+ }
+diff --git a/crates/horizon-client-render/src/gfx/frame_gen/optical_flow.wgsl b/crates/horizon-client-render/src/gfx/frame_gen/optical_flow.wgsl
+index 8c3fba2..59b74b8 100644
+--- a/crates/horizon-client-render/src/gfx/frame_gen/optical_flow.wgsl
++++ b/crates/horizon-client-render/src/gfx/frame_gen/optical_flow.wgsl
+@@ -178,21 +178,7 @@ fn prepare_luma(@builtin(global_invocation_id) gid: vec3<u32>) {
+             if any(pos >= params.display) {
+                 continue;
+             }
+-            // Average in source space before quantizing luma. Keep the full
+-            // resolution path at one fetch and clamp the last odd row/column.
+-            let size = vec2<i32>(textureDimensions(input_color));
+-            var c: vec3<f32>;
+-            if all(size == params.display) {
+-                c = textureLoad(input_color, pos, 0).rgb;
+-            } else {
+-                let center = (vec2<f32>(pos) + 0.5) * vec2<f32>(size) / vec2<f32>(params.display);
+-                let q = vec2<i32>(floor(center - 0.5));
+-                let hi = min(q + 1, size - 1);
+-                c = 0.25 * (textureLoad(input_color, q, 0).rgb
+-                    + textureLoad(input_color, vec2(hi.x, q.y), 0).rgb
+-                    + textureLoad(input_color, vec2(q.x, hi.y), 0).rgb
+-                    + textureLoad(input_color, hi, 0).rgb);
+-            }
++            let c = textureLoad(input_color, pos, 0).rgb;
+             var y_lum = 0.0;
+             if params.transfer_function == 0u {
+                 y_lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+@@ -376,11 +362,11 @@ fn scd_finalize_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
+ }
+ 
+ // ffx_opticalflow_compute_optical_flow_v5.h: block matching of 8x8 blocks over +-8 pixels,
+-// One 8x8 block per workgroup. Each lane evaluates four adjacent offsets.
++// 2x2 blocks per workgroup of 64.
+ var<workgroup> pixels: array<array<u32, 2>, 8>;
+ // SearchBufferSizeY (24) rows of SearchBufferSizeX (6) packed lumas.
+ var<workgroup> search_buffer: array<u32, 144>;
+-var<workgroup> block_cost: u32;
++var<workgroup> sad_map: array<array<array<u32, 5>, 16>, 4>;
+ var<workgroup> wave_min: atomic<u32>;
+ var<workgroup> wave_sum: atomic<u32>;
+ var<workgroup> scene_changed: u32;
+@@ -420,98 +406,95 @@ fn search_pass(
+ ) {
+     let li = i32(local_index);
+     let search_id = vec2(li & 3, (li >> 2u) & 15);
+-    let block = vec2<i32>(group_id.xy);
++    let lane_block = ((li >> 1u) & 1) | (((li >> 5u) & 1) << 1u);
++    let group = vec2<i32>(group_id.xy);
++    let px = (group << vec2(4u)) + search_id * vec2(4, 1);
+     if local_index == 0u {
+         scene_changed = u32(is_scene_changed());
+-        atomicStore(&wave_min, 0xffffffffu);
+     }
+     if workgroupUniformLoad(&scene_changed) != 0u {
+-        if local_index == 0u {
+-            store_flow(block, vec2(0));
++        if (search_id.y & 7) == 0 && (search_id.x & 1) == 0 {
++            store_flow(px >> vec2(3u), vec2(0));
+         }
+         return;
+     }
+-
+-    let origin = block * 8;
+-    if li < 16 {
+-        let px = origin + vec2((li & 1) * 4, li >> 1u);
+-        let packed = load_packed(luma_in, px);
+-        pixels[li >> 1u][li & 1] = packed;
+-        if params.level == 0u {
+-            // Workgroup atomics start at zero. Only level zero compares against rest.
+-            atomicAdd(&wave_sum, sad(packed, load_packed(luma_previous, px)));
+-        }
+-    }
+-    if params.level == 0u {
+-        workgroupBarrier();
+-        if local_index == 0u {
+-            block_cost = atomicLoad(&wave_sum);
+-        }
+-        // At level zero a tie always selects rest. No candidate can beat zero.
+-        if workgroupUniformLoad(&block_cost) == 0u {
++    let use_prediction = params.level != params.level_count - 1u;
++    let packed = load_packed(luma_in, px);
++    let sad_4blocks = sad(packed, load_packed(luma_previous, px));
++    let of_group = group << vec2(1u);
++    let pixel_group = group << vec2(4u);
++    for (var by = 0; by < 2; by++) {
++        for (var bx = 0; bx < 2; bx++) {
++            let block = vec2(bx, by);
++            var current = vec2(0);
++            if use_prediction {
++                current = load_flow(of_group + block);
++            }
++            if lane_block == by * 2 + bx {
++                pixels[search_id.y & 7][search_id.x & 1] = packed;
++            }
++            // LoadSearchBuffer
++            let base = pixel_group + block * 8 + current - vec2(8, 8);
++            for (var id = li; id < 144; id += 64) {
++                search_buffer[id] = load_packed(luma_previous, vec2(base.x + (id % 6) * 4, base.y + id / 6));
++            }
++            if local_index == 0u {
++                atomicStore(&wave_min, 0xffffffffu);
++                atomicStore(&wave_sum, 0u);
++            }
++            workgroupBarrier();
++            let q = calculate_qsads2(search_id);
++            // PrepareSadMap
++            let sx = search_id.x;
++            let sy = search_id.y;
++            sad_map[0][sy][sx] = (q.x << 16u) | encode_search_coord(vec2(sx * 4 + 0, sy));
++            sad_map[1][sy][sx] = (q.y << 16u) | encode_search_coord(vec2(sx * 4 + 1, sy));
++            sad_map[2][sy][sx] = (q.z << 16u) | encode_search_coord(vec2(sx * 4 + 2, sy));
++            sad_map[3][sy][sx] = (q.w << 16u) | encode_search_coord(vec2(sx * 4 + 3, sy));
++            workgroupBarrier();
++            // SadMapMinReduction256 and BlockSad64 (FFX_LOCAL_SEARCH_FALLBACK)
++            let min01 = min(sad_map[0][sy][sx], sad_map[1][sy][sx]);
++            let min23 = min(sad_map[2][sy][sx], sad_map[3][sy][sx]);
++            atomicMin(&wave_min, min(min01, min23));
++            atomicAdd(&wave_sum, select(0u, sad_4blocks, lane_block == bx + by * 2));
++            workgroupBarrier();
++            let min_sad = atomicLoad(&wave_min);
++            let block_sad_sum = atomicLoad(&wave_sum);
++            var v = current + decode_search_coord(min_sad);
++            if params.level == 0u && block_sad_sum <= (min_sad >> 16u) {
++                v = vec2(0);
++            }
+             if local_index == 0u {
+-                store_flow(block, vec2(0));
++                store_flow(of_group + block, v);
+             }
+-            return;
++            // The next block reuses the shared buffers and counters.
++            workgroupBarrier();
+         }
+     }
+-    var current = vec2(0);
+-    if params.level != params.level_count - 1u {
+-        current = load_flow(block);
+-    }
+-    let base = origin + current - vec2(8, 8);
+-    for (var id = li; id < 144; id += 64) {
+-        search_buffer[id] = load_packed(luma_previous, vec2(base.x + (id % 6) * 4, base.y + id / 6));
+-    }
+-    workgroupBarrier();
+-    let q = calculate_qsads2(search_id);
+-    // The four scores belong to this lane. Keep the original coordinate tie-break.
+-    let xy = search_id * vec2(4, 1);
+-    let a = (q.x << 16u) | encode_search_coord(xy);
+-    let b = (q.y << 16u) | encode_search_coord(xy + vec2(1, 0));
+-    let c = (q.z << 16u) | encode_search_coord(xy + vec2(2, 0));
+-    let d = (q.w << 16u) | encode_search_coord(xy + vec2(3, 0));
+-    atomicMin(&wave_min, min(min(a, b), min(c, d)));
+-    workgroupBarrier();
+-    if local_index == 0u {
+-        let best = atomicLoad(&wave_min);
+-        let rest = params.level == 0u && block_cost <= (best >> 16u);
+-        store_flow(block, select(current + decode_search_coord(best), vec2(0), rest));
+-    }
+ }
+ 
+ // ffx_opticalflow_filter_optical_flow_v5.h: the vector of the 3x3 nearest to all the others.
+ @compute @workgroup_size(16, 4)
+ fn filter_flow(@builtin(global_invocation_id) gid: vec3<u32>) {
+     let p = vec2<i32>(gid.xy);
+-    if any(gid.xy >= textureDimensions(flow_out)) {
+-        return;
+-    }
+     var mv: array<vec2<i32>, 9>;
+-    var sum = vec2(0);
+     var idx = 0;
+     for (var xx = -1; xx < 2; xx++) {
+         for (var yy = -1; yy < 2; yy++) {
+-            let v = load_flow(p + vec2(xx, yy));
+-            mv[idx] = v;
+-            sum += v;
++            mv[idx] = load_flow(p + vec2(xx, yy));
+             idx++;
+         }
+     }
+-    // Sum of squared distances differs from 9*|v|^2 - 2*v.sum only by a
+-    // constant. Seven search levels bound each component by 1016, so the
+-    // signed scores fit i32. Strict comparison preserves the first tie.
+-    var best = 0x7fffffff;
+-    var winner = vec2(0);
++    var ret = 0xffffffffu;
+     for (var i = 0; i < 9; i++) {
+-        let v = mv[i];
+-        let score = dot(v, 9 * v - 2 * sum);
+-        if score < best {
+-            best = score;
+-            winner = v;
++        var tmp = 0u;
++        for (var j = 0; j < 9; j++) {
++            let delta = mv[i] - mv[j];
++            tmp = u32(delta.x * delta.x) + (u32(delta.y * delta.y) + tmp);
+         }
++        ret = min((tmp << 4u) | u32(i), ret);
+     }
+-    store_flow(p, winner);
++    store_flow(p, mv[ret & 0xfu]);
+ }
+ 
+ // ffx_opticalflow_scale_optical_flow_advanced_v5.h: the next level's vectors, each the
+diff --git a/crates/horizon-client-render/src/streaming/mesh_job.rs b/crates/horizon-client-render/src/streaming/mesh_job.rs
+index e089e49..e5ecf23 100644
+--- a/crates/horizon-client-render/src/streaming/mesh_job.rs
++++ b/crates/horizon-client-render/src/streaming/mesh_job.rs
+@@ -81,7 +81,6 @@ impl Streaming {
+     /// The settings the player's sections mesh with now.
+     pub(super) fn mesh_settings(&self) -> MeshSettings {
+         MeshSettings {
+-            remote_center: self.remote.then_some(self.center),
+             nether: self.nether_shading,
+             shader_pack_lighting: self.shader_pack_lighting,
+             separate_ao: self.separate_ao,
+diff --git a/crates/horizon-ios/src/lib.rs b/crates/horizon-ios/src/lib.rs
+index 290858d..bb1a26e 100644
+--- a/crates/horizon-ios/src/lib.rs
++++ b/crates/horizon-ios/src/lib.rs
+@@ -700,7 +700,7 @@ fn run_engine(resources: *const c_char, game_dir: *const c_char, pack: *const c_
+         |native, launch| {
+             let result = load_mobile_mods(native, launch);
+             let report = match &result {
+-                Ok((_, wasm)) => wasm.refused.iter().map(|(id, why)| format!("{id}\t{why}\n")).collect::<String>(),
++                Ok((_, report)) => report.refused.iter().map(|(id, why)| format!("{id}\t{why}\n")).collect::<String>(),
+                 Err(error) => {
+                     failed = true;
+                     eprintln!("NCLR: mod startup failed: {error}");
+diff --git a/crates/horizon-ios/src/mobile_mods.rs b/crates/horizon-ios/src/mobile_mods.rs
+index f20f1fc..76e0802 100644
+--- a/crates/horizon-ios/src/mobile_mods.rs
++++ b/crates/horizon-ios/src/mobile_mods.rs
+@@ -6,7 +6,7 @@ fn load_mobile_mods(
+ ) -> Result<
+     (
+         horizon_mod_package::selection::StartupPackages,
+-        horizon_mod_wasm::Loaded,
++        MobileModReport,
+     ),
+     String,
+ > {
+@@ -14,9 +14,13 @@ fn load_mobile_mods(
+     prepared.publish()
+ }
+ 
++/// Startup diagnostics kept after publishing the engine's global mod status.
++struct MobileModReport {
++    refused: Vec<(String, horizon_mod_wasm::Refusal)>,
++}
++
+ // Resolve and initialize guests before publishing any callbacks or save metadata.
+ struct PreparedMobileMods {
+-    _pending_guests: horizon_mod_wasm::PendingGuests,
+     packages: horizon_mod_package::selection::StartupPackages,
+     wasm: horizon_mod_wasm::Loaded,
+     mods: mod_api::Mods,
+@@ -26,16 +30,17 @@ struct PreparedMobileMods {
+ }
+ 
+ impl PreparedMobileMods {
+-    fn publish(self) -> Result<(horizon_mod_package::selection::StartupPackages, horizon_mod_wasm::Loaded), String> {
++    fn publish(self) -> Result<(horizon_mod_package::selection::StartupPackages, MobileModReport), String> {
+         use horizon_client::save::level_mods;
+         if let Some(profile) = self.profile { profile.activate()?; }
+         level_mods::set_unrecorded(Some(self.unrecorded));
+         level_mods::set_loaded(Some(self.records));
+         level_mods::leave_out(self.wasm.refused.iter().map(|(id, _)| id.clone()));
+         self.wasm.report(&[]);
++        let refused = self.wasm.refused.clone();
+         self.wasm.publish();
+         mod_api::__private::install(self.mods);
+-        Ok((self.packages, self.wasm))
++        Ok((self.packages, MobileModReport { refused }))
+     }
+ }
+ 
+@@ -74,7 +79,6 @@ fn prepare_mobile_mods(
+             &[],
+             &failed,
+         );
+-        let pending_guests = wasm.pending_guests();
+         let selected: Vec<_> = selection::content_packages_with_snapshot(
+             dir,
+             &settings.enabled,
+@@ -88,8 +92,9 @@ fn prepare_mobile_mods(
+                 .any(|(id, _)| id == &p.package.manifest.id)
+         })
+         .collect();
+-        let code: std::collections::HashSet<_> = wasm.mods.iter().map(|m| m.fields().id).collect();
+-        if code.len() != wasm.mods.len() {
++        let code: std::collections::HashSet<_> =
++            wasm.manifests().map(|m| m.id.as_str()).collect();
++        if code.len() != wasm.manifests().len() {
+             return Err("Duplicate WASM dispatch id".into());
+         }
+         // Explicit iOS version modules are mandatory. Never open an existing
+@@ -105,8 +110,7 @@ fn prepare_mobile_mods(
+             }
+         }
+         let code_manifests: Vec<_> = wasm
+-            .manifests
+-            .iter()
++            .manifests()
+             .filter(|m| code.contains(m.id.as_str()))
+             .collect();
+         let checked_ids: std::collections::HashSet<_> =
+@@ -174,7 +178,8 @@ fn prepare_mobile_mods(
+             }
+             continue;
+         }
+-        let mut entries: std::collections::HashMap<_, _> = std::mem::take(&mut wasm.mods)
++        let mods = wasm.clone_mods();
++        let mut entries: std::collections::HashMap<_, _> = mods
+             .into_iter()
+             .map(|m| (m.fields().id, m))
+             .collect();
+@@ -197,7 +202,6 @@ fn prepare_mobile_mods(
+             id: m.id.clone(), version: m.version.clone(),
+         }).collect();
+         return Ok(PreparedMobileMods {
+-            _pending_guests: pending_guests,
+             packages, wasm, mods: mods.into(), profile: pending, unrecorded, records,
+         });
+     }
+@@ -274,6 +278,5 @@ fn stage_mobile_callbacks(
+         level_mods::set_unrecorded(Some(prepared.unrecorded));
+         level_mods::set_loaded(Some(prepared.records));
+         prepared.wasm.publish();
+-        drop(prepared._pending_guests);
+     }))
+ }
+diff --git a/crates/horizon-mod-wasm/src/guest_store.rs b/crates/horizon-mod-wasm/src/guest_store.rs
+new file mode 100644
+index 0000000..316dde1
+--- /dev/null
++++ b/crates/horizon-mod-wasm/src/guest_store.rs
+@@ -0,0 +1,123 @@
++// Retained callback handles must not pin a retired Wasmtime store.
++// A nested call borrows the outer guard, so only that guard can release it.
++struct GuestStore<T> {
++    slot: std::sync::Mutex<Option<T>>,
++    retired: std::sync::atomic::AtomicBool,
++}
++
++impl<T> GuestStore<T> {
++    fn new(value: T) -> Self {
++        Self {
++            slot: std::sync::Mutex::new(Some(value)),
++            retired: std::sync::atomic::AtomicBool::new(false),
++        }
++    }
++
++    fn retire(&self) {
++        self.retired.store(true, std::sync::atomic::Ordering::SeqCst);
++        self.collect();
++    }
++
++    fn collect(&self) {
++        let mut slot = match self.slot.try_lock() {
++            Ok(slot) => slot,
++            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
++            Err(std::sync::TryLockError::WouldBlock) => return,
++        };
++        let old = slot.take();
++        drop(slot);
++        drop(old);
++    }
++
++    fn try_lock(&self) -> Result<GuestLoan<'_, T>, std::sync::TryLockError<GuestLoan<'_, T>>> {
++        let slot = match self.slot.try_lock() {
++            Ok(slot) => slot,
++            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
++            Err(std::sync::TryLockError::WouldBlock) => return Err(std::sync::TryLockError::WouldBlock),
++        };
++        Ok(GuestLoan { owner: self, slot: Some(slot) })
++    }
++
++    fn lock(&self) -> std::sync::LockResult<GuestLoan<'_, T>> {
++        let slot = self.slot.lock().map_err(|e| std::sync::PoisonError::new(
++            GuestLoan { owner: self, slot: Some(e.into_inner()) }
++        ))?;
++        Ok(GuestLoan { owner: self, slot: Some(slot) })
++    }
++}
++
++struct GuestLoan<'a, T> {
++    owner: &'a GuestStore<T>,
++    slot: Option<std::sync::MutexGuard<'a, Option<T>>>,
++}
++
++impl<T> GuestLoan<'_, T> {
++    fn retired(&self) -> bool {
++        self.owner.retired.load(std::sync::atomic::Ordering::SeqCst)
++    }
++}
++
++impl<T> std::ops::Deref for GuestLoan<'_, T> {
++    type Target = T;
++    fn deref(&self) -> &T {
++        self.slot.as_deref().unwrap().as_ref().expect("live guest")
++    }
++}
++
++impl<T> std::ops::DerefMut for GuestLoan<'_, T> {
++    fn deref_mut(&mut self) -> &mut T {
++        self.slot.as_deref_mut().unwrap().as_mut().expect("live guest")
++    }
++}
++
++impl<T> Drop for GuestLoan<'_, T> {
++    fn drop(&mut self) {
++        drop(self.slot.take());
++        if self.retired() { self.owner.collect(); }
++    }
++}
++
++#[cfg(test)]
++mod guest_store_tests {
++    use super::GuestStore;
++    use std::sync::Arc;
++
++    #[test]
++    fn retained_handles_release_idle_store_once() {
++        let data = Arc::new(777);
++        let store = Arc::new(GuestStore::new(data.clone()));
++        let stale = store.clone();
++        store.retire();
++        stale.retire();
++        assert_eq!(Arc::strong_count(&data), 1);
++        assert!(stale.try_lock().ok().unwrap().retired());
++    }
++
++    #[test]
++    fn retirement_waits_for_outer_callback_without_blocking() {
++        let data = Arc::new(779);
++        let store = GuestStore::new(data.clone());
++        let loan = store.lock().unwrap();
++        std::thread::scope(|scope| {
++            scope.spawn(|| store.retire()).join().unwrap();
++        });
++        assert!(loan.retired());
++        assert_eq!(**loan, 779);
++        assert_eq!(Arc::strong_count(&data), 2);
++        drop(loan);
++        assert_eq!(Arc::strong_count(&data), 1);
++    }
++
++    #[test]
++    fn retirement_after_unwind_reclaims_poisoned_store() {
++        let data = Arc::new(777);
++        let store = GuestStore::new(data.clone());
++        let result = std::panic::catch_unwind(|| {
++            let _loan = store.lock().unwrap();
++            panic!("guest failed");
++        });
++        assert!(result.is_err());
++        store.retire();
++        assert_eq!(Arc::strong_count(&data), 1);
++    }
++}
+diff --git a/crates/horizon-mod-wasm/src/lib.rs b/crates/horizon-mod-wasm/src/lib.rs
+index 3afa982..86b04fc 100644
+--- a/crates/horizon-mod-wasm/src/lib.rs
++++ b/crates/horizon-mod-wasm/src/lib.rs
+@@ -570,16 +570,12 @@ pub fn refused() -> &'static [(String, Refusal)] {
+ }
+ 
+ /// Whether this exact guest reported a different layout on its last startup.
+-pub fn layout_mismatch(id: &str, sha512: &str) -> bool {
+-    MODULES.get().is_some_and(|modules| {
+-        modules.iter().any(|(manifest, module)| {
+-            module.layout_mismatch
+-                && manifest.id == id
+-                && manifest
+-                    .wasm
+-                    .as_ref()
+-                    .is_some_and(|wasm| wasm.sha512() == sha512)
+-        })
++pub fn layout_mismatch(id: &str, _sha512: &str) -> bool {
++    STATUS.get().is_some_and(|status| {
++        status
++            .live
++            .iter()
++            .any(|(owner, module)| owner == id && module.layout_mismatch)
+     })
+ }
+ 
+@@ -849,6 +845,18 @@ impl Loaded {
+             .collect()
+     }
+ 
++    /// Clone dispatch entries for the iOS parked-session switch, which commits
++    /// callbacks separately from publishing process status.
++    pub fn clone_mods(&self) -> Vec<mod_api::ModEntry> {
++        self.members
++            .iter()
++            .map(|member| {
++                let id = isolated_dispatch_id(member.manifest.id.clone());
++                mod_api::ModEntry::wasm(id, Box::new(member.module.clone()))
++            })
++            .collect()
++    }
++
+     /// Names every refusal in the log and on the console. Call once, when this load is final or the start
+     /// stops with it.
+     pub fn report(&self, native: &[&Manifest]) {
+diff --git a/crates/horizon-mod-wasm/src/pulley_session_test.rs b/crates/horizon-mod-wasm/src/pulley_session_test.rs
+new file mode 100644
+index 0000000..cae44be
+--- /dev/null
++++ b/crates/horizon-mod-wasm/src/pulley_session_test.rs
+@@ -0,0 +1,168 @@
++// Run in a separate test process because the production report is process-wide.
++#[test]
++#[ignore = "run alone with release-verifier and --ignored"]
++fn nclr_pulley_session() {
++    crate::test_stack::on_guest_stack(|| {
++        fn guest_for(version: u32) -> WasmMod {
++            module(&format!("i32.const 512 i32.const {version} i32.store i64.const 2199023255556"))
++        }
++        fn publish(guest: &WasmMod, version: u32) {
++            let manifest = horizon_mod_package::Manifest::parse(&format!(
++                "id='test'\nname='Test'\nversion='{version}'\napi='0.2'\nside='client'\ncapabilities=['registries']"
++            )).unwrap();
++            crate::publish_report(crate::SessionReport {
++                modules: vec![(manifest, guest.clone())],
++                ..Default::default()
++            });
++        }
++        let mut active = guest_for(777);
++        publish(&active, 777);
++        for (old, next) in [(777, 779), (779, 777)] {
++            assert_eq!(call(&active), Some(old));
++            let cancelled = guest_for(next);
++            let pending = crate::PendingGuests(vec![cancelled.clone()]);
++            assert_eq!(call(&cancelled), Some(next));
++            drop(pending);
++            assert!(cancelled.is_stopped());
++            assert_eq!(call(&cancelled), None);
++            assert_eq!(call(&active), Some(old));
++            let replacement = guest_for(next);
++            let pending = crate::PendingGuests(vec![replacement.clone()]);
++            publish(&replacement, next);
++            drop(pending);
++            assert!(active.is_stopped());
++            assert_eq!(call(&active), None);
++            assert_eq!(call(&replacement), Some(next));
++            active = replacement;
++        }
++        crate::publish_report(Default::default());
++        assert_eq!(call(&active), None);
++    });
++}
++
++#[cfg(feature = "release-verifier")]
++#[test]
++#[ignore = "requires the NCLR ABI1 fixture directory"]
++fn nclr_pulley_session_legacy_guests() {
++    crate::test_stack::on_guest_stack(|| {
++        let root = std::path::PathBuf::from(std::env::var_os("NCLR_FIXTURE_ROOT").unwrap());
++        let mut inventory = crate::standard_library::Inventory::read(
++            &root.join("ios/wasm-std"), &root.join("ios/horizon-wasm-std.wasm"));
++        let mut previous: Option<WasmMod> = None;
++        let packs = std::env::var_os("NCLR_SESSION_COMPONENTS").map(std::path::PathBuf::from);
++        for (game, protocol, version) in [
++            ("26.3", 777, "0.1.0"),
++            ("26.4.1", 779, "0.1.0"),
++            ("26.4.1", 779, "0.2.0"),
++            ("26.3", 777, "0.2.0"),
++            ("26.3", 777, "0.1.0"),
++        ] {
++            if let Some(dir) = &packs {
++                stage_session_components(&dir.join(game), protocol);
++            }
++            let path = root.join(format!("fixtures/compat/nclr_legacy_listener-{version}-87f37a.hmod"));
++            let package = horizon_mod_package::Package::read(&path).unwrap();
++            let content = horizon_mod_package::Content::read(&path, &package.manifest).unwrap();
++            assert!(horizon_mod_package::selection::session_assets(&package.manifest, &content.files));
++            let module = package.wasm(&path).unwrap();
++            let manifest = package.manifest;
++            assert_eq!(manifest.version, version);
++            let info = mod_api::PackageInfo::new(
++                manifest.id.clone(), manifest.version.clone(), mod_api::PackageKind::Code,
++                manifest.side, vec![manifest.id.clone()], Vec::new());
++            let loaded = inventory.load_packages(vec![crate::WasmPackage { manifest, module }]);
++            assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
++            assert_eq!(loaded.modules.len(), 1);
++            let staged = loaded.pending_guests();
++            loaded.initialize(&[info]).unwrap();
++            assert!(loaded.stopped_modules().is_empty());
++            assert_eq!(loaded.mods.len(), 1);
++            // The second guest also registers persistent renderers. Direct ABI
++            // compatibility does not authorize a callback-only hot switch.
++            assert_eq!(mod_api::runtime::ParkedModSwitch::accepts_callbacks(&loaded.mods),
++                       version == "0.1.0", "restart eligibility for {version}");
++            if let Some(old) = &previous { assert!(!old.is_stopped()); }
++            loaded.publish();
++            drop(staged);
++            if let Some(old) = previous.take() { assert!(old.is_stopped()); }
++            let report = crate::current_report();
++            assert_eq!(report.modules[0].0.version, version);
++            assert!(!report.modules[0].1.is_stopped());
++            if version == "0.1.0" {
++                use mod_api::Hooks as _;
++                let host = mod_api::testing::FakeHost::new();
++                let mut title = mod_api::Text::literal("session");
++                let mut description = None;
++                let mut event = mod_api::ToastAddEvent {
++                    kind: mod_api::ToastKind::Mod,
++                    title: &mut title,
++                    description: &mut description,
++                    cancelled: false,
++                };
++                assert_eq!(report.modules[0].1.toast_add(&host, &mut event), mod_api::Flow::Cancel);
++                assert!(event.title.plain().contains("NCLR87-TOAST"));
++            }
++            if packs.is_some() {
++                let api = crate::dynamic_api::bind("ext_protocol@1.0").unwrap();
++                assert_eq!(api(0.,0.,0.,0.,0.), f64::from(protocol));
++            }
++            previous = Some(loaded.modules[0].clone());
++        }
++        crate::publish_report(Default::default());
++        assert!(previous.unwrap().is_stopped());
++        crate::dynamic_api::clear();
++    });
++}
++
++#[cfg(feature = "release-verifier")]
++fn stage_session_components(dir: &std::path::Path, protocol: i32) {
++    use crate::{dynamic_api, pack_logic::{Logic, food_host::FoodModule}};
++    let read = |name: &str| std::fs::read(dir.join(name)).unwrap();
++    let manifest: serde_json::Value = serde_json::from_slice(&read("nclr-engine.json")).unwrap();
++    let rows: Vec<dynamic_api::Binding> = serde_json::from_value(manifest["apis"].clone()).unwrap();
++    let bytes = read("api.wasm");
++    let previous = dynamic_api::bind("ext_protocol@1.0");
++    if let Some(old) = &previous {
++        let prior = old(0.,0.,0.,0.,0.);
++        let rollback = dynamic_api::detach_parked().unwrap();
++        dynamic_api::install(rows.clone(), &bytes).unwrap();
++        assert_eq!(old(0.,0.,0.,0.,0.), 0.);
++        rollback();
++        assert_eq!(old(0.,0.,0.,0.,0.), prior);
++    }
++    let retired = dynamic_api::detach_parked().unwrap();
++    dynamic_api::install(rows, &bytes).unwrap();
++    drop(retired);
++    let api = dynamic_api::bind("ext_protocol@1.0").unwrap();
++    assert_eq!(api(0.,0.,0.,0.,0.), f64::from(protocol));
++    let logic = Logic::load(&read("logic.wasm"), &["regeneration".into()]).unwrap();
++    assert_eq!(logic.checked("regeneration", [3.,20.,20.,10.,0.], 0., 3.), Some(3.));
++    let (clock, weather) = Logic::clock(&read("clock.wasm")).unwrap();
++    if weather {
++        assert_eq!(clock([0., 1., 0., 0., 2.]), Some(f64::from(0.01_f32)));
++    }
++    assert!(clock([0.,1.,1.,1.,0.]).is_some());
++    if dir.join("ingress.wasm").exists() {
++        let ingress = Logic::ingress(&read("ingress.wasm")).unwrap();
++        let normal = if protocol == 777 { 1000. } else { 1250. };
++        for age in [0., 49999., 50000., 50001.] {
++            assert_eq!(ingress([age, 50000., normal, 4000., 8.]),
++                Some(if age >= 50000. { 4000. } else { normal }));
++        }
++    }
++    let bytes = read("pacing.wasm");
++    let (pacing, frames) = Logic::pacing(&bytes).unwrap();
++    assert_eq!(frames, [30, 180, 120]);
++    let marker = b"nclr.streak.v1";
++    if let Some(i) = bytes.windows(marker.len()).position(|w| w == marker) {
++        let mut changed = bytes.clone();
++        changed[i + marker.len()] = 7;
++        assert_eq!(Logic::pacing(&changed).unwrap().1, [7, 180, 120]);
++        changed[i + marker.len()] = 0;
++        assert!(Logic::pacing(&changed).is_err());
++        assert_eq!(Logic::pacing(&bytes[..i-3]).unwrap().1, [30, 180, 120]);
++    }
++    assert!(pacing([3.,1.,16.,20.,22.]).is_some());
++    let food = FoodModule::load(&read("food_guest.wasm")).unwrap();
++    assert!(food.step((20,5.,0.,0,20,18), (2,1,1,16.)).is_some());
++}
+diff --git a/crates/horizon-mod-wasm/src/runtime.rs b/crates/horizon-mod-wasm/src/runtime.rs
+index cec0192..5b537cf 100644
+--- a/crates/horizon-mod-wasm/src/runtime.rs
++++ b/crates/horizon-mod-wasm/src/runtime.rs
+@@ -489,8 +489,9 @@ static OUTSIDE_GUEST: std::sync::LazyLock<mod_api::PayloadBusy> =
+         held_millis: 0,
+     });
+ 
++include!("guest_store.rs");
+ struct Running {
+-    group: Mutex<Group<State>>,
++    group: GuestStore<Group<State>>,
+     poisoned: AtomicBool,
+     lending: Arc<AtomicUsize>,
+     /// The last top-level call to take `group`: who a refused caller waited on.
+@@ -1345,6 +1346,13 @@ impl WasmMod {
+     pub(crate) fn mod_id(&self) -> &str {
+         &self.id
+     }
++    pub(crate) fn shares_guest_group(&self, other: &Self) -> bool {
++        Arc::ptr_eq(&self.running, &other.running)
++    }
++    pub(crate) fn retire(&self) {
++        self.running.poisoned.store(true, Ordering::Release);
++        self.running.group.retire();
++    }
+     pub(crate) fn is_stopped(&self) -> bool {
+         self.running.poisoned.load(Ordering::Relaxed)
+     }
+@@ -1358,6 +1366,7 @@ impl WasmMod {
+                 drop(std::mem::take(&mut store.data_mut().cx.held));
+             }
+         } else if let Ok(mut group) = self.running.group.try_lock() {
++            if group.retired() { return; }
+             drop(std::mem::take(&mut group.store.data_mut().cx.held));
+         }
+     }
+@@ -1590,7 +1599,7 @@ impl WasmMod {
+         let lending = group.store.data().lending.clone();
+         let running = Arc::new(Running {
+             lending,
+-            group: Mutex::new(group),
++            group: GuestStore::new(group),
+             poisoned: AtomicBool::new(false),
+             holder: Mutex::new(None),
+         });
+@@ -1755,6 +1764,10 @@ impl WasmMod {
+                         }
+                     }
+                 }
++                if locked.as_ref().is_some_and(|group| group.retired()) {
++                    drop(holder);
++                    return Ok(CallOutcome::Failed("guest session retired".into()));
++                }
+                 if locked.is_some() {
+                     *holder = Some(Holder {
+                         module: self.id.clone(),
+diff --git a/crates/horizon-mod-wasm/src/runtime_tests/legacy_exports.rs b/crates/horizon-mod-wasm/src/runtime_tests/legacy_exports.rs
+index b767917..d8c5257 100644
+--- a/crates/horizon-mod-wasm/src/runtime_tests/legacy_exports.rs
++++ b/crates/horizon-mod-wasm/src/runtime_tests/legacy_exports.rs
+@@ -454,11 +454,13 @@ fn legacy_validate_tickets_uses_the_u32_slot_for_request_and_reply() {
+         use mod_api::Hooks as _;
+         let controllers = vec![
+             mod_api::__private::parts_installation::ControllerInfoInput {
++                footprint: mod_api::TicketFootprint::Vanilla,
+                 id: "example:first".into(),
+                 mod_id: "legacy",
+                 validates: true,
+             },
+             mod_api::__private::parts_installation::ControllerInfoInput {
++                footprint: mod_api::TicketFootprint::Vanilla,
+                 id: "example:second".into(),
+                 mod_id: "legacy",
+                 validates: false,
+@@ -1656,6 +1658,7 @@ mod capture_registrar {
+     }
+ 
+     impl mod_api::BlockEntitiesRegistrar for CaptureRegistrar {
++    fn discoverable_block_entity_capability(&mut self, _: &'static str, _: &mod_api::BlockEntityTypeKey, _: bool, _: mod_api::BlockProviderOf, _: std::sync::Arc<(dyn mod_api::BlockCapabilityDiscovery + 'static)>) { panic!("unexpected new API in old SDK fixture") }
+         fn set_block_entity_transform(
+             &mut self,
+             _key: mod_api::BlockEntityTypeKey,
+@@ -1709,6 +1712,8 @@ mod capture_registrar {
+     }
+ 
+     impl mod_api::MenusRegistrar for CaptureRegistrar {
++    fn inventory_slot(&mut self, _: &str, _: mod_api::InventorySlotDefinition) -> std::result::Result<(), mod_api::InventorySlotRefusal> { panic!("unexpected new API in old SDK fixture") }
++    fn menu_screen_extras(&mut self, _: &str, _: mod_api::ScreenExtras) { panic!("unexpected new API in old SDK fixture") }
+         fn menu_recipe_book(
+             &mut self,
+             _menu: &str,
+@@ -1770,6 +1775,7 @@ impl mod_api::AttributesRegistrar for CaptureRegistrar {
+     ) -> Result<(), mod_api::AttributeRegistrationError> { unimplemented!() }
+ }
+ impl mod_api::BiomeModifiersRegistrar for CaptureRegistrar {
++    fn declare_biome_modifier_selecting(&mut self, _: &str, _: mod_api::BiomeSelector, _: mod_api::BiomeModifierOperation) -> std::result::Result<(), mod_api::BiomeModifierError> { panic!("unexpected new API in old SDK fixture") }
+     fn declare_biome_modifier(
+         &mut self,
+         path: &str,
+@@ -1784,6 +1790,7 @@ impl mod_api::BiomeRegionsRegistrar for CaptureRegistrar {
+     ) -> Result<(), mod_api::BiomeRegionError> { unimplemented!() }
+ }
+ impl mod_api::BlocksRegistrar for CaptureRegistrar {
++    fn discoverable_block_capability(&mut self, _: &'static str, _: &mod_api::BlockKey, _: bool, _: mod_api::BlockProviderOf, _: std::sync::Arc<(dyn mod_api::BlockCapabilityDiscovery + 'static)>) { panic!("unexpected new API in old SDK fixture") }
+     fn block_key(&mut self, id: &str) -> mod_api::BlockKey { unimplemented!() }
+     fn attach_block_part(
+         &mut self,
+@@ -1849,6 +1856,8 @@ impl mod_api::DatapackRegistriesRegistrar for CaptureRegistrar {
+     ) -> Result<(), DatapackRegistrationError> { unimplemented!() }
+ }
+ impl mod_api::DefaultCapabilitiesRegistrar for CaptureRegistrar {
++    fn block_container_facing(&mut self, _: &mod_api::BlockKey, _: &str) { panic!("unexpected new API in old SDK fixture") }
++    fn block_energy_facing(&mut self, _: &mod_api::BlockKey, _: &str) { panic!("unexpected new API in old SDK fixture") }
+     fn block_container(&mut self, block: &mod_api::BlockKey, container: mod_api::ModContainer) { unimplemented!() }
+     fn block_fluids(&mut self, block: &mod_api::BlockKey, fluids: mod_api::ModFluidTanks) { unimplemented!() }
+     fn block_energy(&mut self, block: &mod_api::BlockKey, energy: mod_api::ModEnergyBuffer) { unimplemented!() }
+@@ -1860,6 +1869,7 @@ impl mod_api::DefaultCapabilitiesRegistrar for CaptureRegistrar {
+     ) { unimplemented!() }
+ }
+ impl mod_api::DimensionsRegistrar for CaptureRegistrar {
++    fn dimension_fixed_time(&mut self, _: &str, _: i64) { panic!("unexpected new API in old SDK fixture") }
+     fn add_dimension(&mut self, name: &str, settings: mod_api::DimensionSettings) { unimplemented!() }
+ }
+ impl mod_api::EffectsRegistrar for CaptureRegistrar {
+@@ -1898,6 +1908,7 @@ impl mod_api::EntitySelectorsRegistrar for CaptureRegistrar {
+     fn add_entity_selector(&mut self, name: &str, selector: Arc<dyn mod_api::EntitySelectorType>) { unimplemented!() }
+ }
+ impl mod_api::GeneralTypesRegistrar for CaptureRegistrar {
++    fn set_general_entity_pickable(&mut self, _: &str, _: bool) -> std::result::Result<(), mod_api::GeneralEntityRegistrationError> { panic!("unexpected new API in old SDK fixture") }
+     fn declare_general_entity(
+         &mut self,
+         path: &str,
+@@ -2034,6 +2045,7 @@ impl mod_api::StructuresRegistrar for CaptureRegistrar {
+     fn add_structure_type(&mut self, name: &str, ty: Arc<dyn mod_api::StructureType>) { unimplemented!() }
+ }
+ impl mod_api::TicketsRegistrar for CaptureRegistrar {
++    fn register_ticket_controller_with_footprint(&mut self, _: &str, _: bool, _: mod_api::TicketFootprint) -> mod_api::TicketController { panic!("unexpected new API in old SDK fixture") }
+     fn register_ticket_controller(&mut self, name: &str, validates: bool) -> TicketController { unimplemented!() }
+ }
+ impl mod_api::TouchButtonsRegistrar for CaptureRegistrar {
+@@ -2210,11 +2222,13 @@ fn real_87f37a_listener_v020_direct_hooks_roundtrip() {
+         // through the controller table to slot 1.
+         let controllers = vec![
+             mod_api::__private::parts_installation::ControllerInfoInput {
++                footprint: mod_api::TicketFootprint::Vanilla,
+                 id: "example:first".into(),
+                 mod_id: "legacy",
+                 validates: true,
+             },
+             mod_api::__private::parts_installation::ControllerInfoInput {
++                footprint: mod_api::TicketFootprint::Vanilla,
+                 id: "example:second".into(),
+                 mod_id: "legacy",
+                 validates: false,
+@@ -2427,6 +2441,9 @@ struct RecordingLayers {
+ }
+ 
+ impl mod_api::EntityLayers for RecordingLayers {
++    fn stock_layers(&self, _: &mod_api::LayerTarget) -> std::vec::Vec<mod_api::StockLayer> { panic!("unexpected new API in old SDK fixture") }
++    fn hide(&mut self, _: mod_api::LayerTarget, _: mod_api::StockLayer) -> std::result::Result<(), std::string::String> { panic!("unexpected new API in old SDK fixture") }
++    fn add_with_stock(&mut self, _: mod_api::LayerTarget, _: std::sync::Arc<(dyn mod_api::StockEntityRenderLayer + 'static)>) -> std::result::Result<(), std::string::String> { panic!("unexpected new API in old SDK fixture") }
+     fn entity_types(&self) -> Vec<String> {
+         Vec::new()
+     }
+diff --git a/crates/horizon-mod-wasm/src/runtime_tests.rs b/crates/horizon-mod-wasm/src/runtime_tests.rs
+index e97e60d..e5cc73c 100644
+--- a/crates/horizon-mod-wasm/src/runtime_tests.rs
++++ b/crates/horizon-mod-wasm/src/runtime_tests.rs
+@@ -887,41 +887,15 @@ fn invalid_import_input_is_a_trap_not_a_host_panic() {
+ fn layout_mismatch_is_a_mods_page_refusal() {
+     crate::test_stack::on_guest_stack(|| {
+         let engine = engine().unwrap();
+-        // NclRf lets ABI-compatible mods (including legacy guests without
+-        // `horizon_mod_abi`, which default to ABI 1) carry an older layout.
+-        // Declare an incompatible mod ABI here so this still exercises the
+-        // strict Layout refusal.
+-        let bytes = guest_with_exports(
+-            *mod_api::wire::LAYOUT ^ 1,
+-            "i64.const 0",
+-            r#"(func (export "horizon_mod_abi") (result i32) i32.const 0)"#,
+-        );
+-        let members = [Member {
+-            name: "test",
+-            module: &bytes,
+-        }];
+-        let refusal = WasmMod::instantiate_with_layout_policy(
+-            &engine,
+-            DEFAULT_GROUP_MEMORY_MIB,
+-            &members,
+-            None,
+-            false,
+-        )
+-        .err()
+-        .unwrap();
+-        assert!(matches!(refusal, Refusal::Layout { .. }));
+-        assert!(refusal.to_string().contains("rebuild it"), "{refusal}");
+-        // A mismatched guest still loads under the iOS policy (the Mods page flags it
+-        // through `layout_mismatch`) instead of refusing the whole group.
+-        let modules = WasmMod::instantiate_with_layout_policy(
+-            &engine,
+-            DEFAULT_GROUP_MEMORY_MIB,
+-            &members,
+-            None,
+-            true,
+-        )
+-        .unwrap();
+-        assert!(modules[0].layout_mismatch);
++        let check = |bytes: &[u8]| {
++            WasmMod::instantiate(&engine, DEFAULT_GROUP_MEMORY_MIB,
++                &[Member { name: "test", module: bytes }], None).err().unwrap()
++        };
++        let incompatible = guest_with_exports(*mod_api::wire::LAYOUT, "i64.const 0",
++            r#"(func (export "horizon_mod_abi") (result i32) i32.const 0)"#);
++        assert!(matches!(check(&incompatible), Refusal::Runtime(reason) if reason.contains("unsupported mod ABI")));
++        let unknown = guest(*mod_api::wire::LAYOUT ^ 1, "i64.const 0");
++        assert!(matches!(check(&unknown), Refusal::Layout { .. }));
+     })
+ }
+ 
+@@ -2708,3 +2682,5 @@ fn host_log_line_keeps_a_truncated_head_and_refuses_trailing_bytes() {
+     trailing.push(7);
+     assert!(super::host_log_line(&trailing, false).is_err());
+ }
++
++include!("pulley_session_test.rs");
+diff --git a/crates/horizon-protocol/Cargo.toml b/crates/horizon-protocol/Cargo.toml
+index d408522..b0c637e 100644
+--- a/crates/horizon-protocol/Cargo.toml
++++ b/crates/horizon-protocol/Cargo.toml
+@@ -16,7 +16,6 @@ idna = "1.1.0"
+ idna_adapter = "1.2.2"
+ log = "0.4"
+ # The shared secret and RSA padding (OS randomness) and the server hash.
+-getrandom = "0.3"
+ sha1 = "0.10"
+ # Secure chat: SHA256withRSA message signatures.
+ sha2 = "0.10"

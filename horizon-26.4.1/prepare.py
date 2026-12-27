@@ -135,6 +135,7 @@ if __name__=='__main__':
     shutil.copyfile(HERE/'shared-core/food_storage.rs',h/'crates/horizon-world/src/food_storage.rs')
     shutil.copyfile(HERE/'pack_layouts.rs',h/'crates/horizon-protocol/src/adapter/pre_config/pack_layouts.rs')
     run(n,sys.executable,str(HERE/"install-baselines.py"),str(h),"26.4.1")
+    run(h,"git","apply","--whitespace=nowarn",str(HERE/"horizon-2641-fixes.patch"))
     verify(h)
     run(n,sys.executable,str(HERE/"check-core-migration.py"),str(h))
     for tool in ['check-media-abi.py','gen-frozen-imports.py']:

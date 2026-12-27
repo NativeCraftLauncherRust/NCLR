@@ -5127,7 +5127,7 @@ index 0000000..3fa5170
 +    "crates/horizon-mod-wasm/src/calls.rs": "5071a16b88c29e3c50b5942fe4b2736e1576899254806af81c1f464889ef59e6",
 +    "crates/horizon-stage/src/main.rs": "c89a2bcec3d3b937322fd5ab69f43eb4b3c50cbf7b91401f6412a06556bcec3b"
 +  },
-+  "generated_host_sha256": "6fc3fd2ee4fcd556d0cb8ffd8b770611a454d94fd072662155007dc1d2164bc3",
++  "generated_host_sha256": "64f73f12417cf80005eeb0115df6877da2e18b58bf6e3dd1f09de2e7e2b2301c",
 +  "imports": [
 +    {
 +      "id": 0,
