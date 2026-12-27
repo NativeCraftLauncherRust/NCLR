@@ -22,8 +22,17 @@ fn main() {
         println!("cargo:rerun-if-changed={}", store.display());
         let refs = store.with_file_name("chunk_ref_net.rs");
         println!("cargo:rerun-if-changed={}", refs.display());
+        let variants = store.with_file_name("mobs").join("pack_variants.rs");
+        let data = store.parent().unwrap().join("../../horizon-client-render/src/datapack.rs");
+        println!("cargo:rerun-if-changed={}", variants.display());
+        println!("cargo:rerun-if-changed={}", data.display());
+        let raw = fs::read_to_string(data).unwrap();
+        let start = raw.find("pub const MOB_VARIANT_KINDS:").unwrap();
+        let kinds = &raw[start..start + raw[start..].find("];").unwrap()+2];
         fs::write(output_path("store.rs"), format!(
-            "#[path = {store:?}] mod chunk_store; #[allow(dead_code)] #[path = {refs:?}] mod chunk_ref_net;"
+            "#[path = {store:?}] mod chunk_store; #[allow(dead_code)] #[path = {refs:?}] mod chunk_ref_net;
+             mod datapack {{ {kinds} }}
+             #[allow(dead_code, unused_imports)] #[path = {variants:?}] mod pack_variants;"
         )).unwrap();
     }
     let network = PathBuf::from(file!()).parent().unwrap().join("../../port/hzr-legacy/client/mod.rs");

@@ -295,3 +295,48 @@ pub fn accept_chunk(packet: &[u8]) -> Result<(), String> {
                     None => PROTOCOL_VERSION,
                 };""",
                f"                let shown = super::peer_protocol::shown({active}, protocol, shared.config.accept_older_clients);")
+
+
+        variants = "mobs/pack_variants.rs"
+        change(variants, "static SOUND_REGISTRIES: RwLock<BTreeMap<&'static str, SoundRegistry>> =",
+               """type OwnedVariant<T> = ((u64, i32), T);
+
+fn visible<T>(entry: &OwnedVariant<T>) -> Option<&T> {
+    (crate::chunk_ref_net::registry_session()? == entry.0).then_some(&entry.1)
+}
+
+static SOUND_REGISTRIES: RwLock<BTreeMap<&'static str, OwnedVariant<SoundRegistry>>> =""")
+        change(variants, "static WORLD_NAMES: RwLock<BTreeMap<&'static str, HashSet<String>>>",
+               "static WORLD_NAMES: RwLock<BTreeMap<&'static str, OwnedVariant<HashSet<String>>>>")
+        change(variants, "static LOOKS: RwLock<BTreeMap<&'static str, HashMap<String, VariantLook>>>",
+               "static LOOKS: RwLock<BTreeMap<&'static str, OwnedVariant<HashMap<String, VariantLook>>>>")
+        for value in ("sounds", "names", "looks"):
+            change(variants, f"    all.insert(registry, {value});",
+                   f"    let Some(owner) = crate::chunk_ref_net::registry_session() else {{ return }};\n    all.insert(registry, (owner, {value}));")
+        for old, new in [
+            ("all.get(registry)?\n        .sets", "visible(all.get(registry)?)?\n        .sets"),
+            ("all.get(registry).map(|r| r.names.clone())", "all.get(registry).and_then(visible).map(|r| r.names.clone())"),
+            ("all.get(registry)\n        .is_none_or", "all.get(registry).and_then(visible)\n        .is_none_or"),
+            ("all.get(registry)?.get(short(name)).copied()", "visible(all.get(registry)?)?.get(short(name)).copied()"),
+        ]:
+            change(variants, old, new)
+        change(variants, """    LOOKS
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+    changed();""", """    let Some(owner) = crate::chunk_ref_net::registry_session() else { return };
+    let mut replacement = BTreeMap::new();""")
+        change(variants, "        install_looks(dir, looks);\n    }", """        replacement.insert(dir, (owner, looks));
+    }
+    // Publish one complete registry snapshot, including an empty replacement.
+    let mut all = LOOKS.write().unwrap_or_else(PoisonError::into_inner);
+    if crate::chunk_ref_net::registry_session() != Some(owner) { return; }
+    *all = replacement;
+    changed();""")
+        finalize = "mobs/finalize.rs"
+        change(finalize, "type Cache = (u64, Vec<(Species, u8, Option<VariantLook>)>);",
+               "type Cache = (((u64, i32), u64), Vec<(Species, u8, Option<VariantLook>)>);")
+        change(finalize, "RefCell<Cache> = const { std::cell::RefCell::new((u64::MAX, Vec::new()))",
+               "RefCell<Cache> = const { std::cell::RefCell::new((((0, 0), u64::MAX), Vec::new()))")
+        change(finalize, "let generation = super::pack_variants::generation();",
+               "let generation = (crate::chunk_ref_net::registry_session()?, super::pack_variants::generation());")

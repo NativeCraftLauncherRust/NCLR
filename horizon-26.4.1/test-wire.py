@@ -90,6 +90,51 @@ mod identity {
     # Compile production registry transport and publication paths. Substitute
     # a byte snapshot for the mod schema decoder to isolate session ownership.
     client = horizon / "crates/horizon-client/src"
+    body += """
+mod variants {
+    use crate::pack_variants::{self, *};
+    type Species = u8;
+    struct Extra { variant: u8 }
+    struct Mob { extra: Extra }
+    impl Mob { fn species(&self) -> Species { 1 } }
+    fn variant_registry(_: Species) -> Option<()> { Some(()) }
+    fn uncached_variant_look(_: &Mob) -> Option<VariantLook> { look("frog_variant", "mod:blue") }
+""" + function("horizon-client/src/mobs/finalize.rs", "pub fn variant_look(").replace(
+        "super::pack_variants", "crate::pack_variants") + """
+    pub fn exercise(version: &str) {
+        use horizon_protocol::registry::Dynamic;
+        let mob = Mob { extra: Extra { variant: 0 } };
+        assert!(variant_look(&mob).is_none());
+        assert!(sound_names("cow_sound_variant").is_none());
+        assert!(world_has("frog_variant", "mod:missing"));
+        install_world_names("frog_variant", ["mod:blue".to_string()].into());
+        assert!(!world_has("frog_variant", "mod:missing"));
+        let path = if version == "26.3" { "mod:entity/frog/ice" } else { "mod:entity/frog/water" };
+        let mut data = Dynamic::default();
+        let tag = horizon_core::json_nbt::json_to_tag(&serde_json::json!({"asset_id":path})).unwrap();
+        data.registries.insert("minecraft:frog_variant".into(), vec![("mod:blue".into(), Some(tag))]);
+        let before = generation();
+        install_synced_looks(&data);
+        assert_eq!(generation(), before+1);
+        assert_eq!(variant_look(&mob).unwrap().texture(false, 0), path);
+        let sound_set = SoundSet::from_json(&serde_json::json!({"ambient_sound":"mod:low"}));
+        install_sound_registry("cow_sound_variant", SoundRegistry {
+            names: vec!["mod:brown".into()], sets: [("mod:brown".into(), sound_set)].into()
+        });
+        assert_eq!(sound("cow_sound_variant","mod:brown","ambient",false).as_deref(), Some("mod:low"));
+        let (epoch, wire) = crate::baseline_rules::network_session();
+        std::thread::spawn(move || {
+            crate::chunk_ref_net::connect_at("old", (epoch-1, wire), None);
+            install_synced_looks(&Dynamic::default());
+            install_sound_registry("cow_sound_variant", SoundRegistry::default());
+        }).join().unwrap();
+        assert_eq!(generation(), before+1);
+        assert_eq!(variant_look(&mob).unwrap().texture(false, 0), path);
+        assert_eq!(sound_names("cow_sound_variant").unwrap(), ["mod:brown"]);
+        println!("PASS {version} synchronized variant cache, texture, sounds and stale publication");
+    }
+}
+"""
     maps = (client / "data_maps_net.rs").read_text(encoding="utf8")
     body += """
 mod map_probe {
@@ -159,6 +204,7 @@ pub mod registry_probe {
 pub fn generate(path: &Path, version: &str) -> u64 {
     map_probe::check();
     registry_probe::exercise();
+    variants::exercise(version);
     let stamp: Value = serde_json::from_slice(&fs::read(path.join("horizon-resources.json")).unwrap()).unwrap();
     assert_eq!(stamp["minecraft"], version);
     assert_eq!(stamp["data_version"], horizon_world::save_session::version());
