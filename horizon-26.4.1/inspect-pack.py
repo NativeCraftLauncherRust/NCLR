@@ -347,6 +347,7 @@ def logic_abi(data, hooks, *, food=False):
     require(take(8) == b"\0asm\1\0\0\0", "logic header")
     order = [1, 3, 4, 5, 7, 10] if food else [1, 3, 7, 10]
     types, funcs, exports = [], [], set()
+    seen_batch = False
     seen_interval = False
     seen_limit = False
     seen_streak = False
@@ -354,7 +355,14 @@ def logic_abi(data, hooks, *, food=False):
         section, size = take(1)[0], uint()
         end = stream.tell() + size
         if section == 0:
-            if hooks == ["frame_trend"]:
+            if hooks == ["ingress_us"]:
+                name = take(uint())
+                require(stream.tell() <= end, "custom section bounds")
+                if name == b"nclr.batch.v1":
+                    require(not seen_batch and stream.tell() == end, "batch policy section")
+                    seen_batch = True
+                take(end - stream.tell())
+            elif hooks == ["frame_trend"]:
                 name = take(uint())
                 require(stream.tell() <= end, "custom section bounds")
                 if name == b"nclr.interval.v1":

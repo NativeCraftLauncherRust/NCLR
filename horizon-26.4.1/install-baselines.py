@@ -32,6 +32,37 @@ def install_login(client):
     path.write_bytes(src.encode())
 
 
+def install_batch_ack(client):
+    path = client / "lan/hub.rs"
+    src = path.read_text(encoding="utf8")
+    marker = "crate::hunger::baseline_rules::batch_ack("
+    memory = "g.chunks_per_tick = MEMORY_CHUNKS_PER_TICK;"
+    local = """g.chunks_per_tick = if crate::hunger::baseline_rules::network_session().1 == 777 {
+                                MAX_CHUNKS_PER_TICK
+                            } else {
+                                MEMORY_CHUNKS_PER_TICK
+                            };"""
+    if local not in src:
+        if src.count(memory) != 1:
+            raise ValueError("review local batch cap")
+        src = src.replace(memory, local)
+    if src.count(marker) == 1:
+        path.write_bytes(src.encode())
+        return
+    old = """                        let congested = chunk_is_throttled(g);
+                        if congested {"""
+    new = """                        let congested = chunk_is_throttled(g);
+                        if let Some((rate, window)) = crate::hunger::baseline_rules::batch_ack(
+                            requested, g.chunks_per_tick, congested, g.max_unacknowledged,
+                        ) {
+                            g.chunks_per_tick = rate;
+                            g.max_unacknowledged = window;
+                        } else if congested {"""
+    if marker in src or src.count(old) != 1:
+        raise ValueError("review ChunkBatchReceived feedback")
+    path.write_bytes(src.replace(old, new).encode())
+
+
 def install_ingress(client):
     path = client / "game/network/remote/raw_ingress.rs"
     source = path.read_text(encoding="utf8")
@@ -600,6 +631,8 @@ def install(root, core):
         runpy.run_path(str(HERE / "install-session-tables.py"))["install"](root/"crates/horizon-mod-vocab/src")
         runpy.run_path(str(HERE / "install-mod-report.py"))["install"](wasm)
         runpy.run_path(str(HERE / "install-mod-inventory.py"))["install"](root/"crates/horizon-mod-api/src")
+    if modern:
+        install_batch_ack(client)
     install_ingress(client)
     path = client/"hunger.rs"
     shutil.copyfile(HERE/"food_tick.inc",client/"food_tick.inc")

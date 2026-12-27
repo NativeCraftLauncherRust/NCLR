@@ -49,8 +49,20 @@ impl Logic {
             streaks.unwrap_or([30, 180, 120])))
     }
     pub fn ingress(bytes: &[u8]) -> Result<Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, String> {
+        let mut batch = false;
+        for part in Parser::new(0).parse_all(bytes) {
+            if let Payload::CustomSection(s) = part.map_err(|e| e.to_string())?
+                && s.name() == "nclr.batch.v1" {
+                if batch || !s.data().is_empty() { return Err("invalid batch policy".into()); }
+                batch = true;
+            }
+        }
         let module = Self::load(bytes, &["ingress_us".into()])?;
         Ok(Box::new(move |args| {
+            if args[4] < 0. {
+                if !batch { return None; }
+                return module.checked("ingress_us", args, 0.01_f32.into(), 512.);
+            }
             let value = module.checked("ingress_us", args, args[2], args[3])?;
             (value.fract() == 0.).then_some(value)
         }))

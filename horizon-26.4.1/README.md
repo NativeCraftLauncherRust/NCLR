@@ -344,6 +344,14 @@ limits are accepted. A failed decision falls back to the native comparison.
 Individual overdue items still get the catch-up budget. Packet ordering,
 bundle boundaries and transport flow control stay in the host.
 
+An empty `nclr.batch.v1` custom section enables two additional calls on
+ChunkBatchReceived. Slots 0–3 carry the bounded request, previous rate,
+congestion flag and current window. Slot 4 selects rate (-1) or window (-2).
+Both outputs must pass host bounds before either is applied. Older modules
+retain native feedback. The 26.3 guest caps requests at 64 and sets window
+10. The 26.4.1 guest damps congested rates and grows the window gradually.
+Use NCLR_TEST_BATCH=1 with test-wire.py and both current candidates.
+
 Run `python test-release-cli.py FIXTURES CANDIDATES --pulley FOOD_WASM` with
 a prepared HORIZON_DIR to test signed delta replacement, failed restart,
 rollback and invalid decisions with disposable signing keys. This runs a

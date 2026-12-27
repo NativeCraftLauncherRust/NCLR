@@ -118,6 +118,26 @@ fn main() {
         }
         println!("PASS ingress trap, oversized decision, native fallback and isolation");
     }
+    if let Some(dir) = std::env::var_os("NCLR_PRE_BATCH_CANDIDATES") {
+        for (version, protocol) in [("26.3",777), ("26.4.1",779)] {
+            let raw = std::fs::read(std::path::PathBuf::from(&dir).join(format!("{version}.nclr"))).unwrap();
+            use sha2::{Digest, Sha256};
+            let staged = std::path::PathBuf::from(&dir).join("installed").join(format!("{:x}", Sha256::digest(&raw)));
+            std::fs::create_dir_all(&staged).unwrap();
+            let path = staged.join("runtime-v14.nclr");
+            if !path.exists() {
+                std::fs::File::create_new(&path).and_then(|mut f| std::io::Write::write_all(&mut f, &raw)).unwrap();
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), raw);
+            install(protocol, &path).unwrap();
+            assert_eq!(baseline_rules::batch_ack(64., 16., true, 5), None);
+            let (_, normal, _) = baseline_rules::ingress_budget().unwrap();
+            assert_eq!(baseline_rules::ingress_turn(std::time::Duration::ZERO, 1, true).unwrap().1, normal);
+            baseline_rules::clear();
+            dynamic_api::clear();
+            println!("PASS {version} pre-batch native fallback");
+        }
+    }
     let environments = launch_environment::Environments::new();
     let mut first = None;
     if let Some(dir) = std::env::var_os("NCLR_CANDIDATES") {
@@ -144,6 +164,31 @@ fn main() {
                 if let Some(previous) = worlds.insert(version, hash) {
                     assert_eq!(previous, hash, "world changed after switching back");
                 }
+            }
+            #[cfg(feature = "wire")]
+            if std::env::var_os("NCLR_TEST_BATCH").is_some() {
+                mod feedback { include!(env!("NCLR_BATCH_ACK")); }
+                feedback::check(protocol);
+                use baseline_rules::batch_ack;
+                for rate in [0.01_f32, 3.25, 64., 512.] {
+                    for prev in [0.01_f32, 9., 57.5, 512.] {
+                        for busy in [true, false] {
+                            for window in 1..=10_u32 {
+                                let expected = if version == "26.3" {
+                                    (rate.min(64.), 10)
+                                } else if busy {
+                                    (rate.min((prev * 0.5).max(4.)), (window - 1).max(1))
+                                } else {
+                                    (rate.min((prev * 2.).max(9.)), (window + 1).min(10))
+                                };
+                                assert_eq!(batch_ack(rate, prev, busy, window), Some(expected));
+                            }
+                        }
+                    }
+                }
+                assert_eq!(batch_ack(f32::NAN, 9., false, 1), None);
+                assert_eq!(batch_ack(64., 9., false, 0), None);
+                println!("PASS {version} chunk batch ACK");
             }
             #[cfg(feature = "wire")]
             if std::env::var_os("NCLR_TEST_TIMERS").is_some() {

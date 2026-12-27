@@ -69,7 +69,7 @@ def clock_program(weather=False):
             + section(10, b"".join(vec(body) for _,body in hooks), count))
 
 
-def ingress_program():
+def ingress_program(batch_version=None):
     # (oldest_us, overdue_us, normal_us, catchup_us, queued) -> budget_us.
     # select(catchup, normal, oldest >= overdue), matching Duration comparison.
     def vec(data):
@@ -77,7 +77,32 @@ def ingress_program():
     def section(i, data):
         return bytes([i]) + vec(bytes([1]) + data)
     code = bytes([0, 32,3, 32,2, 32,0, 32,1, 0x66, 0x1b, 11])
-    return (bytes.fromhex("0061736d01000000") + section(1, bytes([96,5]+[124]*5+[1,124]))
+    marker = b""
+    if batch_version is not None:
+        import struct
+        if batch_version not in ("26.3", "26.4.1"):
+            raise ValueError("unknown batch policy")
+        marker = bytes([0]) + vec(vec(b"nclr.batch.v1"))
+        # Negative queue lengths select rate (-1) or ACK window (-2).
+        # Inputs: sanitized request, previous rate, congestion, window.
+        def f(value):
+            return bytes([0x43]) + struct.pack("<f", value)
+        def get(i):
+            return bytes([32, i, 0xb6])
+        busy = bytes([32, 2, 0xaa])
+        rate, window = get(0) + f(64) + bytes([0x96]), f(10)
+        if batch_version == "26.4.1":
+            def cap(scale, floor):
+                return get(1) + f(scale) + bytes([0x94]) + f(floor) + bytes([0x97])
+            rate = get(0) + cap(.5, 4) + cap(2, 9) + busy + bytes([0x1b,0x96])
+            window = (get(3) + f(1) + bytes([0x93]) + f(1) + bytes([0x97])
+                      + get(3) + f(1) + bytes([0x92]) + f(10) + bytes([0x96])
+                      + busy + bytes([0x1b]))
+        code = (bytes([0,32,4,0xb6]) + f(0) + bytes([0x5d,4,0x7c])
+                + rate + window + get(4) + f(-1) + bytes([0x5b,0x1b,0xbb,5])
+                + code[1:] + bytes([11]))
+        assert len(code) < 126
+    return (bytes.fromhex("0061736d01000000") + marker + section(1, bytes([96,5]+[124]*5+[1,124]))
             + section(3, bytes(1)) + section(7, vec(b"ingress_us")+bytes(2))
             + section(10, vec(code)))
 

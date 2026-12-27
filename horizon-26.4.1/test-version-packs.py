@@ -324,16 +324,20 @@ print("PASS bounded water, lava and fast lava intervals")
 
 limits = dict(overdue_ms=50, frame_us=1000, catchup_us=4000)
 for core in ("26.3", "26.4.1"):
-    for hook in (None, release["ingress_program"]()):
+    batch = release["ingress_program"](core)
+    for hook in (None, release["ingress_program"](), batch):
         data = release["package"](core, ingress=limits, ingress_wasm=hook)
         assert inspect(data) == 12
-    for policy, hook in ((None, release["ingress_program"]()), (limits, pacing())):
+    marker = bytes([0,14,13]) + b"nclr.batch.v1"
+    assert batch.count(marker) == 1
+    for policy, hook in ((None, release["ingress_program"]()), (limits, pacing()),
+                         (limits, batch + marker), (limits, batch + bytes([0,15,13]) + b"nclr.batch.v1!")):
         try:
             release["package"](core, ingress=policy, ingress_wasm=hook)
         except ValueError:
             continue
         raise AssertionError("accepted an unbounded or incorrectly named ingress module")
-print("PASS both budget-only and WASM ingress packages and four invalid combinations")
+print("PASS both budget-only and WASM ingress packages and duplicate or invalid batch policy markers")
 
 for core in ("26.3", "26.4.1"):
     for enabled in (False, True):

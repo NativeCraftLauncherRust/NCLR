@@ -165,6 +165,21 @@ pub fn ingress_turn(age: std::time::Duration, queued: usize, frame: bool)
     Some((limit, Duration::from_micros(budget.into()), Duration::from_micros(policy.catchup_us.into())))
 }
 
+// One admission for both decisions. Never apply half of an ACK policy.
+pub fn batch_ack(request: f32, previous: f32, busy: bool, window: u32) -> Option<(f32, u32)> {
+    let slot = ACTIVE.read().ok()?;
+    let rules = &slot.as_ref()?.0;
+    let call = rules.ingress_hook.as_ref()?;
+    if !(0.01..=512.).contains(&request) || !(1..=10).contains(&window) { return None; }
+    let decide = |op| call([request.into(), previous.into(), busy as u8 as f64, window.into(), op]);
+    let rate = decide(-1.)?;
+    let next = decide(-2.)?;
+    let ceiling = if rules.protocol == 777 { request.min(64.) } else { request };
+    if !(f64::from(0.01_f32)..=f64::from(ceiling)).contains(&rate)
+        || !(1.0..=10.).contains(&next) || next.fract() != 0. { return None; }
+    Some((rate as f32, next as u32))
+}
+
 type Schedule = Box<dyn Fn([f64; 5]) -> f64 + Send + Sync>;
 type Dispatch = fn(&str, [f64; 5]) -> f64;
 pub type Food = Box<dyn Fn((i32,f32,f32,i32,i32,i32), (i32,i32,i32,f32)) -> Option<(i32,f32,f32,i32,f32)> + Send + Sync>;

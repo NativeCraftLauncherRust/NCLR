@@ -18,6 +18,22 @@ for crate in ["horizon-core", "horizon-world"]:
 manifest += '\n[dependencies.xxhash-rust]\nversion="0.8"\nfeatures=["xxh3"]\n[dependencies.flate2]\nversion="1"\n[dependencies.log]\nversion="0.4"\n'
 with tempfile.TemporaryDirectory(dir=horizon.parent) as temp:
     root = Path(temp)
+    ack = root / "batch_ack.rs"
+    os.environ["NCLR_BATCH_ACK"] = str(ack)
+    if os.environ.get("NCLR_TEST_BATCH"):
+        hub = (horizon/"crates/horizon-client/src/lan/hub.rs").read_text(encoding="utf8")
+        branch = hub.split("S::ChunkBatchReceived(p) => {", 1)[1].split("S::Pong(p)", 1)[0]
+        body = branch.split("self.guests.update(i, |g| {", 1)[1].rsplit("});", 1)[0]
+        assert "baseline_rules::batch_ack(" in body
+        constants = [line for line in hub.splitlines() if line.startswith("const ") and
+                     line.split()[1].rstrip(":") in {"MEMORY_CHUNKS_PER_TICK", "MAX_CHUNKS_PER_TICK",
+                         "HORIZON_MAX_CHUNKS_PER_TICK", "CHUNK_INITIAL_PER_TICK",
+                         "CHUNK_THROTTLE_BATCH", "CHUNK_MAX_RATE_GROWTH"}]
+        fixture = (here/"batch_ack.rs").read_text(encoding="utf8")
+        ack.write_text(fixture.replace("// CONSTANTS", "\n".join(constants))
+                       .replace("// ACK_BODY", body), encoding="utf8")
+    else:
+        ack.write_text("pub fn check(_: i32) {}", encoding="utf8")
     if os.environ.get("NCLR_CUSTOM_FLUID_TEST") == "1":
         from zipfile import ZipFile
         source = Path(os.environ["NCLR_CANDIDATES"])
