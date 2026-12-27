@@ -103,6 +103,30 @@ def install_fluid_predicates(path):
     path.write_bytes(src.encode())
 
 
+def install_water_ticks(world):
+    # Only these water-only branches use the standard water delay. Springs
+    # and carvers deliberately enqueue immediate ticks, including for lava.
+    writes = []
+    for suffix, calls in (
+        ("level/shapes.rs", ("self.schedule_fluid_tick(pos, FluidKind::Water, 5)",)),
+        ("worldgen/structure/processor.rs", (
+            "world.schedule_fluid_tick(info.pos, previous.kind(), 5)",
+            "world.schedule_fluid_tick(pos, fluid.kind(), 5)",
+        )),
+    ):
+        path = world / suffix
+        source = path.read_text(encoding="utf8")
+        for call in calls:
+            replacement = call[:-2] + "crate::save_session::fluid_delay(false, false))"
+            if source.count(call) + source.count(replacement) != 1:
+                raise ValueError(f"review scheduled water updates in {path}: {call}")
+            source = source.replace(call, replacement)
+        writes.append((path, source.encode()))
+    for path, data in writes:
+        if path.read_bytes() != data:
+            path.write_bytes(data)
+
+
 def install(root):
     world = root / "crates/horizon-world/src"
     client = root / "crates/horizon-client/src"
@@ -198,6 +222,7 @@ fn mapped_fluid(rows: &[[u8; 2]], id: i64, amount: u8, falling: bool) -> Option<
                         .ok_or_else(|| invalid("missing block brittle_ice"))?)
                 };
                 Ok(Self { brittle_ice, $($field: table.block_by_name""")
+    install_water_ticks(world)
     liquid = world / "level/fluids.rs"
     change(liquid, '    fn water_beside_blue_ice(&mut self, pos: BlockPos) -> bool {',
            """    fn water_beside_blue_ice(&mut self, pos: BlockPos) -> bool {

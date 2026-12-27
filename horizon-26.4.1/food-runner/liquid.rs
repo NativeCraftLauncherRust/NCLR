@@ -76,6 +76,27 @@ pub fn check(sim: &Behaviours, registry: &BlockRegistry, version: &str) {
         _ => [5, 30, 10],
     };
     assert_eq!(crate::baseline_rules::fluid_ticks(), expected);
+    // A horizontal neighbour update schedules a water tick on a bubble column.
+    // Inspect the serialized queue, including the delay relative to game time.
+    {
+        let mut ticks = Ticks::new(1234);
+        ticks.add_empty_chunk(pos.chunk()).unwrap();
+        let mut level = TestLevel {
+            time: 1234,
+            air: id("air"),
+            random: LegacyRandom::new(1234),
+            cells: HashMap::from([
+                (pos, id("bubble_column")),
+                (BlockPos::new(8, 63, 8), id("soul_sand")),
+            ]),
+        };
+        let side = BlockPos::new(9, 64, 8);
+        assert!(sim.set_block(&mut level, &mut ticks, side, id("stone"), flags::UPDATE_ALL));
+        let queued = ticks.remove_chunk(pos.chunk()).1.unwrap().pack(level.time);
+        let water = queued.iter().find(|tick| tick.pos == pos).expect("missing bubble column update");
+        assert_eq!(water.delay, i32::from(expected[0]));
+        println!("PASS {version} saved bubble column water delay {}", water.delay);
+    }
     assert_eq!(
         horizon_world::level::fluid_tick_delay(sim.fluid(id("lava")).kind(), true, || None),
         i32::from(expected[2])
