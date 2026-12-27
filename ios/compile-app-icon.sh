@@ -11,10 +11,11 @@ PARTIAL="$OUT/NCLRG-partial.plist"
 SDK_NAME="${SDK_NAME:-iphoneos}"
 IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-15.0}"
 
+XCODE_VERSION="$(xcodebuild -version)"
 if [[ "${NCLR_DUAL_BUILD:-0}" == 1 || "${NCLR_SINGLE_CORE:-0}" == 1 ]]; then
-    xcodebuild -version | grep -E '^Xcode (26|27)(\.|$)'
+    echo "$XCODE_VERSION" | grep -E '^Xcode (26|27)(\.|$)'
 else
-    xcodebuild -version | grep -E '^Xcode 27(\.|$)'
+    echo "$XCODE_VERSION" | grep -E '^Xcode 27(\.|$)'
 fi
 test -f "$ICON_SOURCE/icon.json"
 test -d "$ICON_SOURCE/Assets"
@@ -30,7 +31,7 @@ fi
 cp "$ROOT/ios/icons/BrandIconDark.png" "$ROOT/ios/NCLRMint.wav" "$APP/"
 
 # Xcode 26 cannot decode the refractivity feature of the Xcode 27 icon.
-if [[ "${NCLR_SINGLE_CORE:-0}" == 1 ]] && xcodebuild -version | grep -Eq '^Xcode 26'; then
+if [[ "${NCLR_SINGLE_CORE:-0}" == 1 ]] && [[ "$XCODE_VERSION" == "Xcode 26"* ]]; then
     ICON_SOURCE="$OUT/Launcher.xcassets"
     SET="$ICON_SOURCE/NCLRG.appiconset"
     mkdir -p "$SET"
