@@ -60,6 +60,11 @@ static inline bool nclr_pack_uses_version_runner(const char *name) {
     return false;
 }
 
+// Include the scope bits. Equal runtime revisions can target different saves.
+static inline bool nclr_pack_selection_current(uint32_t requested, uint32_t current, bool same_instance) {
+    return requested != 0 && requested == current && same_instance;
+}
+
 static inline bool nclr_catalog_matches(uint32_t host, int32_t wire) {
     uint32_t abi = host & 0x3fffffffu;
     if (abi < 12) return false;

@@ -10,6 +10,16 @@ source = r'''
 #include <assert.h>
 #include "NCLRPackRunner.h"
 int main(void) {
+    assert(!nclr_pack_selection_current(0, 0, true));
+    for (uint32_t a = 0; a < 3; ++a) {
+        uint32_t requested = (a << 30) | 24u;
+        for (uint32_t b = 0; b < 3; ++b) {
+            uint32_t current = (b << 30) | 24u;
+            assert(nclr_pack_selection_current(requested, current, true) == (a == b));
+            assert(!nclr_pack_selection_current(requested, current, false));
+            assert(!nclr_pack_selection_current(requested, current - 1, true));
+        }
+    }
     assert(!nclr_pack_fallback("A", NULL, "builtin"));
     assert(!nclr_pack_fallback("B", "", "A"));
     const char *prior = nclr_pack_fallback("B", "A", NULL);

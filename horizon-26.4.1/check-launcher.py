@@ -110,5 +110,12 @@ for token in ('canBindExistingVersion:', 'bindExistingVersion:', 'toPackHash:',
               'verifiedPath:hash hostABI:hostABI', '使用旧实例', '新建独立实例'):
     if token not in source:
         raise SystemExit(f'Missing legacy instance binding guard: {token}')
+picker = source.split("- (void)addVersion {", 1)[1].split("completion:selectPack];", 2)
+assert len(picker) == 3
+assert picker[0].count("if (!canApplyPack(hash)) return;") == 3
+assert "nclr_pack_selection_current(hostABI, NCLRPackABI(), origin == store.selected)" in picker[0]
+assert "![NCLRVersionPacks verifiedPath:hash hostABI:hostABI].length" in picker[0]
+assert "chooseFrom:self hostABI:hostABI" in picker[0]
+assert "installedFrom:self hostABI:hostABI" in picker[1]
 assert 'nclr_pack_binding_allowed(' in source and 'nclr_pack_hash_valid(' in source
 print('Checked deferred shared execution and pinned catalog routing (static)')

@@ -9056,7 +9056,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 }
 
 - (void)addVersion {
-    if (!NCLRPackABI()) { [self presentInstanceEditor:nil]; return; }
+    const uint32_t hostABI = NCLRPackABI();
+    if (!hostABI) { [self presentInstanceEditor:nil]; return; }
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"新建实例"
         message:[NCLRVersionPacks updateStatusFor:NCLRStore.shared.selected.runtimeHash ?: @""]
         preferredStyle:UIAlertControllerStyleAlert];
@@ -9071,6 +9072,18 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         }]];
     void (^refreshVersions)(void) = ^{
         [self.pageContent updateValues:@{@"rows":NCLRLauncherVersionRows(NO)}];
+    };
+    NCLRVersion *origin = store.selected;
+    BOOL (^canApplyPack)(NSString *) = ^BOOL(NSString *hash) {
+        if (store != NCLRStore.shared || !self.viewIfLoaded.window) return NO;
+        if (NCLRResourcePreparer.shared.preparing || atomic_load(&NCLRGameRunning)) {
+            [self showInstanceError:@"请等待游戏或资源准备结束后重试。"]; return NO;
+        }
+        if (!nclr_pack_selection_current(hostABI, NCLRPackABI(), origin == store.selected) ||
+            ![NCLRVersionPacks verifiedPath:hash hostABI:hostABI].length) {
+            [self showInstanceError:@"实例或引擎包已变化，请重新选择版本。"]; return NO;
+        }
+        return YES;
     };
     void (^createNewInstance)(NSString *, NSString *) = ^(NSString *label, NSString *hash) {
         NCLRVersion *item = nil;
@@ -9103,16 +9116,14 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         refreshVersions();
     };
     void (^selectPack)(NSString *, NSString *) = ^(NSString *label, NSString *hash) {
-        if (store != NCLRStore.shared || !self.viewIfLoaded.window) return;
-        if (NCLRResourcePreparer.shared.preparing || atomic_load(&NCLRGameRunning)) {
-            [self showInstanceError:@"请等待游戏或资源准备结束后重试。"]; return;
-        }
+        if (!canApplyPack(hash)) return;
         NCLRVersion *legacy = nil;
-        uint32_t hostABI = NCLRPackABI();
-        if (hostABI && [NCLRVersionPacks verifiedPath:hash hostABI:hostABI].length) {
-            for (NCLRVersion *candidate in store.versions) {
-                if ([store canBindExistingVersion:candidate]) { legacy = candidate; break; }
+        for (NCLRVersion *candidate in store.versions) {
+            if ([candidate.runtimeHash isEqual:hash]) {
+                createNewInstance(label, hash);
+                return;
             }
+            if (!legacy && [store canBindExistingVersion:candidate]) legacy = candidate;
         }
         if (!legacy) { createNewInstance(label, hash); return; }
         NSString *oldName = legacy.name.length ? legacy.name : legacy.identifier;
@@ -9120,20 +9131,14 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
             message:[NSString stringWithFormat:@"旧实例「%@」尚未绑定引擎包。使用旧实例会保留它的存档与模组；新建实例则不改动旧目录。", oldName]
             preferredStyle:UIAlertControllerStyleAlert];
         [choice addAction:[UIAlertAction actionWithTitle:@"使用旧实例" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            if (store != NCLRStore.shared || !self.viewIfLoaded.window) return;
-            if (NCLRResourcePreparer.shared.preparing || atomic_load(&NCLRGameRunning)) {
-                [self showInstanceError:@"请等待游戏或资源准备结束后重试。"]; return;
-            }
+            if (!canApplyPack(hash)) return;
             if (![store bindExistingVersion:legacy toPackHash:hash]) {
                 [self showInstanceError:@"无法绑定旧实例，存档和模组已保留。请检查目录权限与可用空间。"]; return;
             }
             refreshVersions();
         }]];
         [choice addAction:[UIAlertAction actionWithTitle:@"新建独立实例" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            if (store != NCLRStore.shared || !self.viewIfLoaded.window) return;
-            if (NCLRResourcePreparer.shared.preparing || atomic_load(&NCLRGameRunning)) {
-                [self showInstanceError:@"请等待游戏或资源准备结束后重试。"]; return;
-            }
+            if (!canApplyPack(hash)) return;
             createNewInstance(label, hash);
         }]];
         [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -9141,11 +9146,11 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     };
     [menu addAction:[UIAlertAction actionWithTitle:@"从 NCLR 官网下载或更新" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *action) {
-            [NCLRVersionPacks chooseFrom:self hostABI:NCLRPackABI() completion:selectPack];
+            [NCLRVersionPacks chooseFrom:self hostABI:hostABI completion:selectPack];
         }]];
     [menu addAction:[UIAlertAction actionWithTitle:@"已安装版本 · 离线切换" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *action) {
-            [NCLRVersionPacks installedFrom:self hostABI:NCLRPackABI() completion:selectPack];
+            [NCLRVersionPacks installedFrom:self hostABI:hostABI completion:selectPack];
         }]];
     if (store.selected.runtimeHash.length && store.packPreviousID.length &&
         ![store.packPreviousID isEqual:store.selected.storageID]) {
