@@ -429,6 +429,39 @@ fn baby_transform(baby:""")
         change(client / "game/interface" / source,
                "browser.download(i, &dir, horizon_core::VANILLA_VERSION);",
                "browser.download(i, &dir, horizon_world::save_session::name());")
+    # Bind account requests to the creating session, including background uploads.
+    realms = client / "realms/client.rs"
+    change(realms, "pub struct RealmsClient {", """pub struct RealmsClient {
+    release: horizon_world::save_session::PackFormats,""")
+    change(realms, "player_uuid: session.uuid,", f"player_uuid: session.uuid,\n            release: {formats},")
+    change(realms, "version::VANILLA_VERSION\n", "self.release.game\n")
+    change(realms, "version::VANILLA_VERSION,", "self.release.game,")
+    change(realms, "version::VERSION_ID.to_owned()", "self.release.game.to_owned()")
+    change(realms, "version::PROTOCOL_VERSION.to_string()", "self.release.protocol.to_string()")
+
+    # MCPR play packets have already passed through the native adapter. Keep
+    # the packet codec id, but identify the game rather than the launcher build.
+    change(client / "game/runtime/replay.rs", "horizon_core::release::VERSION.into()",
+           "horizon_world::save_session::name().into()")
+    change(client / "studio/mcpr.rs", "mcversion: horizon_core::VANILLA_VERSION.to_owned()",
+           "mcversion: horizon_world::save_session::name().to_owned()")
+
+    command = gameplay / "commands/version.rs"
+    change(command, """use horizon_core::version::{
+    BUILD_TIME, DATA_PACK_FORMAT, DATA_VERSION, RESOURCE_PACK_FORMAT, STABLE, VANILLA_VERSION,
+    VERSION_ID,
+};""", "use horizon_core::version::STABLE;")
+    change(command, "pub fn version_lines(protocol: i32) -> Vec<Text> {", """pub fn version_lines(protocol: i32) -> Vec<Text> {
+    let release = horizon_world::save_session::pack_formats();""")
+    for old, new in [("DATA_VERSION", "data_version"), ("BUILD_TIME", "build_time"),
+                     ("RESOURCE_PACK_FORMAT", "resources"), ("DATA_PACK_FORMAT", "data")]:
+        change(command, "(" + old + ")", "(release." + new + ")")
+    change(command, '("commands.version.id", vec![Text::literal(VERSION_ID)])',
+           '("commands.version.id", vec![Text::literal(release.game)])')
+    change(command, 'vec![Text::literal(VANILLA_VERSION)],', 'vec![Text::literal(release.game)],')
+    change(client / "game/administration/commands/extra.rs",
+           "version::version_lines(horizon_protocol::PROTOCOL_VERSION)",
+           f"version::version_lines({formats}.protocol)")
     headers = client / "server_packs/download.rs"
     change(headers, "use horizon_core::version::{RESOURCE_PACK_FORMAT, VANILLA_VERSION, VERSION_ID};",
            f"let session = {formats};")

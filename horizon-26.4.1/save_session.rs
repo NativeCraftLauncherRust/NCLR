@@ -51,15 +51,28 @@ pub fn last_stack_fixer() -> i32 {
 #[derive(Clone, Copy, Debug)]
 pub struct PackFormats {
     pub game: &'static str,
+    pub protocol: i32,
+    pub data_version: i32,
+    pub build_time: &'static str,
     pub resources: (i64, i64),
     pub data: (i64, i64),
 }
 
 pub fn pack_formats() -> PackFormats {
     match version() {
-        5023 => PackFormats { game: "26.3", resources: (97, 1), data: (121, 0) },
+        5023 => PackFormats {
+            game: "26.3",
+            protocol: 777,
+            data_version: 5023,
+            build_time: "Tue Sep 15 11:20:48 UTC 2026",
+            resources: (97, 1),
+            data: (121, 0),
+        },
         _ => PackFormats {
             game: crate::WORLD_VERSION_NAME,
+            protocol: horizon_core::version::PROTOCOL_VERSION,
+            data_version: crate::WORLD_DATA_VERSION,
+            build_time: horizon_core::version::BUILD_TIME,
             resources: horizon_core::version::RESOURCE_PACK_FORMAT,
             data: horizon_core::version::DATA_PACK_FORMAT,
         },

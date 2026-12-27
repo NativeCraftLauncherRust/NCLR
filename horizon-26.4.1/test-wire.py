@@ -60,6 +60,33 @@ mod visibility {
     body += "type Format = (i64, i64);\n"
     for marker in ("fn codec_int(", "fn format_codec(", "fn overlay_applies("):
         body += function("horizon-client-render/src/packs.rs", marker)
+    # Use the actual request builder with a synthetic account. No HTTP calls.
+    realms = (horizon/"crates/horizon-client/src/realms/client.rs").read_text(encoding="utf8")
+    begin = realms.index("    pub fn headers(&self)")
+    body += """
+mod identity {
+    use horizon_core::version::{self, STABLE};
+    pub struct Account {
+        pub release: horizon_world::save_session::PackFormats,
+        pub player_name: String,
+        pub player_uuid: u128,
+        pub access_token: String,
+    }
+    impl Account {
+""" + realms[begin:realms.index("\n    }", begin)+6] + """
+    }
+    // Preserve translation arguments without requiring the game UI.
+    pub struct Text(pub String);
+    impl Text {
+        fn literal(s: impl Into<String>) -> Self { Self(s.into()) }
+        fn translate(key: &str, args: &[Text]) -> Self {
+            Self(format!("{}={}", key, args.iter().map(|a| a.0.as_str()).collect::<Vec<_>>().join(",")))
+        }
+    }
+"""
+    for marker in ("fn num(", "pub fn version_lines("):
+        body += function("horizon-gameplay/src/commands/version.rs", marker)
+    body += "}\n"
     probe = root / "world_probe.rs"
     probe.write_text(body + """
 pub fn generate(path: &Path, version: &str) -> u64 {
@@ -72,6 +99,23 @@ pub fn generate(path: &Path, version: &str) -> u64 {
     let legacy = version == "26.3";
     let formats = horizon_world::save_session::pack_formats();
     assert_eq!(formats.game, version);
+    let wire = if legacy { 777 } else { 779 };
+    assert_eq!(formats.protocol, wire);
+    assert_eq!(formats.data_version, if legacy { 5023 } else { 5141 });
+    let client = identity::Account { release: formats, player_name: "guest".into(),
+        player_uuid: 0, access_token: "fixture".into() };
+    let headers_realms = client.headers();
+    assert!(headers_realms.contains(&("Client-Ref", version.to_owned())));
+    assert!(headers_realms.contains(&("X-NetworkProtocolVersion", wire.to_string())));
+    assert!(headers_realms[0].1.ends_with(&format!(";version={version}")));
+    let lines = identity::version_lines(wire);
+    for (key, value) in [("id", version), ("name", version),
+                         ("data", if legacy { "5023" } else { "5141" }),
+                         ("pack.resource", if legacy { "97.1" } else { "104.0" }),
+                         ("pack.data", if legacy { "121.0" } else { "129.0" })] {
+        assert!(lines.iter().any(|line| line.0 == format!("commands.version.{key}={value}")));
+    }
+    println!("PASS {version} Realms headers and version command arguments");
     assert_eq!(formats.data, if legacy { (121, 0) } else { (129, 0) });
     let request = headers("player", 42);
     let field = |name: &str| request.iter().find(|(k,_)| *k == name).unwrap().1.as_str();
