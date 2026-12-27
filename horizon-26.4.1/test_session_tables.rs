@@ -1,7 +1,7 @@
 mod parts {
     pub struct Installed(pub u32);
 }
-pub enum HookId { ClientTickPost, ClientTickPre, HudStatusLayout, ToastAdd, PlaySound, GuiRenderPost, ItemTooltip, Register }
+pub enum HookId { ClientTickPost, ClientTickPre, HudStatusLayout, ToastAdd, PlaySound, GuiRenderPost, ItemTooltip, CameraPose, CameraRoll, RenderGuiPre, RenderGuiPost, Register }
 pub struct Hooks(&'static [Option<HookId>]);
 impl Hooks { fn subscribed(&self) -> &[Option<HookId>] { self.0 } }
 pub struct ModEntry { wasm: bool, hooks: Hooks }
@@ -38,14 +38,14 @@ fn staged_tables_are_private_until_commit() {
     install(779);
     drop(cancelled);
     assert_eq!(pair(), (777, 777));
-    let guest = || vec![ModEntry { wasm: true, hooks: Hooks(&[Some(HookId::ToastAdd), Some(HookId::PlaySound)]) }];
+    let guest = || vec![ModEntry { wasm: true, hooks: Hooks(&[Some(HookId::ToastAdd), Some(HookId::PlaySound), Some(HookId::CameraPose), Some(HookId::CameraRoll), Some(HookId::RenderGuiPre), Some(HookId::RenderGuiPost)]) }];
     assert!(ParkedModSwitch::callbacks(vec![ModEntry {
         wasm: true, hooks: Hooks(&[Some(HookId::Register)])
     }]).is_none());
     for invalid in [
         ModEntry { wasm: false, hooks: Hooks(&[Some(HookId::GuiRenderPost)]) },
         ModEntry { wasm: true, hooks: Hooks(&[None, Some(HookId::ItemTooltip)]) },
-        ModEntry { wasm: true, hooks: Hooks(&[Some(HookId::GuiRenderPost), Some(HookId::Register)]) },
+        ModEntry { wasm: true, hooks: Hooks(&[Some(HookId::CameraPose), Some(HookId::RenderGuiPost), Some(HookId::Register)]) },
         ModEntry { wasm: true, hooks: Hooks(&[]) },
     ] {
         assert!(ParkedModSwitch::callbacks(vec![invalid]).is_none());

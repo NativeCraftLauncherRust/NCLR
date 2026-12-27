@@ -2,11 +2,25 @@
 import subprocess, tempfile, sys
 from pathlib import Path
 root = Path(sys.argv[1]).resolve() / "crates/horizon-client/src"
-entry = (root/"entry.rs").read_text()
+entry = (root/"entry.rs").read_text(encoding="utf8")
 machine = entry[entry.index("pub mod ios_launcher {"):].split("/// Validated startup state", 1)[0]
-machine = machine.replace('include!("parked_restart.rs");', (root/"parked_restart.rs").read_text())
+machine = machine.replace('include!("parked_restart.rs");', (root/"parked_restart.rs").read_text(encoding="utf8"))
 with tempfile.TemporaryDirectory(dir=root.parents[3]) as tmp:
-    path = Path(tmp)/"restart.rs"
+    path = Path(tmp)/"src/main.rs"
+    path.parent.mkdir()
+    (Path(tmp)/"Cargo.toml").write_text("""
+[package]
+name = "nclr-parked-test"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+serde = {version = "1", features = ["derive"]}
+serde_json = "1"
+[workspace]
+""")
+    rules = Path(__file__).with_name("baseline_rules.rs").read_text(encoding="utf8")
+    start = rules.index("pub fn resources_match(")
+    match_resources = rules[start:rules.index("\n}", start)+2]
     path.write_text("""
 extern crate self as mod_api;
 pub type PackageInfo = i32;
@@ -14,7 +28,7 @@ pub mod __private {
     use std::sync::Arc;
     pub type RegistrationData = i32;
     type PackageInfo = i32;
-""" + Path(__file__).with_name("mod_inventory.rs").read_text() + """
+""" + Path(__file__).with_name("mod_inventory.rs").read_text(encoding="utf8") + """
     pub fn initialize() {
         assert!(set_packages(Arc::from([777])));
         assert!(set_registration(777));
@@ -28,13 +42,19 @@ pub struct Startup { options: game::Options, context: Context }
 #[derive(Clone)]
 struct Context { game_dir: std::path::PathBuf, dev_mods: Vec<String> }
 impl Startup { fn launch(&self) -> &Self { self } }
-""" + machine + Path(__file__).with_name("resume_bridge.rs").read_text().replace('#[cfg(target_os = "ios")]', '') + """
+""" + machine + Path(__file__).with_name("resume_bridge.rs").read_text(encoding="utf8").replace('#[cfg(target_os = "ios")]', '') + """
 use std::ffi::{CStr, CString, c_char};
+static TARGET: AtomicI32 = AtomicI32::new(779);
 mod horizon_client {
+    pub mod hunger { pub mod baseline_rules {
+        use std::io::Read;
+        fn native_protocol() -> i32 { 779 }
+""" + match_resources + """
+    }}
     pub mod entry {
         pub use crate::ios_launcher;
         pub fn prepare_ios(_: std::path::PathBuf, _: std::path::PathBuf) -> Result<crate::Startup, ()> {
-            Ok(crate::Startup { options: 779, context: crate::Context { game_dir: std::env::current_dir().unwrap(), dev_mods: vec![] } })
+            Ok(crate::Startup { options: crate::TARGET.load(crate::Ordering::Acquire), context: crate::Context { game_dir: std::env::current_dir().unwrap(), dev_mods: vec![] } })
         }
     }
 }
@@ -47,13 +67,13 @@ fn stage_mobile_callbacks(_: &Startup, packages: &[i32]) -> Option<Box<dyn FnOnc
 static MODS: AtomicI32 = AtomicI32::new(0);
 fn mobile_session_can_resume(_: &std::path::Path) -> bool { MODS.load(Ordering::Acquire) == 0 }
 static STAGES: AtomicI32 = AtomicI32::new(0);
-struct ParkedPack;
+struct ParkedPack(i32);
 impl ParkedPack {
     fn stage(_: *const c_char, wire: i32, contract: &[u8]) -> Result<Self, ()> {
         STAGES.fetch_add(1, Ordering::Relaxed);
-        if wire == 779 && contract == b"valid" { Ok(Self) } else { Err(()) }
+        if wire == TARGET.load(Ordering::Acquire) && contract == b"valid" { Ok(Self(wire)) } else { Err(()) }
     }
-    fn commit(self) { ACTIVE.store(779, Ordering::Release); }
+    fn commit(self) { ACTIVE.store(self.0, Ordering::Release); }
 }
 use ios_launcher::*;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -64,7 +84,7 @@ impl Host for Renderer {
     fn wake(&mut self) -> bool {
         let (wire, root, commit) = restart_inputs().unwrap();
         assert_eq!(root, std::env::current_dir().unwrap());
-        assert_eq!(wire, 779);
+        assert_eq!(wire, TARGET.load(Ordering::Acquire));
         assert!(restart_inputs().is_none());
         let Some(commit) = commit(wire, vec![wire + 1000]) else { return false; };
         assert_eq!(__private::registered(), wire);
@@ -77,13 +97,14 @@ impl Host for Renderer {
 fn submit() -> bool {
     let dir = CString::new(std::env::current_dir().unwrap().to_str().unwrap()).unwrap();
     let p = dir.as_ptr();
-    assert_eq!(nclr_run_baseline_264_resume(p, c".".as_ptr(), p, 779, c"valid".as_ptr()), 4);
+    let wire = TARGET.load(Ordering::Acquire);
+    assert_eq!(nclr_run_baseline_264_resume(p, c".".as_ptr(), p, wire, c"valid".as_ptr()), 4);
     if MODS.load(Ordering::Acquire) != 0 {
-        assert_eq!(nclr_run_baseline_264_resume(p, p, p, 779, c"valid".as_ptr()), 7);
+        assert_eq!(nclr_run_baseline_264_resume(p, p, p, wire, c"valid".as_ptr()), 7);
         return false;
     }
-    assert_eq!(nclr_run_baseline_264_resume(p, p, p, 779, c"bad".as_ptr()), 4);
-    nclr_run_baseline_264_resume(p, p, p, 779, c"valid".as_ptr()) == 0
+    assert_eq!(nclr_run_baseline_264_resume(p, p, p, wire, c"bad".as_ptr()), 4);
+    nclr_run_baseline_264_resume(p, p, p, wire, c"valid".as_ptr()) == 0
 }
 fn main() {
     __private::initialize();
@@ -91,6 +112,15 @@ fn main() {
     assert!(!submit());
     request_return();
     assert!(wait_in_launcher(&mut Renderer(false)));
+    let identity = "horizon-resources.json";
+    let legacy = r#"{"minecraft":"26.3","data_version":5023,"schema":7,"nclr_table_schema":2}"#;
+    let modern = r#"{"minecraft":"26.4.1","data_version":5141,"schema":7,"nclr_table_schema":2}"#;
+    for wrong in [legacy, "{}", r#"{"minecraft":"26.4.1","data_version":5141,"schema":7}"#] {
+        std::fs::write(identity, wrong).unwrap();
+        assert!(!submit() && parked() && restart_inputs().is_none());
+        assert_eq!(STAGES.load(Ordering::Relaxed), 0);
+    }
+    std::fs::write(identity, modern).unwrap();
     MODS.store(1, Ordering::Release);
     assert!(!submit() && parked() && restart_inputs().is_none());
     assert_eq!(STAGES.load(Ordering::Relaxed), 0);
@@ -130,9 +160,21 @@ fn main() {
     assert_eq!(CALLBACK.load(Ordering::Acquire), 779);
     assert_eq!(__private::registered(), 779);
     assert_eq!(__private::package(), 1779);
+    request_return();
+    assert!(wait_in_launcher(&mut Renderer(false)));
+    TARGET.store(777, Ordering::Release);
+    let stages = STAGES.load(Ordering::Relaxed);
+    assert!(!submit() && parked());
+    assert_eq!(STAGES.load(Ordering::Relaxed), stages);
+    std::fs::write(identity, legacy).unwrap();
+    assert!(submit());
+    assert!(!wait_in_launcher(&mut Renderer(true)));
+    assert!(playing());
+    assert_eq!(ACTIVE.load(Ordering::Acquire), 777);
+    assert_eq!(CALLBACK.load(Ordering::Acquire), 777);
+    assert_eq!(__private::registered(), 777);
+    assert_eq!(__private::package(), 1777);
 }
-""")
-    exe = path.with_suffix(".exe")
-    subprocess.run(["rustc","--edition=2024",str(path),"-o",str(exe)],check=True)
-    subprocess.run([str(exe)], check=True)
-print("PASS dormant restart, duplicate refusal, inventory contention, failed renderer rollback and retry")
+""", encoding="utf8")
+    subprocess.run(["cargo","run","--offline","--quiet"], cwd=tmp, check=True)
+print("PASS resource isolation, 777 -> 779 -> 777, duplicate refusal, inventory contention, renderer rollback and retry")

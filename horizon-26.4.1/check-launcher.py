@@ -11,6 +11,19 @@ community = (ios / 'NCLRModCommunity.m').read_text(encoding='utf8')
 prefix = r'((?:horizon_ios_|nclr_community_|nclr_direct_)\w+)'
 required = set(re.findall(r'^            "' + prefix + r'",$', source, re.M))
 wrapped = set(re.findall(r'^#define ' + prefix + r' ', source + '\n' + community, re.M))
+# Resource work outlives UI selection. Both functions must be captured
+# together, including their linked-host fallbacks, before the job starts.
+pinned = {'horizon_ios_assemble_from_jar': 'assemble', 'horizon_ios_free_string': 'releaseMessage'}
+start = source.index('void *engine = scope ?: NCLRSharedHost();')
+job = source[start:source.index('\n}', start)]
+capture, work = job.split('self.preparing = YES;', 1)
+for name, alias in pinned.items():
+    typ = f'__typeof__(&{name})'
+    binding = f'{typ} {alias} = engine ? ({typ})dlsym(engine, "{name}") : &{name};'
+    if (binding not in ' '.join(capture.split()) or 'if (!assemble || !releaseMessage)' not in capture
+            or work.count(alias + '(') != 1 or name in wrapped):
+        raise SystemExit('Wrong pinned resource dispatch: ' + name)
+wrapped.update(pinned)
 if required != wrapped or len(required) != 51:
     raise SystemExit(f'Engine symbol mismatch: {required ^ wrapped}, count={len(required)}')
 for version, protocol in [('26.3', 777), ('26.4.1', 779)]:
@@ -31,7 +44,7 @@ for method in re.findall(r'^\+ \([^)]+\)([^;]+);', header, re.M):
 if selectors != declared or len(selectors) != 8:
     raise SystemExit(f'Version pack bridge mismatch: {selectors ^ declared}')
 # Conflicting dispatch macros can silently bind a callback to another entry.
-for name in required:
+for name in required - pinned.keys():
     macros = re.findall(r'^#define ' + name + r' (.+)$', source + '\n' + community, re.M)
     if len(macros) != 1 or f'Symbol("{name}",' not in macros[0] or '&' + name not in macros[0]:
         raise SystemExit('Wrong dispatch mapping: ' + name)

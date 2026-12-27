@@ -28,11 +28,11 @@ pub(crate) mod session_tables {
     }
 
     fn callback_only(mods: &[super::ModEntry]) -> bool {
-        use crate::HookId::{ClientTickPost, ClientTickPre, HudStatusLayout, ToastAdd, PlaySound, GuiRenderPost, ItemTooltip};
+        use crate::HookId::{ClientTickPost, ClientTickPre, HudStatusLayout, ToastAdd, PlaySound, GuiRenderPost, ItemTooltip, CameraPose, CameraRoll, RenderGuiPre, RenderGuiPost};
         mods.iter().all(|entry| {
             let hooks = entry.hooks.subscribed();
             entry.wasm && !hooks.is_empty() && hooks.iter().all(|hook|
-                matches!(hook, Some(ClientTickPost | ClientTickPre | HudStatusLayout | ToastAdd | PlaySound | GuiRenderPost | ItemTooltip)))
+                matches!(hook, Some(ClientTickPost | ClientTickPre | HudStatusLayout | ToastAdd | PlaySound | GuiRenderPost | ItemTooltip | CameraPose | CameraRoll | RenderGuiPre | RenderGuiPost)))
         })
     }
 
