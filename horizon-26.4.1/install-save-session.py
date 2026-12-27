@@ -3,6 +3,32 @@ from pathlib import Path
 import shutil
 
 
+def pin_single_target(path):
+    """Pin the same target through depth validation, schema lookup and upgrade."""
+    src = path.read_text(encoding="utf8")
+    def patch(old, new, count=1):
+        nonlocal src
+        if src.count(new) == count:
+            return
+        if src.count(old) != count:
+            raise ValueError("review single-value save upgrade: " + old)
+        src = src.replace(old, new)
+
+    patch("let tag = checked(data_version, tag)?;",
+          "let target = crate::save_session::version();\n    let tag = checked(data_version, tag, target)?;", 4)
+    patch("fn checked(data_version: i32, tag: Compound)",
+          "fn checked(data_version: i32, tag: Compound, target: i32)")
+    patch("fn upgraded(root: Ty, tag: Compound, data_version: i32)",
+          "fn upgraded(root: Ty, tag: Compound, data_version: i32, target: i32)")
+    for kind in ("BlockEntity", "BlockState", "EntityTree", "ItemStack"):
+        patch(f"upgraded(Ty::{kind}, tag, data_version)",
+              f"upgraded(Ty::{kind}, tag, data_version, target)")
+    for prefix in ("data_version > ", "data_version == ", "update(root, &mut value, data_version, "):
+        prior = "crate::save_session::version()" if prefix + "crate::save_session::version()" in src else "CURRENT"
+        patch(prefix + prior, prefix + "target")
+    path.write_bytes(src.encode())
+
+
 def install(root):
     world = root / "crates/horizon-world/src"
     client = root / "crates/horizon-client/src"
@@ -516,9 +542,7 @@ fn baby_transform(baby:""")
     fix = world / "datafix/mod.rs"
     change(fix, ", CURRENT);", ", crate::save_session::version());", 7)
     single = world / "datafix/single.rs"
-    change(single, "data_version > CURRENT", "data_version > crate::save_session::version()")
-    change(single, "data_version == CURRENT", "data_version == crate::save_session::version()")
-    change(single, "data_version, CURRENT);", "data_version, crate::save_session::version());")
+    pin_single_target(single)
     change(single, "({CURRENT})\"", "({})\", crate::save_session::version()")
     change(single, "use super::{CURRENT, Ty, key, schema, update};",
            "#[cfg(test)]\nuse super::CURRENT;\nuse super::{Ty, key, schema, update};")

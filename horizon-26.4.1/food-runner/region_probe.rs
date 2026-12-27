@@ -180,6 +180,19 @@ pub fn check(protocol: i32, dir: &Path) {
     ).unwrap().0 else { unreachable!() };
     assert_eq!(upgrade_item_stack(target + 1, stack.clone()), Err(UpgradeError::FutureVersion(target + 1)));
     assert_eq!(upgrade_item_stack(target, stack.clone()), Ok(stack.clone()));
+    use horizon_world::datafix::{upgrade_entity, upgrade_block_state, upgrade_block_entity};
+    for fix in [upgrade_item_stack, upgrade_entity, upgrade_block_state, upgrade_block_entity] {
+        crate::FIX_TARGET.with(|v| v.set(Some(target)));
+        let _ = fix(target, stack.clone()).unwrap();
+        crate::FIX_TARGET.with(|v| v.set(None));
+        assert_eq!(crate::FIX_READS.with(|r| r.replace(0)), 1);
+    }
+    crate::FIX_TARGET.with(|v| v.set(Some(target)));
+    let pinned = upgrade_item_stack(5022, stack.clone()).unwrap();
+    crate::FIX_TARGET.with(|v| v.set(None));
+    assert_eq!(crate::FIX_READS.with(|r| r.replace(0)), 1);
+    assert_eq!(pinned, upgrade_item_stack(5022, stack.clone()).unwrap());
+    println!("PASS pinned NBT upgrade target {protocol}");
     let result = Tag::Compound(upgrade_item_stack(5022, stack).unwrap());
     let components = result.get("components").unwrap();
     assert_eq!(components.get("mod:opaque"), Some(&Tag::Int(42)));

@@ -78,9 +78,27 @@ mod probe;
 #[path = "../shared-core/launch_environment.rs"]
 mod launch_environment;
 
+#[cfg(feature = "wire")]
+thread_local! {
+    static FIX_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static FIX_TARGET: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(feature = "wire")]
+fn resolve_save_target(native: i32) -> i32 {
+    // Simulate a pack switch immediately after a single-value upgrade starts.
+    FIX_TARGET.with(|value| match value.get() {
+        None => baseline_rules::save_target(native),
+        Some(first) => {
+            let count = FIX_READS.with(|r| r.replace(r.get() + 1));
+            if count == 0 { first } else if first == 5023 { 5141 } else { 5023 }
+        }
+    })
+}
+
 fn main() {
     #[cfg(feature = "wire")]
-    horizon_world::save_session::bind(baseline_rules::save_target);
+    horizon_world::save_session::bind(resolve_save_target);
     #[cfg(feature = "wire")]
     horizon_world::save_session::bind_fluid_ticks(baseline_rules::fluid_ticks);
     if let Some(plan) = std::env::var_os("NCLR_VERIFIED_CONTRACTS") {
