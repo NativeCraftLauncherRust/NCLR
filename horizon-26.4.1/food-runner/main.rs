@@ -146,6 +146,20 @@ fn main() {
                 }
             }
             #[cfg(feature = "wire")]
+            if std::env::var_os("NCLR_TEST_TIMERS").is_some() {
+                use baseline_rules::weather_timers as tick;
+                for n in [1, 2, 3600, 180000, i32::MAX] {
+                    for active in [false, true] {
+                        assert_eq!(tick(0, n, active, 1, !active),
+                            Some(((n - 1, active ^ (n == 1)), (0, active))));
+                    }
+                }
+                assert_eq!(tick(1, 5, true, 4, false), None);
+                assert_eq!(tick(0, 0, true, 4, false), None);
+                assert_eq!(tick(0, 1, true, -1, false), None);
+                println!("PASS weather timers {version}");
+            }
+            #[cfg(feature = "wire")]
             if std::env::var_os("NCLR_TEST_INTERVAL").is_some() {
                 use std::time::Duration as D;
                 let smooth = renderer_pacing::smooth_interval;

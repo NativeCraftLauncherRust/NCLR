@@ -214,6 +214,26 @@ pub fn level_flags(running: bool, still: bool) -> Option<(bool, bool)> {
     Some((!running && bits as u8 & 1 != 0, bits as u8 & 2 != 0))
 }
 
+// Leave forced clear and random reseeding ticks entirely native so the
+// world's random stream is consumed exactly once, in its original order.
+pub fn weather_timers(clear: i32, rain: i32, raining: bool, thunder: i32, thundering: bool)
+    -> Option<((i32, bool), (i32, bool))>
+{
+    if clear > 0 || rain <= 0 || thunder <= 0 { return None; }
+    let slot = ACTIVE.read().ok()?;
+    let call = slot.as_ref()?.4.as_ref()?;
+    let tick = |ticks: i32, active: bool, channel: f64| {
+        let value = call([ticks.into(), active as u8 as f64, channel, 1., 3.])?;
+        let remaining = value.abs() - 2.;
+        if remaining.fract() != 0. || !(0.0..f64::from(ticks)).contains(&remaining) {
+            return None;
+        }
+        Some((remaining as i32, value < 0.))
+    };
+    let storm = tick(thunder, thundering, 1.)?;
+    Some((tick(rain, raining, 0.)?, storm))
+}
+
 // Both samples use the same admitted guest and the same input tick. The
 // caller commits neither channel if a trap or invalid result occurs.
 pub fn weather_levels(rain: f32, raining: bool, thunder: f32, thundering: bool) -> Option<(f32, f32)> {

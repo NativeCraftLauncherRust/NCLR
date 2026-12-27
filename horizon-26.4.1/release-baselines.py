@@ -53,6 +53,14 @@ def clock_program(weather=False):
         step = (bytes([0, 32,0,0xb6]) + f32(0.01) + f32(-0.01)
                 + bytes([32,1,0xaa,0x1b,0x92]) + f32(0) + bytes([0x97])
                 + f32(1) + bytes([0x96,0xbb,11]))
+        # Slot 3 = 1: positive timer tick. Magnitude is remaining + 2
+        # (legacy level results never exceed 1), sign is the new active flag.
+        timer = bytes([
+            32,0,0xaa,65,1,0x6a,0xb8,  # ticks + 1, unsigned for i32::MAX
+            34,0,0x9a,32,0,           # negative and positive encodings
+            32,1,0xaa,32,0,0xab,65,2,0x46,0x73,0x1b,
+        ])
+        step = bytes([0,32,3,0xaa,4,0x7c]) + timer + bytes([5]) + step[1:] + bytes([11])
         hooks.append((b"weather_step", step))
     count = len(hooks)
     return (bytes.fromhex("0061736d01000000") + section(1, bytes([96,5]+[124]*5+[1,124]))

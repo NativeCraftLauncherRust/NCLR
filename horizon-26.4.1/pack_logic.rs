@@ -73,7 +73,10 @@ impl Logic {
             return Err("weather requires level flags".into());
         }
         Ok((Box::new(move |mut args| {
-            if args[4] == 2. {
+            if args[4] == 3. {
+                args[4] = 0.;
+                module.checked("weather_step", args, -2147483648., 2147483648.)
+            } else if args[4] == 2. {
                 args[4] = 0.;
                 module.checked("weather_step", args, 0., 1.)
             } else if args[4] == 1. {

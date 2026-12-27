@@ -502,6 +502,25 @@ def install_autosave(client):
 def install_weather(client):
     path = client / "game/world/levels.rs"
     src = path.read_text(encoding="utf8")
+    native = "                self.world.weather.tick_timers(&mut self.world.random);"
+    timers = """                let w = &mut self.world.weather;
+                if let Some(((rain, raining), (thunder, thundering))) =
+                    horizon_client::hunger::baseline_rules::weather_timers(
+                        w.clear_time, w.rain_time, w.raining, w.thunder_time, w.thundering,
+                    )
+                {
+                    w.rain_time = rain;
+                    w.raining = raining;
+                    w.thunder_time = thunder;
+                    w.thundering = thundering;
+                } else {
+                    w.tick_timers(&mut self.world.random);
+                }"""
+    if timers not in src:
+        if src.count(native) != 1:
+            raise ValueError("review local weather timers")
+        src = src.replace(native, timers)
+        path.write_bytes(src.encode())
     old = "            self.world.weather.tick_levels();"
     new = """            let weather = &mut self.world.weather;
             if let Some((rain, thunder)) = horizon_client::hunger::baseline_rules::weather_levels(
