@@ -1,0 +1,62 @@
+name: NCLR 26.4.1 Single Core IPA
+
+on:
+  push:
+    branches: [codex/minecraft-26.4]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup Rust toolchains
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.0
+          targets: aarch64-apple-ios, wasm32-unknown-unknown
+      - name: Prepare Horizon 8a310de7 (Minecraft 26.4.1)
+        env:
+          HORIZON_DIR: ${{ runner.temp }}/horizon
+        run: |
+          set -euo pipefail
+          echo "HORIZON_DIR=$HORIZON_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          git init "$HORIZON_DIR"
+          git -C "$HORIZON_DIR" fetch --depth=1 https://github.com/horizon-rust/horizon.git 8a310de7e5c4bf08ed2840957fccd520fd7d92cb
+          git -C "$HORIZON_DIR" checkout --detach FETCH_HEAD
+          python3 horizon-26.4.1/prepare.py "$PWD" "$HORIZON_DIR"
+      - name: Compile arm64 iOS engine
+        run: |
+          set -euxo pipefail
+          cd "$HORIZON_DIR"
+          IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo +1.100.0 build --target-dir target --profile fast --target aarch64-apple-ios -p horizon-ios
+      - name: Build unsigned NCLR 26.4.1 single-core IPA
+        run: |
+          set -euxo pipefail
+          export PROFILE=fast
+          export NCLR_SINGLE_CORE=1
+          export CARGO_TARGET_DIR="$HORIZON_DIR/target"
+          export IPA_NAME="NCLR-26.4.1-dev-unsigned.ipa"
+          export DIST_DIR="$PWD/dist-2641"
+          export BUILD_DIR="$RUNNER_TEMP/build-nclr-2641"
+          export BUILD_NUMBER="$(TZ=Asia/Shanghai date +%Y%m%d%H%M)"
+          bash scripts/build-launcher.sh
+          unzip -l "$DIST_DIR/$IPA_NAME" | head -30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NCLR-26.4.1-single-core-unsigned
+          path: |
+            dist-2641/*.ipa
+            dist-2641/*.manifest.json
+          retention-days: 7
+          if-no-files-found: error
