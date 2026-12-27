@@ -348,6 +348,7 @@ def logic_abi(data, hooks, *, food=False):
     order = [1, 3, 4, 5, 7, 10] if food else [1, 3, 7, 10]
     types, funcs, exports = [], [], set()
     seen_batch = False
+    seen_raw = False
     seen_interval = False
     seen_limit = False
     seen_streak = False
@@ -365,6 +366,9 @@ def logic_abi(data, hooks, *, food=False):
             elif hooks == ["frame_trend"]:
                 name = take(uint())
                 require(stream.tell() <= end, "custom section bounds")
+                if name == b"nclr.raw_interval.v1":
+                    require(not seen_raw and stream.tell() == end, "raw interval section")
+                    seen_raw = True
                 if name == b"nclr.interval.v1":
                     require(not seen_interval and stream.tell() == end, "frame interval section")
                     seen_interval = True

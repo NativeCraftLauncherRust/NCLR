@@ -131,6 +131,14 @@ fn main() {
             assert_eq!(std::fs::read(&path).unwrap(), raw);
             install(protocol, &path).unwrap();
             assert_eq!(baseline_rules::batch_ack(64., 16., true, 5), None);
+            #[cfg(feature = "wire")]
+            {
+                use std::time::Duration as D;
+                let prev = D::from_millis(16);
+                let stall = D::from_millis(200);
+                assert_eq!(pack_pacing::raw_interval(prev, stall), None);
+                assert_eq!(renderer_pacing::smooth_interval(prev, stall), prev);
+            }
             let (_, normal, _) = baseline_rules::ingress_budget().unwrap();
             assert_eq!(baseline_rules::ingress_turn(std::time::Duration::ZERO, 1, true).unwrap().1, normal);
             baseline_rules::clear();
@@ -211,10 +219,25 @@ fn main() {
                 let old = D::from_millis(16);
                 let sample = D::from_millis(20);
                 assert_eq!(pack_pacing::interval(old, sample), Some(D::from_micros(16800)));
-                assert_eq!(smooth(old, sample), D::from_micros(16800));
-                assert_eq!(smooth(old, D::ZERO), D::from_micros(14400));
-                assert_eq!(smooth(old, D::from_millis(99)), D::from_micros(19200));
-                assert_eq!(smooth(old, D::from_millis(101)), old);
+                for ns in [8_333_333, 16_000_000, 16_666_667, 33_333_333, 99_999_999] {
+                    let prev = D::from_nanos(ns);
+                    for dt in [0, 1, 20_000_000, 99_000_000, 100_000_000, 100_000_001,
+                               249_999_999, 250_000_000, 251_000_000, 10_000_000_000] {
+                        let sample = D::from_nanos(dt);
+                        let actual = smooth(prev, sample);
+                        if version == "26.3" {
+                            let expected = prev.mul_f32(0.9) + sample.min(D::from_millis(250)).mul_f32(0.1);
+                            assert_eq!(pack_pacing::raw_interval(prev, sample), Some(expected));
+                            assert_eq!(actual, expected);
+                        } else {
+                            assert_eq!(pack_pacing::raw_interval(prev, sample), None);
+                            let expected = if sample > D::from_millis(100) { prev } else {
+                                prev.mul_f32(0.8) + sample.clamp(prev / 2, prev * 2).mul_f32(0.2)
+                            };
+                            assert_eq!(actual, expected);
+                        }
+                    }
+                }
                 assert_eq!(renderer_pacing::real_limit(120, Some(0.5)), 80);
                 println!("PASS {version} packaged interval and prepared renderer pacing");
             }

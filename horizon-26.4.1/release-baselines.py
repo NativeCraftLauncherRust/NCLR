@@ -107,7 +107,7 @@ def ingress_program(batch_version=None):
             + section(10, vec(code)))
 
 
-def pacing_program(streaks=(30, 180, 120), frame_limit=False, smoothing=False):
+def pacing_program(streaks=(30, 180, 120), frame_limit=False, smoothing=False, legacy_interval=False):
     """Streaks are reduce, improve, native. None reproduces the original module."""
     if streaks is not None and (len(streaks) != 3 or
             any(type(n) is not int or not 5 <= n <= 240 for n in streaks)):
@@ -142,18 +142,25 @@ def pacing_program(streaks=(30, 180, 120), frame_limit=False, smoothing=False):
         # f32.floor(hz / (1 + normalized intermediate-frame share))
         limit = f32(1) + bytes([0x43,0,0,128,63]) + f32(2) + bytes([0x92,0x95,0x8e,0xbb])
         body = choose(flag(4),limit,body)
+    # Promote the exact f32 weights before multiplying integer nanoseconds.
+    # Rust Duration rounds each product separately, ties to even.
+    def weighted(index, weight, cap=False):
+        term = bytes([0x20,index])
+        if cap:
+            term += bytes([0x44]) + struct.pack("<d", 250e6) + bytes([0xa4])
+        return term + bytes([0x43]) + struct.pack("<f", weight) + bytes([0xbb,0xa2,0x9e])
     if smoothing:
-        # Opcode 8 takes the previous interval and bounded sample in nanoseconds.
-        # Round each weighted duration before adding, as Duration::mul_f32 does.
-        def weighted(index, weight):
-            return bytes([0x20,index,0x44]) + struct.pack("<d", weight) + bytes([0xa2,0x9e])
         body = choose(flag(8), weighted(1,0.8) + weighted(2,0.2) + bytes([0xa0]), body)
+    if legacy_interval:
+        # Opcode 16 sees raw time before the modern stall filter.
+        body = choose(flag(16), weighted(1,.9) + weighted(2,.1,True) + bytes([0xa0]), body)
     code = bytes([0]) + body + bytes([11])
     return (bytes.fromhex("0061736d01000000") + section(1, bytes([96,5]+[124]*5+[1,124]))
             + section(3, bytes([0])) + section(7, vec(b"frame_trend")+bytes(2))
             + section(10, vec(code))
             + (b"\0" + vec(vec(b"nclr.limit.v1")) if frame_limit else b"")
             + (b"\0" + vec(vec(b"nclr.interval.v1")) if smoothing else b"")
+            + (b"\0" + vec(vec(b"nclr.raw_interval.v1")) if legacy_interval else b"")
             + (b"" if streaks is None else b"\0" + vec(vec(b"nclr.streak.v1") + bytes(streaks))))
 
 
@@ -187,7 +194,7 @@ def package(core, *, frame_limit=False, smoothing=False, fluid_ticks=None, known
                 raise ValueError("missing ingress limits")
             entries.append(("ingress.wasm", ingress_wasm))
         if pacing:
-            entries.append(("pacing.wasm", pacing_program(streaks, frame_limit, smoothing)))
+            entries.append(("pacing.wasm", pacing_program(streaks, frame_limit, smoothing, smoothing and core == "26.3")))
         if weather and not clock:
             raise ValueError("weather requires clock")
         if clock:

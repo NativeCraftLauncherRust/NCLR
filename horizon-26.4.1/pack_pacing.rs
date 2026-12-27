@@ -10,6 +10,21 @@ pub fn replace(policy: Option<Policy>) {
     *POLICY.write().unwrap_or_else(|e| e.into_inner()) = policy;
 }
 
+pub fn raw_interval(previous: std::time::Duration, sample: std::time::Duration) -> Option<std::time::Duration> {
+    let a = previous.as_nanos();
+    if a == 0 || a > 250_000_064 { return None; }
+    let b = sample.as_nanos().min(u32::MAX as u128);
+    let slot = POLICY.try_read().ok()?;
+    let (call, _) = slot.as_ref()?;
+    let n = call([16., a as f64, b as f64, 0., 0.])?;
+    // Allow f32 rounding near either endpoint, never an unbounded presenter delay.
+    let capped = b.min(250_000_000);
+    let low = a.min(capped).saturating_sub(64).max(1);
+    let high = (a.max(capped) + 64).min(250_000_064);
+    (n.fract() == 0. && (low as f64..=high as f64).contains(&n))
+        .then(|| std::time::Duration::from_nanos(n as u64))
+}
+
 pub fn interval(previous: std::time::Duration, sample: std::time::Duration) -> Option<std::time::Duration> {
     let (a, b) = (previous.as_nanos(), sample.as_nanos());
     if a == 0 || b == 0 || a.max(b) > 100_000_000 { return None; }

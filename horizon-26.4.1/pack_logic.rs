@@ -14,10 +14,15 @@ impl Logic {
     pub fn pacing(bytes: &[u8]) -> Result<(Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, [u8; 3]), String> {
         // Optional custom section keeps old hosts able to run the same trend export.
         let mut streaks = None;
+        let mut raw = false;
         let mut interval = false;
         let mut limit = false;
         for part in Parser::new(0).parse_all(bytes) {
             let Payload::CustomSection(s) = part.map_err(|e| e.to_string())? else { continue };
+            if s.name() == "nclr.raw_interval.v1" {
+                if raw || !s.data().is_empty() { return Err("invalid raw interval policy".into()); }
+                raw = true;
+            }
             if s.name() == "nclr.interval.v1" {
                 if interval || !s.data().is_empty() { return Err("invalid frame interval policy".into()); }
                 interval = true;
@@ -36,6 +41,10 @@ impl Logic {
         }
         let module = Self::load(bytes, &["frame_trend".into()])?;
         Ok((Box::new(move |args: [f64; 5]| {
+            if args[0] == 16. {
+                if !raw { return None; }
+                return module.checked("frame_trend", args, 0., 250_000_064.);
+            }
             if args[0] == 8. {
                 if !interval { return None; }
                 return module.checked("frame_trend", args, 1., 100_000_000.);

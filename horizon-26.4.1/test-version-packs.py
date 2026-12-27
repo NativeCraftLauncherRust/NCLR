@@ -299,6 +299,18 @@ for bad in (interval + interval_marker, original + b"\x00\x12\x10nclr.interval.v
     else:
         raise AssertionError("invalid frame interval marker accepted")
 
+raw_marker = bytes([0,21,20]) + b"nclr.raw_interval.v1"
+raw_interval = pacing(smoothing=True, legacy_interval=True)
+assert raw_interval.count(raw_marker) == 1
+api["logic_abi"](raw_interval, ["frame_trend"])
+for bad in (raw_interval + raw_marker, original + bytes([0,22,20]) + b"nclr.raw_interval.v1!"):
+    try:
+        api["logic_abi"](bad, ["frame_trend"])
+    except ValueError as error:
+        assert "raw interval section" in str(error)
+    else:
+        raise AssertionError("invalid raw interval marker accepted")
+
 limit_marker = b"\x00\x0e\x0dnclr.limit.v1"
 limited = pacing(frame_limit=True)
 assert limited.count(limit_marker) == 1

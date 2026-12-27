@@ -21,6 +21,13 @@ def render_adapter(body):
         raise ValueError("unexpected real frame limit")
     body = body.replace(original, b"""    crate::pack_pacing::real_limit(hz, ratio)
         .unwrap_or_else(|| (hz as f32 / (1.0 + ratio)).floor() as u32)""")
+    guard = b"    if sample > Duration::from_millis(100) {"
+    if body.count(guard) != 1:
+        raise ValueError("unexpected frame stall guard")
+    body = body.replace(guard, b"""    if let Some(dt) = crate::pack_pacing::raw_interval(previous, sample) {
+        return dt;
+    }
+""" + guard)
     smooth = b"    previous.mul_f32(0.8) + sample.mul_f32(0.2)"
     if body.count(smooth) != 1:
         raise ValueError("unexpected frame interval smoother")
@@ -90,7 +97,7 @@ def install(root, core="26.4.1"):
         if shared.exists() and shared.read_bytes().replace(b'\r\n', b'\n') != body and not (
                 row["area"] in ("world_tick", "render_pacing") and current == wrapper and (
                     shared.read_bytes().replace(b'\r\n', b'\n') == data or
-                    hashlib.sha256(shared.read_bytes().replace(b'\r\n', b'\n')).hexdigest() in (expected.get("previous_sha256"), expected.get("prior_limit_sha256")))):
+                    hashlib.sha256(shared.read_bytes().replace(b'\r\n', b'\n')).hexdigest() in (expected.get("previous_sha256"), expected.get("prior_limit_sha256"), expected.get("prior_interval_sha256")))):
             raise ValueError('conflicting shared implementation: ' + str(shared))
         plan.append((target, shared, wrapper, body))
     for target, shared, wrapper, data in plan:
