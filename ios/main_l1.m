@@ -8876,7 +8876,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                 if (library == NCLRStore.shared && library.selected == selectedRuntime &&
                     [library.packTrialID isEqual:selectedRuntime.storageID]) {
                     // Only roll back to the instance actually parked by this host.
-                    if (resumeResult != 7 && [library.packPreviousID isEqual:NCLRRunningIDs[source]]) {
+                    if (resumeResult != 7 && resumeResult != 8 && [library.packPreviousID isEqual:NCLRRunningIDs[source]]) {
                         restored = [library rollbackPack];
                     }
                     if (restored) {
@@ -8886,6 +8886,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                         library.packTrialID = nil;
                         [library save];
                     }
+                }
+                if (resumeResult == 8) {
+                    [self showLaunchError:@"游戏未及时接收切换请求，原会话已保留。请在前台重试。"];
+                    return;
                 }
                 if (resumeResult == 7) {
                     [self showLaunchError:@"当前或目标实例的模组不支持热切换，或模组配置有误。请检查模组后重新打开 NCLR。"];
@@ -8911,6 +8915,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                 NCLRPendingEngineLaunch = NO;
                 if (state < 0) {
                     if (state == -7) resumeResult = 7;
+                    if (state == -8) resumeResult = 8;
                     parked.display.paused = YES;
                     parked.frameworkSlot = source;
                     NCLRPauseGameServices();

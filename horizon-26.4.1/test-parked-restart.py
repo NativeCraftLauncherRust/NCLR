@@ -67,13 +67,19 @@ fn stage_mobile_callbacks(_: &Startup, packages: &[i32]) -> Option<Box<dyn FnOnc
 static MODS: AtomicI32 = AtomicI32::new(0);
 fn mobile_session_can_resume(_: &std::path::Path) -> bool { MODS.load(Ordering::Acquire) == 0 }
 static STAGES: AtomicI32 = AtomicI32::new(0);
+static DROPS: AtomicI32 = AtomicI32::new(0);
 struct ParkedPack(i32);
+impl Drop for ParkedPack {
+    fn drop(&mut self) {
+        if self.0 != 0 { DROPS.fetch_add(1, Ordering::Relaxed); }
+    }
+}
 impl ParkedPack {
     fn stage(_: *const c_char, wire: i32, contract: &[u8]) -> Result<Self, ()> {
         STAGES.fetch_add(1, Ordering::Relaxed);
         if wire == TARGET.load(Ordering::Acquire) && contract == b"valid" { Ok(Self(wire)) } else { Err(()) }
     }
-    fn commit(self) { ACTIVE.store(self.0, Ordering::Release); }
+    fn commit(mut self) { ACTIVE.store(self.0, Ordering::Release); self.0 = 0; }
 }
 use ios_launcher::*;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -83,6 +89,8 @@ impl Host for Renderer {
     fn park(&mut self) -> bool { true }
     fn wake(&mut self) -> bool {
         let (wire, root, commit) = restart_inputs().unwrap();
+        // A slow renderer already owns the request. No queue timeout applies.
+        assert_eq!(poll_restart(std::time::Instant::now() + std::time::Duration::from_secs(60)), 0);
         assert_eq!(root, std::env::current_dir().unwrap());
         assert_eq!(wire, TARGET.load(Ordering::Acquire));
         assert!(restart_inputs().is_none());
@@ -125,6 +133,19 @@ fn main() {
     assert!(!submit() && parked() && restart_inputs().is_none());
     assert_eq!(STAGES.load(Ordering::Relaxed), 0);
     MODS.store(0, Ordering::Release);
+    assert!(submit());
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let count = DROPS.load(Ordering::Relaxed);
+    assert_eq!(std::thread::spawn(move || poll_restart(later)).join().unwrap(), 0);
+    assert_eq!(nclr_run_baseline_264_resume_status(), 0);
+    assert_eq!(poll_restart(later), -8);
+    assert_eq!(poll_restart(later), -1);
+    assert_eq!(DROPS.load(Ordering::Relaxed), count + 1);
+    assert!(parked() && restart_inputs().is_none());
+    assert!(wait_in_launcher(&mut Renderer(true)));
+    assert_eq!(ACTIVE.load(Ordering::Acquire), 777);
+    assert_eq!(CALLBACK.load(Ordering::Acquire), 777);
+    assert_eq!(__private::registered(), 777);
     assert!(submit());
     // Guest initializes after the initial filesystem check and requests a persistent hook.
     MODS.store(2, Ordering::Release);
@@ -177,4 +198,4 @@ fn main() {
 }
 """, encoding="utf8")
     subprocess.run(["cargo","run","--offline","--quiet"], cwd=tmp, check=True)
-print("PASS resource isolation, 777 -> 779 -> 777, duplicate refusal, inventory contention, renderer rollback and retry")
+print("PASS resource isolation, 777 -> 779 -> 777, queued timeout, late wake, duplicate refusal, inventory contention, renderer rollback and retry")
