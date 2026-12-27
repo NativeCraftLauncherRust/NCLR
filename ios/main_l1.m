@@ -1533,7 +1533,8 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link);
 @property(nonatomic, copy) NSData *gameIdentity;
 @property(nonatomic, copy) dispatch_block_t didReturn;
 @property(nonatomic, strong) NCLRGameLoading *loading;
-@property(nonatomic, copy) dispatch_block_t packReady;
+@property(nonatomic, copy) BOOL (^packReady)(void);
+@property(nonatomic, assign) CFTimeInterval retryPackAt;
 @property(nonatomic, copy) void (^restartCompletion)(int);
 @property(nonatomic, copy) NSData *restartIdentity;
 @property(nonatomic, assign) BOOL frameworkSlot;
@@ -1554,9 +1555,12 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link);
         finish(state);
         if (state < 0) return;
     }
-    if (self.packReady && horizon_ios_boot_stage(0) >= 11 && (horizon_ios_menu_tasks(0) & (1u << 9))) {
-        self.packReady();
-        self.packReady = nil;
+    // Stage 11 also releases the loading overlay on failure. Only a title
+    // frame drawn by this session proves that the trial reached the menu.
+    if (self.packReady && link.timestamp >= self.retryPackAt &&
+        horizon_ios_boot_stage(0) >= 11 && (horizon_ios_menu_tasks(0) & (1u << 9))) {
+        if (self.packReady()) self.packReady = nil;
+        else self.retryPackAt = link.timestamp + 2.0;
     }
     if (self.loading) {
         [self.loading refresh];
@@ -5459,7 +5463,7 @@ static uint32_t NCLRPackABIForSelection(BOOL javaNativeServer);
 @property(nonatomic, copy) NSString *packTrialID;
 @property(nonatomic, copy) NSString *packReadyID;
 - (BOOL)rollbackPack;
-- (void)confirmPack:(NSString *)storageID;
+- (BOOL)confirmPack:(NSString *)storageID;
 - (BOOL)persistInstances;
 @property (nonatomic, strong) NSMutableSet<NSString *> *importedProfiles;
 @property (nonatomic, strong) NSMutableArray<NCLRVersion *> *versions;
@@ -6035,12 +6039,17 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
 }
 #endif
 
-- (void)confirmPack:(NSString *)storageID {
+- (BOOL)confirmPack:(NSString *)storageID {
+    // A stale callback has no work left. Only a failed write needs a retry.
     if (!storageID.length || ![storageID isEqual:self.packTrialID] ||
-        ![self.selected.storageID isEqual:storageID]) return;
+        ![self.selected.storageID isEqual:storageID]) return YES;
+    NSString *previous = self.packReadyID;
     self.packReadyID = storageID;
     self.packTrialID = nil;
-    [self save];
+    if ([self persistInstances]) return YES;
+    self.packReadyID = previous;
+    self.packTrialID = storageID;
+    return NO;
 }
 
 - (BOOL)rollbackPack {
@@ -7986,7 +7995,8 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link) {
     game.hidden = YES;
     nclr_session_detach();
     [NCLRStore.shared captureSharedSettings];
-    if (cadence.packReady) { cadence.packReady(); cadence.packReady = nil; }
+    cadence.packReady = nil;
+    cadence.retryPackAt = 0;
     if (cadence.didReturn) cadence.didReturn();
     NCLRLog(@"game session dropped: footprint=%.1fMB", NCLRLaunchMemoryNow().footprint_mb);
 }
@@ -8076,7 +8086,7 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
     if (loading.runtimePath.length) {
         NCLRStore *library = NCLRStore.shared;
         NSString *started = NCLRRunningInstanceID;
-        cadence.packReady = ^{ [library confirmPack:started]; };
+        cadence.packReady = ^BOOL{ return [library confirmPack:started]; };
     }
     horizon_ios_attach_launcher();
     NCLRStartGameGyro(launcherWindow.windowScene);
@@ -8921,7 +8931,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                 parked.restartIdentity = loading.restartIdentity;
                 parked.didReturn = loading.didReturn;
                 parked.loading = loading;
-                parked.packReady = ^{ [library confirmPack:selectedRuntime.storageID]; };
+                NSString *started = selectedRuntime.storageID;
+                parked.packReady = ^BOOL{ return [library confirmPack:started]; };
                 [files removeItemAtPath:sessionPath error:nil];
             };
             NCLRRevealGame(window, parked);

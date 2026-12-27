@@ -1774,7 +1774,7 @@ index 0000000..86ba5e8
 +    return panel ? panel(id, count, bytes, len) : 0;
 +}
 diff --git a/ios/main_l1.m b/ios/main_l1.m
-index dc6516f..19b2c7f 100644
+index dc6516f..35f074d 100644
 --- a/ios/main_l1.m
 +++ b/ios/main_l1.m
 @@ -67,43 +67,226 @@ static void NCLRInviteAction(uint32_t number, bool share) {
@@ -2151,11 +2151,12 @@ index dc6516f..19b2c7f 100644
  @property(nonatomic, copy) NSData *gameIdentity;
  @property(nonatomic, copy) dispatch_block_t didReturn;
  @property(nonatomic, strong) NCLRLoadingWindow *overlay;
-@@ -1224,11 +1460,18 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link);
+@@ -1224,11 +1460,22 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link);
  @property(nonatomic, copy) NSData *gameIdentity;
  @property(nonatomic, copy) dispatch_block_t didReturn;
  @property(nonatomic, strong) NCLRGameLoading *loading;
-+@property(nonatomic, copy) dispatch_block_t packReady;
++@property(nonatomic, copy) BOOL (^packReady)(void);
++@property(nonatomic, assign) CFTimeInterval retryPackAt;
 +@property(nonatomic, assign) BOOL frameworkSlot;
  - (void)displayTick:(CADisplayLink *)link;
  @end
@@ -2163,14 +2164,17 @@ index dc6516f..19b2c7f 100644
  @implementation NCLRDisplayCadence
  - (void)displayTick:(CADisplayLink *)link {
 +    if (link.paused || link != self.display || self.frameworkSlot != NCLRSlot) return;
-+    if (self.packReady && horizon_ios_boot_stage(0) >= 11 && (horizon_ios_menu_tasks(0) & (1u << 9))) {
-+        self.packReady();
-+        self.packReady = nil;
++    // Stage 11 also releases the loading overlay on failure. Only a title
++    // frame drawn by this session proves that the trial reached the menu.
++    if (self.packReady && link.timestamp >= self.retryPackAt &&
++        horizon_ios_boot_stage(0) >= 11 && (horizon_ios_menu_tasks(0) & (1u << 9))) {
++        if (self.packReady()) self.packReady = nil;
++        else self.retryPackAt = link.timestamp + 2.0;
 +    }
      if (self.loading) {
          [self.loading refresh];
          if (!self.loading.overlay) self.loading = nil;
-@@ -1444,7 +1687,7 @@ static BOOL NCLRVirtualMouseMode = NO;
+@@ -1444,7 +1691,7 @@ static BOOL NCLRVirtualMouseMode = NO;
  /// says `touchHaptics: false`. Read once per game start, like the touch layout.
  static BOOL NCLRTouchHapticsPreference(void) {
      NSData *data = [NSData dataWithContentsOfFile:
@@ -2179,7 +2183,7 @@ index dc6516f..19b2c7f 100644
      id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
      if (![json isKindOfClass:NSDictionary.class]) return YES;
      NSNumber *enabled = json[@"touchHaptics"];
-@@ -3853,14 +4096,20 @@ static BOOL NCLRVirtualMouseActive(void) {
+@@ -3853,14 +4100,20 @@ static BOOL NCLRVirtualMouseActive(void) {
  }
  @end
  
@@ -2203,7 +2207,7 @@ index dc6516f..19b2c7f 100644
  
  static NSInteger NCLRGuestStackMiB(void) {
      NSInteger mib = [NSUserDefaults.standardUserDefaults integerForKey:kNCLRGuestStackKey];
-@@ -3871,9 +4120,29 @@ static NSInteger const kNCLRWasmMemoryStepMib = 256;
+@@ -3871,9 +4124,29 @@ static NSInteger const kNCLRWasmMemoryStepMib = 256;
  static NSInteger const kNCLRWasmMemoryMinimumMib = 256;
  static NSInteger const kNCLRWasmMemoryMaximumMib = 4096;
  
@@ -2235,7 +2239,7 @@ index dc6516f..19b2c7f 100644
      NSInteger value = [[NSUserDefaults standardUserDefaults] integerForKey:kNCLRWasmMemoryMibKey];
      if (value < kNCLRWasmMemoryMinimumMib || value > kNCLRWasmMemoryMaximumMib) {
          return kNCLRWasmMemoryDefaultMib;
-@@ -3885,10 +4154,13 @@ static NSInteger NCLRWasmMemoryMib(void) {
+@@ -3885,10 +4158,13 @@ static NSInteger NCLRWasmMemoryMib(void) {
  /// kept beside the mod switches and key bindings the launcher and the game store there.
  static void NCLRWriteWasmMemoryCap(NSInteger mib) {
      NSString *path = NCLRModSwitchesPath();
@@ -2251,7 +2255,7 @@ index dc6516f..19b2c7f 100644
          [lines addObject:line];
      }
      [lines addObject:[NSString stringWithFormat:@"wasm.memory_cap_mib:%ld", (long)mib]];
-@@ -3947,35 +4219,55 @@ static BOOL NCLRSaveCallBudget(NSInteger ms) {
+@@ -3947,35 +4223,55 @@ static BOOL NCLRSaveCallBudget(NSInteger ms) {
          encoding:NSUTF8StringEncoding error:nil];
  }
  
@@ -2322,7 +2326,7 @@ index dc6516f..19b2c7f 100644
  }
  
  @implementation NCLRVirtualMouse
-@@ -4116,11 +4408,13 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove)
+@@ -4116,11 +4412,13 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove)
  @end
  
  @interface NCLRMod : NSObject
@@ -2336,7 +2340,7 @@ index dc6516f..19b2c7f 100644
  @property (nonatomic, copy) NSString *identifier;
  @end
  
-@@ -4129,8 +4423,8 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove)
+@@ -4129,8 +4427,8 @@ static void NCLRWriteModSwitch(NSString *identifier, BOOL enabled, BOOL remove)
  
  #pragma mark - Keymap
  
@@ -2347,7 +2351,7 @@ index dc6516f..19b2c7f 100644
  
  // Keep transparent keys visible and selectable only on the editing canvas.
  static CGFloat NCLRKeypadEditorAlpha(CGFloat opacity) {
-@@ -4138,7 +4432,7 @@ static CGFloat NCLRKeypadEditorAlpha(CGFloat opacity) {
+@@ -4138,7 +4436,7 @@ static CGFloat NCLRKeypadEditorAlpha(CGFloat opacity) {
  }
  
  static NSString *NCLRKeypadPath(void) {
@@ -2356,7 +2360,7 @@ index dc6516f..19b2c7f 100644
  }
  
  static NSDictionary *NCLRKeypadConfiguration(NSData *data) {
-@@ -4195,11 +4489,11 @@ static CGFloat NCLRInputSensitivity(NSDictionary *json, NSString *key, CGFloat f
+@@ -4195,11 +4493,11 @@ static CGFloat NCLRInputSensitivity(NSDictionary *json, NSString *key, CGFloat f
  }
  
  static NSString *NCLRTouchpadPath(void) {
@@ -2370,7 +2374,7 @@ index dc6516f..19b2c7f 100644
      if (![NSFileManager.defaultManager fileExistsAtPath:NCLRTouchpadPath()]) {
          NSDictionary *legacy = NCLRReadKeypadConfiguration();
          if (NCLRInputFlag(legacy, @"experimentalPixelTouch")) {
-@@ -4211,9 +4505,18 @@ static NCLRTouchpadProfile *NCLRReadTouchpadProfile(void) {
+@@ -4211,9 +4509,18 @@ static NCLRTouchpadProfile *NCLRReadTouchpadProfile(void) {
  }
  
  static NSString *NCLRActiveTouchController(void) {
@@ -2391,7 +2395,7 @@ index dc6516f..19b2c7f 100644
  
      NSDictionary *legacy = NCLRReadKeypadConfiguration();
      BOOL experimental = NCLRInputFlag(legacy, @"experimentalPixelTouch");
-@@ -4226,7 +4529,7 @@ static NSString *NCLRActiveTouchController(void) {
+@@ -4226,7 +4533,7 @@ static NSString *NCLRActiveTouchController(void) {
              return selected;
          }
      }
@@ -2400,7 +2404,7 @@ index dc6516f..19b2c7f 100644
      return selected;
  }
  
-@@ -4330,9 +4633,11 @@ static NSData *NCLRReadMouseCursorPNG(NSURL *url) {
+@@ -4330,9 +4637,11 @@ static NSData *NCLRReadMouseCursorPNG(NSURL *url) {
  
  @implementation NCLRInputPreferences
  + (instancetype)shared {
@@ -2415,7 +2419,7 @@ index dc6516f..19b2c7f 100644
          preferences = [[NCLRInputPreferences alloc] init];
          NSDictionary *stored = [NSUserDefaults.standardUserDefaults dictionaryForKey:NCLRHardwareInputPreference];
          NSDictionary *json = stored ?: NCLRReadKeypadConfiguration();
-@@ -4359,8 +4664,9 @@ static NSData *NCLRReadMouseCursorPNG(NSURL *url) {
+@@ -4359,8 +4668,9 @@ static NSData *NCLRReadMouseCursorPNG(NSURL *url) {
              NCLRFlagFile(@"virtual-mouse.txt");
          [preferences updateMouseMirrors];
          if (!stored) [preferences save];
@@ -2426,7 +2430,7 @@ index dc6516f..19b2c7f 100644
  }
  
  - (void)updateMouseMirrors {
-@@ -4481,13 +4787,16 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
+@@ -4481,13 +4791,16 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
  
  @implementation NCLRKeymap
  + (instancetype)shared {
@@ -2447,7 +2451,7 @@ index dc6516f..19b2c7f 100644
  }
  
  - (NSString *)path {
-@@ -5032,7 +5341,40 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
+@@ -5032,7 +5345,40 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
  
  #pragma mark - Store
  
@@ -2482,13 +2486,13 @@ index dc6516f..19b2c7f 100644
 +@property(nonatomic, copy) NSString *packTrialID;
 +@property(nonatomic, copy) NSString *packReadyID;
 +- (BOOL)rollbackPack;
-+- (void)confirmPack:(NSString *)storageID;
++- (BOOL)confirmPack:(NSString *)storageID;
 +- (BOOL)persistInstances;
 +@property (nonatomic, strong) NSMutableSet<NSString *> *importedProfiles;
  @property (nonatomic, strong) NSMutableArray<NCLRVersion *> *versions;
  @property (nonatomic, strong) NSMutableArray<NCLRMod *> *mods;
  @property (nonatomic, copy) NSString *selectedVersion;
-@@ -5040,25 +5382,46 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
+@@ -5040,25 +5386,46 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
  + (instancetype)shared;
  - (void)save;
  - (NCLRVersion *)selected;
@@ -2544,7 +2548,7 @@ index dc6516f..19b2c7f 100644
  }
  
  - (instancetype)init {
-@@ -5072,15 +5435,31 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
+@@ -5072,15 +5439,31 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
  }
  
  - (NSString *)versionsDirectory {
@@ -2580,7 +2584,7 @@ index dc6516f..19b2c7f 100644
      NCLRCreateDirectory(path);
      return path;
  }
-@@ -5097,44 +5476,98 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
+@@ -5097,44 +5480,98 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
      if (data.length > 0) {
          json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
      }
@@ -2704,7 +2708,7 @@ index dc6516f..19b2c7f 100644
  }
  
  - (NCLRVersion *)selected {
-@@ -5146,129 +5579,625 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
+@@ -5146,129 +5583,630 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
      return self.versions.firstObject;
  }
  
@@ -3009,6 +3013,7 @@ index dc6516f..19b2c7f 100644
 +        }
 +    }
      self.selectedVersion = version.identifier;
+-    [self save];
 +    if (![self persistInstances]) {
 +        self.selectedVersion = oldSelection;
 +        self.packPreviousID = oldPrevious;
@@ -3020,12 +3025,17 @@ index dc6516f..19b2c7f 100644
 +    return YES;
 +}
 +
-+- (void)confirmPack:(NSString *)storageID {
++- (BOOL)confirmPack:(NSString *)storageID {
++    // A stale callback has no work left. Only a failed write needs a retry.
 +    if (!storageID.length || ![storageID isEqual:self.packTrialID] ||
-+        ![self.selected.storageID isEqual:storageID]) return;
++        ![self.selected.storageID isEqual:storageID]) return YES;
++    NSString *previous = self.packReadyID;
 +    self.packReadyID = storageID;
 +    self.packTrialID = nil;
-     [self save];
++    if ([self persistInstances]) return YES;
++    self.packReadyID = previous;
++    self.packTrialID = storageID;
++    return NO;
  }
  
 -- (NCLRVersion *)addVersionNamed:(NSString *)name game:(NSString *)game loader:(NSString *)loader {
@@ -3062,7 +3072,13 @@ index dc6516f..19b2c7f 100644
 +        [self syncActiveInstanceHome];
 +        [self reloadMods];
 +        return YES;
-+    }
+     }
+-    NCLRVersion *version = [[NCLRVersion alloc] init];
+-    version.identifier = identifier;
+-    version.name = name.length > 0 ? name : [NSString stringWithFormat:@"Minecraft %@", game];
+-    version.gameVersion = game.length > 0 ? game : @"26.3";
+-    version.loader = loader.length > 0 ? loader : @"Vanilla";
+-    version.installed = NO;
 +    return NO;
 +}
 +
@@ -3077,13 +3093,7 @@ index dc6516f..19b2c7f 100644
 +            }] == NSNotFound) return candidate;
 +        candidate = [NSString stringWithFormat:@"%@ (%lu)", name, (unsigned long)suffix];
 +        if (!NCLRValidInstanceFolder(candidate)) return nil;
-     }
--    NCLRVersion *version = [[NCLRVersion alloc] init];
--    version.identifier = identifier;
--    version.name = name.length > 0 ? name : [NSString stringWithFormat:@"Minecraft %@", game];
--    version.gameVersion = game.length > 0 ? game : @"26.3";
--    version.loader = loader.length > 0 ? loader : @"Vanilla";
--    version.installed = NO;
++    }
 +}
 +
 +- (NCLRVersion *)addVersionNamed:(NSString *)name profile:(NSString *)profile
@@ -3414,7 +3424,7 @@ index dc6516f..19b2c7f 100644
  }
  @end
  
-@@ -6291,21 +7220,137 @@ static NSDictionary<NSString *, UIColor *> *NCLRLauncherPageColors(void) {
+@@ -6291,22 +7229,138 @@ static NSDictionary<NSString *, UIColor *> *NCLRLauncherPageColors(void) {
      };
  }
  
@@ -3430,6 +3440,10 @@ index dc6516f..19b2c7f 100644
 -                          @"index": @(index), @"current": @(current), @"badge": badge}];
 -    }];
 -    return rows;
+-}
+-
+-@interface NCLRPageController : UIViewController
+-@property (nonatomic, strong) UIScrollView *scroll;
 +// The website supplies data only. The IPA pins the exact descriptor, including
 +// Mojang's URL and content digest. Never use a download as a framework path.
 +static BOOL NCLRValidProfile(NSData *data, NSString *version) {
@@ -3467,9 +3481,8 @@ index dc6516f..19b2c7f 100644
 +            [host presentViewController:notice animated:YES completion:nil];
 +        });
 +    }] resume];
- }
- 
--@interface NCLRPageController : UIViewController
++}
++
 +extern int nclr_run_baseline_263(const char *, const char *, const char *) __attribute__((weak_import));
 +extern uint32_t nclr_run_baseline_263_abi(void) __attribute__((weak_import));
 +static uint32_t NCLRPackABI(void) {
@@ -3562,10 +3575,11 @@ index dc6516f..19b2c7f 100644
 +}
 +
 +@interface NCLRPageController : UIViewController
- @property (nonatomic, strong) UIScrollView *scroll;
++@property (nonatomic, strong) UIScrollView *scroll;
  @property (nonatomic, strong) NCLRLauncherPageContent *pageContent;
  @property (nonatomic, strong) UIStackView *stack;
-@@ -6629,19 +7674,57 @@ static NSData *NCLRGameIdentity(NSDictionary *account, NSString *token) {
+ @property (nonatomic, strong) NSLayoutConstraint *stackLeading;
+@@ -6629,19 +7683,57 @@ static NSData *NCLRGameIdentity(NSDictionary *account, NSString *token) {
      // Reopening a save under a different set of loaded mods can lose its
      // custom blocks. Compare the launch selection and installed file metadata.
      NSFileManager *files = NSFileManager.defaultManager;
@@ -3634,7 +3648,7 @@ index dc6516f..19b2c7f 100644
                          @(NCLRGuestStackMiB()), @(NCLRWasmMemoryMib()), @(NCLRReadCallBudget()),
                          NCLRActiveTouchController(), @(NCLRMoreServerVersionsEnabled()),
                          account[@"key"] ?: @"", account[@"type"] ?: @"",
-@@ -6656,7 +7739,15 @@ static NSData *NCLRGameIdentity(NSDictionary *account, NSString *token) {
+@@ -6656,7 +7748,15 @@ static NSData *NCLRGameIdentity(NSDictionary *account, NSString *token) {
  
  // Retained by the one display link until winit actually returns. Pausing the
  // link stops polling on the launcher without installing a second run loop.
@@ -3651,7 +3665,7 @@ index dc6516f..19b2c7f 100644
  
  static void NCLRStartGameGyro(UIWindowScene *scene) {
      NCLRInputPreferences *input = NCLRInputPreferences.shared;
-@@ -6686,7 +7777,7 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link) {
+@@ -6686,7 +7786,7 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link) {
      if (scene && scene.activationState != UISceneActivationStateForegroundActive) return;
      UIWindow *game = nil;
      for (UIWindow *window in scene.windows) {
@@ -3660,16 +3674,17 @@ index dc6516f..19b2c7f 100644
              game = window;
              if (window.isKeyWindow) break;
          }
-@@ -6705,6 +7796,8 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link) {
+@@ -6705,6 +7805,9 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link) {
      launcher.userInteractionEnabled = YES;
      [launcher makeKeyAndVisible];
      game.hidden = YES;
 +    [NCLRStore.shared captureSharedSettings];
-+    if (cadence.packReady) { cadence.packReady(); cadence.packReady = nil; }
++    cadence.packReady = nil;
++    cadence.retryPackAt = 0;
      if (cadence.didReturn) cadence.didReturn();
      NCLRLog(@"game session dropped: footprint=%.1fMB", NCLRLaunchMemoryNow().footprint_mb);
  }
-@@ -6712,10 +7805,12 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link) {
+@@ -6712,10 +7815,12 @@ static void NCLRShowLauncher(NCLRDisplayCadence *cadence, CADisplayLink *link) {
  static BOOL NCLRResumeTitle(UIWindow *launcher) {
      NCLRDisplayCadence *cadence = NCLRActiveGame;
      UIWindow *game = cadence.game;
@@ -3683,7 +3698,7 @@ index dc6516f..19b2c7f 100644
      NCLRHardwareGameActive = YES;
      NCLRGameAudioActive = YES;
      NCLRConfigureAudioSessionForMixing();
-@@ -6756,6 +7851,8 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
+@@ -6756,6 +7861,8 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
      // already-running UIApplication and drives its loop without a second
      // UIApplicationMain.
      NCLRDisplayCadence *cadence = [NCLRDisplayCadence new];
@@ -3692,7 +3707,7 @@ index dc6516f..19b2c7f 100644
      cadence.loading = loading;
      cadence.launcher = launcherWindow;
      cadence.gameIdentity = loading.gameIdentity;
-@@ -6764,12 +7861,18 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
+@@ -6764,12 +7871,18 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
      [launcherWindow resignKeyWindow];
      launcherWindow.hidden = YES;
      CADisplayLink *display = [CADisplayLink displayLinkWithTarget:cadence selector:@selector(displayTick:)];
@@ -3707,12 +3722,12 @@ index dc6516f..19b2c7f 100644
 +    if (loading.runtimePath.length) {
 +        NCLRStore *library = NCLRStore.shared;
 +        NSString *started = NCLRRunningInstanceID;
-+        cadence.packReady = ^{ [library confirmPack:started]; };
++        cadence.packReady = ^BOOL{ return [library confirmPack:started]; };
 +    }
      horizon_ios_attach_launcher();
      NCLRStartGameGyro(launcherWindow.windowScene);
      // The engine reports load failures on stderr; on a phone that goes to the
-@@ -6862,14 +7965,14 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
+@@ -6862,14 +7975,14 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
      id background = [NSNotificationCenter.defaultCenter
          addObserverForName:UIApplicationDidEnterBackgroundNotification
          object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
@@ -3729,7 +3744,7 @@ index dc6516f..19b2c7f 100644
              NCLRFinishGameBackground(NO);
              NCLRSetPressureForeground(true);
          }];
-@@ -6887,11 +7990,22 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
+@@ -6887,11 +8000,22 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
      snprintf(limitMiB, sizeof limitMiB, "%.0f", terrainLimit);
      setenv("NCLR_PHYSICAL_MIB", physicalMiB, 1);
      setenv("NCLR_LIMIT_MIB", limitMiB, 1);
@@ -3754,7 +3769,7 @@ index dc6516f..19b2c7f 100644
      NCLRPauseGameServices();
      unsetenv("NCLR_LIMIT_MIB");
      NCLRLaunchProbeStop();
-@@ -6905,6 +8019,8 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
+@@ -6905,6 +8029,8 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
      unsetenv("NCLR_MENU_CURSOR_SIZE_POINTS");
      unsetenv("HORIZON_IOS_TOUCH_CONTROLLER");
      NCLRLog(@"engine returned %d", result);
@@ -3763,7 +3778,7 @@ index dc6516f..19b2c7f 100644
      [display invalidate];
      unsetenv("HORIZON_SESSION_FILE");
      [files removeItemAtPath:sessionPath error:nil];
-@@ -6915,7 +8031,7 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
+@@ -6915,7 +8041,7 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
  @end
  
  static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *extensions) {
@@ -3772,7 +3787,7 @@ index dc6516f..19b2c7f 100644
      NSFileManager *files = NSFileManager.defaultManager;
      NSMutableArray *matches = [NSMutableArray array];
      for (NSString *file in [files contentsOfDirectoryAtPath:directory error:nil]) {
-@@ -7037,6 +8153,9 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7037,6 +8163,9 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  }
  
  - (void)refreshCounts {
@@ -3782,7 +3797,7 @@ index dc6516f..19b2c7f 100644
      NSUInteger enabled = 0;
      for (NCLRMod *mod in NCLRStore.shared.mods) if (mod.enabled) enabled++;
      [self.pageContent updateValues:@{
-@@ -7053,9 +8172,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7053,9 +8182,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      NCLRAuth *auth = NCLRAuth.shared;
      NSDictionary *account = auth.selectedAccount;
      NCLRPlayerStage *stage = [[NCLRPlayerStage alloc] initWithFrame:CGRectZero skyIsland:YES];
@@ -3794,7 +3809,7 @@ index dc6516f..19b2c7f 100644
      self.prepareStatus = NCLRResourcePreparer.shared.preparing ? NCLRResourcePreparer.shared.lastLine : nil;
      __weak typeof(self) weakSelf = self;
      self.view.clipsToBounds = NO;
-@@ -7065,7 +8185,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7065,7 +8195,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      self.sceneView.isAccessibilityElement = NO;
      [self.view addSubview:self.sceneView];
      [self hostPage:@"home" values:@{
@@ -3803,7 +3818,7 @@ index dc6516f..19b2c7f 100644
          @"subtitle": [NSString stringWithFormat:@"%@ · %@ · %@", game, loader, state],
          @"playerView": stage,
          @"appearancePreview": @(self.appearancePreview),
-@@ -7090,6 +8210,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7090,6 +8220,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
          } else if ([action isEqual:@"select"] && !NCLRResourcePreparer.shared.preparing) {
              NSUInteger index = [values[@"index"] unsignedIntegerValue];
              NCLRStore *library = NCLRStore.shared;
@@ -3811,7 +3826,7 @@ index dc6516f..19b2c7f 100644
              if (index >= library.versions.count || library.selected == library.versions[index]) return;
              [library selectVersion:library.versions[index]];
              if (home.onDataChanged) home.onDataChanged();
-@@ -7175,6 +8296,12 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7175,6 +8306,12 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  - (void)launchTapped {
      if (self.launchScheduled || NCLRHardwareGameActive ||
          NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
@@ -3824,7 +3839,7 @@ index dc6516f..19b2c7f 100644
      // Unwind the SwiftUI button and UIKit gesture handlers before entering
      // winit's nested run loop, including on hosts with a small main stack.
      self.launchScheduled = YES;
-@@ -7193,6 +8320,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7193,6 +8330,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  }
  
  - (void)launchGameIfReady {
@@ -3832,7 +3847,7 @@ index dc6516f..19b2c7f 100644
      if (NCLRHardwareGameActive || NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
      NCLRAuth *auth = NCLRAuth.shared;
      __block NSDictionary *account = auth.selectedAccount;
-@@ -7228,7 +8356,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7228,7 +8366,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
          return;
      }
  
@@ -3841,7 +3856,7 @@ index dc6516f..19b2c7f 100644
      NSFileManager *files = NSFileManager.defaultManager;
      NSArray<NSString *> *required = @[@"horizon-resources.json", @"assets/minecraft/sounds.json", @"assets/minecraft/sounds"];
      for (NSString *relative in required) {
-@@ -7262,17 +8390,55 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7262,17 +8400,55 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
          return;
      }
  
@@ -3897,7 +3912,7 @@ index dc6516f..19b2c7f 100644
      NSString *touchController = NCLRActiveTouchController();
      NSError *touchError = nil;
      BOOL touchReady = YES;
-@@ -7287,10 +8453,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7287,10 +8463,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      }
      // The engine owns options.txt and horizon-graphics.txt. Display cadence
      // is a hint for frame generation, independent of the player's FPS limit.
@@ -3910,7 +3925,7 @@ index dc6516f..19b2c7f 100644
      NSInteger guestStack = NCLRGuestStackMiB();
      setenv("NCLR_GUEST_STACK_MIB", guestStack == 32 ? "32" : guestStack == 128 ? "128" : "64", 1);
      NCLRLog(@"WASM guest stack=%ld MiB, worker stack=%ld MiB", (long)guestStack, (long)guestStack + 8);
-@@ -7343,9 +8509,15 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7343,9 +8519,15 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
              setenv("HORIZON_OFFLINE_CAPE", capePath.UTF8String, 1);
          }
      }
@@ -3926,7 +3941,7 @@ index dc6516f..19b2c7f 100644
      __weak typeof(self) weakHome = self;
      loading.didReturn = ^{
          NCLRHomeController *home = weakHome;
-@@ -7357,18 +8529,45 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7357,18 +8539,45 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      [loading presentInScene:window.windowScene];
      [loading afterFirstFrame:^{
          self.launchScheduled = NO;
@@ -3973,7 +3988,7 @@ index dc6516f..19b2c7f 100644
          } else if (result != 0) {
              [self showLaunchError:@"引擎未接受启动请求，请重新登录或重新启动应用。"];
          }
-@@ -7425,6 +8624,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7425,6 +8634,10 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      } action:^(NSString *action, NSDictionary *values) {
          if ([action isEqual:@"add"]) [weakSelf addVersion];
          else if ([action isEqual:@"select"]) [weakSelf selectVersionAtIndex:[values[@"index"] integerValue]];
@@ -3984,7 +3999,7 @@ index dc6516f..19b2c7f 100644
          else if ([action isEqual:@"cancel"]) [weakSelf cancelPrepareTapped];
      }];
      NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-@@ -7453,38 +8656,198 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7453,38 +8666,198 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  }
  
  - (void)addVersion {
@@ -4060,11 +4075,11 @@ index dc6516f..19b2c7f 100644
 -            [NCLRStore.shared addVersionNamed:name game:game loader:loader];
 -            if (self.onDataChanged) self.onDataChanged();
 +            [NCLRVersionPacks chooseFrom:self hostABI:NCLRPackABI() completion:selectPack];
-+        }]];
+         }]];
 +    [menu addAction:[UIAlertAction actionWithTitle:@"已安装版本 · 离线切换" style:UIAlertActionStyleDefault
 +        handler:^(UIAlertAction *action) {
 +            [NCLRVersionPacks installedFrom:self hostABI:NCLRPackABI() completion:selectPack];
-         }]];
++        }]];
 +    if (store.selected.runtimeHash.length && store.packPreviousID.length &&
 +        ![store.packPreviousID isEqual:store.selected.storageID]) {
 +        [menu addAction:[UIAlertAction actionWithTitle:@"回滚到原实例" style:UIAlertActionStyleDefault
@@ -4205,7 +4220,7 @@ index dc6516f..19b2c7f 100644
  }
  @end
  
-@@ -7499,45 +8862,65 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7499,45 +8872,65 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      __weak typeof(self) weakSelf = self;
      [self hostPage:@"mods" values:@{
          @"title": @"模组",
@@ -4284,7 +4299,7 @@ index dc6516f..19b2c7f 100644
      [self presentViewController:picker animated:YES completion:nil];
  }
  
-@@ -7547,16 +8930,86 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7547,16 +8940,86 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  
  - (void)documentPicker:(UIDocumentPickerViewController *)controller
      didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
@@ -4379,7 +4394,7 @@ index dc6516f..19b2c7f 100644
  }
  
  - (void)showModAtIndex:(NSInteger)index {
-@@ -7574,25 +9027,46 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7574,25 +9037,46 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
      [self presentViewController:alert animated:YES completion:nil];
  }
  
@@ -4441,7 +4456,7 @@ index dc6516f..19b2c7f 100644
      }]];
      [self presentViewController:alert animated:YES completion:nil];
  }
-@@ -7614,9 +9088,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7614,9 +9098,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  
  @implementation NCLRPackController
  - (NSString *)directoryPath {
@@ -4452,7 +4467,7 @@ index dc6516f..19b2c7f 100644
  }
  
  - (BOOL)acceptsURL:(NSURL *)url {
-@@ -7630,7 +9102,17 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
+@@ -7630,7 +9112,17 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
  }
  
  - (NSArray<NSString *> *)sortedPackFiles {
@@ -4471,7 +4486,7 @@ index dc6516f..19b2c7f 100644
      return [files sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
  }
  
-@@ -8797,6 +10279,13 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
+@@ -8797,6 +10289,13 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
      motion.accessibilityLabel = @"页面切换模糊效果";
      [motion addTarget:self action:@selector(pageBlurChanged:) forControlEvents:UIControlEventValueChanged];
  
@@ -4485,7 +4500,7 @@ index dc6516f..19b2c7f 100644
      UISwitch *moreVersions = [[UISwitch alloc] init];
      moreVersions.on = NCLRMoreServerVersionsEnabled();
      moreVersions.onTintColor = NCLRAccent();
-@@ -8912,6 +10401,12 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
+@@ -8912,6 +10411,12 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
      horizon_ios_set_mouse_look_sensitivity(sender.value);
  }
  
@@ -4498,7 +4513,7 @@ index dc6516f..19b2c7f 100644
  - (void)moreServerVersionsChanged:(UISwitch *)sender {
      [NSUserDefaults.standardUserDefaults setBool:sender.isOn forKey:kNCLRMoreServerVersionsKey];
  }
-@@ -8987,19 +10482,47 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
+@@ -8987,19 +10492,47 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
      }
  }
  
@@ -4551,7 +4566,7 @@ index dc6516f..19b2c7f 100644
              [NCLRStore.shared save];
              if (self.onDataChanged) self.onDataChanged();
          }]];
-@@ -10392,7 +11915,7 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
+@@ -10392,7 +11925,7 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
              [self presentViewController:alert animated:YES completion:nil];
              return;
          }
@@ -4560,7 +4575,7 @@ index dc6516f..19b2c7f 100644
          [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES
                                                   attributes:nil error:nil];
          NSString *name = [NSString stringWithFormat:@"keypad-%@.png", NSUUID.UUID.UUIDString.lowercaseString];
-@@ -11040,7 +12563,11 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
+@@ -11040,7 +12573,11 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
          [self showTouchError:error];
          return;
      }
@@ -4573,7 +4588,7 @@ index dc6516f..19b2c7f 100644
  }
  
  - (void)touchpadModeChanged:(UISegmentedControl *)sender {
-@@ -11101,7 +12628,7 @@ static BOOL NCLRValidResourceMetadata(id metadata) {
+@@ -11101,7 +12638,7 @@ static BOOL NCLRValidResourceMetadata(id metadata) {
  
  static NSDictionary *NCLRParseResourceVersion(NSData *data) {
      id version = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
@@ -4582,7 +4597,7 @@ index dc6516f..19b2c7f 100644
      id downloads = version[@"downloads"];
      if (![downloads isKindOfClass:NSDictionary.class] || !NCLRValidResourceMetadata(downloads[@"client"]) ||
          !NCLRValidResourceMetadata(version[@"assetIndex"])) return nil;
-@@ -11118,10 +12645,13 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
+@@ -11118,10 +12655,13 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
      dispatch_queue_t _queue;
  }
  + (instancetype)shared {
@@ -4600,7 +4615,7 @@ index dc6516f..19b2c7f 100644
  }
  - (instancetype)init {
      self = [super init];
-@@ -11136,7 +12666,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
+@@ -11136,7 +12676,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
  
  - (NSDictionary *)resourceVersionInCache:(NSString *)cache
                                    report:(NCLRResourceReport)report error:(NSString **)error {
@@ -4609,7 +4624,7 @@ index dc6516f..19b2c7f 100644
      NSDictionary *record = [NSDictionary dictionaryWithContentsOfFile:path];
      NSData *bytes = [record[@"bytes"] isKindOfClass:NSData.class] ? record[@"bytes"] : nil;
      NSString *sha1 = NCLRString(record[@"sha1"]);
-@@ -11149,16 +12679,17 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
+@@ -11149,16 +12689,17 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
      report(@"读取 Mojang 版本清单…", 0.01);
      NSURL *manifestURL = [NSURL URLWithString:@"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"];
      NSError *problem = nil;
@@ -4630,7 +4645,7 @@ index dc6516f..19b2c7f 100644
          NSData *versionData = [self.downloader fetchResource:[NSURL URLWithString:address] toPath:nil
                          sha1:expected size:nil preferMirror:NO usedMirror:NULL progress:nil error:&problem];
          NSDictionary *version = NCLRParseResourceVersion(versionData);
-@@ -11170,11 +12701,11 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
+@@ -11170,11 +12711,11 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
      }
  
      if (cached && !self.cancelRequested) {
@@ -4644,7 +4659,7 @@ index dc6516f..19b2c7f 100644
      return nil;
  }
  
-@@ -11268,7 +12799,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
+@@ -11268,7 +12809,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
          NSString *jarPath = [cache stringByAppendingPathComponent:@"client.jar"];
          NSString *indexPath = [cache stringByAppendingPathComponent:@"index.json"];
          NSString *objects = [cache stringByAppendingPathComponent:@"objects"];
@@ -4653,7 +4668,7 @@ index dc6516f..19b2c7f 100644
          NCLRCreateDirectory(cache);
          NCLRCreateDirectory(objects);
          NSString *error = nil;
-@@ -12019,9 +13550,10 @@ static CIContext *NCLRTransitionCIContext(void) {
+@@ -12019,9 +13560,10 @@ static CIContext *NCLRTransitionCIContext(void) {
              break;
          }
          case NCLRDownloadPage: {
@@ -4666,7 +4681,7 @@ index dc6516f..19b2c7f 100644
                        gameVersion:gameVersion
                    initialCategory:self.pendingDownloadCategory
                               route:self.pendingDownloadRoute
-@@ -12386,8 +13918,11 @@ static CGFloat NCLRIntroEase(CGFloat x) {
+@@ -12386,8 +13928,11 @@ static CGFloat NCLRIntroEase(CGFloat x) {
  }
  @end
  
@@ -4678,7 +4693,7 @@ index dc6516f..19b2c7f 100644
  @property (nonatomic) BOOL homeIndicatorRefreshPending;
  @property (nonatomic) BOOL networkPromptPending;
  - (void)warmUpWhenActive;
-@@ -12473,6 +14008,7 @@ static void NCLRWarmUpNetwork(void) {
+@@ -12473,6 +14018,7 @@ static void NCLRWarmUpNetwork(void) {
  }
  
  - (void)openCommunityURL:(NSURL *)url {
@@ -4686,7 +4701,7 @@ index dc6516f..19b2c7f 100644
      NSDictionary *route = NCLRCommunityLink(url);
      if (!route) return;
      [self.intro finish];
-@@ -12494,10 +14030,67 @@ static void NCLRWarmUpNetwork(void) {
+@@ -12494,10 +14040,67 @@ static void NCLRWarmUpNetwork(void) {
      if (![scene isKindOfClass:[UIWindowScene class]]) {
          return;
      }
@@ -4756,7 +4771,7 @@ index dc6516f..19b2c7f 100644
      self.window.overrideUserInterfaceStyle = NCLRThemeOverrideStyle();
      NCLRThemeResolveFromTraitCollection(self.window.traitCollection);
      NCLRRootController *launcher = [[NCLRRootController alloc] init];
-@@ -12507,7 +14100,7 @@ static void NCLRWarmUpNetwork(void) {
+@@ -12507,7 +14110,7 @@ static void NCLRWarmUpNetwork(void) {
      static BOOL didConnectLauncher = NO;
      BOOL cold = !didConnectLauncher;
      didConnectLauncher = YES;
@@ -4765,7 +4780,7 @@ index dc6516f..19b2c7f 100644
          !UIAccessibilityIsReduceMotionEnabled()) {
          NCLRLaunchIntro *intro = [[NCLRLaunchIntro alloc] initWithHost:launcher];
          [launcher.view addSubview:intro];
-@@ -12542,6 +14135,7 @@ static void NCLRWarmUpNetwork(void) {
+@@ -12542,6 +14145,7 @@ static void NCLRWarmUpNetwork(void) {
  // again and the engine reopens its stream. Activating the mixable category here does not
  // take the output from another player.
  - (void)sceneDidBecomeActive:(UIScene *)scene {
@@ -4773,7 +4788,7 @@ index dc6516f..19b2c7f 100644
      [self.intro begin];
      [self warmUpWhenActive];
      NCLRRecoverGameAudio(@"returning to the foreground");
-@@ -12572,6 +14166,7 @@ static void NCLRObserveHomeIndicatorTouches(UIEvent *event) {
+@@ -12572,6 +14176,7 @@ static void NCLRObserveHomeIndicatorTouches(UIEvent *event) {
  
  @implementation NCLRApplication
  - (void)sendEvent:(UIEvent *)event {
@@ -4781,7 +4796,7 @@ index dc6516f..19b2c7f 100644
      if (event.type == UIEventTypeTouches &&
          [event.allTouches.anyObject.window isKindOfClass:NCLRLoadingWindow.class]) {
          [super sendEvent:event];
-@@ -13184,55 +14779,17 @@ static void NCLRFilePickerHook(uint64_t request, const char *destination, const
+@@ -13184,55 +14789,17 @@ static void NCLRFilePickerHook(uint64_t request, const char *destination, const
          NCLRPressurePath[0] = 0;
      }
      atexit(NCLRClearPressureOnExit);
@@ -4841,7 +4856,7 @@ index dc6516f..19b2c7f 100644
      (void)application;
      NCLRSamplePressure(true);
      atomic_fetch_add_explicit(&NCLRLaunchProbeWarnings, 1u, memory_order_relaxed);
-@@ -13277,6 +14834,77 @@ static void NCLRFilePickerHook(uint64_t request, const char *destination, const
+@@ -13277,6 +14844,77 @@ static void NCLRFilePickerHook(uint64_t request, const char *destination, const
  }
  @end
  

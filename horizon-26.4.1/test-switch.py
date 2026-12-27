@@ -23,6 +23,8 @@ instances = (
 @property(nonatomic, strong) NSMutableArray<NCLRVersion *> *versions;
 @property(nonatomic, copy) NSString *selectedVersion;
 @property(nonatomic, copy) NSString *packTrialID;
+@property(nonatomic, copy) NSString *packReadyID;
+- (BOOL)confirmPack:(NSString *)storageID;
 @property(nonatomic, copy) NSString *packPreviousID;
 - (BOOL)selectVersion:(NCLRVersion *)version;
 - (BOOL)persistInstances;
@@ -33,6 +35,7 @@ instances = (
 @end
 @implementation NCLRStore
 """
+    + section('- (BOOL)confirmPack:(NSString *)storageID {','- (BOOL)rollbackPack {')
     + section('- (NSString *)versionsDirectory {','- (NSString *)configPath {')
     + section('- (BOOL)prepareDirectoryForVersion:(NCLRVersion *)version {','- (BOOL)prepareRuntimeLinks {')
     + """
@@ -80,6 +83,44 @@ for mode in (0, 1):
 print("PASS single and legacy launcher preprocessor routing")
 
 with tempfile.TemporaryDirectory() as tmp:
+    # Run the production frame gate even on hosts without UIKit.
+    gate = section('if (self.packReady && link.timestamp', '        if (self.packReady())')
+    assert 'cadence.packReady()' not in src
+    harness = """
+#include <assert.h>
+static int stage, tasks;
+static int horizon_ios_boot_stage(int reset) { (void)reset; return stage; }
+static unsigned horizon_ios_menu_tasks(int reset) { (void)reset; return tasks; }
+static struct { int packReady; double retryPackAt; } self;
+static struct { double timestamp; } link;
+static int eligible(void) {
+""" + gate + """
+        return 1;
+    }
+    return 0;
+}
+int main(void) {
+    self.packReady = 1;
+    stage = 11; tasks = 511;
+    assert(!eligible());
+    tasks |= 512;
+    stage = 10;
+    assert(!eligible());
+    stage = 11;
+    assert(eligible());
+    self.retryPackAt = 2;
+    assert(!eligible());
+    link.timestamp = 2;
+    assert(eligible());
+    self.packReady = 0;
+    assert(!eligible());
+}
+"""
+    frame = Path(tmp)/('frame.exe' if os.name == 'nt' else 'frame')
+    subprocess.run(['gcc' if os.name == 'nt' else 'cc', '-std=c11', '-Wall', '-Werror',
+                    '-x', 'c', '-', '-o', str(frame)], input=harness.encode(), check=True)
+    subprocess.run([str(frame)], check=True)
+    print('PASS title frame required before pack confirmation and retry')
     # Run the actual owner selection and assignment with a simulated framework
     # change. A null handle is the linked host, not an uninitialized owner.
     select = re.search(r"    void \*engine = .*NCLRFrameworkForHome\(self.home\);", community)[0]
@@ -222,6 +263,15 @@ int main(int argc, char **argv) {
                     NCLRStore *store = [NCLRStore new];
                     NCLRVersion *v = [NCLRVersion fromDictionary:@{@"identifier":name, @"name":name, @"gameVersion":engine}];
                     store.selected = v;
+                    store.packTrialID = v.storageID;
+                    store.packReadyID = @"previous";
+                    assert([store confirmPack:@"stale"] && [store.packTrialID isEqual:v.storageID]);
+                    setenv("TEST_PERSIST_FAIL", "1", 1);
+                    assert(![store confirmPack:v.storageID]);
+                    assert([store.packReadyID isEqual:@"previous"] && [store.packTrialID isEqual:v.storageID]);
+                    unsetenv("TEST_PERSIST_FAIL");
+                    assert([store confirmPack:v.storageID]);
+                    assert([store.packReadyID isEqual:v.storageID] && !store.packTrialID);
                     assert(v.useSharedKeymap && v.useSharedResources && !v.useSharedGameSettings);
                     assert([store prepareDirectoryForVersion:v]);
                     NSString *home = store.instanceDirectory;
