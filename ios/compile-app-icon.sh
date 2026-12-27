@@ -29,6 +29,16 @@ fi
 
 cp "$ROOT/ios/icons/BrandIconDark.png" "$ROOT/ios/NCLRMint.wav" "$APP/"
 
+# Xcode 26 cannot decode the refractivity feature of the Xcode 27 icon.
+if [[ "${NCLR_SINGLE_CORE:-0}" == 1 ]] && xcodebuild -version | grep -Eq '^Xcode 26'; then
+    ICON_SOURCE="$OUT/Launcher.xcassets"
+    SET="$ICON_SOURCE/NCLRG.appiconset"
+    mkdir -p "$SET"
+    cp "$ROOT/ios/icons/AppIcon1024x1024.png" "$SET/Icon.png"
+    echo '{"info":{"author":"xcode","version":1}}' > "$ICON_SOURCE/Contents.json"
+    echo '{"images":[{"filename":"Icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > "$SET/Contents.json"
+fi
+
 xcrun --sdk "$SDK_NAME" actool "$ICON_SOURCE" \
     --compile "$APP" \
     --platform "$SDK_NAME" \
