@@ -159,6 +159,107 @@ pub(crate) fn current() -> bool {
                        "    status(send, &tr(lang, \"connect.joining\"));"):
             pad = marker[:len(marker) - len(marker.lstrip())]
             change("net.rs", marker, pad + "if !crate::chunk_ref_net::current() { return Err(aborted(lang)); }\n" + marker)
+        change("chunk_ref_net.rs", "pub(crate) fn current() -> bool {", """// Main-thread reloads have no connection binding. An old network
+// worker must never acquire the new game's registry generation.
+pub(crate) fn registry_session() -> Option<(u64, i32)> {
+    let active = crate::hunger::baseline_rules::network_session();
+    STATE.with_borrow(|s| s.session.is_none_or(|bound| bound == active).then_some(active))
+}
+
+pub(crate) fn current() -> bool {""")
+        # Recheck after blocking reads, before consuming buffered play packets,
+        # and after draining callbacks before a protocol phase change.
+        for marker in ("        let (id, payload) = c.recv().map_err(e)?;",
+                       "            let read = reader.recv();",
+                       "        let mut already_answered = false;",
+                       "        let (id, payload) = reader.recv().map_err(|e| connection_lost(e, lang))?;",
+                       "                payloads.wait_main();\n                payloads.begin_configuration();",
+                       "    let mut registries = Dynamic::default();\n    let mut content_verified = false;",
+                       "                crate::datapack_net::finish_transfer().map_err(Reason::plain)?;",
+                       "        // A reference becomes its chunk here, before anything records or applies it."):
+            pad = marker[:len(marker) - len(marker.lstrip())]
+            check = pad + "if crate::chunk_ref_net::registry_session().is_none() { return Err(aborted(lang)); }"
+            if "recv()" in marker:
+                replacement = marker + "\n" + check
+            elif "wait_main" in marker:
+                replacement = marker.replace("\n", "\n" + check + "\n")
+            else:
+                replacement = check + "\n" + marker
+            change("net.rs", marker, replacement)
+        registry = "datapack_net.rs"
+        change(registry, "type Held = Mutex<Option<Arc<mod_api::DatapackRegistrySet>>>;",
+               "type Held = Mutex<Option<((u64, i32), Arc<mod_api::DatapackRegistrySet>)>>;")
+        change(registry, "    slot.lock().unwrap_or_else(|e| e.into_inner()).clone()", """    let value = slot.lock().unwrap_or_else(|e| e.into_inner());
+    let session = crate::chunk_ref_net::registry_session()?;
+    value.as_ref().filter(|(owner, _)| *owner == session).map(|(_, set)| set.clone())""")
+        change(registry, "    *slot.lock().unwrap_or_else(|e| e.into_inner()) = set;", """    let mut value = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(session) = crate::chunk_ref_net::registry_session() {
+        *value = set.map(|set| (session, set));
+    }""")
+        change(registry, "    let declarations = mod_api::__private::datapack_registry_declarations();\n    let received = receive(",
+               """    let session = crate::chunk_ref_net::registry_session().ok_or("stale registry connection")?;
+    accept_for(session, bytes)
+}
+
+fn accept_for(session: (u64, i32), bytes: &[u8]) -> Result<(), String> {
+    let declarations = mod_api::__private::datapack_registry_declarations();
+    let received = receive(""")
+        change(registry, "    put(&RECEIVED, Some(Arc::new(received)));", """    let mut value = RECEIVED.lock().unwrap_or_else(|e| e.into_inner());
+    if crate::chunk_ref_net::registry_session() != Some(session) {
+        return Err("engine changed during registry decode".into());
+    }
+    *value = Some((session, Arc::new(received)));""")
+        maps = "data_maps_net.rs"
+        change(maps, "type Held = Mutex<Option<Arc<Publication>>>;",
+               "type Held = Mutex<Option<((u64, i32), Arc<Publication>)>>;")
+        change(maps, "    *SERVED.lock().unwrap_or_else(|e| e.into_inner()) = snapshot;", """    let mut value = SERVED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(session) = crate::chunk_ref_net::registry_session() {
+        *value = snapshot.map(|snapshot| (session, snapshot));
+    }""")
+        change(maps, "    SERVED.lock().unwrap_or_else(|e| e.into_inner()).clone()", """    let value = SERVED.lock().unwrap_or_else(|e| e.into_inner());
+    let session = crate::chunk_ref_net::registry_session()?;
+    value.as_ref().filter(|(owner, _)| *owner == session).map(|(_, snapshot)| snapshot.clone())""")
+        transport = "datapack_transport.rs"
+        change(transport, "static ASSEMBLY: Mutex<Assembly> = Mutex::new(Assembly { pending: None });",
+               """static ASSEMBLY: Mutex<Assembly> = Mutex::new(Assembly { pending: None, owner: None });""")
+        change(transport, "struct Assembly {", "struct Assembly {\n    owner: Option<(u64, i32)>,")
+        path = client / transport
+        text = path.read_text(encoding="utf8")
+        if "fn scoped_assembly(" not in text:
+            start = text.index("pub fn clear_transfer()")
+            end = text.index("#[cfg(test)]", start)
+            path.write_bytes((text[:start] + """fn scoped_assembly() -> Result<std::sync::MutexGuard<'static, Assembly>, String> {
+    let mut state = ASSEMBLY.lock().unwrap_or_else(|e| e.into_inner());
+    let session = crate::chunk_ref_net::registry_session().ok_or("stale registry fragment")?;
+    if state.owner != Some(session) {
+        state.pending = None;
+        state.owner = Some(session);
+    }
+    Ok(state)
+}
+
+pub fn clear_transfer() {
+    if let Ok(mut state) = scoped_assembly() { state.pending = None; }
+}
+pub fn finish_transfer() -> Result<(), String> {
+    if scoped_assembly()?.pending.is_some() {
+        Err("Incomplete datapack registry snapshot at the end of configuration.".into())
+    } else {
+        Ok(())
+    }
+}
+pub fn accept_chunk(packet: &[u8]) -> Result<(), String> {
+    let mut state = scoped_assembly()?;
+    let session = state.owner.unwrap();
+    let complete = state.push(packet)?;
+    drop(state);
+    if let Some(bytes) = complete {
+        accept_for(session, &bytes)?;
+    }
+    Ok(())
+}
+
+""" + text[end:]).encode())
         shutil.copyfile(Path(__file__).parent / "shared-core/peer_protocol.rs", client / "lan/peer_protocol.rs")
         rules = "crate::hunger::baseline_rules::"
         active = rules + "network_session().1"

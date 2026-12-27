@@ -87,9 +87,78 @@ mod identity {
     for marker in ("fn num(", "pub fn version_lines("):
         body += function("horizon-gameplay/src/commands/version.rs", marker)
     body += "}\n"
+    # Compile production registry transport and publication paths. Substitute
+    # a byte snapshot for the mod schema decoder to isolate session ownership.
+    client = horizon / "crates/horizon-client/src"
+    maps = (client / "data_maps_net.rs").read_text(encoding="utf8")
+    body += """
+mod map_probe {
+    use std::sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}};
+""" + maps[maps.index("pub struct Publication {"):maps.index("/// What the server does for a joining")] + """
+    pub fn check() {
+        assert!(served().is_none());
+        let generation = next_generation();
+        serve(Some(Arc::new(Publication { generation, has_required: true, bytes: vec![1] })));
+        let snapshot = served().unwrap();
+        assert!(snapshot.has_required && snapshot.generation == generation && snapshot.bytes == [1]);
+    }
+}
+"""
+    net = (client / "datapack_net.rs").read_text(encoding="utf8")
+    transport = client / "datapack_transport.rs"
+    body += """
+pub mod registry_probe {
+    use std::sync::{Arc, Mutex};
+    mod mod_api {
+        pub type DatapackRegistrySet = Vec<u8>;
+        pub const MAX_SNAPSHOT_BYTES: usize = 64 << 20;
+        pub mod __private { pub fn datapack_registry_declarations() {} }
+    }
+    fn receive(_: (), _: Option<&Vec<u8>>, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        Ok(bytes.to_vec())
+    }
+""" + net[net.index("type Held ="):net.index("#[cfg", net.index("type Held ="))] + """
+""" + function("horizon-client/src/datapack_net.rs", "fn held(") + function(
+        "horizon-client/src/datapack_net.rs", "fn put(") + function(
+        "horizon-client/src/datapack_net.rs", "pub fn received(") + function(
+        "horizon-client/src/datapack_net.rs", "fn accept_for(")
+    body += '#[path = ' + json.dumps(transport.as_posix()) + '] mod transport;\n'
+    body += """
+    pub fn exercise() {
+        use transport::*;
+        let session = crate::baseline_rules::network_session();
+        let bytes = vec![session.1 as u8; CHUNK_DATA + 32];
+        let parts: Vec<_> = chunks(&bytes).unwrap().collect();
+        assert!(received().is_none() && held(&SERVED).is_none());
+        assert!(finish_transfer().is_ok());
+        assert!(accept_chunk(&parts[1]).is_err());
+        accept_chunk(&parts[0]).unwrap();
+        assert!(finish_transfer().is_err());
+        if session.0 > 0 {
+            // A stale worker cannot clear a new assembly or publish over it.
+            std::thread::spawn(|| {
+                let (generation, wire) = crate::baseline_rules::network_session();
+                crate::chunk_ref_net::connect_at("stale", (generation-1, wire), None);
+                clear_transfer();
+                assert!(accept_chunk(&[0]).is_err());
+                assert!(accept_for((generation-1, wire), &[1]).is_err());
+            }).join().unwrap();
+        }
+        accept_chunk(&parts[1]).unwrap();
+        assert_eq!(received().unwrap().as_slice(), bytes.as_slice());
+        put(&SERVED, received());
+        assert_eq!(held(&SERVED).unwrap().as_slice(), bytes.as_slice());
+        accept_chunk(&parts[0]).unwrap();
+        assert!(finish_transfer().is_err());
+        println!("PASS scoped registry fragments and publication {}", session.1);
+    }
+}
+"""
     probe = root / "world_probe.rs"
     probe.write_text(body + """
 pub fn generate(path: &Path, version: &str) -> u64 {
+    map_probe::check();
+    registry_probe::exercise();
     let stamp: Value = serde_json::from_slice(&fs::read(path.join("horizon-resources.json")).unwrap()).unwrap();
     assert_eq!(stamp["minecraft"], version);
     assert_eq!(stamp["data_version"], horizon_world::save_session::version());
