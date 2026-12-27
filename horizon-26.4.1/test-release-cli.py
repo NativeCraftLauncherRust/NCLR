@@ -182,6 +182,8 @@ try Client.check()
                             if name == "nclr-engine.json":
                                 doc = json.loads(data)
                                 doc["ingress"]["overdue_ms"] += 1
+                                if "fluid_ticks" in doc:
+                                    doc["fluid_ticks"] = [3,11,6] if core == "26.3" else [7,15,8]
                                 data = json.dumps(doc, sort_keys=True).encode()
                             out.writestr(ZipInfo(name), data)
                     src = dst

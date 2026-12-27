@@ -79,6 +79,10 @@ mod probe;
 mod launch_environment;
 
 fn main() {
+    #[cfg(feature = "wire")]
+    horizon_world::save_session::bind(baseline_rules::save_target);
+    #[cfg(feature = "wire")]
+    horizon_world::save_session::bind_fluid_ticks(baseline_rules::fluid_ticks);
     if let Some(plan) = std::env::var_os("NCLR_VERIFIED_CONTRACTS") {
         bridge::check_catalog_launches(std::path::Path::new(&plan));
     }
@@ -116,10 +120,6 @@ fn main() {
     }
     let environments = launch_environment::Environments::new();
     let mut first = None;
-    #[cfg(feature = "wire")]
-    horizon_world::save_session::bind(baseline_rules::save_target);
-    #[cfg(feature = "wire")]
-    horizon_world::save_session::bind_fluid_ticks(baseline_rules::fluid_ticks);
     if let Some(dir) = std::env::var_os("NCLR_CANDIDATES") {
         let root = std::path::PathBuf::from(dir);
         #[cfg(feature = "wire")]

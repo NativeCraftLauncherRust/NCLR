@@ -158,6 +158,10 @@ def package(core, *, frame_limit=False, fluid_ticks=None, known_core=None, autos
             if core not in ("26.3", "26.4.1"):
                 raise ValueError("unsupported food core")
             entries.append(("food_guest.wasm", food_guest))
+        # Keep WASM offsets stable when policy values change digit count.
+        # Preserve historical byte hashes for packs without the new capability.
+        if fluid_ticks is not None:
+            entries.append(entries.pop(0))
         for name, content in entries:
             entry = ZipInfo(name)
             entry.create_system = 0

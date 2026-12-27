@@ -209,6 +209,15 @@ pub fn check_catalog_launches(plan: &Path) {
         let wrong = if wire == 777 { 779 } else { 777 };
         assert_eq!(RUN_BASELINE_verified(p,p,p,wrong,json.as_ptr()),4);
         assert_eq!(RUN_BASELINE_catalog(p,wire,json.as_ptr()),0);
+        let mut fluid_contract = contract.clone();
+        let features = fluid_contract["requires"].as_array_mut().unwrap();
+        if features.iter().any(|v| v == "fluid-ticks-v1") {
+            features.retain(|v| v != "fluid-ticks-v1");
+        } else {
+            features.push("fluid-ticks-v1".into());
+        }
+        let bad = CString::new(fluid_contract.to_string()).unwrap();
+        assert_ne!(RUN_BASELINE_catalog(p,wire,bad.as_ptr()),0);
         let mut changed = contract.clone();
         let features = changed["requires"].as_array_mut().unwrap();
         if features.iter().any(|v| v == "weather-wasm-v1") {
@@ -238,6 +247,18 @@ pub fn check_catalog_launches(plan: &Path) {
         let wire = contract["protocol"].as_i64().unwrap() as i32;
         let metadata = contract.to_string();
         let age = if (2..4).contains(&i) { 51 } else { 50 };
+        let has_ticks = contract["requires"].as_array().unwrap().iter().any(|v| v == "fluid-ticks-v1");
+        let delays = if has_ticks && age == 51 {
+            if wire == 777 { [3,11,6] } else { [7,15,8] }
+        } else { [5,30,10] };
+        let check_delays = |values: [u16; 3]| {
+            assert_eq!(baseline_rules::fluid_ticks(), values);
+            #[cfg(feature = "wire")]
+            for (idx, (lava, fast)) in [(false,false), (true,false), (true,true)].into_iter().enumerate() {
+                assert_eq!(horizon_world::save_session::fluid_delay(lava, fast), i32::from(values[idx]));
+            }
+        };
+        let prior_delays = baseline_rules::fluid_ticks();
         let weather = || baseline_rules::weather_levels(0.1, true, 0.9, false);
         let before = weather();
         let expected_weather = contract["requires"].as_array().unwrap().iter()
@@ -254,11 +275,13 @@ pub fn check_catalog_launches(plan: &Path) {
             let stage = || ParkedPack::stage(path.as_ptr(), wire, metadata.as_bytes()).unwrap();
             {
                 let _failed = stage();
+                check_delays(delays);
                 assert_eq!(weather(), expected_weather);
                 assert_eq!(fresh_budget(), expected);
                 assert_eq!(baseline_rules::network_session().1, wire);
                 assert_eq!(old(0.,0.,0.,0.,0.), 0.);
             }
+            check_delays(prior_delays);
             assert_eq!(weather(), before);
             assert_eq!(baseline_rules::network_session().1, prior_wire);
             assert_eq!(fresh_budget(), prior_budget);
@@ -282,10 +305,13 @@ pub fn check_catalog_launches(plan: &Path) {
         let (_, normal, _) = baseline_rules::ingress_budget().unwrap();
         assert_eq!(baseline_rules::ingress_turn(std::time::Duration::ZERO, 0, true).unwrap().1, normal);
         assert_eq!(baseline_rules::ingress_turn(std::time::Duration::ZERO, 8, false).unwrap().1, normal);
+        check_delays(delays);
+        if has_ticks { println!("PASS signed fluid schedule {wire} {delays:?}"); }
         previous = Some((wire, age, expected));
     }
     baseline_rules::clear();
     crate::dynamic_api::clear();
+    assert_eq!(baseline_rules::fluid_ticks(), [5,30,10]);
     println!("PASS continuous catalog switch, failed restart, delta and rollback");
 }
 
