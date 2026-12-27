@@ -394,6 +394,55 @@ fn baby_transform(baby:""")
     change(assets, '    DATA_VERSION,', '    save_session,')
     change(assets, 'manifest.data_version != i64::from(DATA_VERSION)',
            'manifest.data_version != i64::from(save_session::version())')
+    # Keep the public native constants intact for existing mods. Runtime
+    # compatibility checks, overlays and download headers use the installed game.
+    render = root / "crates/horizon-client-render/src"
+    formats = "horizon_world::save_session::pack_formats()"
+    packs = render / "packs.rs"
+    for old in ("compatibility_for(meta, RESOURCE_FORMAT)", "let current = RESOURCE_FORMAT;",
+                "pack_for(id, title, source, RESOURCE_FORMAT)", "folder(packs_dir, RESOURCE_FORMAT)"):
+        change(packs, old, old.replace("RESOURCE_FORMAT", formats + ".resources"))
+    # A missing upper minor includes every minor. An explicit [97, 0]
+    # excludes 97.1, just like the standard overlays_for decoder.
+    text = packs.read_text(encoding="utf8")
+    if "fn format_of(" in text:
+        if text.count("format_of(") != 3:
+            raise ValueError("review overlay format helpers")
+        start = text.index("fn format_of(")
+        end = text.index("/// `PackFormat`: major and minor.", start)
+        packs.write_bytes((text[:start] + text[end:]).encode())
+    change(packs, 'format_of(&entry["min_format"]),', 'format_codec(&entry["min_format"], 0),')
+    change(packs, 'format_of(&entry["max_format"]),',
+           'format_codec(&entry["max_format"], i64::from(i32::MAX)),')
+    change(packs, "return min <= current && current <= (max.0, if max.1 == 0 { i64::MAX } else { max.1 });",
+           "return min <= current && current <= max;")
+    for path, count in [(packs, 2), (render / "datapack.rs", 4), (client / "title.rs", 1)]:
+        change(path, "horizon_core::version::DATA_PACK_FORMAT", formats + ".data", count)
+    for path in (client / "game/modding/pack_finders/mod.rs", client / "game/runtime/launch_api.rs"):
+        for kind, field in [("RESOURCE", "resources"), ("DATA", "data")]:
+            change(path, f"horizon_core::version::{kind}_PACK_FORMAT", formats + "." + field,
+                   2 if path.name == "launch_api.rs" and kind == "RESOURCE" else 1)
+    change(client / "game/administration/functions.rs",
+           "let pack_format = horizon_core::version::DATA_PACK_FORMAT.0;",
+           f"let pack_format = {formats}.data.0;")
+    for source in ("options.rs", "startup_menu.rs"):
+        change(client / "game/interface" / source,
+               "browser.download(i, &dir, horizon_core::VANILLA_VERSION);",
+               "browser.download(i, &dir, horizon_world::save_session::name());")
+    headers = client / "server_packs/download.rs"
+    change(headers, "use horizon_core::version::{RESOURCE_PACK_FORMAT, VANILLA_VERSION, VERSION_ID};",
+           f"let session = {formats};")
+    for old, new in [('("X-Minecraft-Version", VANILLA_VERSION.to_owned())', '("X-Minecraft-Version", session.game.to_owned())'),
+                     ('("X-Minecraft-Version-ID", VERSION_ID.to_owned())', '("X-Minecraft-Version-ID", session.game.to_owned())'),
+                     ("RESOURCE_PACK_FORMAT.0, RESOURCE_PACK_FORMAT.1", "session.resources.0, session.resources.1"),
+                     ('format!("Minecraft Java/{VANILLA_VERSION}")', 'format!("Minecraft Java/{}", session.game)')]:
+        change(headers, old, new)
+    for source in ("title/draw.rs", "lan/conn.rs", "game/runtime/launch_api.rs",
+                   "game/world/world_session.rs", "game/interface/dedicated/mod.rs"):
+        change(client / source, "horizon_core::VANILLA_VERSION", "horizon_world::save_session::name()")
+    change(client / "debug_entries.rs", "horizon_core::version::DATA_VERSION.into()",
+           "horizon_world::save_session::version().into()")
+    change(client / "save.rs", "|| VERSION_NAME.to_string()", "|| horizon_world::save_session::name().to_string()")
     target = "horizon_world::save_session::version()"
     save = client / "save.rs"
     change(save, "Tag::Int(WORLD_DATA_VERSION)", f"Tag::Int({target})", 11)

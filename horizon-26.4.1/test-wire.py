@@ -50,6 +50,16 @@ mod visibility {
     use super::{BlockRegistry, Error, Path, Value};
     type Result<T> = std::result::Result<T, Error>;
 """ + loader + "}\n"
+    # Exercise the HTTP headers and real overlay predicate in the same
+    # process that loads each candidate and constructs its world.
+    def function(path, marker):
+        text = (horizon / "crates" / path).read_text(encoding="utf8")
+        start = text.index(marker)
+        return text[start:text.index("\n}", start)+2] + "\n"
+    body += function("horizon-client/src/server_packs/download.rs", "pub fn headers(")
+    body += "type Format = (i64, i64);\n"
+    for marker in ("fn codec_int(", "fn format_codec(", "fn overlay_applies("):
+        body += function("horizon-client-render/src/packs.rs", marker)
     probe = root / "world_probe.rs"
     probe.write_text(body + """
 pub fn generate(path: &Path, version: &str) -> u64 {
@@ -60,6 +70,22 @@ pub fn generate(path: &Path, version: &str) -> u64 {
     let blocks_registry = registry(path).unwrap();
     let fluids = FluidPredicateBindings::new(blocks_registry).unwrap();
     let legacy = version == "26.3";
+    let formats = horizon_world::save_session::pack_formats();
+    assert_eq!(formats.game, version);
+    assert_eq!(formats.data, if legacy { (121, 0) } else { (129, 0) });
+    let request = headers("player", 42);
+    let field = |name: &str| request.iter().find(|(k,_)| *k == name).unwrap().1.as_str();
+    assert_eq!(field("X-Minecraft-Version"), version);
+    assert_eq!(field("X-Minecraft-Version-ID"), version);
+    assert_eq!(field("User-Agent"), format!("Minecraft Java/{version}"));
+    assert_eq!(field("X-Minecraft-Pack-Format"), if legacy { "97.1" } else { "104.0" });
+    assert_eq!(overlay_applies(&serde_json::json!({"min_format":97,"max_format":97})), legacy);
+    assert_eq!(overlay_applies(&serde_json::json!({"min_format":[97],"max_format":[97]})), legacy);
+    for format in [(97, 0), (97, 1), (104, 0)] {
+        let layer = serde_json::json!({"min_format":format,"max_format":format});
+        assert_eq!(overlay_applies(&layer), format == formats.resources);
+    }
+    println!("PASS {version} server headers and resource overlay selection");
     assert_eq!(stamp["nclr_table_schema"], 2);
     use horizon_core::geometry::Direction::*;
     let mut faces = visibility::load_visibility(path, blocks_registry).unwrap();

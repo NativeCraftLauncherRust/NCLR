@@ -45,3 +45,23 @@ pub fn last_stack_fixer() -> i32 {
         _ => 5125,
     }
 }
+
+// Snapshot once when preparing an asynchronous request. Both formats must
+// belong to the game that initiated it, even if a different pack starts later.
+#[derive(Clone, Copy, Debug)]
+pub struct PackFormats {
+    pub game: &'static str,
+    pub resources: (i64, i64),
+    pub data: (i64, i64),
+}
+
+pub fn pack_formats() -> PackFormats {
+    match version() {
+        5023 => PackFormats { game: "26.3", resources: (97, 1), data: (121, 0) },
+        _ => PackFormats {
+            game: crate::WORLD_VERSION_NAME,
+            resources: horizon_core::version::RESOURCE_PACK_FORMAT,
+            data: horizon_core::version::DATA_PACK_FORMAT,
+        },
+    }
+}
