@@ -313,6 +313,23 @@ def install_registry(client, modern):
         if text.count(old_select) != 1:
             raise ValueError("review known pack selection")
         known.write_bytes(text.replace(old_select, select).encode())
+    # Server resources belong to the native host. A legacy session on the
+    # shared host must send full registry NBT, never relabel modern data.
+    conn = client/"lan/conn.rs"
+    server = conn.read_text(encoding="utf8")
+    for before, after in (
+        ("    let core = KnownPack {", """    let offer_core = crate::hunger::baseline_rules::negotiated_core() == Some(CORE_PACK.2);
+    let core = KnownPack {"""),
+        ("packs: vec![core.clone()],", "packs: if offer_core { vec![core.clone()] } else { Vec::new() },"),
+        ("break p.packs == vec![core.clone()];", "break offer_core && p.packs == vec![core.clone()];"),
+    ):
+        if after not in server:
+            if server.count(before) != 1:
+                raise ValueError("review LAN registry negotiation")
+            server = server.replace(before, after)
+        if server.count(after) != 1:
+            raise ValueError("ambiguous LAN registry negotiation")
+    conn.write_bytes(server.encode())
     shutil.copyfile(HERE/"shared-core/registry_install.rs", client/"net/registry_install.rs")
     path.write_bytes(src.encode())
 
