@@ -182,6 +182,8 @@ fn main() {
         #[cfg(feature = "wire")]
         let mut worlds = std::collections::HashMap::new();
         #[cfg(feature = "wire")]
+        let mut presenter = renderer_pacing::Tuning::default();
+        #[cfg(feature = "wire")]
         let mut retained: Vec<Box<dyn Fn()>> = Vec::new();
         for (version, protocol) in [("26.3",777), ("26.4.1",779), ("26.3",777)] {
             use sha2::{Digest, Sha256};
@@ -264,6 +266,7 @@ fn main() {
             #[cfg(feature = "wire")]
             if std::env::var_os("NCLR_TEST_INTERVAL").is_some() {
                 use std::time::Duration as D;
+                pacing::switch(&mut presenter, version);
                 let smooth = renderer_pacing::smooth_interval;
                 let old = D::from_millis(16);
                 let sample = D::from_millis(20);

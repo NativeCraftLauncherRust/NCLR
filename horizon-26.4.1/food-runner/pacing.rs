@@ -29,3 +29,29 @@ pub fn compare(enabled: bool) {
     }
     assert!(pack_pacing::decision(true, 1, 10., true, f32::NAN, 10.).is_none());
 }
+
+#[cfg(feature = "wire")]
+pub fn switch(t: &mut crate::renderer_pacing::Tuning, version: &str) {
+    use crate::graphics::FrameGeneration;
+    t.set(FrameGeneration::Auto);
+    let extent = [800, 400];
+    let [reduce, improve, native] = if std::env::var_os("NCLR_TEST_STREAKS").is_some() {
+        if version == "26.3" { [7, 11, 13] } else { [9, 17, 19] }
+    } else { [30, 180, 120] };
+    for _ in 1..reduce {
+        assert!(!t.observe(false, 60, None, 40., 40.));
+        assert_eq!(t.extent(extent), [600, 300]);
+    }
+    assert!(t.observe(false, 60, None, 40., 40.));
+    for _ in 1..improve {
+        assert!(t.observe(true, 60, None, 10., 18.));
+        assert_eq!(t.extent(extent), [600, 300]);
+    }
+    assert!(t.observe(true, 60, None, 10., 18.));
+    assert_eq!(t.extent(extent), extent);
+    for _ in 1..native { assert!(t.observe(true, 60, Some(5.), 5., 16.)); }
+    assert!(!t.observe(true, 60, Some(5.), 5., 16.));
+    // Leave both a non-default quality and a partial reduction for the next pack.
+    for _ in 0..5 { assert!(!t.observe(false, 60, None, 40., 40.)); }
+    println!("PASS {version} retained presenter thresholds {reduce}/{improve}/{native}");
+}

@@ -18,6 +18,15 @@ for crate in ["horizon-core", "horizon-world"]:
 manifest += '\n[dependencies.xxhash-rust]\nversion="0.8"\nfeatures=["xxh3"]\n[dependencies.flate2]\nversion="1"\n[dependencies.log]\nversion="0.4"\n'
 with tempfile.TemporaryDirectory(dir=horizon.parent) as temp:
     root = Path(temp)
+    # Generate the same renderer used by the installer, even with an older prepared tree.
+    import runpy, hashlib
+    shared = here.parent/"shared-core"
+    adapter = runpy.run_path(str(here.parent/"install-shared-core.py"))["render_adapter"]
+    body = adapter((shared/"render_pacing.rs").read_text("utf8").encode())
+    entry = next(row for row in json.loads((shared/"manifest.json").read_text()) if row["area"] == "render_pacing")
+    assert hashlib.sha256(body).hexdigest() == entry["content_sha256"]
+    (root/"render.rs").write_bytes(body)
+    os.environ["NCLR_RENDER_PACING"] = str(root/"render.rs")
     save = (horizon/"crates/horizon-client/src/save.rs").read_text(encoding="utf8")
     start = save.index("        let mut root = match try_read_dat(&path)", save.index("    fn build_level_files("))
     end = save.index("        if is_native_guard(&root)", start)
@@ -42,7 +51,10 @@ with tempfile.TemporaryDirectory(dir=horizon.parent) as temp:
         ack.write_text("pub fn check(_: i32) {}", encoding="utf8")
     disable_core = os.environ.get("NCLR_DISABLE_KNOWN_CORE") == "1"
     custom_ticks = os.environ.get("NCLR_CUSTOM_FLUID_TEST") == "1"
-    if disable_core or custom_ticks:
+    custom_streaks = "NCLR_TEST_STREAKS" in os.environ
+    if custom_streaks:
+        os.environ["NCLR_TEST_INTERVAL"] = "1"
+    if disable_core or custom_ticks or custom_streaks:
         from zipfile import ZipFile
         source = Path(os.environ["NCLR_CANDIDATES"])
         for version, ticks in [("26.3", [3,11,6]), ("26.4.1", [7,15,8])]:
@@ -61,6 +73,11 @@ with tempfile.TemporaryDirectory(dir=horizon.parent) as temp:
                             manifest_data["known_core"] = []
                         data = json.dumps(manifest_data,
                                           separators=(",", ":")).encode()
+                    if custom_streaks and entry == "pacing.wasm":
+                        marker = b"nclr.streak.v1"
+                        assert data.count(marker + bytes([30,180,120])) == 1
+                        thresholds = [7,11,13] if version == "26.3" else [9,17,19]
+                        data = data.replace(marker + bytes([30,180,120]), marker + bytes(thresholds))
                     fixture.writestr(entry, data)
         os.environ["NCLR_CANDIDATES"] = str(root)
     else:
