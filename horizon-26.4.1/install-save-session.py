@@ -124,6 +124,8 @@ def install(root):
                "    horizon_world::save_session::bind(save_target);\n    horizon_world::save_session::bind_fluid_ticks(fluid_ticks);\n    horizon_client_render::pack_pacing::replace(pacing);\n    GENERATION.fetch_add")
     change(rules, "    horizon_world::save_session::bind_fluid_ticks(fluid_ticks);",
            "    horizon_world::save_session::bind_fluid_ticks(fluid_ticks);\n    horizon_world::save_session::bind_fluid_registry(fluid_registry);")
+    change(rules, "    horizon_world::save_session::bind_fluid_registry(fluid_registry);",
+           "    horizon_world::save_session::bind_fluid_registry(fluid_registry);\n    horizon_world::save_session::bind_fluid_codec(separate_fluid_holders);")
     # 26.3 has distinct source and flowing holders. Keep mod keys appended.
     fluid = world / "worldgen/fluid_predicate.rs"
     install_fluid_predicates(fluid)
@@ -224,11 +226,23 @@ fn mapped_fluid(rows: &[[u8; 2]], id: i64, amount: u8, falling: bool) -> Option<
                 30
             }""", "            crate::save_session::fluid_delay(true, fast_lava)")
     codec = world / "fluid.rs"
+    prior = codec.read_text(encoding="utf8")
+    if "crate::save_session::version() == 5023 && kind.vanilla_index()" in prior:
+        prior = prior.replace("crate::save_session::version() == 5023 || !matches!(kind,", "separate || !matches!(kind,")
+        prior = prior.replace("crate::save_session::version() == 5023 && kind.vanilla_index().is_some()", "separate")
+        prior = prior.replace("crate::save_session::version() == 5023 && self.kind.vanilla_index().is_some()", "crate::save_session::separate_fluid_holders()")
+        prior = prior.replace('state.falling = props["falling"].as_str() == Some("true")',
+                              'state.falling = props["falling"].as_str() != Some("false")')
+        prior = prior.replace('if matches!(self.kind, FluidKind::FlowingWater | FluidKind::FlowingLava) {\n                    value["properties"]',
+                              'if !self.is_source() {\n                    value["properties"]')
+        codec.write_bytes(prior.encode())
+    change(codec, "        let kind = FluidKind::from_name(&name)",
+           "        let separate = crate::save_session::separate_fluid_holders();\n        let kind = FluidKind::from_name(&name)")
     change(codec, '.filter(|kind| !matches!(kind, FluidKind::FlowingWater | FluidKind::FlowingLava))',
-           '.filter(|kind| crate::save_session::version() == 5023 || !matches!(kind, FluidKind::FlowingWater | FluidKind::FlowingLava))')
-    change(codec, '        let mut source = None;', """        if crate::save_session::version() == 5023 && kind.vanilla_index().is_some() {
+           '.filter(|kind| separate || !matches!(kind, FluidKind::FlowingWater | FluidKind::FlowingLava))')
+    change(codec, '        let mut source = None;', """        if separate {
             let props = &value["properties"];
-            state.falling = props["falling"].as_str() == Some("true");
+            state.falling = props["falling"].as_str() != Some("false");
             if flowing {
                 state.amount = props["level"].as_str().and_then(crate::registry::java_integer)
                     .filter(|v| (1..=8).contains(v)).unwrap_or(1) as u8;
@@ -237,11 +251,11 @@ fn mapped_fluid(rows: &[[u8; 2]], id: i64, amount: u8, falling: bool) -> Option<
         }
         let mut source = None;""")
     change(codec, '        // 26.4 keeps water and lava as one registry entry each; source/level say whether it flows.',
-           """        if crate::save_session::version() == 5023 && self.kind.vanilla_index().is_some() {
+           """        if crate::save_session::separate_fluid_holders() {
             let mut value = serde_json::json!({"id": self.kind.name()});
             if self.kind != FluidKind::Empty {
                 value["properties"] = serde_json::json!({"falling": self.falling.to_string()});
-                if matches!(self.kind, FluidKind::FlowingWater | FluidKind::FlowingLava) {
+                if !self.is_source() {
                     value["properties"]["level"] = self.amount.to_string().into();
                 }
             }

@@ -307,6 +307,13 @@ pub fn save_target(native: i32) -> i32 {
 
 fn default_fluid_ticks() -> [u16; 3] { [5, 30, 10] }
 
+pub fn separate_fluid_holders() -> bool {
+    ACTIVE.read().ok().and_then(|slot| slot.as_ref().map(|s| {
+        s.0.fluid_registry.as_ref().map_or(s.0.protocol == 777,
+            |rows| rows.iter().all(|[flow, source]| flow == source))
+    })).unwrap_or_else(|| native_protocol() == 777)
+}
+
 // One validated snapshot per behaviour table, never a lock per block.
 pub fn fluid_registry() -> Option<Vec<[u8; 2]>> {
     ACTIVE.read().ok()?.as_ref()?.0.fluid_registry.clone()

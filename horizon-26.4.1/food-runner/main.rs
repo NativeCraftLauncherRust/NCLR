@@ -13,6 +13,8 @@ pub use horizon_core::nbt;
 #[cfg(feature = "wire")]
 mod region_probe;
 #[cfg(feature = "wire")]
+mod codec_probe;
+#[cfg(feature = "wire")]
 include!(concat!(env!("OUT_DIR"), "/store.rs"));
 #[cfg(not(feature = "wire"))]
 extern crate self as horizon_core;
@@ -102,6 +104,8 @@ fn main() {
     #[cfg(feature = "wire")]
     horizon_world::save_session::bind_fluid_registry(baseline_rules::fluid_registry);
     #[cfg(feature = "wire")]
+    horizon_world::save_session::bind_fluid_codec(baseline_rules::separate_fluid_holders);
+    #[cfg(feature = "wire")]
     horizon_world::save_session::bind_fluid_ticks(baseline_rules::fluid_ticks);
     if let Some(plan) = std::env::var_os("NCLR_VERIFIED_CONTRACTS") {
         bridge::check_catalog_launches(std::path::Path::new(&plan));
@@ -153,6 +157,11 @@ fn main() {
             assert_eq!(baseline_rules::batch_ack(64., 16., true, 5), None);
             #[cfg(feature = "wire")]
             {
+                assert!(baseline_rules::fluid_registry().is_none());
+                codec_probe::check(protocol);
+            }
+            #[cfg(feature = "wire")]
+            {
                 use std::time::Duration as D;
                 let prev = D::from_millis(16);
                 let stall = D::from_millis(200);
@@ -186,6 +195,10 @@ fn main() {
             assert_eq!(std::fs::read(&file).unwrap(), raw);
             assert!(install(if protocol == 777 {779} else {777}, &file).is_err());
             install(protocol, &file).unwrap();
+            #[cfg(feature = "wire")]
+            if std::env::var_os("NCLR_TEST_REGISTRY").is_some() {
+                codec_probe::check(protocol);
+            }
             #[cfg(feature = "wire")]
             if let Some(path) = std::env::var_os(format!("NCLR_RESOURCES_{}", version.replace('.', "_"))) {
                 #[allow(dead_code, unused_imports)]

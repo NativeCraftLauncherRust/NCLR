@@ -14,6 +14,17 @@ pub fn bind_fluid_ticks(resolve: fn() -> [u16; 3]) {
     FLUID_TICKS.get_or_init(|| resolve);
 }
 
+// Resolve once per JSON value without allocating the full registry.
+static SEPARATE_HOLDERS: OnceLock<fn() -> bool> = OnceLock::new();
+
+pub fn bind_fluid_codec(resolve: fn() -> bool) {
+    SEPARATE_HOLDERS.get_or_init(|| resolve);
+}
+
+pub fn separate_fluid_holders() -> bool {
+    SEPARATE_HOLDERS.get().map_or_else(|| version() == 5023, |resolve| resolve())
+}
+
 type FluidMap = Vec<[u8; 2]>;
 static FLUID_MAP: OnceLock<fn() -> Option<FluidMap>> = OnceLock::new();
 
