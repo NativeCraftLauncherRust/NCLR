@@ -7,6 +7,10 @@ HERE = Path(__file__).resolve().parent / 'shared-core'
 
 
 TREND = b"""let decision = crate::pack_pacing::decision(active, self.level, budget, gpu.is_some(), work, frame);
+        // A concurrent swap must not apply the incoming policy to an old streak.
+        if crate::pack_pacing::revision() != self.revision {
+            return active;
+        }
         let trend = match decision.map(|d| d.0) {
             Some(0) => Trend::Hold,
             Some(1) => Trend::Reduce,
@@ -33,6 +37,17 @@ def render_adapter(body):
         raise ValueError("unexpected frame interval smoother")
     body = body.replace(smooth, b"""    crate::pack_pacing::interval(previous, sample)
         .unwrap_or_else(|| previous.mul_f32(0.8) + sample.mul_f32(0.2))""")
+    body = body.replace(b"    streak: u32,", b"    streak: u32,\n    revision: u64,")
+    body = body.replace(b"        if self.mode != Mode::Auto || hz == 0 {", b"""        let revision = crate::pack_pacing::revision();
+        if self.revision != revision {
+            self.revision = revision;
+            self.streak = 0;
+            self.trend = Trend::Hold;
+            if self.mode == Mode::Auto {
+                self.level = 1;
+            }
+        }
+        if self.mode != Mode::Auto || hz == 0 {""")
     for frames in (30, 180, 120):
         guard = f"self.streak >= {frames} =>".encode()
         if body.count(guard) != 1:
@@ -97,7 +112,7 @@ def install(root, core="26.4.1"):
         if shared.exists() and shared.read_bytes().replace(b'\r\n', b'\n') != body and not (
                 row["area"] in ("world_tick", "render_pacing") and current == wrapper and (
                     shared.read_bytes().replace(b'\r\n', b'\n') == data or
-                    hashlib.sha256(shared.read_bytes().replace(b'\r\n', b'\n')).hexdigest() in (expected.get("previous_sha256"), expected.get("prior_limit_sha256"), expected.get("prior_interval_sha256")))):
+                    hashlib.sha256(shared.read_bytes().replace(b'\r\n', b'\n')).hexdigest() in (expected.get("previous_sha256"), expected.get("prior_limit_sha256"), expected.get("prior_interval_sha256"), expected.get("prior_session_sha256")))):
             raise ValueError('conflicting shared implementation: ' + str(shared))
         plan.append((target, shared, wrapper, body))
     for target, shared, wrapper, data in plan:

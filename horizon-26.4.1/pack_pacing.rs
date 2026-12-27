@@ -2,12 +2,24 @@
 pub type Policy = (Box<dyn Fn([f64; 5]) -> Option<f64> + Send + Sync>, [u8; 3]);
 static POLICY: std::sync::RwLock<Option<Policy>> = std::sync::RwLock::new(None);
 
+use std::sync::atomic::{AtomicU64, Ordering};
+static REVISION: AtomicU64 = AtomicU64::new(0);
+
+pub fn revision() -> u64 {
+    REVISION.load(Ordering::Acquire)
+}
+
 pub fn take_parked() -> Option<Policy> {
-    POLICY.write().unwrap_or_else(|e| e.into_inner()).take()
+    let mut slot = POLICY.write().unwrap_or_else(|e| e.into_inner());
+    let parked = slot.take();
+    REVISION.fetch_add(1, Ordering::Release);
+    parked
 }
 
 pub fn replace(policy: Option<Policy>) {
-    *POLICY.write().unwrap_or_else(|e| e.into_inner()) = policy;
+    let mut slot = POLICY.write().unwrap_or_else(|e| e.into_inner());
+    *slot = policy;
+    REVISION.fetch_add(1, Ordering::Release);
 }
 
 pub fn raw_interval(previous: std::time::Duration, sample: std::time::Duration) -> Option<std::time::Duration> {

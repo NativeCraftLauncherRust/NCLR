@@ -125,10 +125,20 @@ fn session_policy() {
         pack_pacing::replace(Some((Box::new(move |_| Some(bad)), [7, 9, 12])));
         assert_eq!(renderer::real_limit(119, Some(0.)), 119);
     }
+    // Reusing the presenter must not carry a partial streak or reduced quality.
+    pack_pacing::replace(Some((Box::new(|_| Some(1.)), [7, 180, 120])));
+    for _ in 0..6 { assert!(!t.observe(false, 60, None, 1., 1.)); }
+    let old_policy = pack_pacing::take_parked();
+    pack_pacing::replace(old_policy);
+    for _ in 0..6 { assert!(!t.observe(false, 60, None, 1., 1.)); }
+    assert!(t.observe(false, 60, None, 1., 1.));
+    for _ in 0..7 { assert!(t.observe(true, 60, None, 1., 1.)); }
+    assert_eq!(t.extent([800, 400]), [400, 200]);
     // Force a reduction in an otherwise idle frame, then drop the session.
     pack_pacing::replace(Some((Box::new(|_| Some(1.)), [7, 180, 120])));
     for _ in 0..6 { assert!(!t.observe(false, 60, None, 1., 1.)); }
     assert!(t.observe(false, 60, None, 1., 1.));
+    assert_eq!(t.extent([800, 400]), [600, 300]);
     pack_pacing::replace(None);
     for _ in 0..60 { assert!(!t.observe(false, 60, None, 1., 1.)); }
     pack_pacing::replace(Some((Box::new(|_| Some(2.)), [7, 9, 12])));
