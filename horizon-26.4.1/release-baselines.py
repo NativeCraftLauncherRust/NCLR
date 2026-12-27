@@ -74,7 +74,7 @@ def ingress_program():
             + section(10, vec(code)))
 
 
-def pacing_program(streaks=(30, 180, 120), frame_limit=False):
+def pacing_program(streaks=(30, 180, 120), frame_limit=False, smoothing=False):
     """Streaks are reduce, improve, native. None reproduces the original module."""
     if streaks is not None and (len(streaks) != 3 or
             any(type(n) is not int or not 5 <= n <= 240 for n in streaks)):
@@ -109,15 +109,22 @@ def pacing_program(streaks=(30, 180, 120), frame_limit=False):
         # f32.floor(hz / (1 + normalized intermediate-frame share))
         limit = f32(1) + bytes([0x43,0,0,128,63]) + f32(2) + bytes([0x92,0x95,0x8e,0xbb])
         body = choose(flag(4),limit,body)
+    if smoothing:
+        # Opcode 8 takes the previous interval and bounded sample in nanoseconds.
+        # Round each weighted duration before adding, as Duration::mul_f32 does.
+        def weighted(index, weight):
+            return bytes([0x20,index,0x44]) + struct.pack("<d", weight) + bytes([0xa2,0x9e])
+        body = choose(flag(8), weighted(1,0.8) + weighted(2,0.2) + bytes([0xa0]), body)
     code = bytes([0]) + body + bytes([11])
     return (bytes.fromhex("0061736d01000000") + section(1, bytes([96,5]+[124]*5+[1,124]))
             + section(3, bytes([0])) + section(7, vec(b"frame_trend")+bytes(2))
             + section(10, vec(code))
             + (b"\0" + vec(vec(b"nclr.limit.v1")) if frame_limit else b"")
+            + (b"\0" + vec(vec(b"nclr.interval.v1")) if smoothing else b"")
             + (b"" if streaks is None else b"\0" + vec(vec(b"nclr.streak.v1") + bytes(streaks))))
 
 
-def package(core, *, frame_limit=False, fluid_ticks=None, known_core=None, autosave=None, nbt_transforms=None, pacing=False, streaks=(30, 180, 120), clock=False, weather=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None, ingress_wasm=None):
+def package(core, *, frame_limit=False, smoothing=False, fluid_ticks=None, known_core=None, autosave=None, nbt_transforms=None, pacing=False, streaks=(30, 180, 120), clock=False, weather=False, aliases=None, food_guest=None, apis=None, api_wasm=None, ingress=None, ingress_wasm=None):
     profile = (HERE/"website/download/engines"/(core+".json")).read_bytes()
     doc = json.loads(profile)
     data = {"schema":12, "core":core, "protocol":doc["protocol"], "mod_abi":1,
@@ -147,7 +154,7 @@ def package(core, *, frame_limit=False, fluid_ticks=None, known_core=None, autos
                 raise ValueError("missing ingress limits")
             entries.append(("ingress.wasm", ingress_wasm))
         if pacing:
-            entries.append(("pacing.wasm", pacing_program(streaks, frame_limit)))
+            entries.append(("pacing.wasm", pacing_program(streaks, frame_limit, smoothing)))
         if weather and not clock:
             raise ValueError("weather requires clock")
         if clock:

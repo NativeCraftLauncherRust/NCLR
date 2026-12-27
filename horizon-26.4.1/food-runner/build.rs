@@ -22,6 +22,8 @@ fn main() {
         println!("cargo:rerun-if-changed={}", store.display());
         let refs = store.with_file_name("chunk_ref_net.rs");
         println!("cargo:rerun-if-changed={}", refs.display());
+        let pacing = store.parent().unwrap().join("../../horizon-client-render/src/gfx/frame_gen/nclr_shared_render_pacing.rs").canonicalize().unwrap();
+        println!("cargo:rerun-if-changed={}", pacing.display());
         let variants = store.with_file_name("mobs").join("pack_variants.rs");
         let data = store.parent().unwrap().join("../../horizon-client-render/src/datapack.rs");
         println!("cargo:rerun-if-changed={}", variants.display());
@@ -31,6 +33,11 @@ fn main() {
         let kinds = &raw[start..start + raw[start..].find("];").unwrap()+2];
         fs::write(output_path("store.rs"), format!(
             "#[path = {store:?}] mod chunk_store; #[allow(dead_code)] #[path = {refs:?}] mod chunk_ref_net;
+             #[allow(dead_code)] mod graphics {{
+                #[derive(Default, Clone, Copy, PartialEq)]
+                pub enum FrameGeneration {{ #[default] Off, Fsr31, Balanced, Performance, Auto }}
+             }}
+             #[allow(dead_code)] #[path = {pacing:?}] mod renderer_pacing;
              mod datapack {{ {kinds} }}
              #[allow(dead_code, unused_imports)] #[path = {variants:?}] mod pack_variants;"
         )).unwrap();

@@ -13,6 +13,13 @@ const mod = new WebAssembly.Module(require("fs").readFileSync(0));
 assert.equal(WebAssembly.Module.customSections(mod, "nclr.limit.v1").length, 1);
 const {frame_trend} = new WebAssembly.Instance(mod).exports;
 const f = Math.fround;
+assert.equal(WebAssembly.Module.customSections(mod, "nclr.interval.v1").length, 1);
+for (const previous of [8333333, 16666667, 33333333, 50000000]) {
+    for (const sample of [previous, previous*2, Math.floor(previous/2)]) {
+        assert.equal(frame_trend(8,previous,sample,0,0),
+                     Math.round(previous*0.8)+Math.round(sample*0.2));
+    }
+}
 for (const hz of [1,24,30,59,60,90,120,144,165,240,10000]) {
     for (let i = 0; i <= 1000; i++) {
         const share = f(i / 1000);

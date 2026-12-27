@@ -98,6 +98,21 @@ mod renderer {
 }
 #[test]
 fn session_policy() {
+    use std::time::Duration as D;
+    let old = D::from_millis(16);
+    let sample = D::from_millis(24);
+    let fallback = renderer::smooth_interval(old, sample);
+    for n in [f64::NAN, 1., 17_000_000.5, 25_000_000.] {
+        pack_pacing::replace(Some((Box::new(move |_| Some(n)), [7,9,12])));
+        assert_eq!(renderer::smooth_interval(old, sample), fallback);
+    }
+    pack_pacing::replace(Some((Box::new(|a| (a[0] == 8.).then_some(19_000_000.)), [7,9,12])));
+    assert_eq!(renderer::smooth_interval(old, sample), D::from_millis(19));
+    assert_eq!(renderer::smooth_interval(old, D::from_millis(101)), old);
+    let saved = pack_pacing::take_parked();
+    assert_eq!(renderer::smooth_interval(old, sample), fallback);
+    pack_pacing::replace(saved);
+    assert_eq!(renderer::smooth_interval(old, sample), D::from_millis(19));
     let mut t = renderer::Tuning::default();
     t.set(graphics::FrameGeneration::Auto);
     pack_pacing::replace(Some((Box::new(|args| (args[0] == 4. && args[1] == 119.).then_some(75.)), [7, 9, 12])));

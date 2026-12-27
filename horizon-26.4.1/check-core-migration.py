@@ -64,7 +64,8 @@ print("Shared registry validation and alias mapping are installed on the live Re
 # This guards the prepared engine against drift without claiming these paths
 # have moved into a downloadable .nclr module.
 REGISTRY = {
- "crates/horizon-world/src/registry.rs": "41d51db2fe57bc23cecaa586d521d92a3a57a0b2b7765327c2cb0c83334e6e33",
+ # Prepared BlockRegistry::from_nbt checks save_session::version() on both protocols.
+ "crates/horizon-world/src/registry.rs": "3c63f7c0459d308a9bc32e8f9f889a03810ef2ed44e610efc44edcfeb3aa9744",
  "crates/horizon-world/src/registry/snapshot.rs": "08fcd2e99d23c5288767b1b06e29b57b4c9b8b1ad2f9d579edaac90098e6bf39",
  "crates/horizon-world/src/registry/saved_cache.rs": "e1620ef07e75d265fbcd5d960ab6f3d9421b5bebb57bee32e6898c04c4a6d2ec",
 }

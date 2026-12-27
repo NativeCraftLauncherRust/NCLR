@@ -145,6 +145,20 @@ fn main() {
                     assert_eq!(previous, hash, "world changed after switching back");
                 }
             }
+            #[cfg(feature = "wire")]
+            if std::env::var_os("NCLR_TEST_INTERVAL").is_some() {
+                use std::time::Duration as D;
+                let smooth = renderer_pacing::smooth_interval;
+                let old = D::from_millis(16);
+                let sample = D::from_millis(20);
+                assert_eq!(pack_pacing::interval(old, sample), Some(D::from_micros(16800)));
+                assert_eq!(smooth(old, sample), D::from_micros(16800));
+                assert_eq!(smooth(old, D::ZERO), D::from_micros(14400));
+                assert_eq!(smooth(old, D::from_millis(99)), D::from_micros(19200));
+                assert_eq!(smooth(old, D::from_millis(101)), old);
+                assert_eq!(renderer_pacing::real_limit(120, Some(0.5)), 80);
+                println!("PASS {version} packaged interval and prepared renderer pacing");
+            }
             if let Ok(mode) = std::env::var("NCLR_TEST_FRAME_LIMIT") {
                 assert!(matches!(mode.as_str(), "legacy" | "wasm"));
                 for hz in [24u32, 59, 60, 90, 120, 144, 240] {

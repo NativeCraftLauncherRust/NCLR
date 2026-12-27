@@ -10,6 +10,17 @@ pub fn replace(policy: Option<Policy>) {
     *POLICY.write().unwrap_or_else(|e| e.into_inner()) = policy;
 }
 
+pub fn interval(previous: std::time::Duration, sample: std::time::Duration) -> Option<std::time::Duration> {
+    let (a, b) = (previous.as_nanos(), sample.as_nanos());
+    if a == 0 || b == 0 || a.max(b) > 100_000_000 { return None; }
+    let slot = POLICY.try_read().ok()?;
+    let (call, _) = slot.as_ref()?;
+    let n = call([8., a as f64, b as f64, 0., 0.])?;
+    // A smoothing policy cannot extrapolate outside the two observed intervals.
+    (n.fract() == 0. && (a.min(b) as f64..=a.max(b) as f64).contains(&n))
+        .then(|| std::time::Duration::from_nanos(n as u64))
+}
+
 pub fn real_limit(hz: u32, ratio: f32) -> Option<u32> {
     if hz == 0 || hz > 10000 { return None; }
     let slot = POLICY.try_read().ok()?;
