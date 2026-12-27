@@ -142,19 +142,6 @@ index bba88d4..7a9e846 100644
   "zeroize",
   "zopfli",
  ]
-diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
-index cd9808b..2649a1d 100644
---- a/abi/nclr-wire-contract.json
-+++ b/abi/nclr-wire-contract.json
-@@ -1864,7 +1864,7 @@
-     "crates/horizon-mod-wasm/src/calls.rs": "5071a16b88c29e3c50b5942fe4b2736e1576899254806af81c1f464889ef59e6",
-     "crates/horizon-stage/src/main.rs": "c89a2bcec3d3b937322fd5ab69f43eb4b3c50cbf7b91401f6412a06556bcec3b"
-   },
--  "generated_host_sha256": "6fc3fd2ee4fcd556d0cb8ffd8b770611a454d94fd072662155007dc1d2164bc3",
-+  "generated_host_sha256": "64f73f12417cf80005eeb0115df6877da2e18b58bf6e3dd1f09de2e7e2b2301c",
-   "imports": [
-     {
-       "id": 0,
 diff --git a/crates/horizon-client/src/game/interface/debug_keys.rs b/crates/horizon-client/src/game/interface/debug_keys.rs
 index 6c50a4f..decdf87 100644
 --- a/crates/horizon-client/src/game/interface/debug_keys.rs
@@ -246,18 +233,6 @@ index 9de727e..4c40f4a 100644
          if canceled {
              self.cancel_render(a.id);
              return None;
-diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
-index bce00c1..07390ba 100644
---- a/crates/horizon-client/src/game/runtime/loading_screen.rs
-+++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
-@@ -547,7 +547,6 @@ impl Loading {
-             event_loop.set_control_flow(ControlFlow::Wait);
-             return;
-         }
--        if let Err(error) = self
-         #[cfg(target_os = "ios")]
-         crate::entry::ios_report_boot_stage(self.progress.checkpoint().0.min(9) + 1);
-         let beat = LOADING_HEARTBEAT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 diff --git a/crates/horizon-client/src/multiplayer.rs b/crates/horizon-client/src/multiplayer.rs
 index 7c5c727..a2b2a56 100644
 --- a/crates/horizon-client/src/multiplayer.rs
