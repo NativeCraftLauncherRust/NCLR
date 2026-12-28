@@ -2741,7 +2741,10 @@ impl Vm {
                     let index = op.index.unwrap_or(0);
                     let wanted = class_name(&class.constants, index);
                     let matched = match &value {
-                        Value::Object(object) => object.borrow().class == wanted,
+                        Value::Object(object) => {
+                            let actual = object.borrow().class.clone();
+                            self.class_is_a(&actual, &wanted)?
+                        }
                         Value::Null => false,
                         _ => false,
                     };
@@ -6718,6 +6721,55 @@ pub fn export_brewing_recipes(jar: &Path) -> Result<Json, String> {
     }))
 }
 
+pub fn export_fuel_values(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    let items: Vec<(u16, String, Value)> = vm.captured_items.clone();
+    let mut data = Vec::new();
+    let mut failures = Vec::new();
+    for (id, name, item) in &items {
+        for meta in 0..16 {
+            let stack = Value::Object(Rc::new(RefCell::new(Object {
+                class: "aip".to_string(),
+                fields: BTreeMap::from([
+                    ("aip.first".to_string(), item.clone()),
+                    ("aip.count".to_string(), Value::Int(1)),
+                    ("aip.meta".to_string(), Value::Int(meta)),
+                ]),
+            })));
+            match vm.call_static("avu", "b", "(Laip;)I", vec![stack], 0) {
+                Ok(value) => {
+                    if let Some(burn) = value.as_int() {
+                        if burn > 0 {
+                            data.push(json!({
+                                "id": id,
+                                "item": name,
+                                "meta": meta,
+                                "burnTime": burn,
+                            }));
+                        }
+                    } else {
+                        failures.push(format!("{name}:{meta}: burn time not int: {value:?}"));
+                    }
+                }
+                Err(error) => failures.push(format!("{name}:{meta}: {error}")),
+            }
+        }
+    }
+    Ok(json!({
+        "items": items.len(),
+        "probes": items.len() * 16,
+        "count": data.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "data": data,
+    }))
+}
+
 #[cfg(test)]
 mod gameplay_registry_tests {
     use super::*;
@@ -6852,5 +6904,47 @@ mod brewing_tests {
         let got_ing: Vec<String> = data["ingredientData"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
         let want_ing: Vec<String> = ing_text.lines().map(str::to_string).collect();
         assert_eq!(got_ing, want_ing, "ingredient mismatch");
+    }
+}
+#[cfg(test)]
+mod fuel_tests {
+    use super::*;
+
+    #[test]
+    fn fuel_values_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_fuel_values(Path::new(&jar_path)).expect("fuel values");
+        assert_eq!(data["items"], 411);
+        assert_eq!(data["probes"], 6576);
+        assert_eq!(data["count"], 1040, "failures: {}", data["failures"]);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let rows = data["data"].as_array().expect("fuel rows");
+        let find = |name: &str, meta: i64| rows.iter().find(|row| row["item"] == name && row["meta"] == meta).unwrap_or_else(|| panic!("missing {name}:{meta}"));
+        assert_eq!(find("coal", 0)["burnTime"], 1600);
+        assert_eq!(find("coal_block", 0)["burnTime"], 16000);
+        assert_eq!(find("planks", 5)["burnTime"], 300);
+        assert_eq!(find("lava_bucket", 0)["burnTime"], 20000);
+        assert_eq!(find("wooden_sword", 0)["burnTime"], 200);
+        assert_eq!(find("stick", 0)["burnTime"], 100);
+        assert_eq!(find("blaze_rod", 0)["burnTime"], 2400);
+        assert_eq!(find("sapling", 0)["burnTime"], 100);
+        assert!(rows.iter().all(|row| row["id"].as_u64().is_some() && row["burnTime"].as_i64().unwrap_or(0) > 0));
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_FUEL") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read fuel oracle");
+        let mut expected: Vec<String> = text
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_string)
+            .collect();
+        expected.sort();
+        let mut got: Vec<String> = rows
+            .iter()
+            .map(|row| format!("{}|{}|{}", row["item"].as_str().unwrap(), row["meta"], row["burnTime"]))
+            .collect();
+        got.sort();
+        assert_eq!(got.len(), expected.len(), "fuel row count");
+        for (index, (left, right)) in got.iter().zip(expected.iter()).enumerate() {
+            assert_eq!(left, right, "fuel row {index}");
+        }
     }
 }
