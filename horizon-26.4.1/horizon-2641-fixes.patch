@@ -1632,3 +1632,25 @@ index d408522..b0c637e 100644
  sha1 = "0.10"
  # Secure chat: SHA256withRSA message signatures.
  sha2 = "0.10"
+--- a/crates/horizon-client/src/game/modding/neoforge_mob_maps.rs
++++ b/crates/horizon-client/src/game/modding/neoforge_mob_maps.rs
+@@ -59,6 +59,19 @@
+         let definition = self.definition;
+         let mut base: BTreeMap<_, _> = builtin::vanilla_layer(definition.kind)
+             .into_iter()
++            // Shared engine: newer vanilla imitations may not exist in the
++            // active sound registry. Keep pack-provided values strictly checked.
++            .filter(|(id, raw)| {
++                if matches!(definition.kind, Kind::ParrotImitations)
++                    && let Some(sound) = raw["sound"].as_str()
++                    && sound != "minecraft:empty"
++                    && !(self.known)("minecraft:sound_event", sound)
++                {
++                    log::warn!("Skipping unavailable vanilla imitation {id}: {sound}");
++                    return false;
++                }
++                true
++            })
+             .map(|(id, raw)| {
+                 codec(&raw)
+                     .map(|value| (id, value))

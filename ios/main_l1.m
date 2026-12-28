@@ -8616,7 +8616,12 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 
     NSString *resources = [NCLRDocuments() stringByAppendingPathComponent:[NSString stringWithFormat:@"horizon-client/%@", NCLRLinkedGame]];
     NSFileManager *files = NSFileManager.defaultManager;
+#if NCLR_SINGLE_CORE
+    NCLRLog(@"resource selection: scope=%@ protocol=%d instance=%@ path=%@ verified=%d", NCLRLinkedGame, NCLRSlot ? 779 : 777, NCLRStore.shared.selected.gameVersion, resources.lastPathComponent, NCLRResourcesMatch(resources, NCLRLinkedGame));
+    if (!NCLRResourcesMatch(resources, NCLRLinkedGame)) {
+#else
     if (NCLRSharedHost() && !NCLRResourcesMatch(resources, NCLRLinkedGame)) {
+#endif
         [self prepareResources];
         return;
     }
@@ -14528,7 +14533,7 @@ static void NCLRWarmUpNetwork(void) {
     NSString *preferred = [NSUserDefaults.standardUserDefaults stringForKey:NCLRNextEngineKey];
     __weak typeof(self) weakSelf = self;
     for (NSString *game in @[@"26.3", @"26.4.1"]) {
-        BOOL selected = [game isEqual:preferred ?: @"26.3"];
+        BOOL selected = [game isEqual:preferred ?: (NCLR_SINGLE_CORE ? @"26.4.1" : @"26.3")];
         UIButtonConfiguration *config = selected ? UIButtonConfiguration.filledButtonConfiguration : UIButtonConfiguration.tintedButtonConfiguration;
         config.title = [@"Minecraft " stringByAppendingString:game];
         config.buttonSize = UIButtonConfigurationSizeLarge;
@@ -14537,6 +14542,14 @@ static void NCLRWarmUpNetwork(void) {
         UIAction *choose = [UIAction actionWithHandler:^(UIAction *action) {
             typeof(self) owner = weakSelf;
             if (!owner || !NCLRChoosingAtLaunch || !owner.window.windowScene) return;
+#if NCLR_SINGLE_CORE
+            if (!NCLRSelectFramework(game)) {
+                UIAlertController *error = [UIAlertController alertControllerWithTitle:@"无法切换版本" message:@"请检查引擎与版本目录，未启动其他版本。" preferredStyle:UIAlertControllerStyleAlert];
+                [error addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+                [owner.window.rootViewController presentViewController:error animated:YES completion:nil];
+                return;
+            }
+#endif
             NCLRChoosingAtLaunch = NO;
             [NSUserDefaults.standardUserDefaults setObject:game forKey:NCLRNextEngineKey];
             NCLRBindLauncher();
