@@ -126,6 +126,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
+name = "hzr-bytecode"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "hzr-device"
 version = "0.1.0"
 dependencies = [
@@ -137,6 +144,7 @@ dependencies = [
  "hzr-export-entity",
  "hzr-export-gameplay",
  "hzr-export-items",
+ "hzr-export-legacy",
  "hzr-export-mob",
  "hzr-export-models",
  "hzr-export-registries",
@@ -221,6 +229,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hzr-export-legacy"
+version = "0.1.0"
+dependencies = [
+ "hzr-bytecode",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
 name = "hzr-export-mob"
 version = "0.1.0"
 dependencies = [
@@ -234,6 +251,7 @@ name = "hzr-export-models"
 version = "0.1.0"
 dependencies = [
  "hzr-export-shapes",
+ "serde",
  "serde_json",
  "zip",
 ]

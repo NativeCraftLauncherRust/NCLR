@@ -158,7 +158,8 @@ static UIVisualEffectView *NCLRAddBlur(UIView *view, BOOL dark) {
 @interface NCLRResourcePreparer : NSObject
 + (instancetype)shared;
 - (void)prepareWithProgress:(void (^)(NSString *line))progress
-                 completion:(void (^)(NSString *error))completion;
+                    version:(NSString *)version
+                 completion:(void (^)(NSString *error, BOOL downloadedOnly))completion;
 @property (nonatomic, copy) NSString *lastLine;
 @property (nonatomic, assign) float progressValue;
 @property (nonatomic, assign) BOOL preparing;
@@ -955,6 +956,31 @@ static BOOL NCLRAuthCanRenewAccount(NSString *accountKey) {
     if (NCLRAuthRefreshToken(accountKey).length) return YES;
     NSString *microsoftToken = NCLRAuthCachedMicrosoftToken(accountKey);
     return microsoftToken.length && !NCLRTokenExpired(microsoftToken);
+}
+
+#pragma mark - Version profiles
+
+static BOOL NCLRIsNative1122GameVersion(NSString *gameVersion) {
+    return [gameVersion isEqualToString:@"1.12.2"];
+}
+
+/// The engine resource profile an instance uses. Existing Fabric 1.21.1
+/// multiplayer still runs on the 26.3 engine, so only native1.12.2 maps to the
+/// isolated 1.12.2 resource tree.
+static NSString *NCLRResourceVersionForGameVersion(NSString *gameVersion) {
+    return NCLRIsNative1122GameVersion(gameVersion) ? @"1.12.2" : @"26.3";
+}
+
+static NSDictionary *NCLRResourceProfile(NSString *resourceVersion) {
+    if ([resourceVersion isEqualToString:@"1.12.2"]) {
+        return @{@"cache": @".nclr-cache/1.12.2", @"resources": @"horizon-client/1.12.2", @"exportReady": @NO};
+    }
+    return @{@"cache": @".nclr-cache", @"resources": @"horizon-client/26.3", @"exportReady": @YES};
+}
+
+static NSString *NCLRResourceDirectoryForGameVersion(NSString *gameVersion) {
+    NSString *resourceVersion = NCLRResourceVersionForGameVersion(gameVersion);
+    return [NCLRDocuments() stringByAppendingPathComponent:NCLRResourceProfile(resourceVersion)[@"resources"]];
 }
 
 #pragma mark - Models
@@ -5686,14 +5712,15 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
 - (BOOL)updateVersion:(NCLRVersion *)version name:(NSString *)name profile:(NSString *)profile
      sharedResources:(BOOL)sharedResources sharedKeymap:(BOOL)sharedKeymap sharedGameSettings:(BOOL)sharedGameSettings icon:(UIImage *)icon {
     if (!version || !NCLRValidInstanceFolder(name) ||
-        ![@[@"native26.3", @"fabric26.3", @"fabric1.21.1"] containsObject:profile]) return NO;
+        ![@[@"native26.3", @"native1.12.2", @"fabric26.3", @"fabric1.21.1"] containsObject:profile]) return NO;
     BOOL editing = [self.versions containsObject:version];
     NCLRVersion *draft = [NCLRVersion new];
     draft.identifier = [name isEqual:version.name] ? version.identifier : [self safeInstanceIdentifier:name];
     if (!draft.identifier) return NO;
     draft.storageID = version.storageID;
     draft.name = draft.identifier;
-    draft.gameVersion = [profile isEqual:@"fabric1.21.1"] ? @"1.21.1" : @"26.3";
+    draft.gameVersion = [profile isEqual:@"fabric1.21.1"] ? @"1.21.1"
+        : [profile isEqual:@"native1.12.2"] ? @"1.12.2" : @"26.3";
     draft.loader = [profile hasPrefix:@"fabric"] ? @"Fabric" : @"Native";
     draft.installed = YES;
     draft.useSharedResources = sharedResources;
@@ -7076,7 +7103,8 @@ static NSArray<NSDictionary *> *NCLRLauncherVersionRows(BOOL home) {
     [store.versions enumerateObjectsUsingBlock:^(NCLRVersion *version, NSUInteger index, BOOL *stop) {
         BOOL current = [version.identifier isEqualToString:store.selectedVersion];
         NSString *detail = version.javaProfile
-            ? [NSString stringWithFormat:@"Fabric%@ · 仅多人游戏", version.gameVersion] : @"Native26.3";
+            ? [NSString stringWithFormat:@"Fabric%@ · 仅多人游戏", version.gameVersion]
+            : (NCLRIsNative1122GameVersion(version.gameVersion) ? @"Native1.12.2 · 版本接入阶段" : @"Native26.3");
         if (!home) detail = [detail stringByAppendingFormat:@"\n%@ · %@ · %@",
             version.useSharedResources ? @"共享资源" : @"独立资源",
             version.useSharedKeymap ? @"共享按键" : @"独立按键",
@@ -7884,7 +7912,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     [self hostPage:@"home" values:@{
         @"title": selected.name ?: @"Native26.3",
         @"subtitle": store.javaNativeServer ? [NSString stringWithFormat:@"Fabric%@ · 仅多人游戏", selected.gameVersion]
-            : @"Native26.3 · 单人及多人游戏",
+            : (NCLRIsNative1122GameVersion(selected.gameVersion) ? @"Native1.12.2 · 暂未开放启动"
+                                                                   : @"Native26.3 · 单人及多人游戏"),
         @"playerView": stage,
         @"appearancePreview": @(self.appearancePreview),
         @"versionCount": [NSString stringWithFormat:@"%lu", (unsigned long)store.versions.count],
@@ -8046,8 +8075,18 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         return;
     }
 
-    NSString *resources = [NCLRDocuments() stringByAppendingPathComponent:@"horizon-client/26.3"];
+    NCLRVersion *selectedVersion = NCLRStore.shared.selected;
+    NSString *resourceVersion = NCLRResourceVersionForGameVersion(selectedVersion.gameVersion);
+    NSString *resources = [NCLRDocuments() stringByAppendingPathComponent:NCLRResourceProfile(resourceVersion)[@"resources"]];
     NSFileManager *files = NSFileManager.defaultManager;
+    if (NCLRIsNative1122GameVersion(selectedVersion.gameVersion)) {
+        if (![files fileExistsAtPath:[resources stringByAppendingPathComponent:@".nclr-downloaded"]]) {
+            [self prepareResources];
+            return;
+        }
+        [self showLaunchError:@"Native1.12.2 当前已完成版本档案与资源下载隔离；原生资源导出和客户端运行时将在后续阶段接入，暂不能启动。"];
+        return;
+    }
     NSArray<NSString *> *required = @[@"horizon-resources.json", @"assets/minecraft/sounds.json", @"assets/minecraft/sounds"];
     for (NSString *relative in required) {
         if (![files fileExistsAtPath:[resources stringByAppendingPathComponent:relative]]) {
@@ -8224,7 +8263,9 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 - (void)prepareResources {
     if (NCLRResourcePreparer.shared.preparing) return;
     self.prepareStatus = @"正在检查游戏资源…";
-    [[NCLRResourcePreparer shared] prepareWithProgress:nil completion:^(NSString *error) {
+    NCLRVersion *selected = NCLRStore.shared.selected;
+    NSString *resourceVersion = NCLRResourceVersionForGameVersion(selected.gameVersion);
+    [[NCLRResourcePreparer shared] prepareWithProgress:nil version:resourceVersion completion:^(NSString *error, BOOL downloadedOnly) {
         if (!self.viewIfLoaded.window || [error isEqualToString:@"下载已取消"]) return;
         if (error.length > 0) {
             UIAlertController *fail = [UIAlertController alertControllerWithTitle:@"资源准备失败"
@@ -8232,6 +8273,14 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                                                                     preferredStyle:UIAlertControllerStyleAlert];
             [fail addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
             [self presentViewController:fail animated:YES completion:nil];
+        } else if (downloadedOnly) {
+            self.prepareStatus = @"1.12.2 资源已下载并校验，等待资源导出阶段";
+            [self updateLaunchControlsAnimated:YES];
+            UIAlertController *notice = [UIAlertController alertControllerWithTitle:@"Native1.12.2 资源已下载"
+                                                                             message:@"版本档案与资源已完成校验并隔离保存；原生资源导出与客户端运行时将在后续阶段接入，当前暂不能进入世界。"
+                                                                      preferredStyle:UIAlertControllerStyleAlert];
+            [notice addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:notice animated:YES completion:nil];
         } else {
             [self launchTapped];
         }
@@ -8303,7 +8352,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         @"editing": @(version != nil),
         @"name": version.name ?: @"",
         @"profile": version.javaProfile.length ? [NSString stringWithFormat:@"fabric%@", version.javaProfile]
-                                                : @"native26.3",
+                                                : (NCLRIsNative1122GameVersion(version.gameVersion) ? @"native1.12.2" : @"native26.3"),
         @"useSharedResources": @(version ? version.useSharedResources : YES),
         @"useSharedKeymap": @(version ? version.useSharedKeymap : YES),
         @"useSharedGameSettings": @(version.useSharedGameSettings),
@@ -12189,9 +12238,10 @@ static BOOL NCLRValidResourceMetadata(id metadata) {
            size.unsignedLongLongValue <= UINT32_MAX;
 }
 
-static NSDictionary *NCLRParseResourceVersion(NSData *data) {
+static NSDictionary *NCLRParseResourceVersion(NSData *data, NSString *expectedVersion) {
     id version = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    if (![version isKindOfClass:NSDictionary.class] || ![NCLRString(version[@"id"]) isEqualToString:@"26.3"]) return nil;
+    if (![version isKindOfClass:NSDictionary.class] ||
+        ![NCLRString(version[@"id"]) isEqualToString:expectedVersion]) return nil;
     id downloads = version[@"downloads"];
     if (![downloads isKindOfClass:NSDictionary.class] || !NCLRValidResourceMetadata(downloads[@"client"]) ||
         !NCLRValidResourceMetadata(version[@"assetIndex"])) return nil;
@@ -12224,14 +12274,15 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     [self.downloader invalidate];
 }
 
-- (NSDictionary *)resourceVersionInCache:(NSString *)cache
+- (NSDictionary *)resourceVersionInCache:(NSString *)cache version:(NSString *)version
                                   report:(NCLRResourceReport)report error:(NSString **)error {
-    NSString *path = [cache stringByAppendingPathComponent:@"version-26.3.plist"];
+    NSString *path = [cache stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"version-%@.plist", version]];
     NSDictionary *record = [NSDictionary dictionaryWithContentsOfFile:path];
     NSData *bytes = [record[@"bytes"] isKindOfClass:NSData.class] ? record[@"bytes"] : nil;
     NSString *sha1 = NCLRString(record[@"sha1"]);
     NSDictionary *cached = NCLRIsResourceSHA1(sha1) && NCLRResourceDataMatches(bytes, sha1, nil)
-        ? NCLRParseResourceVersion(bytes) : nil;
+        ? NCLRParseResourceVersion(bytes, version) : nil;
     NSDate *modified = [[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil] fileModificationDate];
     NSTimeInterval age = -modified.timeIntervalSinceNow;
     if (cached && modified && age >= 0 && age < 6 * 60 * 60) return cached;
@@ -12244,27 +12295,29 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     id manifest = manifestData ? [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:nil] : nil;
     id versions = [manifest isKindOfClass:NSDictionary.class] ? manifest[@"versions"] : nil;
     for (id entry in [versions isKindOfClass:NSArray.class] ? versions : @[]) {
-        if (![entry isKindOfClass:NSDictionary.class] || ![NCLRString(entry[@"id"]) isEqualToString:@"26.3"]) continue;
+        if (![entry isKindOfClass:NSDictionary.class] || ![NCLRString(entry[@"id"]) isEqualToString:version]) continue;
         NSString *expected = NCLRString(entry[@"sha1"]);
         NSString *address = NCLRString(entry[@"url"]);
         if (!NCLRIsResourceSHA1(expected) || !address.length) break;
-        report(@"读取 26.3 版本信息…", 0.02);
+        report([NSString stringWithFormat:@"读取 %@ 版本信息…", version], 0.02);
         NSData *versionData = [self.downloader fetchResource:[NSURL URLWithString:address] toPath:nil
                         sha1:expected size:nil preferMirror:NO usedMirror:NULL progress:nil error:&problem];
-        NSDictionary *version = NCLRParseResourceVersion(versionData);
-        if (version) {
+        NSDictionary *parsed = NCLRParseResourceVersion(versionData, version);
+        if (parsed) {
             [@{@"sha1": expected, @"bytes": versionData} writeToFile:path atomically:YES];
-            return version;
+            return parsed;
         }
         break;
     }
 
     if (cached && !self.cancelRequested) {
-        NCLRLog(@"resource metadata: reused validated 26.3 cache (%@)", problem.localizedDescription ?: @"invalid version data");
+        NCLRLog(@"resource metadata: reused validated %@ cache (%@)", version,
+                problem.localizedDescription ?: @"invalid version data");
         report(@"暂时无法刷新版本信息，使用已校验的缓存…", 0.02);
         return cached;
     }
-    if (error) *error = problem.localizedDescription ?: @"Mojang 版本清单或 26.3 版本信息无效";
+    if (error) *error = problem.localizedDescription ?:
+        [NSString stringWithFormat:@"Mojang 版本清单或 %@ 版本信息无效", version];
     return nil;
 }
 
@@ -12313,7 +12366,8 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
 }
 
 - (void)prepareWithProgress:(void (^)(NSString *))progress
-                 completion:(void (^)(NSString *))completion {
+                    version:(NSString *)resourceVersion
+                 completion:(void (^)(NSString *, BOOL))completion {
     if (self.preparing) return;
     self.preparing = YES;
     // Generating the tables from the jar takes minutes on a phone; a locked
@@ -12323,12 +12377,14 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     self.cancelRequested = NO;
     BOOL preferMirror = NCLRResourceMirrorEnabled();
     NSInteger concurrency = NCLRResourceDownloadConcurrency();
+    NSDictionary *resourceProfile = NCLRResourceProfile(resourceVersion);
+    BOOL exportReady = [resourceProfile[@"exportReady"] boolValue];
     self.progressValue = 0;
     self.lastLine = @"准备游戏资源";
     self.downloader = [[NCLRResourceDownloader alloc] initWithConcurrency:concurrency];
 
     dispatch_async(_queue, ^{
-        void (^finish)(NSString *) = ^(NSString *error) {
+        void (^finish)(NSString *, BOOL) = ^(NSString *error, BOOL downloadedOnly) {
             [self.downloader invalidate];
             self.downloader = nil;
             if (error && !self.cancelRequested) NCLRLog(@"resource preparation failed: %@", error);
@@ -12337,11 +12393,14 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
                 UIApplication.sharedApplication.idleTimerDisabled = NO;
                 self.cancellable = NO;
                 self.preparing = NO;
-                self.lastLine = result ?: @"资源准备完成";
+                NSString *successLine = downloadedOnly
+                    ? [NSString stringWithFormat:@"%@ 资源已下载并校验（等待资源导出）", resourceVersion]
+                    : @"资源准备完成";
+                self.lastLine = result ?: successLine;
                 if (!result) self.progressValue = 1.0;
                 [[NSNotificationCenter defaultCenter] postNotificationName:NCLRPrepareFinishedNotification
                                                                     object:self userInfo:@{@"status": self.lastLine}];
-                if (completion) completion(result);
+                if (completion) completion(result, downloadedOnly && !result);
             });
         };
         void (^report)(NSString *, float) = ^(NSString *line, float value) {
@@ -12354,32 +12413,32 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
                 if (progress) progress(line);
             });
         };
-        NSString *cache = [NCLRDocuments() stringByAppendingPathComponent:@".nclr-cache"];
+        NSString *cache = [NCLRDocuments() stringByAppendingPathComponent:resourceProfile[@"cache"]];
         NSString *jarPath = [cache stringByAppendingPathComponent:@"client.jar"];
         NSString *indexPath = [cache stringByAppendingPathComponent:@"index.json"];
         NSString *objects = [cache stringByAppendingPathComponent:@"objects"];
-        NSString *out = [NCLRDocuments() stringByAppendingPathComponent:@"horizon-client/26.3"];
+        NSString *out = [NCLRDocuments() stringByAppendingPathComponent:resourceProfile[@"resources"]];
         NCLRCreateDirectory(cache);
         NCLRCreateDirectory(objects);
         NSString *error = nil;
 
-        NSDictionary *version = [self resourceVersionInCache:cache report:report error:&error];
-        if (!version) { finish(error); return; }
+        NSDictionary *version = [self resourceVersionInCache:cache version:resourceVersion report:report error:&error];
+        if (!version) { finish(error, NO); return; }
 
         NSDictionary *client = version[@"downloads"][@"client"];
         NSDictionary *assets = version[@"assetIndex"];
         if (![self prepareFile:jarPath metadata:client preferMirror:preferMirror
                        startValue:0.03 endValue:0.08 report:report error:&error]) {
-            finish(error);
+            finish(error, NO);
             return;
         }
         NSData *indexData = [self prepareFile:indexPath metadata:assets preferMirror:preferMirror
                                     startValue:0.08 endValue:0.09 report:report error:&error];
-        if (!indexData) { finish(error); return; }
+        if (!indexData) { finish(error, NO); return; }
         id index = [NSJSONSerialization JSONObjectWithData:indexData options:0 error:nil];
         NSDictionary *objectsMap = [index isKindOfClass:NSDictionary.class] ? index[@"objects"] : nil;
         if (![objectsMap isKindOfClass:NSDictionary.class] || objectsMap.count == 0) {
-            finish(@"资源索引缺少资源列表");
+            finish(@"资源索引缺少资源列表", NO);
             return;
         }
         NSArray<NSString *> *names = [objectsMap.allKeys sortedArrayUsingSelector:@selector(compare:)];
@@ -12391,7 +12450,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
             if (!NCLRIsResourceSHA1(hash) || ![size isKindOfClass:NSNumber.class] ||
                 size.longLongValue < 0 || size.unsignedLongLongValue > UINT32_MAX ||
                 (sizes[hash] && ![sizes[hash] isEqualToNumber:size])) {
-                finish(@"资源索引中的校验值或文件大小无效");
+                finish(@"资源索引中的校验值或文件大小无效", NO);
                 return;
             }
             sizes[hash] = size;
@@ -12406,7 +12465,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
         NSTimeInterval lastScanReport = 0;
         for (NSString *hash in sizes) {
             @autoreleasepool {
-                if (self.cancelRequested) { finish(@"下载已取消"); return; }
+                if (self.cancelRequested) { finish(@"下载已取消", NO); return; }
                 NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
                 if (now - lastScanReport >= 0.25) {
                     report([NSString stringWithFormat:@"校验本地资源缓存 %lu/%lu…",
@@ -12533,18 +12592,31 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
             reportAssets(NSProcessInfo.processInfo.systemUptime);
             downloadBatch(failures.allKeys, MIN(4, concurrency));
         }
-        if (self.cancelRequested) { finish(@"下载已取消"); return; }
+        if (self.cancelRequested) { finish(@"下载已取消", NO); return; }
         if (done != sizes.count) {
             NSString *reason = lastFailure.localizedDescription ?: @"有资源未完成下载";
             finish([NSString stringWithFormat:@"已保存 %lu/%lu 个资源。%@。再次启动可继续下载。",
-                    (unsigned long)done, (unsigned long)sizes.count, reason]);
+                    (unsigned long)done, (unsigned long)sizes.count, reason], NO);
             return;
         }
         NCLRLog(@"resource objects: BMCLAPI=%lu Mojang=%lu cache=%lu",
                 (unsigned long)mirrorCount, (unsigned long)officialCount, (unsigned long)cachedCount);
 
         dispatch_sync(dispatch_get_main_queue(), ^{ self.cancellable = NO; });
-        if (self.cancelRequested) { finish(@"下载已取消"); return; }
+        if (self.cancelRequested) { finish(@"下载已取消", NO); return; }
+
+        if (!exportReady) {
+            NCLRCreateDirectory(out);
+            NSString *marker = [out stringByAppendingPathComponent:@".nclr-downloaded"];
+            NSError *markerError = nil;
+            if (![resourceVersion writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding
+                                        error:&markerError]) {
+                finish(markerError.localizedDescription, NO);
+                return;
+            }
+            finish(nil, YES);
+            return;
+        }
 
         // Every table is generated from the player's own client.jar, so the
         // app ships no Mojang-derived data.
@@ -12554,7 +12626,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
         NSFileManager *files = NSFileManager.defaultManager;
         NSError *cleanupError = nil;
         if ([files fileExistsAtPath:out] && ![files removeItemAtPath:out error:&cleanupError]) {
-            finish(cleanupError.localizedDescription);
+            finish(cleanupError.localizedDescription, NO);
             return;
         }
         NCLRCreateDirectory([out stringByDeletingLastPathComponent]);
@@ -12565,7 +12637,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
         if (message != NULL) {
             NSString *messageText = [NSString stringWithUTF8String:message];
             horizon_ios_free_string((char *)message);
-            finish(messageText);
+            finish(messageText, NO);
             return;
         }
         // hzr-device assembles models/data but not the optional 360 MB sound
@@ -12589,31 +12661,31 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
                                 stringByAppendingPathComponent:hash];
             NSError *copyError = nil;
             if (![[NSFileManager defaultManager] copyItemAtPath:source toPath:dest error:&copyError]) {
-                finish(copyError.localizedDescription);
+                finish(copyError.localizedDescription, NO);
                 return;
             }
         }
         if (![[NSFileManager defaultManager] fileExistsAtPath:
                 [out stringByAppendingPathComponent:@"horizon-resources.json"]]) {
-            finish(@"组装完成但资源清单不存在");
+            finish(@"组装完成但资源清单不存在", NO);
             return;
         }
         if (![files fileExistsAtPath:[soundRoot stringByAppendingPathComponent:@"sounds.json"]] ||
             ![files fileExistsAtPath:[soundRoot stringByAppendingPathComponent:@"sounds"]]) {
-            finish(@"原版音效资源缺失，无法完成安装");
+            finish(@"原版音效资源缺失，无法完成安装", NO);
             return;
         }
         NSError *publishError = nil;
         if ([files fileExistsAtPath:destination] &&
             ![files removeItemAtPath:destination error:&publishError]) {
-            finish(publishError.localizedDescription);
+            finish(publishError.localizedDescription, NO);
             return;
         }
         if (![files moveItemAtPath:out toPath:destination error:&publishError]) {
-            finish(publishError.localizedDescription);
+            finish(publishError.localizedDescription, NO);
             return;
         }
-        finish(nil);
+        finish(nil, NO);
     });
 }
 

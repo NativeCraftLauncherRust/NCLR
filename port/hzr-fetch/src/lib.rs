@@ -25,6 +25,7 @@ pub mod jar;
 pub mod model_states;
 pub mod nbt;
 pub mod nbt_value;
+pub mod profile;
 pub mod version;
 pub mod worldgen;
 

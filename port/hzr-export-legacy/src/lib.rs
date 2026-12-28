@@ -1,0 +1,14 @@
+//! Mapping-aware Rust exporter for the player's vanilla Minecraft 1.12.2
+//! client.jar. This crate is the start of NCLR's native 1.12.2 export path:
+//! it reads registries from the local jar and never bundles Mojang classes
+//! or official resource files.
+
+pub mod mapping;
+mod registry;
+mod states;
+
+pub use mapping::{LegacyMapping, MethodKey, MCP_STABLE_39_1_12_2};
+pub use states::{export_block_behaviour, export_block_states, export_entity_registry, export_item_properties, export_item_semantics, export_tool_rules, export_property_schema, LegacyBlockProperties, LegacyProperty, LegacyPropertySchema, PropertyKind};
+pub use registry::{
+    export_1_12_2, write_registry_tables, LegacyBlock, LegacyItem, LegacyRegistry,
+};

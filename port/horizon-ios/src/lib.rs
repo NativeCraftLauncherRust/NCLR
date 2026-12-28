@@ -1017,7 +1017,8 @@ pub extern "C" fn horizon_ios_assemble_from_jar(
     else {
         return message("assemble needs four UTF-8 paths");
     };
-    match hzr_device::assemble_from_jar_clean(
+    match hzr_device::assemble_from_jar_clean_for_version(
+        "26.3",
         std::path::Path::new(&client_jar),
         std::path::Path::new(&index),
         std::path::Path::new(&store),
@@ -1092,6 +1093,8 @@ fn fetch_into(version: &str, jar_dir: &str, store_dir: &str) -> Result<(), Strin
             return Err("this account does not own Minecraft: Java Edition".into());
         }
     }
+    let profile = hzr_fetch::profile::by_id(&version)
+        .ok_or_else(|| format!("unsupported native Minecraft version {version}"))?;
     let reference = hzr_download::resolve(&transport, version)?;
     let json = hzr_download::version_json(&transport, &reference)?;
 
@@ -1108,14 +1111,10 @@ fn fetch_into(version: &str, jar_dir: &str, store_dir: &str) -> Result<(), Strin
         .join(format!("{}.json", json.asset_index.id));
     let bytes = std::fs::read(&index_path).map_err(|e| format!("{}: {e}", index_path.display()))?;
     let index = hzr_fetch::AssetIndex::parse(&bytes)?;
-    // Only what the assembly imports: fonts, languages, the panorama and the
-    // built-in packs. Everything else comes out of the jar.
+    // Only what the assembly imports for this version: the 26.3 subtrees are
+    // fonts/languages/panorama/packs; 1.12.2 carries languages and sounds.
     let objects = hzr_download::plan::object_files_where(&index, store, |name| {
-        name.starts_with("minecraft/font/")
-            || name.starts_with("minecraft/lang/")
-            || name.starts_with("minecraft/textures/gui/title/background/")
-            || name.starts_with("minecraft/resourcepacks/")
-            || name == "pack.mcmeta"
+        profile.wants_asset(name)
     });
     let report =
         hzr_download::download_with_concurrency(&transport, &objects, concurrency, |_, _| {});

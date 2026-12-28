@@ -27,9 +27,24 @@
 
 pub mod tables;
 
-use hzr_fetch::{bundle as staging, facts, gameplay, jar, model_states, nbt, worldgen};
+use hzr_fetch::{bundle as staging, facts, gameplay, jar, model_states, nbt, profile, worldgen};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// Reject a version whose resource exporter has not been implemented yet.
+///
+/// 1.12.2 is accepted by download/layout code first, but assembly must fail
+/// rather than writing a 26.3 tree under its directory.
+pub fn ensure_export_supported(version: &str) -> Result<&'static profile::VersionProfile, String> {
+    let profile = profile::by_id(version)
+        .ok_or_else(|| format!("unsupported native Minecraft version {version}"))?;
+    if !profile.resource_export_ready {
+        return Err(format!(
+            "Minecraft {version} full resource export is not implemented yet (M2); download/cache paths are isolated and the 1.12.2 registry slice is available via `legacy-export`, but full assembly is refused"
+        ));
+    }
+    Ok(profile)
+}
 
 /// What assembling did, for the shell's progress line.
 #[derive(Debug, Default, Clone)]
@@ -40,6 +55,610 @@ pub struct Assembled {
     pub imported_files: usize,
     pub worldgen_bundles: usize,
     pub bytes: u64,
+}
+
+/// What the first native 1.12.2 export slice wrote.
+#[derive(Debug, Default, Clone)]
+pub struct LegacyAssembled {
+    pub blocks: usize,
+    pub block_states: usize,
+    pub behaviour_states: usize,
+    pub tool_rules: usize,
+    pub item_properties: usize,
+    pub item_semantics: usize,
+    pub entities: usize,
+    pub spawn_eggs: usize,
+    pub block_items: usize,
+    pub items: usize,
+    pub extracted_files: usize,
+    pub imported_files: usize,
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// Stage and publish the first 1.12.2 export slice.
+///
+/// This writes the numeric block/item registries and the jar's assets into an
+/// isolated output tree. It does not mark 1.12.2 as launchable: block states,
+/// behaviours, worldgen/structures tables and the native runtime are still
+/// pending. `store` is optional only so a registry/asset probe can run with the
+/// client jar alone; a complete install should pass the downloaded objects
+/// directory so sounds, languages and the other indexed assets are verified.
+pub fn assemble_legacy_1_12_2_clean(
+    client_jar: &Path,
+    index: &Path,
+    store: Option<&Path>,
+    out: &Path,
+) -> Result<LegacyAssembled, String> {
+    let parent = out
+        .parent()
+        .ok_or_else(|| format!("{}: no parent folder", out.display()))?;
+    let name = out
+        .file_name()
+        .ok_or_else(|| format!("{}: no folder name", out.display()))?
+        .to_string_lossy()
+        .into_owned();
+    fs::create_dir_all(parent).map_err(|e| format!("{}: {}", parent.display(), explain(&e)))?;
+    let staging = parent.join(format!(".{name}.legacy-assembling"));
+    for leftover in [&staging, &parent.join(format!(".{name}.previous"))] {
+        if leftover.exists() {
+            fs::remove_dir_all(leftover)
+                .map_err(|e| format!("{}: {}", leftover.display(), explain(&e)))?;
+        }
+    }
+    let done = assemble_legacy_1_12_2_inner(client_jar, index, store, &staging)?;
+    verify_legacy_1_12_2(&staging)?;
+    swap_into_place(&staging, out)?;
+    Ok(done)
+}
+
+fn assemble_legacy_1_12_2_inner(
+    client_jar: &Path,
+    index: &Path,
+    store: Option<&Path>,
+    out: &Path,
+) -> Result<LegacyAssembled, String> {
+    fs::create_dir_all(out).map_err(|e| format!("{}: {}", out.display(), explain(&e)))?;
+    let registry = hzr_export_legacy::export_1_12_2(client_jar)?;
+    let index_bytes = read(index)?;
+    let assets = hzr_fetch::AssetIndex::parse(&index_bytes)?;
+    write(&out.join("asset-index.json"), &index_bytes)?;
+    let extracted = jar::extract_jar(client_jar, out, Some(&assets), store)?;
+    let imported = match store {
+        Some(store) => {
+            let receipt =
+                jar::import_indexed(out, &assets, store, &jar::Import::ALL)?;
+            if !receipt.skipped.is_empty() {
+                return Err(format!(
+                    "1.12.2 asset store incomplete: {} indexed files skipped (first: {})",
+                    receipt.skipped.len(),
+                    receipt.skipped[0]
+                ));
+            }
+            receipt
+        }
+        None => hzr_fetch::Receipt::default(),
+    };
+    hzr_export_legacy::write_registry_tables(out, &registry)?;
+    let block_states = hzr_export_legacy::export_block_states(client_jar, &registry)?;
+    let total_states = block_states
+        .get("totalStates")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("block-states.json totalStates missing")? as usize;
+    let states_bytes = serde_json::to_vec_pretty(&block_states)
+        .map_err(|error| format!("serialize block-states.json: {error}"))?;
+    write(&out.join("block-states.json"), &states_bytes)?;
+    let item_properties = hzr_export_legacy::export_item_properties(client_jar, &registry)?;
+    let item_property_count = item_properties
+        .get("items")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("item-properties.json items missing")? as usize;
+    let item_bytes = serde_json::to_vec_pretty(&item_properties)
+        .map_err(|error| format!("serialize item-properties.json: {error}"))?;
+    write(&out.join("item-properties.json"), &item_bytes)?;
+    let block_behaviour = hzr_export_legacy::export_block_behaviour(client_jar, &registry)?;
+    let behaviour_states = block_behaviour
+        .get("totalStates")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("block-behaviour.json totalStates missing")? as usize;
+    let behaviour_bytes = serde_json::to_vec_pretty(&block_behaviour)
+        .map_err(|error| format!("serialize block-behaviour.json: {error}"))?;
+    write(&out.join("block-behaviour.json"), &behaviour_bytes)?;
+    let tool_rules = hzr_export_legacy::export_tool_rules(client_jar, &registry)?;
+    let tool_rule_count = tool_rules
+        .get("rules")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("tool-rules.json rules missing")? as usize;
+    let tool_bytes = serde_json::to_vec_pretty(&tool_rules)
+        .map_err(|error| format!("serialize tool-rules.json: {error}"))?;
+    write(&out.join("tool-rules.json"), &tool_bytes)?;
+    let item_semantics = hzr_export_legacy::export_item_semantics(client_jar, &registry)?;
+    let item_semantics_count = item_semantics
+        .get("items")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("item-semantics.json items missing")? as usize;
+    let fish_type_count = item_semantics
+        .get("fishTypes")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("item-semantics.json fishTypes missing")? as usize;
+    let semantics_bytes = serde_json::to_vec_pretty(&item_semantics)
+        .map_err(|error| format!("serialize item-semantics.json: {error}"))?;
+    write(&out.join("item-semantics.json"), &semantics_bytes)?;
+    let entity_registry = hzr_export_legacy::export_entity_registry(client_jar)?;
+    let entity_count = entity_registry
+        .get("entities")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("entity-registry.json entities missing")? as usize;
+    let spawn_egg_count = entity_registry
+        .get("spawnEggs")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("entity-registry.json spawnEggs missing")? as usize;
+    let entity_bytes = serde_json::to_vec_pretty(&entity_registry)
+        .map_err(|error| format!("serialize entity-registry.json: {error}"))?;
+    write(&out.join("entity-registry.json"), &entity_bytes)?;
+    let mut meta: serde_json::Value = serde_json::from_slice(&read(&out.join("legacy-export.json"))?)
+        .map_err(|error| format!("legacy-export.json: {error}"))?;
+    if let Some(object) = meta.as_object_mut() {
+        object.insert(
+            "block_states".into(),
+            serde_json::json!({
+                "file": "block-states.json",
+                "blocks": registry.blocks.len(),
+                "total_states": total_states,
+            }),
+        );
+        object.insert(
+            "item_properties".into(),
+            serde_json::json!({
+                "file": "item-properties.json",
+                "items": registry.items.len(),
+                "exported": item_property_count,
+            }),
+        );
+        object.insert(
+            "block_behaviour".into(),
+            serde_json::json!({
+                "file": "block-behaviour.json",
+                "blocks": registry.blocks.len(),
+                "states": behaviour_states,
+            }),
+        );
+        object.insert(
+            "tool_rules".into(),
+            serde_json::json!({
+                "file": "tool-rules.json",
+                "blocks": registry.blocks.len(),
+                "tools": 21,
+                "rules": tool_rule_count,
+            }),
+        );
+        object.insert(
+            "item_semantics".into(),
+            serde_json::json!({
+                "file": "item-semantics.json",
+                "items": item_semantics_count,
+                "fish_types": fish_type_count,
+            }),
+        );
+        object.insert(
+            "entity_registry".into(),
+            serde_json::json!({
+                "file": "entity-registry.json",
+                "entities": entity_count,
+                "spawn_eggs": spawn_egg_count,
+            }),
+        );
+        object.insert(
+            "note".into(),
+            serde_json::Value::String(
+                "M2 slice 8: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), and the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs) from the player's official client.jar bytecode; entity behaviour, worldgen and runtime are not exported yet".into(),
+            ),
+        );
+    }
+    let meta_bytes = serde_json::to_vec_pretty(&meta)
+        .map_err(|error| format!("serialize legacy-export.json: {error}"))?;
+    write(&out.join("legacy-export.json"), &meta_bytes)?;
+    let (files, bytes) = tree_stats(out);
+    Ok(LegacyAssembled {
+        blocks: registry.blocks.len(),
+        block_states: total_states,
+        behaviour_states,
+        tool_rules: tool_rule_count,
+        item_properties: item_property_count,
+        item_semantics: item_semantics_count,
+        entities: entity_count,
+        spawn_eggs: spawn_egg_count,
+        block_items: registry.block_item_count(),
+        items: registry.items.len(),
+        extracted_files: extracted.files,
+        imported_files: imported.files,
+        files,
+        bytes,
+    })
+}
+
+/// Check that enough of the 1.12.2 export tree exists to inspect it. This is
+/// intentionally stricter than a "launchable" check and never claims the tree
+/// can start a 1.12.2 world yet.
+pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
+    for name in [
+        "asset-index.json",
+        "registries.json",
+        "block-states.json",
+        "item-properties.json",
+        "block-behaviour.json",
+        "tool-rules.json",
+        "item-semantics.json",
+        "entity-registry.json",
+        "legacy-export.json",
+    ] {
+        if !out.join(name).is_file() {
+            return Err(format!("{}: missing {name}", out.display()));
+        }
+    }
+    if !out.join("assets").join("minecraft").join("textures").is_dir() {
+        return Err(format!(
+            "{}: missing assets/minecraft/textures",
+            out.display()
+        ));
+    }
+    let meta: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("legacy-export.json"))?)
+            .map_err(|e| format!("legacy-export.json: {e}"))?;
+    if meta.get("minecraft").and_then(serde_json::Value::as_str) != Some("1.12.2") {
+        return Err("legacy-export.json does not describe Minecraft 1.12.2".into());
+    }
+    let blocks = meta
+        .get("registries")
+        .and_then(|value| value.get("minecraft:block"))
+        .and_then(serde_json::Value::as_u64);
+    let items = meta
+        .get("registries")
+        .and_then(|value| value.get("minecraft:item"))
+        .and_then(serde_json::Value::as_u64);
+    if blocks != Some(254) || items != Some(411) {
+        return Err(format!(
+            "1.12.2 registry counts are incomplete: blocks={blocks:?}, items={items:?}"
+        ));
+    }
+    let states: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("block-states.json"))?)
+            .map_err(|e| format!("block-states.json: {e}"))?;
+    let state_blocks = states
+        .get("blocks")
+        .and_then(serde_json::Value::as_u64);
+    let total_states = states
+        .get("totalStates")
+        .and_then(serde_json::Value::as_u64);
+    let rows = states.get("data").and_then(serde_json::Value::as_array);
+    let shape_states = states
+        .get("shapeStates")
+        .and_then(serde_json::Value::as_u64);
+    if state_blocks != Some(254) || total_states != Some(5485) || shape_states != Some(5485) || rows.map(|rows| rows.len()) != Some(254) {
+        return Err(format!(
+            "1.12.2 block state counts are incomplete: blocks={state_blocks:?}, totalStates={total_states:?}, rows={:?}",
+            rows.map(|rows| rows.len())
+        ));
+    }
+    for block in rows.unwrap_or(&Vec::new()) {
+        let name = block.get("name").and_then(serde_json::Value::as_str).unwrap_or("?");
+        let states_len = block.get("states").and_then(serde_json::Value::as_array).map(|items| items.len());
+        let state_count = block.get("stateCount").and_then(serde_json::Value::as_u64);
+        if states_len.map(|len| len as u64) != state_count {
+            return Err(format!(
+                "block-states.json: {name} stateCount={state_count:?} but states has {states_len:?}"
+            ));
+        }
+        let meta_len = block.get("metaStates").and_then(serde_json::Value::as_array).map(|items| items.len());
+        if meta_len != Some(16) {
+            return Err(format!(
+                "block-states.json: {name} metaStates has {meta_len:?} entries"
+            ));
+        }
+        if let Some(items) = block.get("states").and_then(serde_json::Value::as_array) {
+            for item in items {
+                let box_ok = |value: &serde_json::Value, allow_null: bool| {
+                    if value.is_null() {
+                        return allow_null;
+                    }
+                    value
+                        .as_array()
+                        .map(|coords| coords.len() == 6 && coords.iter().all(|coord| coord.as_f64().is_some()))
+                        .unwrap_or(false)
+                };
+                if !box_ok(item.get("bounds").unwrap_or(&serde_json::Value::Null), false)
+                    || !box_ok(item.get("collisionBox").unwrap_or(&serde_json::Value::Null), true)
+                {
+                    return Err(format!(
+                        "block-states.json: {name} has an invalid bounding or collision box"
+                    ));
+                }
+            }
+        }
+    }
+    let behaviour: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("block-behaviour.json"))?)
+            .map_err(|e| format!("block-behaviour.json: {e}"))?;
+    let behaviour_blocks = behaviour.get("blocks").and_then(serde_json::Value::as_u64);
+    let behaviour_states = behaviour.get("totalStates").and_then(serde_json::Value::as_u64);
+    let behaviour_rows = behaviour.get("data").and_then(serde_json::Value::as_array);
+    if behaviour_blocks != Some(254) || behaviour_states != Some(5485) || behaviour_rows.map(|rows| rows.len()) != Some(254) {
+        return Err(format!(
+            "1.12.2 block behaviour counts are incomplete: blocks={behaviour_blocks:?}, states={behaviour_states:?}, rows={:?}",
+            behaviour_rows.map(|rows| rows.len())
+        ));
+    }
+    let mut behaviour_seen = 0u64;
+    for block in behaviour_rows.unwrap_or(&Vec::new()) {
+        let name = block.get("name").and_then(serde_json::Value::as_str).unwrap_or("?");
+        let items = block.get("states").and_then(serde_json::Value::as_array).ok_or_else(|| format!("block-behaviour.json: {name} has no states"))?;
+        if items.len() as u64 != block.get("stateCount").and_then(serde_json::Value::as_u64).unwrap_or(u64::MAX) {
+            return Err(format!("block-behaviour.json: {name} stateCount mismatch"));
+        }
+        if block.get("renderLayer").and_then(serde_json::Value::as_str).is_none() {
+            return Err(format!("block-behaviour.json: {name} has no renderLayer"));
+        }
+        behaviour_seen += items.len() as u64;
+        for item in items {
+            let bool_fields = [
+                "isFullBlock", "isFullCube", "isOpaqueCube", "isTranslucent", "canProvidePower",
+                "hasComparatorInputOverride", "isBlockNormalCube", "isNormalCube", "causesSuffocation",
+            ];
+            let valid = bool_fields.iter().all(|key| item.get(*key).and_then(serde_json::Value::as_bool).is_some())
+                && item.get("lightOpacity").and_then(serde_json::Value::as_i64).is_some()
+                && item.get("lightValue").and_then(serde_json::Value::as_i64).is_some()
+                && item.get("ambientOcclusionLightValue").and_then(serde_json::Value::as_f64).is_some()
+                && item.get("renderType").and_then(serde_json::Value::as_str).is_some()
+                && item.get("pushReaction").and_then(serde_json::Value::as_str).is_some()
+                && item.get("offset").and_then(serde_json::Value::as_array).map(|coords| coords.len() == 3 && coords.iter().all(|coord| coord.as_f64().is_some())).unwrap_or(false)
+                && item.get("faceShapes").and_then(serde_json::Value::as_object).map(|faces| faces.len() == 6 && faces.values().all(|shape| shape.as_str().is_some())).unwrap_or(false);
+            if !valid {
+                return Err(format!("block-behaviour.json: {name} has missing or invalid state behaviour fields"));
+            }
+        }
+    }
+    if behaviour_seen != 5485 {
+        return Err(format!("block-behaviour.json: states sum {behaviour_seen} != 5485"));
+    }
+    let tool_rules_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("tool-rules.json"))?)
+            .map_err(|e| format!("tool-rules.json: {e}"))?;
+    let tool_blocks = tool_rules_json.get("blocks").and_then(serde_json::Value::as_u64);
+    let tool_count = tool_rules_json.get("tools").and_then(serde_json::Value::as_u64);
+    let tool_rule_total = tool_rules_json.get("rules").and_then(serde_json::Value::as_u64);
+    let tool_data = tool_rules_json.get("toolData").and_then(serde_json::Value::as_array);
+    let tool_rows = tool_rules_json.get("data").and_then(serde_json::Value::as_array);
+    if tool_blocks != Some(254)
+        || tool_count != Some(21)
+        || tool_rule_total != Some(5334)
+        || tool_data.map(|rows| rows.len()) != Some(21)
+        || tool_rows.map(|rows| rows.len()) != Some(254)
+    {
+        return Err(format!(
+            "1.12.2 tool rule counts are incomplete: blocks={tool_blocks:?}, tools={tool_count:?}, rules={tool_rule_total:?}, toolData={:?}, rows={:?}",
+            tool_data.map(|rows| rows.len()),
+            tool_rows.map(|rows| rows.len())
+        ));
+    }
+    let tool_names: std::collections::HashSet<String> = tool_data
+        .unwrap_or(&Vec::new())
+        .iter()
+        .map(|tool| tool.get("name").and_then(serde_json::Value::as_str).unwrap_or("?").to_string())
+        .collect();
+    if tool_names.len() != 21 || tool_names.iter().any(|name| name == "?") {
+        return Err("tool-rules.json: invalid toolData names".into());
+    }
+    for block in tool_rows.unwrap_or(&Vec::new()) {
+        let name = block.get("name").and_then(serde_json::Value::as_str).unwrap_or("?");
+        let rules = block
+            .get("tools")
+            .and_then(serde_json::Value::as_object)
+            .ok_or_else(|| format!("tool-rules.json: {name} has no tools"))?;
+        if rules.len() != 21 || !rules.keys().all(|tool| tool_names.contains(tool)) {
+            return Err(format!("tool-rules.json: {name} has invalid tool set"));
+        }
+        for rule in rules.values() {
+            let valid = rule.get("harvest").and_then(serde_json::Value::as_bool).is_some()
+                && rule.get("speed").and_then(serde_json::Value::as_f64).is_some();
+            if !valid {
+                return Err(format!("tool-rules.json: {name} has an invalid tool rule"));
+            }
+        }
+    }
+    let item_semantics_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("item-semantics.json"))?)
+            .map_err(|e| format!("item-semantics.json: {e}"))?;
+    let semantics_items = item_semantics_json.get("items").and_then(serde_json::Value::as_u64);
+    let semantics_fish = item_semantics_json.get("fishTypes").and_then(serde_json::Value::as_u64);
+    let semantics_fish_rows = item_semantics_json.get("fishTypeData").and_then(serde_json::Value::as_array);
+    let semantics_rows = item_semantics_json.get("data").and_then(serde_json::Value::as_array);
+    if semantics_items != Some(411)
+        || semantics_fish != Some(4)
+        || semantics_fish_rows.map(|rows| rows.len()) != Some(4)
+        || semantics_rows.map(|rows| rows.len()) != Some(411)
+    {
+        return Err(format!(
+            "1.12.2 item semantics counts are incomplete: items={semantics_items:?}, fishTypes={semantics_fish:?}, fishRows={:?}, rows={:?}",
+            semantics_fish_rows.map(|rows| rows.len()),
+            semantics_rows.map(|rows| rows.len())
+        ));
+    }
+    for fish in semantics_fish_rows.unwrap_or(&Vec::new()) {
+        let valid = fish.get("field").and_then(serde_json::Value::as_str).is_some()
+            && fish.get("metadata").and_then(serde_json::Value::as_i64).is_some()
+            && fish.get("translationKey").and_then(serde_json::Value::as_str).is_some()
+            && fish.get("uncookedHeal").and_then(serde_json::Value::as_i64).is_some()
+            && fish.get("uncookedSaturation").and_then(serde_json::Value::as_f64).is_some()
+            && fish.get("cookedHeal").and_then(serde_json::Value::as_i64).is_some()
+            && fish.get("cookedSaturation").and_then(serde_json::Value::as_f64).is_some()
+            && fish.get("canCook").and_then(serde_json::Value::as_bool).is_some();
+        if !valid {
+            return Err("item-semantics.json: invalid fish type row".into());
+        }
+    }
+    let mut semantics_stats = [0u64; 5]; // block, food, armor, sword, record
+    for item in semantics_rows.unwrap_or(&Vec::new()) {
+        let name = item.get("name").and_then(serde_json::Value::as_str).unwrap_or("?");
+        let block_ok = item.get("block").map(|value| value.is_string() || value.is_null()).unwrap_or(false);
+        let container_ok = item.get("containerItem").map(|value| value.is_string() || value.is_null()).unwrap_or(false);
+        let flags_ok = ["isMap", "isFull3D", "shouldRotateAroundWhenRendering", "hasContainerItem"]
+            .iter()
+            .all(|key| item.get(*key).and_then(serde_json::Value::as_bool).is_some())
+            && item.get("enchantability").and_then(serde_json::Value::as_i64).is_some();
+        let food_ok = match item.get("food") {
+            Some(serde_json::Value::Null) => true,
+            Some(serde_json::Value::Object(food)) => {
+                let kind = food.get("kind").and_then(serde_json::Value::as_str);
+                match kind {
+                    Some("fish") => food.get("cooked").and_then(serde_json::Value::as_bool).is_some(),
+                    Some("food") => {
+                        food.get("heal").and_then(serde_json::Value::as_i64).is_some()
+                            && food.get("saturation").and_then(serde_json::Value::as_f64).is_some()
+                            && food.get("wolfFood").and_then(serde_json::Value::as_bool).is_some()
+                            && food.get("alwaysEdible").and_then(serde_json::Value::as_bool).is_some()
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        let armor_ok = match item.get("armor") {
+            Some(serde_json::Value::Null) => true,
+            Some(serde_json::Value::Object(armor)) => {
+                armor.get("material").and_then(serde_json::Value::as_str).is_some()
+                    && armor.get("slot").and_then(serde_json::Value::as_str).is_some()
+                    && armor.get("damageReduction").and_then(serde_json::Value::as_i64).is_some()
+                    && armor.get("durabilityFactor").and_then(serde_json::Value::as_i64).is_some()
+                    && armor.get("enchantability").and_then(serde_json::Value::as_i64).is_some()
+                    && armor.get("toughness").and_then(serde_json::Value::as_f64).is_some()
+                    && armor.get("repairItem").map(|value| value.is_string() || value.is_null()).unwrap_or(false)
+            }
+            _ => false,
+        };
+        let sword_ok = match item.get("sword") {
+            Some(serde_json::Value::Null) => true,
+            Some(serde_json::Value::Object(sword)) => {
+                sword.get("attackDamage").and_then(serde_json::Value::as_f64).is_some()
+                    && sword.get("toolMaterial").and_then(serde_json::Value::as_str).is_some()
+            }
+            _ => false,
+        };
+        let record_ok = match item.get("record") {
+            Some(serde_json::Value::Null) => true,
+            Some(serde_json::Value::Object(record)) => {
+                record.get("sound").and_then(serde_json::Value::as_str).is_some()
+                    && record.get("recordName").and_then(serde_json::Value::as_str).is_some()
+            }
+            _ => false,
+        };
+        if !block_ok || !container_ok || !flags_ok || !food_ok || !armor_ok || !sword_ok || !record_ok {
+            return Err(format!("item-semantics.json: {name} has missing or invalid semantics"));
+        }
+        if item["block"].is_string() { semantics_stats[0] += 1; }
+        if item["food"].is_object() { semantics_stats[1] += 1; }
+        if item["armor"].is_object() { semantics_stats[2] += 1; }
+        if item["sword"].is_object() { semantics_stats[3] += 1; }
+        if item["record"].is_object() { semantics_stats[4] += 1; }
+    }
+    if semantics_stats != [202, 30, 20, 5, 12] {
+        return Err(format!(
+            "item-semantics.json: role counts block={} food={} armor={} sword={} record={}; expected 202/30/20/5/12",
+            semantics_stats[0], semantics_stats[1], semantics_stats[2], semantics_stats[3], semantics_stats[4]
+        ));
+    }
+    let entity_registry_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("entity-registry.json"))?)
+            .map_err(|e| format!("entity-registry.json: {e}"))?;
+    let entity_count = entity_registry_json.get("entities").and_then(serde_json::Value::as_u64);
+    let egg_count = entity_registry_json.get("spawnEggs").and_then(serde_json::Value::as_u64);
+    let entity_rows = entity_registry_json.get("data").and_then(serde_json::Value::as_array);
+    let egg_rows = entity_registry_json.get("spawnEggData").and_then(serde_json::Value::as_array);
+    if entity_count != Some(83)
+        || egg_count != Some(43)
+        || entity_rows.map(|rows| rows.len()) != Some(83)
+        || egg_rows.map(|rows| rows.len()) != Some(43)
+    {
+        return Err(format!(
+            "1.12.2 entity registry counts are incomplete: entities={entity_count:?}, spawnEggs={egg_count:?}, rows={:?}, eggRows={:?}",
+            entity_rows.map(|rows| rows.len()),
+            egg_rows.map(|rows| rows.len())
+        ));
+    }
+    let mut entity_names = std::collections::HashSet::new();
+    let mut entity_ids = std::collections::HashSet::new();
+    for entity in entity_rows.unwrap_or(&Vec::new()) {
+        let id = entity.get("id").and_then(serde_json::Value::as_i64);
+        let name = entity.get("name").and_then(serde_json::Value::as_str).unwrap_or("");
+        let class = entity.get("class").and_then(serde_json::Value::as_str).unwrap_or("");
+        let mcp = entity.get("mcpName").and_then(serde_json::Value::as_str).unwrap_or("");
+        if id.is_none() || name.is_empty() || class.is_empty() || mcp.is_empty() {
+            return Err("entity-registry.json: invalid entity row".into());
+        }
+        if !entity_names.insert(name.to_string()) || !entity_ids.insert(id.unwrap_or(-1)) {
+            return Err(format!("entity-registry.json: duplicate entity {name}"));
+        }
+    }
+    for egg in egg_rows.unwrap_or(&Vec::new()) {
+        let entity_name = egg.get("entity").and_then(serde_json::Value::as_str).unwrap_or("");
+        let valid = entity_names.contains(entity_name)
+            && egg.get("primaryColor").and_then(serde_json::Value::as_i64).is_some()
+            && egg.get("secondaryColor").and_then(serde_json::Value::as_i64).is_some();
+        if !valid {
+            return Err(format!("entity-registry.json: invalid spawn egg {entity_name}"));
+        }
+    }
+    let item_props: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("item-properties.json"))?)
+            .map_err(|e| format!("item-properties.json: {e}"))?;
+    let item_count = item_props
+        .get("items")
+        .and_then(serde_json::Value::as_u64);
+    let item_rows = item_props.get("data").and_then(serde_json::Value::as_array);
+    if item_count != Some(411) || item_rows.map(|rows| rows.len()) != Some(411) {
+        return Err(format!(
+            "1.12.2 item property counts are incomplete: items={item_count:?}, rows={:?}",
+            item_rows.map(|rows| rows.len())
+        ));
+    }
+    for item in item_rows.unwrap_or(&Vec::new()) {
+        let name = item.get("name").and_then(serde_json::Value::as_str).unwrap_or("?");
+        let missing = item
+            .get("maxStackSize")
+            .and_then(serde_json::Value::as_i64)
+            .is_none()
+            || item.get("maxDamage").and_then(serde_json::Value::as_i64).is_none()
+            || item.get("hasSubtypes").and_then(serde_json::Value::as_bool).is_none()
+            || item.get("damageable").and_then(serde_json::Value::as_bool).is_none()
+            || item.get("unlocalizedName").and_then(serde_json::Value::as_str).is_none()
+            || item.get("creativeTab").map(|value| !(value.is_string() || value.is_null())).unwrap_or(true)
+            || item.get("class").and_then(serde_json::Value::as_str).is_none();
+        if missing {
+            return Err(format!(
+                "item-properties.json: {name} has missing or invalid item properties"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn tree_stats(root: &Path) -> (usize, u64) {
+    let mut files = 0;
+    let mut bytes = 0;
+    let Ok(entries) = fs::read_dir(root) else {
+        return (files, bytes);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let (nested_files, nested_bytes) = tree_stats(&path);
+            files += nested_files;
+            bytes += nested_bytes;
+        } else if let Ok(meta) = fs::metadata(&path) {
+            files += 1;
+            bytes += meta.len();
+        }
+    }
+    (files, bytes)
 }
 
 /// Turn an I/O error into something a person can act on.
@@ -396,11 +1015,9 @@ fn finish(
     // The launcher's resource manifest. The engine only reads `schema` and
     // `minecraft`; the hashes in the old Java bundle are not needed after the
     // tables are derived on device.
-    let manifest = serde_json::json!({
-        "schema": 7,
-        "minecraft": "26.3",
-        "data_version": 5023,
-    });
+    let manifest = profile::MINECRAFT_26_3
+        .resource_manifest()
+        .ok_or("26.3 profile has no resource manifest")?;
     done.bytes += write(
         &out.join("horizon-resources.json"),
         &serde_json::to_vec(&manifest).map_err(|e| e.to_string())?,
@@ -515,6 +1132,22 @@ pub fn assemble_from_jar_clean(
     verify(&staging)?;
     swap_into_place(&staging, out)?;
     Ok(done)
+}
+
+/// Version-checked entry point for callers that pass an explicit profile.
+///
+/// Only profiles whose `resource_export_ready` is true can be assembled; this
+/// keeps a 1.12.2 call from accidentally receiving 26.3 tables and a 26.3
+/// manifest.
+pub fn assemble_from_jar_clean_for_version(
+    version: &str,
+    client_jar: &Path,
+    index: &Path,
+    store: &Path,
+    out: &Path,
+) -> Result<Assembled, String> {
+    ensure_export_supported(version)?;
+    assemble_from_jar_clean(client_jar, index, store, out)
 }
 
 /// Where the assembled tree keeps the shipped bundle's leftovers. Removed after
@@ -740,6 +1373,15 @@ mod tests {
     }
 
     #[test]
+    fn legacy_1_12_2_export_is_rejected_until_m2() {
+        let error = ensure_export_supported("1.12.2").unwrap_err();
+        assert!(error.contains("1.12.2"), "{error}");
+        assert!(error.contains("M2"), "{error}");
+        assert!(ensure_export_supported("26.3").is_ok());
+        assert!(ensure_export_supported("1.20.1").is_err());
+    }
+
+    #[test]
     fn forget_shared_removes_only_that_folder() {
         let root = scratch("shared");
         let shared = root.join("_shared");
@@ -954,5 +1596,213 @@ mod download_cleanup_tests {
         assert!(error.contains("no objects folder"), "{error}");
         assert!(store.join("notes.txt").is_file());
         let _ = fs::remove_dir_all(root);
+    }
+}
+
+
+#[cfg(test)]
+mod legacy_export_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_1_12_2_export_when_official_jar_is_available() {
+        let jar = std::env::var_os("MC_1122_JAR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp/mc1122/client.jar"));
+        let index = std::env::var_os("MC_1122_INDEX")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp/mc1122/asset-index-1.12.json"));
+        if !jar.is_file() || !index.is_file() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "hzr-legacy-export-test-{}",
+            std::process::id()
+        ));
+        if root.exists() {
+            fs::remove_dir_all(&root).expect("clear old test root");
+        }
+        fs::create_dir_all(&root).expect("create test root");
+        let out = root.join("horizon-client").join("1.12.2");
+        let done = assemble_legacy_1_12_2_clean(&jar, &index, None, &out)
+            .expect("legacy 1.12.2 export");
+        assert_eq!(done.blocks, 254);
+        assert_eq!(done.block_states, 5485);
+        assert_eq!(done.behaviour_states, 5485);
+        assert_eq!(done.tool_rules, 5334);
+        assert_eq!(done.item_properties, 411);
+        assert_eq!(done.item_semantics, 411);
+        assert_eq!(done.entities, 83);
+        assert_eq!(done.spawn_eggs, 43);
+        assert_eq!(done.block_items, 202);
+        assert_eq!(done.items, 411);
+        assert!(out.join("registries.json").is_file());
+        assert!(out.join("block-states.json").is_file());
+        assert!(out.join("item-properties.json").is_file());
+        assert!(out.join("block-behaviour.json").is_file());
+        assert!(out.join("tool-rules.json").is_file());
+        assert!(out.join("item-semantics.json").is_file());
+        assert!(out.join("entity-registry.json").is_file());
+        assert!(out.join("legacy-export.json").is_file());
+        let states_json: serde_json::Value = serde_json::from_slice(
+            &read(&out.join("block-states.json")).expect("read block states"),
+        )
+        .expect("parse block states");
+        let blocks = states_json["data"].as_array().expect("block rows");
+        let stone = blocks.iter().find(|block| block["name"] == "stone").expect("stone row");
+        assert_eq!(stone["states"][0]["bounds"], serde_json::json!([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]));
+        let slab = blocks.iter().find(|block| block["name"] == "stone_slab").expect("stone slab row");
+        let slab_bottom = slab["states"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|state| state["properties"]["half"] == "bottom")
+            .expect("bottom slab state");
+        assert_eq!(slab_bottom["collisionBox"], serde_json::json!([0.0, 0.0, 0.0, 1.0, 0.5, 1.0]));
+        let slab_top = slab["states"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|state| state["properties"]["half"] == "top")
+            .expect("top slab state");
+        assert_eq!(slab_top["collisionBox"], serde_json::json!([0.0, 0.5, 0.0, 1.0, 1.0, 1.0]));
+        let air = blocks.iter().find(|block| block["name"] == "air").expect("air row");
+        assert!(air["states"][0]["collisionBox"].is_null());
+        let fence = blocks.iter().find(|block| block["name"] == "fence").expect("fence row");
+        assert_eq!(fence["states"][0]["bounds"], serde_json::json!([0.375, 0.0, 0.375, 0.625, 1.0, 0.625]));
+        let behaviour: serde_json::Value = serde_json::from_slice(
+            &read(&out.join("block-behaviour.json")).expect("read block behaviour"),
+        )
+        .expect("parse block behaviour");
+        let behaviour_rows = behaviour["data"].as_array().expect("behaviour rows");
+        let find_behaviour = |name: &str| {
+            behaviour_rows
+                .iter()
+                .find(|block| block["name"] == name)
+                .unwrap_or_else(|| panic!("{name} behaviour row"))
+        };
+        let stone_behaviour = find_behaviour("stone");
+        assert_eq!(stone_behaviour["renderLayer"], "SOLID");
+        assert_eq!(stone_behaviour["states"][0]["isFullBlock"], true);
+        assert_eq!(stone_behaviour["states"][0]["isOpaqueCube"], true);
+        assert_eq!(stone_behaviour["states"][0]["faceShapes"]["up"], "SOLID");
+        let glass_behaviour = find_behaviour("glass");
+        assert_eq!(glass_behaviour["renderLayer"], "CUTOUT");
+        assert_eq!(glass_behaviour["states"][0]["isOpaqueCube"], false);
+        assert_eq!(glass_behaviour["states"][0]["isFullBlock"], false);
+        let redstone_behaviour = find_behaviour("redstone_block");
+        assert_eq!(redstone_behaviour["states"][0]["canProvidePower"], true);
+        let torch_behaviour = find_behaviour("torch");
+        assert_eq!(torch_behaviour["states"][0]["lightValue"], 14);
+        assert_eq!(torch_behaviour["states"][0]["pushReaction"], "DESTROY");
+        let tool_rules: serde_json::Value = serde_json::from_slice(
+            &read(&out.join("tool-rules.json")).expect("read tool rules"),
+        )
+        .expect("parse tool rules");
+        let tool_rows = tool_rules["data"].as_array().expect("tool rows");
+        let find_tool_block = |name: &str| {
+            tool_rows
+                .iter()
+                .find(|block| block["name"] == name)
+                .unwrap_or_else(|| panic!("{name} tool row"))
+        };
+        let stone_tools = find_tool_block("stone");
+        assert_eq!(stone_tools["tools"]["diamond_pickaxe"]["harvest"], true);
+        assert_eq!(stone_tools["tools"]["diamond_pickaxe"]["speed"], 8.0);
+        assert_eq!(stone_tools["tools"]["wooden_pickaxe"]["harvest"], true);
+        assert_eq!(stone_tools["tools"]["wooden_pickaxe"]["speed"], 2.0);
+        let obsidian_tools = find_tool_block("obsidian");
+        assert_eq!(obsidian_tools["tools"]["diamond_pickaxe"]["harvest"], true);
+        assert_eq!(obsidian_tools["tools"]["wooden_pickaxe"]["harvest"], false);
+        let web_tools = find_tool_block("web");
+        assert_eq!(web_tools["tools"]["shears"]["harvest"], true);
+        assert_eq!(web_tools["tools"]["shears"]["speed"], 15.0);
+        let diamond = tool_rules["toolData"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "diamond_pickaxe")
+            .expect("diamond pickaxe toolData");
+        assert_eq!(diamond["material"]["harvestLevel"], 3);
+        assert_eq!(diamond["material"]["efficiency"], 8.0);
+        assert_eq!(diamond["material"]["maxUses"], 1561);
+        let semantics: serde_json::Value = serde_json::from_slice(
+            &read(&out.join("item-semantics.json")).expect("read item semantics"),
+        )
+        .expect("parse item semantics");
+        let semantics_rows = semantics["data"].as_array().expect("semantics rows");
+        let find_item = |name: &str| {
+            semantics_rows
+                .iter()
+                .find(|item| item["name"] == name)
+                .unwrap_or_else(|| panic!("{name} semantics row"))
+        };
+        let apple = find_item("apple");
+        assert_eq!(apple["food"]["heal"], 4);
+        assert_eq!(apple["food"]["alwaysEdible"], false);
+        let golden_apple = find_item("golden_apple");
+        assert_eq!(golden_apple["food"]["alwaysEdible"], true);
+        let helmet = find_item("diamond_helmet");
+        assert_eq!(helmet["armor"]["slot"], "HEAD");
+        assert_eq!(helmet["armor"]["damageReduction"], 3);
+        assert_eq!(helmet["armor"]["toughness"], 2.0);
+        assert_eq!(helmet["armor"]["repairItem"], "diamond");
+        let sword = find_item("iron_sword");
+        assert_eq!(sword["sword"]["attackDamage"], 2.0);
+        assert_eq!(sword["isFull3D"], true);
+        let record = find_item("record_13");
+        assert_eq!(record["record"]["sound"], "record.13");
+        let lava_bucket = find_item("lava_bucket");
+        assert_eq!(lava_bucket["hasContainerItem"], true);
+        assert_eq!(lava_bucket["containerItem"], "bucket");
+        let stone_item = find_item("stone");
+        assert_eq!(stone_item["block"], "stone");
+        assert_eq!(semantics["fishTypes"], 4);
+        let entities: serde_json::Value = serde_json::from_slice(
+            &read(&out.join("entity-registry.json")).expect("read entity registry"),
+        )
+        .expect("parse entity registry");
+        let entity_rows = entities["data"].as_array().expect("entity rows");
+        let item_entity = entity_rows
+            .iter()
+            .find(|entity| entity["name"] == "item")
+            .expect("item entity row");
+        assert_eq!(item_entity["id"], 1);
+        assert_eq!(item_entity["class"], "acl");
+        assert_eq!(item_entity["mcpName"], "Item");
+        let bat_egg = entities["spawnEggData"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|egg| egg["entity"] == "bat")
+            .expect("bat spawn egg");
+        assert_eq!(bat_egg["primaryColor"], 4996656);
+        assert_eq!(bat_egg["secondaryColor"], 986895);
+        assert!(out.join("assets").join("minecraft").join("blockstates").is_dir());
+        assert!(!out.join("worldgen").exists(), "1.12.2 has no 26.3 worldgen view");
+        verify_legacy_1_12_2(&out).expect("legacy export verifies");
+        let registries: serde_json::Value = serde_json::from_slice(
+            &read(&out.join("registries.json")).expect("read registries"),
+        )
+        .expect("parse registries");
+        assert_eq!(
+            registries["minecraft:block"]["entries"]["minecraft:observer"]["protocol_id"],
+            218
+        );
+        assert_eq!(
+            registries["minecraft:item"]["entries"]["minecraft:record_wait"]["protocol_id"],
+            2267
+        );
+        let item_props: serde_json::Value = serde_json::from_slice(
+            &read(&out.join("item-properties.json")).expect("read item properties"),
+        )
+        .expect("parse item properties");
+        let rows = item_props["data"].as_array().expect("item property rows");
+        let shield = rows.iter().find(|row| row["name"] == "shield").expect("shield row");
+        assert_eq!(shield["maxStackSize"], 1);
+        assert_eq!(shield["maxDamage"], 336);
+        assert_eq!(shield["damageable"], true);
+        assert_eq!(shield["creativeTab"], "combat");
+        fs::remove_dir_all(&root).expect("remove test root");
     }
 }

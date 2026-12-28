@@ -12,11 +12,13 @@
 pub mod auth;
 pub mod callback;
 pub mod fetch;
+pub mod layout;
 pub mod plan;
 
 pub use fetch::{download, download_with_concurrency, Report, Transport};
 #[cfg(feature = "http")]
 pub use fetch::HttpTransport;
+pub use layout::{layout, layout_for_version, VersionLayout};
 pub use plan::{
     missing, missing_verified, object_files, root_files, Plan, RemoteFile, VERSION_MANIFEST,
 };
@@ -80,7 +82,8 @@ mod tests {
         "latest": {"release": "26.3", "snapshot": "26.4-snapshot"},
         "versions": [
             {"id": "26.4-snapshot", "type": "snapshot", "url": "https://example.invalid/s.json"},
-            {"id": "26.3", "type": "release", "url": "https://example.invalid/26.3.json"}
+            {"id": "26.3", "type": "release", "url": "https://example.invalid/26.3.json"},
+            {"id": "1.12.2", "type": "release", "url": "https://example.invalid/1.12.2.json"}
         ]
     }"#;
 
@@ -88,6 +91,13 @@ mod tests {
         "id": "26.3",
         "downloads": {"client": {"sha1": "aa", "size": 1, "url": "https://example.invalid/c.jar"}},
         "assetIndex": {"id": "34", "sha1": "bb", "size": 1, "url": "https://example.invalid/34.json"}
+    }"#;
+
+    const VERSION_1122: &str = r#"{
+        "id": "1.12.2",
+        "downloads": {"client": {"sha1": "cc", "size": 10180113, "url": "https://example.invalid/1.12.2-client.jar"}},
+        "assetIndex": {"id": "1.12", "sha1": "dd", "size": 143136, "totalSize": 129843781, "url": "https://example.invalid/1.12.json"},
+        "javaVersion": {"component": "jre-legacy", "majorVersion": 8}
     }"#;
 
     struct Fake(BTreeMap<String, Vec<u8>>);
@@ -107,6 +117,10 @@ mod tests {
             (
                 "https://example.invalid/26.3.json".to_string(),
                 VERSION.as_bytes().to_vec(),
+            ),
+            (
+                "https://example.invalid/1.12.2.json".to_string(),
+                VERSION_1122.as_bytes().to_vec(),
             ),
         ]))
     }
@@ -137,6 +151,18 @@ mod tests {
         let version = version_json(&transport, &reference).unwrap();
         assert_eq!(version.id, "26.3");
         assert_eq!(version.asset_index.id, "34");
+    }
+
+    #[test]
+    fn legacy_1_12_2_resolves_and_keeps_its_own_asset_index() {
+        let transport = fixture();
+        let reference = resolve(&transport, "1.12.2").unwrap();
+        assert_eq!(reference.id, "1.12.2");
+        let version = version_json(&transport, &reference).unwrap();
+        assert_eq!(version.id, "1.12.2");
+        assert_eq!(version.asset_index.id, "1.12");
+        assert_eq!(version.downloads.client.sha1, "cc");
+        assert_eq!(version.java_major(), Some(8));
     }
 }
 

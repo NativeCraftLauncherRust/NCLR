@@ -1,0 +1,4869 @@
+//! Read the 1.12.2 block state schema, property values, default states and
+//! metadata mapping from the player's own client.jar bytecode.
+//!
+//! The 1.12.2 client describes these with ordinary Java classes:
+//! `Block.createBlockState` lists `IProperty` fields, the property classes are
+//! built in static initializers, and each block subclass implements
+//! `getStateFromMeta` / `getMetaFromState`. This module interprets the small
+//! bytecode subset those methods use, so no Mojang class, data table or
+//! obfuscation dump is shipped with the launcher.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+use std::rc::Rc;
+
+use hzr_bytecode::classfile::{
+    class_name, descriptor_types, field_ref, method_ref, parse, string_constant, ClassFile,
+    Constant, Member,
+};
+use serde_json::{json, Map, Value as Json};
+
+use crate::registry::LegacyRegistry;
+
+const PROPERTY_DESCRIPTORS: [&str; 5] = ["Laxf;", "Laxg;", "Laxh;", "Laxi;", "Laxj;"];
+const STEP_LIMIT: usize = 2_000_000;
+const CALL_DEPTH_LIMIT: usize = 48;
+
+#[derive(Debug, Clone)]
+struct Op {
+    offset: usize,
+    code: u8,
+    index: Option<usize>,
+    immediate: Option<i32>,
+    target: Option<usize>,
+    switch: Option<Switch>,
+}
+
+#[derive(Debug, Clone)]
+struct Switch {
+    default: usize,
+    cases: Vec<(i32, usize)>,
+}
+
+fn op_len(code: &[u8], at: usize) -> Result<(usize, Option<usize>, Option<i32>, Option<i32>, Option<Switch>), String> {
+    if at >= code.len() {
+        return Err("bytecode overrun".into());
+    }
+    let opcode = code[at];
+    let mut index = None;
+    let mut immediate = None;
+    let mut branch = None;
+    let mut switch = None;
+    let length = match opcode {
+        0x12 => {
+            index = code.get(at + 1).map(|b| *b as usize);
+            2
+        }
+        0x13 | 0x14 => {
+            require(code, at, 3)?;
+            index = Some(u16::from_be_bytes([code[at + 1], code[at + 2]]) as usize);
+            3
+        }
+        0x10 => {
+            require(code, at, 2)?;
+            immediate = Some(code[at + 1] as i8 as i32);
+            2
+        }
+        0x11 => {
+            require(code, at, 3)?;
+            immediate = Some(i16::from_be_bytes([code[at + 1], code[at + 2]]) as i32);
+            3
+        }
+        0x15..=0x19 | 0x36..=0x3a => {
+            require(code, at, 2)?;
+            index = Some(code[at + 1] as usize);
+            2
+        }
+        0x84 => {
+            require(code, at, 3)?;
+            index = Some(code[at + 1] as usize);
+            immediate = Some(code[at + 2] as i8 as i32);
+            3
+        }
+        0x99..=0xa8 | 0xc6 | 0xc7 => {
+            require(code, at, 3)?;
+            branch = Some(i16::from_be_bytes([code[at + 1], code[at + 2]]) as i32);
+            3
+        }
+        0xb2..=0xb8 | 0xbb | 0xbd | 0xc0 | 0xc1 => {
+            require(code, at, 3)?;
+            index = Some(u16::from_be_bytes([code[at + 1], code[at + 2]]) as usize);
+            3
+        }
+        0xb9 | 0xba => {
+            require(code, at, 5)?;
+            index = Some(u16::from_be_bytes([code[at + 1], code[at + 2]]) as usize);
+            5
+        }
+        0xc5 => {
+            require(code, at, 4)?;
+            index = Some(u16::from_be_bytes([code[at + 1], code[at + 2]]) as usize);
+            4
+        }
+        0xc4 => {
+            require(code, at, 4)?;
+            4
+        }
+        0xaa => {
+            require(code, at, 4)?;
+            let padding = (4 - ((at + 1) % 4)) % 4;
+            let base = at + 1 + padding;
+            require(code, base, 12)?;
+            let default = i32::from_be_bytes([code[base], code[base + 1], code[base + 2], code[base + 3]]);
+            let low = i32::from_be_bytes([code[base + 4], code[base + 5], code[base + 6], code[base + 7]]);
+            let high = i32::from_be_bytes([code[base + 8], code[base + 9], code[base + 10], code[base + 11]]);
+            if high < low {
+                return Err("tableswitch high < low".into());
+            }
+            let count = (high - low + 1) as usize;
+            let end = base + 12 + 4 * count;
+            require(code, base, 12 + 4 * count)?;
+            let mut pairs = Vec::with_capacity(count);
+            for i in 0..count {
+                let p = base + 12 + 4 * i;
+                let delta = i32::from_be_bytes([code[p], code[p + 1], code[p + 2], code[p + 3]]);
+                pairs.push((low + i as i32, (at as i32 + delta) as usize));
+            }
+            switch = Some(Switch {
+                default: (at as i32 + default) as usize,
+                cases: pairs,
+            });
+            end - at
+        }
+        0xab => {
+            require(code, at, 4)?;
+            let padding = (4 - ((at + 1) % 4)) % 4;
+            let base = at + 1 + padding;
+            require(code, base, 8)?;
+            let default = i32::from_be_bytes([code[base], code[base + 1], code[base + 2], code[base + 3]]);
+            let count = i32::from_be_bytes([code[base + 4], code[base + 5], code[base + 6], code[base + 7]]);
+            if count < 0 {
+                return Err("lookupswitch negative count".into());
+            }
+            let count = count as usize;
+            let end = base + 8 + 8 * count;
+            require(code, base, 8 + 8 * count)?;
+            let mut pairs = Vec::with_capacity(count);
+            for i in 0..count {
+                let p = base + 8 + 8 * i;
+                let key = i32::from_be_bytes([code[p], code[p + 1], code[p + 2], code[p + 3]]);
+                let delta = i32::from_be_bytes([code[p + 4], code[p + 5], code[p + 6], code[p + 7]]);
+                pairs.push((key, (at as i32 + delta) as usize));
+            }
+            switch = Some(Switch {
+                default: (at as i32 + default) as usize,
+                cases: pairs,
+            });
+            end - at
+        }
+        0x00..=0x0f
+        | 0x1a..=0x35
+        | 0x3b..=0x83
+        | 0x85..=0x98
+        | 0xa9
+        | 0xac..=0xb1
+        | 0xbe
+        | 0xbf
+        | 0xc2
+        | 0xc3 => 1,
+        0xbc | 0xc8 | 0xc9 => {
+            if opcode == 0xbc {
+                require(code, at, 2)?;
+                2
+            } else {
+                require(code, at, 5)?;
+                5
+            }
+        }
+        other => return Err(format!("unsupported opcode 0x{other:02x} at {at}")),
+    };
+    Ok((length, index, immediate, branch, switch))
+}
+
+fn require(code: &[u8], at: usize, length: usize) -> Result<(), String> {
+    if at + length > code.len() {
+        return Err("truncated bytecode".into());
+    }
+    Ok(())
+}
+
+fn decode_ops(code: &[u8]) -> Result<Vec<Op>, String> {
+    let mut ops = Vec::new();
+    let mut at = 0usize;
+    while at < code.len() {
+        let (length, index, immediate, branch, switch) = op_len(code, at)?;
+        let target = branch.map(|delta| (at as i32 + delta) as usize);
+        ops.push(Op {
+            offset: at,
+            code: code[at],
+            index,
+            immediate,
+            target,
+            switch,
+        });
+        at += length;
+    }
+    Ok(ops)
+}
+
+fn class_constant(constants: &[Constant], index: usize) -> Option<String> {
+    match constants.get(index)? {
+        Constant::Class(_) => Some(class_name(constants, index)),
+        _ => None,
+    }
+}
+
+struct Classes {
+    archive: zip::ZipArchive<File>,
+    names: Vec<String>,
+    cache: HashMap<String, Option<Rc<ClassFile>>>,
+}
+
+impl Classes {
+    fn open(jar: &Path) -> Result<Self, String> {
+        let file = File::open(jar).map_err(|error| format!("open {}: {error}", jar.display()))?;
+        let archive = zip::ZipArchive::new(file)
+            .map_err(|error| format!("read zip {}: {error}", jar.display()))?;
+        let mut names: Vec<String> = archive
+            .file_names()
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                let entry_ref: &str = entry.as_ref();
+                let stem = entry_ref.strip_suffix(".class")?;
+                if stem.is_empty() || stem.contains('/') {
+                    None
+                } else {
+                    Some(stem.to_string())
+                }
+            })
+            .collect();
+        names.sort();
+        Ok(Self {
+            archive,
+            names,
+            cache: HashMap::new(),
+        })
+    }
+
+    fn load(&mut self, name: &str) -> Result<Rc<ClassFile>, String> {
+        if let Some(hit) = self.cache.get(name) {
+            return hit
+                .clone()
+                .ok_or_else(|| format!("class {name} not found in client.jar"));
+        }
+        let entry = format!("{name}.class");
+        let mut file = match self.archive.by_name(&entry) {
+            Ok(file) => file,
+            Err(error) => {
+                self.cache.insert(name.to_string(), None);
+                return Err(format!("missing {entry} in client.jar: {error}"));
+            }
+        };
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|error| format!("read {entry}: {error}"))?;
+        let parsed = parse(&bytes).map_err(|error| format!("parse {entry}: {error}"))?;
+        let shared = Rc::new(parsed);
+        self.cache.insert(name.to_string(), Some(shared.clone()));
+        Ok(shared)
+    }
+
+    fn root_names(&self) -> Vec<String> {
+        self.names.clone()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PropertyKind {
+    Bool,
+    Integer { min: i32, max: i32 },
+    Enum { enum_class: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct LegacyProperty {
+    pub owner: String,
+    pub field: String,
+    pub name: String,
+    pub kind: PropertyKind,
+    pub allowed: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+enum EnumFilter {
+    All,
+    Explicit(Vec<(String, String)>),
+    PredicateNew(String),
+    PredicateStatic(String, String, String),
+}
+
+#[derive(Debug, Clone)]
+struct PropSpec {
+    owner: String,
+    field: String,
+    name: String,
+    kind_spec: KindSpec,
+}
+
+#[derive(Debug, Clone)]
+enum KindSpec {
+    Bool,
+    Integer { min: i32, max: i32 },
+    Enum { enum_class: String, filter: EnumFilter },
+}
+
+#[derive(Debug, Clone)]
+struct IntInstr {
+    opcode: u8,
+    index: Option<usize>,
+    immediate: Option<i32>,
+}
+
+fn int_value_from(instr: &IntInstr, constants: &[Constant]) -> Option<i32> {
+    match instr.opcode {
+        0x02 => Some(-1),
+        0x03..=0x08 => Some(instr.opcode as i32 - 0x03),
+        0x10 | 0x11 => instr.immediate,
+        0x12 | 0x13 | 0x14 => match constants.get(instr.index?)? {
+            Constant::Integer(value) => Some(*value),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn string_value_from(instr: &IntInstr, constants: &[Constant]) -> Option<String> {
+    if instr.opcode == 0x12 || instr.opcode == 0x13 || instr.opcode == 0x14 {
+        return string_constant(constants, instr.index?);
+    }
+    None
+}
+
+fn class_value_from(instr: &IntInstr, constants: &[Constant]) -> Option<String> {
+    if instr.opcode == 0x12 || instr.opcode == 0x13 || instr.opcode == 0x14 {
+        return class_constant(constants, instr.index?);
+    }
+    None
+}
+
+fn parse_property_specs(classes: &mut Classes) -> Result<Vec<PropSpec>, String> {
+    let mut raw: BTreeMap<(String, String), PropSpec> = BTreeMap::new();
+    let mut aliases: Vec<(String, String, String, String)> = Vec::new();
+    let names = classes.root_names();
+    for name in names {
+        let class = classes.load(&name)?;
+        let property_fields: HashSet<String> = class
+            .fields
+            .iter()
+            .filter(|field| {
+                field.access & 0x0008 != 0
+                    && PROPERTY_DESCRIPTORS.contains(&field.descriptor.as_str())
+            })
+            .map(|field| field.name.clone())
+            .collect();
+        if property_fields.is_empty() {
+            continue;
+        }
+        let Some(initializer) = class.methods.iter().find(|method| method.name == "<clinit>") else {
+            continue;
+        };
+        let Some(code) = initializer.code.as_ref() else {
+            continue;
+        };
+        let ops = decode_ops(&code.bytes)
+            .map_err(|error| format!("decode {name}.<clinit>: {error}"))?;
+        let ins: Vec<IntInstr> = ops
+            .iter()
+            .map(|op| IntInstr {
+                opcode: op.code,
+                index: op.index,
+                immediate: op.immediate,
+            })
+            .collect();
+        for (at, op) in ops.iter().enumerate() {
+            if op.code != 0xb3 {
+                continue;
+            }
+            let Some(index) = op.index else { continue };
+            let Some((owner, field_name, descriptor)) = field_ref(&class.constants, index) else {
+                continue;
+            };
+            if owner != class.name
+                || !property_fields.contains(&field_name)
+                || !PROPERTY_DESCRIPTORS.contains(&descriptor.as_str())
+            {
+                continue;
+            }
+            if at == 0 {
+                return Err(format!("{name}.{field_name}: putstatic without value"));
+            }
+            let previous = &ops[at - 1];
+            if previous.code == 0xb2 {
+                let Some(previous_index) = previous.index else {
+                    return Err(format!("{name}.{field_name}: alias getstatic without index"));
+                };
+                let Some((source_owner, source_field, source_descriptor)) =
+                    field_ref(&class.constants, previous_index)
+                else {
+                    return Err(format!("{name}.{field_name}: bad alias field ref"));
+                };
+                if PROPERTY_DESCRIPTORS.contains(&source_descriptor.as_str()) {
+                    let (declaring_owner, declaring_field) =
+                        declaring_property_field(classes, &source_owner, &source_field)?
+                            .ok_or_else(|| {
+                                format!(
+                                    "{name}.{field_name}: alias target {source_owner}.{source_field} not found"
+                                )
+                            })?;
+                    aliases.push((owner, field_name, declaring_owner, declaring_field));
+                    continue;
+                }
+            }
+            if previous.code != 0xb8 {
+                return Err(format!(
+                    "{name}.{field_name}: unexpected property initializer opcode 0x{:02x}",
+                    previous.code
+                ));
+            }
+            let Some(call_index) = previous.index else {
+                return Err(format!("{name}.{field_name}: factory call without index"));
+            };
+            let Some((factory_owner, factory_name, factory_desc)) =
+                method_ref(&class.constants, call_index)
+            else {
+                return Err(format!("{name}.{field_name}: bad factory call ref"));
+            };
+            let window_start = at.saturating_sub(28);
+            let window = &ins[window_start..at - 1];
+            let property_name = last_string(window, &class.constants)
+                .ok_or_else(|| format!("{name}.{field_name}: property name missing"))?;
+            let kind_spec = match (
+                factory_owner.as_str(),
+                factory_name.as_str(),
+                factory_desc.as_str(),
+            ) {
+                ("axf", "a", "(Ljava/lang/String;)Laxf;") => KindSpec::Bool,
+                ("axi", "a", "(Ljava/lang/String;II)Laxi;") => {
+                    let ints: Vec<i32> = window
+                        .iter()
+                        .filter_map(|instr| int_value_from(instr, &class.constants))
+                        .collect();
+                    if ints.len() < 2 {
+                        return Err(format!("{name}.{field_name}: integer bounds missing"));
+                    }
+                    let min = ints[ints.len() - 2];
+                    let max = ints[ints.len() - 1];
+                    KindSpec::Integer { min, max }
+                }
+                ("axh", "a", "(Ljava/lang/String;Ljava/lang/Class;)Laxh;") => {
+                    let enum_class = last_class(window, &class.constants)
+                        .ok_or_else(|| format!("{name}.{field_name}: enum class missing"))?;
+                    KindSpec::Enum {
+                        enum_class,
+                        filter: EnumFilter::All,
+                    }
+                }
+                (
+                    "axh",
+                    "a",
+                    "(Ljava/lang/String;Ljava/lang/Class;Lcom/google/common/base/Predicate;)Laxh;",
+                ) => {
+                    let enum_class = last_class(window, &class.constants)
+                        .ok_or_else(|| format!("{name}.{field_name}: filtered enum class missing"))?;
+                    let filter = predicate_source(window, &class.constants)
+                        .ok_or_else(|| format!("{name}.{field_name}: predicate source missing"))?;
+                    KindSpec::Enum { enum_class, filter }
+                }
+                ("axh", "a", "(Ljava/lang/String;Ljava/lang/Class;[Ljava/lang/Enum;)Laxh;") => {
+                    let enum_class = last_class(window, &class.constants)
+                        .ok_or_else(|| format!("{name}.{field_name}: explicit enum class missing"))?;
+                    let filter = explicit_enum_fields(window, &class.constants, &enum_class)
+                        .ok_or_else(|| format!("{name}.{field_name}: explicit enum constants missing"))?;
+                    KindSpec::Enum { enum_class, filter }
+                }
+                ("axg", "a", "(Ljava/lang/String;)Laxg;") => KindSpec::Enum {
+                    enum_class: "fa".to_string(),
+                    filter: EnumFilter::All,
+                },
+                ("axg", "a", "(Ljava/lang/String;Lcom/google/common/base/Predicate;)Laxg;") => {
+                    let filter = predicate_source(window, &class.constants)
+                        .ok_or_else(|| format!("{name}.{field_name}: direction predicate missing"))?;
+                    KindSpec::Enum {
+                        enum_class: "fa".to_string(),
+                        filter,
+                    }
+                }
+                (other_owner, other_name, other_desc) => {
+                    return Err(format!(
+                        "{name}.{field_name}: unknown property factory {other_owner}.{other_name}{other_desc}"
+                    ));
+                }
+            };
+            raw.insert(
+                (owner, field_name.clone()),
+                PropSpec {
+                    owner: class.name.clone(),
+                    field: field_name,
+                    name: property_name,
+                    kind_spec,
+                },
+            );
+        }
+    }
+    for _ in 0..8 {
+        let mut progressed = false;
+        let mut remaining = Vec::new();
+        for (owner, field_name, source_owner, source_field) in aliases.clone() {
+            if raw.contains_key(&(owner.clone(), field_name.clone())) {
+                continue;
+            }
+            if let Some(source) = raw.get(&(source_owner.clone(), source_field.clone())).cloned() {
+                let mut alias_spec = source;
+                alias_spec.owner = owner.clone();
+                alias_spec.field = field_name.clone();
+                raw.insert((owner, field_name), alias_spec);
+                progressed = true;
+            } else {
+                remaining.push((owner, field_name, source_owner, source_field));
+            }
+        }
+        aliases = remaining;
+        if !progressed {
+            break;
+        }
+    }
+    if let Some(first) = aliases.first() {
+        return Err(format!(
+            "unresolved property alias {}.{} -> {}.{}",
+            first.0, first.1, first.2, first.3
+        ));
+    }
+    Ok(raw.into_values().collect())
+}
+
+fn declaring_property_field(
+    classes: &mut Classes,
+    owner: &str,
+    field: &str,
+) -> Result<Option<(String, String)>, String> {
+    let mut current = owner.to_string();
+    let mut seen = HashSet::new();
+    while !current.is_empty() && current != "java/lang/Object" && !seen.contains(&current) {
+        seen.insert(current.clone());
+        let class = classes.load(&current)?;
+        if class
+            .fields
+            .iter()
+            .any(|candidate| candidate.name == field && candidate.access & 0x0008 != 0)
+        {
+            return Ok(Some((current, field.to_string())));
+        }
+        current = class.super_name.clone();
+    }
+    Ok(None)
+}
+
+fn last_string(window: &[IntInstr], constants: &[Constant]) -> Option<String> {
+    window
+        .iter()
+        .rev()
+        .find_map(|instr| string_value_from(instr, constants))
+}
+
+fn last_class(window: &[IntInstr], constants: &[Constant]) -> Option<String> {
+    window
+        .iter()
+        .rev()
+        .find_map(|instr| class_value_from(instr, constants))
+}
+
+fn predicate_source(window: &[IntInstr], constants: &[Constant]) -> Option<EnumFilter> {
+    for instr in window.iter().rev() {
+        if instr.opcode == 0xbb {
+            if let Some(name) = instr.index.and_then(|index| class_constant(constants, index)) {
+                return Some(EnumFilter::PredicateNew(name));
+            }
+        }
+        if instr.opcode == 0xb2 {
+            if let Some((owner, field_name, descriptor)) =
+                instr.index.and_then(|index| field_ref(constants, index))
+            {
+                if !PROPERTY_DESCRIPTORS.contains(&descriptor.as_str()) {
+                    return Some(EnumFilter::PredicateStatic(owner, field_name, descriptor));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn explicit_enum_fields(
+    window: &[IntInstr],
+    constants: &[Constant],
+    enum_class: &str,
+) -> Option<EnumFilter> {
+    let array_at = window.iter().rposition(|instr| instr.opcode == 0xbd)?;
+    let mut fields = Vec::new();
+    for instr in &window[array_at + 1..] {
+        if instr.opcode != 0xb2 {
+            continue;
+        }
+        let Some(index) = instr.index else { continue };
+        let Some((owner, name, descriptor)) = field_ref(constants, index) else {
+            continue;
+        };
+        if descriptor == format!("L{enum_class};") {
+            fields.push((owner, name));
+        }
+    }
+    if fields.is_empty() {
+        None
+    } else {
+        Some(EnumFilter::Explicit(fields))
+    }
+}
+
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PropRef {
+    owner: String,
+    field: String,
+}
+
+fn map_lookup_key(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::Str(text)) => text.clone(),
+        Some(Value::Null) | None => "null".to_string(),
+        Some(Value::Int(number)) => format!("int:{number}"),
+        Some(Value::Long(number)) => format!("long:{number}"),
+        Some(Value::Float(number)) => format!("float:{number}"),
+        Some(Value::Double(number)) => format!("double:{number}"),
+        Some(Value::Bool(flag)) => format!("bool:{flag}"),
+        Some(Value::Class(name)) => format!("class:{name}"),
+        Some(Value::Object(object)) => {
+            let borrowed = object.borrow();
+            if borrowed.class == "nf" {
+                if let Some(Value::Str(name)) = borrowed.fields.get("field") {
+                    return format!("res:{name}");
+                }
+                let domain = match borrowed.fields.get("nf.a").or_else(|| borrowed.fields.get("a")) {
+                    Some(Value::Str(text)) => text.clone(),
+                    _ => String::new(),
+                };
+                let path = match borrowed.fields.get("nf.b").or_else(|| borrowed.fields.get("b")) {
+                    Some(Value::Str(text)) => text.clone(),
+                    _ => String::new(),
+                };
+                if !path.is_empty() {
+                    return format!("res:{domain}:{path}");
+                }
+            }
+            format!("obj:{:p}", Rc::as_ptr(object))
+        }
+        Some(Value::Property(reference)) => format!("prop:{}:{}", reference.owner, reference.field),
+        Some(Value::State(state)) => format!("state:{:p}", Rc::as_ptr(state)),
+        Some(Value::Block(name)) => format!("block:{name}"),
+        Some(Value::Array(items)) => format!("array:{:p}", Rc::as_ptr(items)),
+        Some(Value::Map(map)) => format!("map:{:p}", Rc::as_ptr(map)),
+        Some(Value::Container(container)) => format!("container:{:p}", Rc::as_ptr(container)),
+        Some(Value::Unknown) => "unknown".to_string(),
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Value {
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+    Str(String),
+    Bool(bool),
+    Class(String),
+    Null,
+    Object(Rc<RefCell<Object>>),
+    Array(Rc<RefCell<Vec<Value>>>),
+    Property(PropRef),
+    State(Rc<StateObj>),
+    Container(Rc<RefCell<Container>>),
+    Map(Rc<RefCell<BTreeMap<String, Value>>>),
+    Block(String),
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+struct Object {
+    class: String,
+    fields: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone)]
+struct StateObj {
+    block: String,
+    values: BTreeMap<String, String>,
+    block_object: Option<Value>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Container {
+    block: String,
+    block_object: Option<Value>,
+    props: Vec<PropRef>,
+    base: Option<StateObj>,
+}
+
+impl Value {
+    fn as_int(&self) -> Option<i32> {
+        match self {
+            Value::Int(value) => Some(*value),
+            Value::Bool(value) => Some(if *value { 1 } else { 0 }),
+            Value::Long(value) => Some(*value as i32),
+            Value::Float(value) => Some(*value as i32),
+            Value::Double(value) => Some(*value as i32),
+            _ => None,
+        }
+    }
+
+    fn as_bool(&self) -> Option<bool> {
+        match self {
+            Value::Bool(value) => Some(*value),
+            Value::Int(value) => Some(*value != 0),
+            _ => None,
+        }
+    }
+
+    fn as_string(&self) -> Option<String> {
+        match self {
+            Value::Str(value) => Some(value.clone()),
+            _ => None,
+        }
+    }
+}
+
+fn unit_aabb() -> Value {
+    Value::Object(Rc::new(RefCell::new(Object {
+        class: "bhb".to_string(),
+        fields: BTreeMap::from([
+            ("bhb.a".to_string(), Value::Double(0.0)),
+            ("bhb.b".to_string(), Value::Double(0.0)),
+            ("bhb.c".to_string(), Value::Double(0.0)),
+            ("bhb.d".to_string(), Value::Double(1.0)),
+            ("bhb.e".to_string(), Value::Double(1.0)),
+            ("bhb.f".to_string(), Value::Double(1.0)),
+        ]),
+    })))
+}
+
+fn dummy_block_world() -> Value {
+    Value::Object(Rc::new(RefCell::new(Object {
+        class: "amy".to_string(),
+        fields: BTreeMap::new(),
+    })))
+}
+
+fn dummy_block_pos() -> Value {
+    Value::Object(Rc::new(RefCell::new(Object {
+        class: "et".to_string(),
+        fields: BTreeMap::from([
+            ("fq.a".to_string(), Value::Int(0)),
+            ("fq.b".to_string(), Value::Int(0)),
+            ("fq.c".to_string(), Value::Int(0)),
+        ]),
+    })))
+}
+
+struct Vm {
+    classes: Classes,
+    props: HashMap<(String, String), LegacyProperty>,
+    statics: HashMap<(String, String), Value>,
+    initialized: HashSet<String>,
+    initializing: HashSet<String>,
+    enum_cache: HashMap<String, Vec<(String, Value)>>,
+    dynamic_next: usize,
+    placeholders: HashMap<(String, String), Value>,
+    registered_blocks: Vec<(u16, String, Value)>,
+    captured_items: Vec<(u16, String, Value)>,
+    captured_entities: Vec<(i32, String, String, String)>,
+    captured_spawn_eggs: Vec<(String, i32, i32)>,
+}
+
+impl Vm {
+    fn new(classes: Classes, specs: &[PropSpec]) -> Self {
+        let mut props = HashMap::new();
+        for spec in specs {
+            let kind = match &spec.kind_spec {
+                KindSpec::Bool => PropertyKind::Bool,
+                KindSpec::Integer { min, max } => PropertyKind::Integer { min: *min, max: *max },
+                KindSpec::Enum { enum_class, .. } => PropertyKind::Enum { enum_class: enum_class.clone() },
+            };
+            props.insert(
+                (spec.owner.clone(), spec.field.clone()),
+                LegacyProperty {
+                    owner: spec.owner.clone(),
+                    field: spec.field.clone(),
+                    name: spec.name.clone(),
+                    kind,
+                    allowed: Vec::new(),
+                },
+            );
+        }
+        Self {
+            classes,
+            props,
+            statics: HashMap::new(),
+            initialized: HashSet::new(),
+            initializing: HashSet::new(),
+            enum_cache: HashMap::new(),
+            dynamic_next: 0,
+            placeholders: HashMap::new(),
+            registered_blocks: Vec::new(),
+            captured_items: Vec::new(),
+            captured_entities: Vec::new(),
+            captured_spawn_eggs: Vec::new(),
+        }
+    }
+
+    fn property(&mut self, reference: &PropRef) -> Result<&LegacyProperty, String> {
+        if let Some(found) = self.props.get(&(reference.owner.clone(), reference.field.clone())) {
+            return Ok(found);
+        }
+        let mut owner = reference.owner.clone();
+        let mut seen = HashSet::new();
+        loop {
+            if !seen.insert(owner.clone()) || owner == "java/lang/Object" {
+                break;
+            }
+            let class = self
+                .classes
+                .load(&owner)
+                .map_err(|error| format!("resolve property field {}.{}: {error}", reference.owner, reference.field))?;
+            if class
+                .fields
+                .iter()
+                .any(|field| field.name == reference.field)
+            {
+                if let Some(found) = self.props.get(&(owner.clone(), reference.field.clone())) {
+                    return Ok(found);
+                }
+            }
+            owner = class.super_name.clone();
+            if owner.is_empty() {
+                break;
+            }
+        }
+        Err(format!("unknown property {}.{}", reference.owner, reference.field))
+    }
+
+    fn ensure_initialized(&mut self, class_name: &str) -> Result<(), String> {
+        if class_name.starts_with("java/") {
+            return Ok(());
+        }
+        if self.initialized.contains(class_name) || self.initializing.contains(class_name) {
+            return Ok(());
+        }
+        let class = self.classes.load(class_name)?;
+        self.initializing.insert(class_name.to_string());
+        if let Some(initializer) = class
+            .methods
+            .iter()
+            .find(|method| method.name == "<clinit>" && method.access & 0x0008 != 0)
+            .cloned()
+        {
+            self.exec_method(class.clone(), &initializer, None, Vec::new(), 0)
+                .map_err(|error| format!("{class_name}.<clinit>: {error}"))?;
+        }
+        self.initializing.remove(class_name);
+        self.initialized.insert(class_name.to_string());
+        Ok(())
+    }
+
+    fn placeholder(&mut self, class: &str, key: &str) -> Value {
+        let cache_key = (class.to_string(), key.to_string());
+        if let Some(value) = self.placeholders.get(&cache_key) {
+            return value.clone();
+        }
+        let value = Value::Object(Rc::new(RefCell::new(Object {
+            class: class.to_string(),
+            fields: BTreeMap::from([("field".to_string(), Value::Str(key.to_string()))]),
+        })));
+        self.placeholders.insert(cache_key, value.clone());
+        value
+    }
+
+    fn get_aow_static(&mut self, name: &str, descriptor: &str) -> Result<Value, String> {
+        match (name, descriptor) {
+            ("a", "Lnf;") => Ok(self.placeholder("nf", "air")),
+            ("h", "Ley;") => Ok(self.placeholder("fake/Registry", "root")),
+            ("i", "Lfd;") => Ok(self.placeholder("fake/IdMap", "root")),
+            ("j", "Lbhb;") => Ok(unit_aabb()),
+            ("k", "Lbhb;") => Ok(Value::Null),
+            other => Err(format!("aow static field not modelled: {other:?}")),
+        }
+    }
+
+    fn get_static(&mut self, owner: &str, name: &str, descriptor: &str) -> Result<Value, String> {
+        if owner == "java/util/Locale" {
+            return Ok(Value::Null);
+        }
+        if owner == "aow" {
+            return self.get_aow_static(name, descriptor);
+        }
+        if owner == "vb" && descriptor == "Luz;" {
+            return Ok(self.placeholder("luz", &format!("mob_effect_{name}")));
+        }
+        if matches!(owner, "aty" | "ahp" | "bda") {
+            return Ok(self.placeholder(owner, name));
+        }
+        if PROPERTY_DESCRIPTORS.contains(&descriptor) {
+            return Ok(Value::Property(PropRef {
+                owner: owner.to_string(),
+                field: name.to_string(),
+            }));
+        }
+        let declaring = self.resolve_field_owner(owner, name, descriptor);
+        if declaring == "aow" {
+            return self.get_aow_static(name, descriptor);
+        }
+        self.ensure_initialized(&declaring)?;
+        if let Some(value) = self.statics.get(&(declaring.clone(), name.to_string())) {
+            return Ok(value.clone());
+        }
+        if declaring != owner {
+            if let Some(value) = self.statics.get(&(owner.to_string(), name.to_string())) {
+                return Ok(value.clone());
+            }
+        }
+        Err(format!("missing static field {owner}.{name}:{descriptor} (declaring {declaring})"))
+    }
+
+    fn set_static(&mut self, owner: &str, name: &str, value: Value) {
+        self.statics.insert((owner.to_string(), name.to_string()), value);
+    }
+
+    fn enum_constants(&mut self, enum_class: &str) -> Result<Vec<(String, Value)>, String> {
+        if let Some(found) = self.enum_cache.get(enum_class) {
+            return Ok(found.clone());
+        }
+        self.ensure_initialized(enum_class)?;
+        let class = self.classes.load(enum_class)?;
+        let mut constants = Vec::new();
+        for field in &class.fields {
+            if field.access & 0x0008 == 0 {
+                continue;
+            }
+            if field.descriptor == format!("L{enum_class};") {
+                if let Some(value) = self
+                    .statics
+                    .get(&(enum_class.to_string(), field.name.clone()))
+                    .cloned()
+                {
+                    constants.push((field.name.clone(), value));
+                }
+            }
+        }
+        self.enum_cache
+            .insert(enum_class.to_string(), constants.clone());
+        Ok(constants)
+    }
+
+    fn enum_string(&mut self, value: &Value) -> Result<String, String> {
+        let class_name = match value {
+            Value::Object(object) => object.borrow().class.clone(),
+            other => return Err(format!("enum value expected, got {other:?}")),
+        };
+        if self
+            .find_method(&class_name, "m", "()Ljava/lang/String;")?
+            .is_some()
+        {
+            let result = self.call_method(
+                &class_name,
+                Some(value.clone()),
+                "m",
+                "()Ljava/lang/String;",
+                Vec::new(),
+                0,
+            )?;
+            if let Some(text) = result.as_string() {
+                return Ok(text);
+            }
+            return Err(format!("{class_name}.m() did not return a string"));
+        }
+        if let Some(object) = match value {
+            Value::Object(object) => Some(object.borrow().fields.get("name").cloned()),
+            _ => None,
+        } {
+            if let Some(Value::Str(name)) = object {
+                return Ok(name.to_lowercase());
+            }
+        }
+        Err(format!("enum {class_name} has no string name method"))
+    }
+
+    fn find_method(
+        &mut self,
+        class_name: &str,
+        name: &str,
+        descriptor: &str,
+    ) -> Result<Option<(Rc<ClassFile>, Member)>, String> {
+        let mut current = class_name.to_string();
+        let mut seen = HashSet::new();
+        while !current.is_empty() && !seen.contains(&current) {
+            seen.insert(current.clone());
+            let class = match self.classes.load(&current) {
+                Ok(class) => class,
+                Err(_) => return Ok(None),
+            };
+            if let Some(method) = class
+                .methods
+                .iter()
+                .find(|method| method.name == name && method.descriptor == descriptor)
+            {
+                return Ok(Some((class.clone(), method.clone())));
+            }
+            current = class.super_name.clone();
+        }
+        Ok(None)
+    }
+
+    fn pop_args(&self, descriptor: &str, stack: &mut Vec<Value>) -> Result<Vec<Value>, String> {
+        let end = descriptor.find(')').ok_or_else(|| format!("bad descriptor {descriptor}"))?;
+        let parameters = descriptor_types(&descriptor[..end]);
+        let mut values = Vec::with_capacity(parameters.len());
+        for _ in parameters.iter().rev() {
+            values.push(stack.pop().ok_or_else(|| {
+                format!("operand stack underflow calling {descriptor}")
+            })?);
+        }
+        values.reverse();
+        Ok(values)
+    }
+
+    fn call_method(
+        &mut self,
+        owner: &str,
+        receiver: Option<Value>,
+        name: &str,
+        descriptor: &str,
+        args: Vec<Value>,
+        depth: usize,
+    ) -> Result<Value, String> {
+        if depth > CALL_DEPTH_LIMIT {
+            return Err(format!("call depth limit in {owner}.{name}{descriptor}"));
+        }
+        if let Some(target) = receiver.as_ref() {
+            if let Value::Map(_) = target {
+                if name == "inverse" && descriptor == "()Lcom/google/common/collect/BiMap;" {
+                    return Ok(Value::Map(Rc::new(RefCell::new(BTreeMap::new()))));
+                }
+            }
+            if let Value::Array(items) = target {
+                if name == "clone" && descriptor == "()Ljava/lang/Object;" {
+                    return Ok(Value::Array(Rc::new(RefCell::new(items.borrow().clone()))));
+                }
+            }
+            if let Some(result) = self.call_special(target, owner, name, descriptor, args.clone(), depth)? {
+                return Ok(result);
+            }
+        }
+        let search_class = match &receiver {
+            Some(Value::Object(object)) => object.borrow().class.clone(),
+            Some(Value::Block(class)) => class.clone(),
+            Some(_) => owner.to_string(),
+            None => owner.to_string(),
+        };
+        let Some((class, method)) = self.find_method(&search_class, name, descriptor)? else {
+            if matches!(owner, "java/lang/Object" | "java/lang/StringBuilder" | "java/lang/String" | "java/lang/Boolean" | "java/lang/Integer" | "java/util/Collection") {
+                return self.call_java(owner, receiver, name, descriptor, args);
+            }
+            return Err(format!(
+                "method not found: {search_class}.{name}{descriptor} (owner {owner})"
+            ));
+        };
+        if method.code.is_none() {
+            if let Some(result) = self.call_special(receiver.as_ref().unwrap_or(&Value::Null), owner, name, descriptor, args.clone(), depth)? {
+                return Ok(result);
+            }
+            let receiver_class = match &receiver { Some(Value::Object(o)) => o.borrow().class.clone(), Some(other) => format!("{other:?}"), None => "None".into() };
+            return Err(format!("native method not modelled: {search_class}.{name}{descriptor} receiver={receiver_class}"));
+        }
+        self.exec_method(class, &method, receiver, args, depth + 1)
+    }
+
+    fn call_special(
+        &mut self,
+        target: &Value,
+        owner: &str,
+        name: &str,
+        descriptor: &str,
+        args: Vec<Value>,
+        depth: usize,
+    ) -> Result<Option<Value>, String> {
+        if let Value::State(state) = target {
+            return self.call_state(state, name, descriptor, args).map(Some);
+        }
+        if let Value::Object(object) = target {
+            if object.borrow().class == "amy" {
+                match (name, descriptor) {
+                    ("o", "(Let;)Lawt;") => {
+                        return Ok(Some(Value::State(Rc::new(StateObj {
+                            block: "aom".to_string(),
+                            values: BTreeMap::new(),
+                            block_object: None,
+                        }))));
+                    }
+                    ("d", "(Let;)Z") => return Ok(Some(Value::Bool(true))),
+                    ("r", "(Let;)Lavj;") => {
+                        let closed = self.get_static("awb$a", "a", "Lawb$a;")?;
+                        return Ok(Some(Value::Object(Rc::new(RefCell::new(Object {
+                            class: "awb".to_string(),
+                            fields: BTreeMap::from([("awb.i".to_string(), closed)]),
+                        })))));
+                    }
+                    ("b", "(Let;)Lanh;") => return Ok(Some(Value::Null)),
+                    ("b", "(Let;I)I") => return Ok(Some(Value::Int(0))),
+                    ("a", "(Let;Lfa;)I") => return Ok(Some(Value::Int(0))),
+                    ("N", "()Lamz;") => return Ok(Some(Value::Null)),
+                    _ => {}
+                }
+            }
+        }
+        if let Value::Container(container) = target {
+            return self.call_container(container, name, descriptor).map(Some);
+        }
+        if let Value::Block(_) = target {
+            if owner == "aow" && name == "t" && descriptor == "()Lawt;" {
+                return Err("block getDefaultState reached without object".into());
+            }
+        }
+        if let Value::Bool(flag) = target {
+            match (name, descriptor) {
+                ("booleanValue", "()Z") => return Ok(Some(Value::Bool(*flag))),
+                ("equals", "(Ljava/lang/Object;)Z") => {
+                    let right = match args.first() {
+                        Some(Value::Bool(other)) => *other,
+                        Some(Value::Object(object)) => matches!(object.borrow().fields.get("value"), Some(Value::Bool(true))) && *flag,
+                        _ => false,
+                    };
+                    return Ok(Some(Value::Bool(*flag == right)));
+                }
+                _ => {}
+            }
+        }
+        if let Value::Int(number) = target {
+            if name == "intValue" && descriptor == "()I" {
+                return Ok(Some(Value::Int(*number)));
+            }
+        }
+        if let Value::Map(map) = target {
+            match (name, descriptor) {
+                ("put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;") => {
+                    let key = map_lookup_key(args.first());
+                    let value = args.get(1).cloned().unwrap_or(Value::Null);
+                    let previous = map.borrow_mut().insert(key, value);
+                    return Ok(Some(previous.unwrap_or(Value::Null)));
+                }
+                ("get", "(Ljava/lang/Object;)Ljava/lang/Object;") => {
+                    let key = map_lookup_key(args.first());
+                    return Ok(Some(map.borrow().get(&key).cloned().unwrap_or(Value::Null)));
+                }
+                ("containsKey", "(Ljava/lang/Object;)Z") => {
+                    let key = map_lookup_key(args.first());
+                    return Ok(Some(Value::Bool(map.borrow().contains_key(&key))));
+                }
+                ("size", "()I") => {
+                    return Ok(Some(Value::Int(map.borrow().len() as i32)));
+                }
+                _ => {}
+            }
+        }
+        if let Value::Str(text) = target {
+            match (name, descriptor) {
+                ("toLowerCase", "(Ljava/util/Locale;)Ljava/lang/String;")
+                | ("toLowerCase", "()Ljava/lang/String;") => {
+                    return Ok(Some(Value::Str(text.to_lowercase())));
+                }
+                ("toUpperCase", "(Ljava/util/Locale;)Ljava/lang/String;")
+                | ("toUpperCase", "()Ljava/lang/String;") => {
+                    return Ok(Some(Value::Str(text.to_uppercase())));
+                }
+                ("isEmpty", "()Z") => return Ok(Some(Value::Bool(text.is_empty()))),
+                ("substring", "(II)Ljava/lang/String;") => {
+                    let start = args.first().and_then(Value::as_int).unwrap_or(0).max(0) as usize;
+                    let end = args.get(1).and_then(Value::as_int).unwrap_or(text.len() as i32).max(0) as usize;
+                    let chars: Vec<char> = text.chars().collect();
+                    let slice: String = chars
+                        .get(start..end.min(chars.len()))
+                        .map(|part| part.iter().collect())
+                        .unwrap_or_default();
+                    return Ok(Some(Value::Str(slice)));
+                }
+                ("substring", "(I)Ljava/lang/String;") => {
+                    let start = args.first().and_then(Value::as_int).unwrap_or(0).max(0) as usize;
+                    let chars: Vec<char> = text.chars().collect();
+                    let slice: String = chars
+                        .get(start.min(chars.len())..)
+                        .map(|part| part.iter().collect())
+                        .unwrap_or_default();
+                    return Ok(Some(Value::Str(slice)));
+                }
+                ("charAt", "(I)C") => {
+                    let index = args.first().and_then(Value::as_int).unwrap_or(0).max(0) as usize;
+                    let value = text.chars().nth(index).map(|ch| ch as i32).unwrap_or(0);
+                    return Ok(Some(Value::Int(value)));
+                }
+                ("trim", "()Ljava/lang/String;") => return Ok(Some(Value::Str(text.trim().to_string()))),
+                ("indexOf", "(I)I") => {
+                    let needle = args.first().and_then(Value::as_int).unwrap_or(0) as u8 as char;
+                    let position = text
+                        .char_indices()
+                        .position(|(_, ch)| ch == needle)
+                        .map(|index| index as i32)
+                        .unwrap_or(-1);
+                    return Ok(Some(Value::Int(position)));
+                }
+                ("indexOf", "(Ljava/lang/String;)I") => {
+                    let needle = match args.first() { Some(Value::Str(value)) => value.clone(), _ => String::new() };
+                    return Ok(Some(Value::Int(text.find(&needle).map(|i| i as i32).unwrap_or(-1))));
+                }
+                ("equalsIgnoreCase", "(Ljava/lang/String;)Z") => {
+                    let right = match args.first() { Some(Value::Str(value)) => value, _ => "" };
+                    return Ok(Some(Value::Bool(text.eq_ignore_ascii_case(right))));
+                }
+                ("startsWith", "(Ljava/lang/String;)Z") => {
+                    let prefix = match args.first() { Some(Value::Str(value)) => value.as_str(), _ => "" };
+                    return Ok(Some(Value::Bool(text.starts_with(prefix))));
+                }
+                ("endsWith", "(Ljava/lang/String;)Z") => {
+                    let suffix = match args.first() { Some(Value::Str(value)) => value.as_str(), _ => "" };
+                    return Ok(Some(Value::Bool(text.ends_with(suffix))));
+                }
+                ("replaceAll", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;") => {
+                    let pattern = match args.first() {
+                        Some(Value::Str(value)) => value.clone(),
+                        _ => String::new(),
+                    };
+                    let replacement = match args.get(1) {
+                        Some(Value::Str(value)) => value.clone(),
+                        _ => String::new(),
+                    };
+                    let replaced = replace_simple_pattern(&text, &pattern, &replacement);
+                    return Ok(Some(Value::Str(replaced)));
+                }
+                ("equals", "(Ljava/lang/Object;)Z") => {
+                    let equal = match args.first() {
+                        Some(Value::Str(other)) => text == other,
+                        Some(Value::Object(object)) => {
+                            matches!(object.borrow().fields.get("value"), Some(Value::Str(other)) if other == text)
+                        }
+                        _ => false,
+                    };
+                    return Ok(Some(Value::Bool(equal)));
+                }
+                ("length", "()I") => return Ok(Some(Value::Int(text.chars().count() as i32))),
+                _ => {}
+            }
+        }
+        if let Value::Object(object) = target {
+            let class = object.borrow().class.clone();
+            if class == "fake/Registry" {
+                match (name, descriptor) {
+                    ("a", "()V") => return Ok(Some(Value::Null)),
+                    ("c", "(Ljava/lang/Object;)Ljava/lang/Object;") => return Ok(Some(Value::Null)),
+                    ("iterator", "()Ljava/util/Iterator;") => {
+                        return Ok(Some(Value::Array(Rc::new(RefCell::new(Vec::new())))))
+                    }
+                    _ => return Err(format!("fake registry method not modelled: {name}{descriptor}")),
+                }
+            }
+            if class == "fake/IdMap" {
+                match (name, descriptor) {
+                    ("a", "(Ljava/lang/Object;I)V") => return Ok(Some(Value::Null)),
+                    _ => return Err(format!("fake id map method not modelled: {name}{descriptor}")),
+                }
+            }
+            if class == "java/lang/StringBuilder" {
+                if name == "<init>" {
+                    let initial = match args.first() {
+                        Some(Value::Str(text)) => text.clone(),
+                        Some(Value::Int(value)) if descriptor == "(C)V" => {
+                            char::from_u32(*value as u32).map(|ch| ch.to_string()).unwrap_or_default()
+                        }
+                        Some(Value::Int(value)) => value.to_string(),
+                        _ => String::new(),
+                    };
+                    if !initial.is_empty() {
+                        object
+                            .borrow_mut()
+                            .fields
+                            .insert("text".to_string(), Value::Str(initial));
+                    }
+                    return Ok(Some(Value::Null));
+                }
+                if name == "append" {
+                    let addition = match args.first() {
+                        Some(Value::Str(text)) => text.clone(),
+                        Some(Value::Class(name)) => name.clone(),
+                        Some(Value::Int(value)) if descriptor == "(C)Ljava/lang/StringBuilder;" => {
+                            char::from_u32(*value as u32).map(|ch| ch.to_string()).unwrap_or_default()
+                        }
+                        Some(Value::Int(value)) => value.to_string(),
+                        Some(Value::Bool(value)) => if *value { "true".into() } else { "false".into() },
+                        Some(Value::Null) => "null".into(),
+                        Some(other) => format!("{other:?}"),
+                        None => String::new(),
+                    };
+                    let previous = match object.borrow().fields.get("text").cloned() {
+                        Some(Value::Str(text)) => text,
+                        Some(Value::Null) | None => String::new(),
+                        Some(other) => format!("{other:?}"),
+                    };
+                    let combined = format!("{previous}{addition}");
+                    object
+                        .borrow_mut()
+                        .fields
+                        .insert("text".to_string(), Value::Str(combined));
+                    return Ok(Some(Value::Object(object.clone())));
+                }
+                if name == "toString" && descriptor == "()Ljava/lang/String;" {
+                    let text = match object.borrow().fields.get("text").cloned() {
+                        Some(Value::Str(text)) => Value::Str(text),
+                        _ => Value::Str(String::new()),
+                    };
+                    return Ok(Some(text));
+                }
+            }
+            if class == "java/lang/Boolean" {
+                match (name, descriptor) {
+                    ("booleanValue", "()Z") => {
+                        let value = match object.borrow().fields.get("value").cloned() {
+                            Some(Value::Bool(value)) => value,
+                            _ => false,
+                        };
+                        return Ok(Some(Value::Bool(value)));
+                    }
+                    ("equals", "(Ljava/lang/Object;)Z") => {
+                        let left = match object.borrow().fields.get("value").cloned() {
+                            Some(Value::Bool(value)) => value,
+                            _ => false,
+                        };
+                        let right = match args.first() {
+                            Some(Value::Bool(value)) => *value,
+                            Some(Value::Object(other)) => matches!(other.borrow().fields.get("value"), Some(Value::Bool(true))),
+                            _ => false,
+                        };
+                        return Ok(Some(Value::Bool(left == right)));
+                    }
+                    _ => {}
+                }
+            }
+            if class == "java/lang/Integer" {
+                match (name, descriptor) {
+                    ("intValue", "()I") => {
+                        let value = match object.borrow().fields.get("value").cloned() {
+                            Some(Value::Int(value)) => value,
+                            Some(Value::Str(text)) => text.parse::<i32>().unwrap_or(0),
+                            _ => 0,
+                        };
+                        return Ok(Some(Value::Int(value)));
+                    }
+                    ("equals", "(Ljava/lang/Object;)Z") => {
+                        let left = match object.borrow().fields.get("value").cloned() {
+                            Some(Value::Int(value)) => value,
+                            _ => 0,
+                        };
+                        let equal = match args.first() {
+                            Some(Value::Int(value)) => *value == left,
+                            Some(Value::Object(other)) => matches!(other.borrow().fields.get("value"), Some(Value::Int(value)) if *value == left),
+                            _ => false,
+                        };
+                        return Ok(Some(Value::Bool(equal)));
+                    }
+                    _ => {}
+                }
+            }
+            if class == "java/lang/String" {
+                match (name, descriptor) {
+                    ("equals", "(Ljava/lang/Object;)Z") => {
+                        let left = object.borrow().fields.get("value").cloned();
+                        let equal = match (left, args.first()) {
+                            (Some(Value::Str(a)), Some(Value::Str(b))) => a == *b,
+                            _ => false,
+                        };
+                        return Ok(Some(Value::Bool(equal)));
+                    }
+                    ("length", "()I") => {
+                        let length = match object.borrow().fields.get("value").cloned() {
+                            Some(Value::Str(text)) => text.chars().count() as i32,
+                            _ => 0,
+                        };
+                        return Ok(Some(Value::Int(length)));
+                    }
+                    _ => {}
+                }
+            }
+            let is_enum_object = {
+                let borrowed = object.borrow();
+                borrowed.fields.contains_key("ordinal") || borrowed.fields.contains_key("name")
+            };
+            if class == "java/lang/Enum" || is_enum_object || self.find_method(&class, name, descriptor)?.is_some() {
+                if name == "ordinal" && descriptor == "()I" {
+                    let ordinal = match object.borrow().fields.get("ordinal").cloned() {
+                        Some(Value::Int(value)) => value,
+                        _ => 0,
+                    };
+                    return Ok(Some(Value::Int(ordinal)));
+                }
+                if name == "name" && descriptor == "()Ljava/lang/String;" {
+                    let text = match object.borrow().fields.get("name").cloned() {
+                        Some(Value::Str(text)) => text,
+                        _ => String::new(),
+                    };
+                    return Ok(Some(Value::Str(text)));
+                }
+                if name == "toString" && descriptor == "()Ljava/lang/String;" {
+                    if let Some((class_rc, method)) = self.find_method(&class, "toString", descriptor)? {
+                        if class_rc.name != "java/lang/Enum" && method.code.is_some() {
+                            return self.exec_method(class_rc, &method, Some(target.clone()), args, depth + 1).map(Some);
+                        }
+                    }
+                    let text = match object.borrow().fields.get("name").cloned() {
+                        Some(Value::Str(text)) => text,
+                        _ => String::new(),
+                    };
+                    return Ok(Some(Value::Str(text)));
+                }
+            }
+            if name == "equals" && descriptor == "(Ljava/lang/Object;)Z" {
+                let equal = match args.first() {
+                    Some(Value::Object(other)) => Rc::ptr_eq(object, other),
+                    Some(Value::Str(right)) => matches!(object.borrow().fields.get("value"), Some(Value::Str(left)) if left == right),
+                    Some(Value::Null) => false,
+                    _ => false,
+                };
+                return Ok(Some(Value::Bool(equal)));
+            }
+        }
+        if let Value::Array(array) = target {
+            match (name, descriptor) {
+                ("isEmpty", "()Z") => {
+                    let length = array.borrow().len();
+                    return Ok(Some(Value::Bool(length == 0)));
+                }
+                ("size", "()I") => {
+                    let length = array.borrow().len();
+                    return Ok(Some(Value::Int(length as i32)));
+                }
+                ("hasNext", "()Z") => return Ok(Some(Value::Bool(false))),
+                ("next", "()Ljava/lang/Object;") => return Ok(Some(Value::Null)),
+                ("clear", "()V") => {
+                    array.borrow_mut().clear();
+                    return Ok(Some(Value::Null));
+                }
+                ("add", "(Ljava/lang/Object;)Z") => {
+                    let value = args.first().cloned().unwrap_or(Value::Null);
+                    array.borrow_mut().push(value);
+                    return Ok(Some(Value::Bool(true)));
+                }
+                ("contains", "(Ljava/lang/Object;)Z") => {
+                    let needle = args.first().cloned().unwrap_or(Value::Null);
+                    let found = array.borrow().iter().any(|item| match (item, &needle) {
+                        (Value::Object(left), Value::Object(right)) => Rc::ptr_eq(left, right),
+                        (Value::Block(left), Value::Block(right)) => left == right,
+                        (Value::Block(left), Value::Object(right)) => *left == right.borrow().class,
+                        (Value::Object(left), Value::Block(right)) => left.borrow().class == *right,
+                        (Value::Str(left), Value::Str(right)) => left == right,
+                        (Value::Int(left), Value::Int(right)) => left == right,
+                        (Value::Bool(left), Value::Bool(right)) => left == right,
+                        _ => false,
+                    });
+                    return Ok(Some(Value::Bool(found)));
+                }
+                ("toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;") => {
+                    let destination = match args.first() {
+                        Some(Value::Array(destination)) => destination.clone(),
+                        _ => Rc::new(RefCell::new(Vec::new())),
+                    };
+                    let values = array.borrow().clone();
+                    let mut slots = destination.borrow_mut();
+                    if slots.len() < values.len() {
+                        slots.resize(values.len(), Value::Null);
+                    }
+                    for (index, value) in values.into_iter().enumerate() {
+                        slots[index] = value;
+                    }
+                    drop(slots);
+                    return Ok(Some(Value::Array(destination)));
+                }
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
+
+    fn call_java(
+        &mut self,
+        owner: &str,
+        _receiver: Option<Value>,
+        name: &str,
+        descriptor: &str,
+        args: Vec<Value>,
+    ) -> Result<Value, String> {
+        match (owner, name, descriptor) {
+            ("java/lang/Object", "<init>", "()V") => Ok(Value::Null),
+            _ => Err(format!("unmodelled Java method {owner}.{name}{descriptor} with {args:?}")),
+        }
+    }
+
+    fn call_state(
+        &mut self,
+        state: &StateObj,
+        name: &str,
+        descriptor: &str,
+        args: Vec<Value>,
+    ) -> Result<Value, String> {
+        match (name, descriptor) {
+            ("a", "()Lbcz;")
+            | ("b", "()Z")
+            | ("c", "()I")
+            | ("d", "()I")
+            | ("e", "()Z")
+            | ("f", "()Z")
+            | ("g", "()Z")
+            | ("h", "()Z")
+            | ("i", "()Latj;")
+            | ("j", "()F")
+            | ("k", "()Z")
+            | ("l", "()Z")
+            | ("m", "()Z")
+            | ("n", "()Z")
+            | ("o", "()Lbdc;")
+            | ("p", "()Z")
+            | ("q", "()Z")
+            | ("r", "()Z") => {
+                let (block_method, block_desc) = match (name, descriptor) {
+                    ("a", "()Lbcz;") => ("q", "(Lawt;)Lbcz;"),
+                    ("b", "()Z") => ("l", "(Lawt;)Z"),
+                    ("c", "()I") => ("m", "(Lawt;)I"),
+                    ("d", "()I") => ("o", "(Lawt;)I"),
+                    ("e", "()Z") => ("n", "(Lawt;)Z"),
+                    ("f", "()Z") => ("p", "(Lawt;)Z"),
+                    ("g", "()Z") => ("c", "(Lawt;)Z"),
+                    ("h", "()Z") => ("a_", "(Lawt;)Z"),
+                    ("i", "()Latj;") => ("a", "(Lawt;)Latj;"),
+                    ("j", "()F") => ("f", "(Lawt;)F"),
+                    ("k", "()Z") => ("r", "(Lawt;)Z"),
+                    ("l", "()Z") => ("s", "(Lawt;)Z"),
+                    ("m", "()Z") => ("g", "(Lawt;)Z"),
+                    ("n", "()Z") => ("v", "(Lawt;)Z"),
+                    ("o", "()Lbdc;") => ("h", "(Lawt;)Lbdc;"),
+                    ("p", "()Z") => ("b", "(Lawt;)Z"),
+                    ("q", "()Z") => ("k", "(Lawt;)Z"),
+                    ("r", "()Z") => ("t", "(Lawt;)Z"),
+                    _ => unreachable!(),
+                };
+                let block_class = state.block.clone();
+                let block_value = state
+                    .block_object
+                    .clone()
+                    .unwrap_or_else(|| Value::Block(block_class.clone()));
+                return self.call_method(
+                    &block_class,
+                    Some(block_value),
+                    block_method,
+                    block_desc,
+                    vec![Value::State(Rc::new(state.clone()))],
+                    0,
+                );
+            }
+            ("a", "(Lamy;Let;)Lbda;")
+            | ("a", "(Lamy;Let;Lfa;)I")
+            | ("b", "(Lamy;Let;)I")
+            | ("b", "(Lamy;Let;Lfa;)I")
+            | ("c", "(Lamy;Let;Lfa;)Z")
+            | ("d", "(Lamy;Let;Lfa;)Lawr;") => {
+                let block_class = state.block.clone();
+                let block_value = state
+                    .block_object
+                    .clone()
+                    .unwrap_or_else(|| Value::Block(block_class.clone()));
+                let state_value = Value::State(Rc::new(state.clone()));
+                let world = args.first().cloned().unwrap_or_else(dummy_block_world);
+                let pos = args.get(1).cloned().unwrap_or_else(dummy_block_pos);
+                let extra = args.get(2).cloned().unwrap_or(Value::Null);
+                let (method, method_desc, call_args) = match (name, descriptor) {
+                    ("a", "(Lamy;Let;)Lbda;") => ("c", "(Lawt;Lamy;Let;)Lbda;", vec![state_value, world, pos]),
+                    ("a", "(Lamy;Let;Lfa;)I") => ("b", "(Lawt;Lamy;Let;Lfa;)I", vec![state_value, world, pos, extra]),
+                    ("b", "(Lamy;Let;)I") => ("e", "(Lawt;Lamy;Let;)I", vec![state_value, world, pos]),
+                    ("b", "(Lamy;Let;Lfa;)I") => ("c", "(Lawt;Lamy;Let;Lfa;)I", vec![state_value, world, pos, extra]),
+                    ("c", "(Lamy;Let;Lfa;)Z") => ("a", "(Lawt;Lamy;Let;Lfa;)Z", vec![state_value, world, pos, extra]),
+                    ("d", "(Lamy;Let;Lfa;)Lawr;") => ("a", "(Lamy;Lawt;Let;Lfa;)Lawr;", vec![world, state_value, pos, extra]),
+                    _ => unreachable!(),
+                };
+                return self.call_method(&block_class, Some(block_value), method, method_desc, call_args, 0);
+            }
+            ("c", "(Lamy;Let;)Lawt;")
+            | ("d", "(Lamy;Let;)Lbhb;")
+            | ("e", "(Lamy;Let;)Lbhb;")
+            | ("f", "(Lamy;Let;)Lbhe;") => {
+                let block_class = state.block.clone();
+                let block_value = state
+                    .block_object
+                    .clone()
+                    .unwrap_or_else(|| Value::Block(block_class.clone()));
+                let world = args.first().cloned().unwrap_or_else(dummy_block_world);
+                let pos = args.get(1).cloned().unwrap_or_else(dummy_block_pos);
+                let (method, method_desc) = match (name, descriptor) {
+                    ("c", "(Lamy;Let;)Lawt;") => ("d", "(Lawt;Lamy;Let;)Lawt;"),
+                    ("d", "(Lamy;Let;)Lbhb;") => ("a", "(Lawt;Lamy;Let;)Lbhb;"),
+                    ("e", "(Lamy;Let;)Lbhb;") => ("b", "(Lawt;Lamy;Let;)Lbhb;"),
+                    ("f", "(Lamy;Let;)Lbhe;") => ("f", "(Lawt;Lamy;Let;)Lbhe;"),
+                    _ => unreachable!(),
+                };
+                return self.call_method(
+                    &block_class,
+                    Some(block_value),
+                    method,
+                    method_desc,
+                    vec![Value::State(Rc::new(state.clone())), world, pos],
+                    0,
+                );
+            }
+            ("a", "(Laxj;Ljava/lang/Comparable;)Lawt;") => {
+                let reference = match args.first() {
+                    Some(Value::Property(reference)) => reference.clone(),
+                    other => return Err(format!("withProperty property expected, got {other:?}")),
+                };
+                let property = self.property(&reference)?.clone();
+                let value = match args.get(1) {
+                    Some(value) => self.value_to_property_string(&property, value)?,
+                    None => return Err("withProperty value missing".into()),
+                };
+                if !property.allowed.is_empty() && !property.allowed.contains(&value) {
+                    return Err(format!(
+                        "withProperty: {:?} is not allowed for {}.{} ({:?})",
+                        value, property.owner, property.field, property.allowed
+                    ));
+                }
+                let mut values = state.values.clone();
+                values.insert(property.name.clone(), value);
+                Ok(Value::State(Rc::new(StateObj {
+                    block: state.block.clone(),
+                    values,
+                    block_object: state.block_object.clone(),
+                })))
+            }
+            ("c", "(Laxj;)Ljava/lang/Comparable;") => {
+                let reference = match args.first() {
+                    Some(Value::Property(reference)) => reference.clone(),
+                    other => return Err(format!("getValue property expected, got {other:?}")),
+                };
+                let property = self.property(&reference)?.clone();
+                let value = state
+                    .values
+                    .get(&property.name)
+                    .cloned()
+                    .ok_or_else(|| format!("getValue: no value for {}", property.name))?;
+                self.property_string_to_value(&property, &value)
+            }
+            ("u", "()Laow;") => Ok(state
+                .block_object
+                .clone()
+                .unwrap_or_else(|| Value::Block(state.block.clone()))),
+            ("s", "()Ljava/util/Collection;") => {
+                let values: Vec<Value> = state
+                    .values
+                    .keys()
+                    .map(|name| Value::Str(name.clone()))
+                    .collect();
+                Ok(Value::Array(Rc::new(RefCell::new(values))))
+            }
+            ("toString", "()Ljava/lang/String;") => {
+                let parts: Vec<String> = state
+                    .values
+                    .iter()
+                    .map(|(name, value)| format!("{name}={value}"))
+                    .collect();
+                Ok(Value::Str(format!("{}[{}]", state.block, parts.join(","))))
+            }
+            other => Err(format!("unmodelled block state method {other:?}")),
+        }
+    }
+
+    fn call_container(
+        &mut self,
+        container: &Rc<RefCell<Container>>,
+        name: &str,
+        descriptor: &str,
+    ) -> Result<Value, String> {
+        match (name, descriptor) {
+            ("b", "()Lawt;") => {
+                let base = container
+                    .borrow()
+                    .base
+                    .clone()
+                    .ok_or_else(|| "container has no base state".to_string())?;
+                Ok(Value::State(Rc::new(base)))
+            }
+            ("c", "()Laow;") => Ok(Value::Block(container.borrow().block.clone())),
+            other => Err(format!("unmodelled block state container method {other:?}")),
+        }
+    }
+
+    fn value_to_property_string(
+        &mut self,
+        property: &LegacyProperty,
+        value: &Value,
+    ) -> Result<String, String> {
+        match &property.kind {
+            PropertyKind::Bool => match value {
+                Value::Bool(flag) => Ok(if *flag { "true".into() } else { "false".into() }),
+                Value::Int(number) => Ok(if *number != 0 { "true".into() } else { "false".into() }),
+                Value::Object(object) if object.borrow().class == "java/lang/Boolean" => {
+                    match object.borrow().fields.get("value").cloned() {
+                        Some(Value::Bool(flag)) => Ok(if flag { "true".into() } else { "false".into() }),
+                        _ => Err("bad Boolean object".into()),
+                    }
+                }
+                other => Err(format!("expected bool for {}, got {other:?}", property.name)),
+            },
+            PropertyKind::Integer { .. } => match value {
+                Value::Int(number) => Ok(number.to_string()),
+                Value::Object(object) => match object.borrow().fields.get("value").cloned() {
+                    Some(Value::Int(number)) => Ok(number.to_string()),
+                    _ => Err(format!("expected integer for {}, got {value:?}", property.name)),
+                },
+                other => Err(format!("expected integer for {}, got {other:?}", property.name)),
+            },
+            PropertyKind::Enum { .. } => self.enum_string(value),
+        }
+    }
+
+    fn property_string_to_value(
+        &mut self,
+        property: &LegacyProperty,
+        text: &str,
+    ) -> Result<Value, String> {
+        match &property.kind {
+            PropertyKind::Bool => match text {
+                "true" => Ok(Value::Bool(true)),
+                "false" => Ok(Value::Bool(false)),
+                other => Err(format!("bad bool value {other}")),
+            },
+            PropertyKind::Integer { .. } => {
+                let number = text
+                    .parse::<i32>()
+                    .map_err(|error| format!("bad integer value {text}: {error}"))?;
+                Ok(Value::Int(number))
+            }
+            PropertyKind::Enum { enum_class } => {
+                let constants = self.enum_constants(enum_class)?;
+                for (_, value) in constants {
+                    if self.enum_string(&value)? == text {
+                        return Ok(value);
+                    }
+                }
+                Err(format!("unknown enum value {text} for {enum_class}"))
+            }
+        }
+    }
+
+    fn base_state(&mut self, block_class: &str, block_object: Option<Value>, props: &[PropRef]) -> Result<StateObj, String> {
+        let mut values = BTreeMap::new();
+        for reference in props {
+            let property = self.property(reference)?;
+            let first = property
+                .allowed
+                .first()
+                .cloned()
+                .ok_or_else(|| format!("property {} has no allowed values", property.name))?;
+            values.insert(property.name.clone(), first);
+        }
+        Ok(StateObj {
+            block: block_class.to_string(),
+            values,
+            block_object,
+        })
+    }
+
+    fn exec_method(
+        &mut self,
+        class: Rc<ClassFile>,
+        method: &Member,
+        receiver: Option<Value>,
+        args: Vec<Value>,
+        depth: usize,
+    ) -> Result<Value, String> {
+        if depth > CALL_DEPTH_LIMIT {
+            return Err(format!("call depth limit in {}.{}", class.name, method.name));
+        }
+        let Some(code) = method.code.as_ref() else {
+            return Err(format!("method has no code: {}.{}", class.name, method.name));
+        };
+        let ops = decode_ops(&code.bytes)
+            .map_err(|error| format!("decode {}.{}{}: {error}", class.name, method.name, method.descriptor))?;
+        let mut offset_to_pc = HashMap::new();
+        for (pc, op) in ops.iter().enumerate() {
+            offset_to_pc.insert(op.offset, pc);
+        }
+        let mut locals: Vec<Value> = vec![Value::Unknown; code.max_locals as usize];
+        let mut slot = 0usize;
+        if let Some(value) = receiver {
+            if locals.is_empty() {
+                locals.push(value);
+            } else {
+                locals[0] = value;
+            }
+            slot = 1;
+        }
+        let end = method
+            .descriptor
+            .find(')')
+            .ok_or_else(|| format!("bad descriptor {}", method.descriptor))?;
+        for (parameter, value) in descriptor_types(&method.descriptor[..end])
+            .into_iter()
+            .zip(args.into_iter())
+        {
+            if slot >= locals.len() {
+                locals.resize(slot + 1, Value::Unknown);
+            }
+            locals[slot] = value;
+            slot += if parameter == "J" || parameter == "D" { 2 } else { 1 };
+        }
+        let mut stack: Vec<Value> = Vec::new();
+        let mut pc = 0usize;
+        let mut steps = 0usize;
+        while pc < ops.len() {
+            steps += 1;
+            if steps > STEP_LIMIT {
+                return Err(format!("step limit in {}.{}{}", class.name, method.name, method.descriptor));
+            }
+            let op = &ops[pc];
+            pc += 1;
+            let pop = |stack: &mut Vec<Value>| -> Value { stack.pop().unwrap_or(Value::Unknown) };
+            let jump = |target: Option<usize>, offset_map: &HashMap<usize, usize>| -> Result<usize, String> {
+                let offset = target.ok_or_else(|| "branch without target".to_string())?;
+                offset_map
+                    .get(&offset)
+                    .cloned()
+                    .ok_or_else(|| format!("branch target {offset} not at instruction boundary"))
+            };
+            match op.code {
+                0x00 => {}
+                0x01 => stack.push(Value::Null),
+                0x02 => stack.push(Value::Int(-1)),
+                0x03..=0x08 => stack.push(Value::Int(op.code as i32 - 0x03)),
+                0x09 => stack.push(Value::Long(0)),
+                0x0a => stack.push(Value::Long(1)),
+                0x0b..=0x0d => stack.push(Value::Float((op.code - 0x0b) as f32)),
+                0x0e => stack.push(Value::Double(0.0)),
+                0x0f => stack.push(Value::Double(1.0)),
+                0x10 | 0x11 => stack.push(Value::Int(op.immediate.unwrap_or(0))),
+                0x12..=0x14 => {
+                    let index = op.index.unwrap_or(0);
+                    let value = match class.constants.get(index) {
+                        Some(Constant::Integer(number)) => Value::Int(*number),
+                        Some(Constant::Float(number)) => Value::Float(*number),
+                        Some(Constant::Long(number)) => Value::Long(*number),
+                        Some(Constant::Double(number)) => Value::Double(*number),
+                        Some(Constant::String(_)) => Value::Str(string_constant(&class.constants, index).unwrap_or_default()),
+                        Some(Constant::Class(_)) => Value::Class(class_name(&class.constants, index)),
+                        Some(other) => return Err(format!("ldc constant not modelled: {other:?}")),
+                        None => return Err("ldc index out of range".into()),
+                    };
+                    stack.push(value);
+                }
+                0x15..=0x19 => {
+                    let index = op.index.unwrap_or(0);
+                    stack.push(locals.get(index).cloned().unwrap_or(Value::Unknown));
+                }
+                0x1a..=0x2d => {
+                    let base = match op.code {
+                        0x1a..=0x1d => 0x1a,
+                        0x1e..=0x21 => 0x1e,
+                        0x22..=0x25 => 0x22,
+                        0x26..=0x29 => 0x26,
+                        _ => 0x2a,
+                    };
+                    let index = (op.code - base) as usize;
+                    stack.push(locals.get(index).cloned().unwrap_or(Value::Unknown));
+                }
+                0x2e..=0x35 => {
+                    let index = pop(&mut stack).as_int().unwrap_or(0);
+                    let array = pop(&mut stack);
+                    if index < 0 {
+                        return Err(format!("array load negative index opcode 0x{:02x}", op.code));
+                    }
+                    let mut value = match array {
+                        Value::Array(items) => items.borrow().get(index as usize).cloned().unwrap_or(Value::Null),
+                        _ => Value::Unknown,
+                    };
+                    if op.code == 0x34 {
+                        if let Value::Int(raw) = value {
+                            value = Value::Int(((raw as u16) as i16) as i32);
+                        }
+                    } else if op.code == 0x33 {
+                        if let Value::Int(raw) = value {
+                            value = Value::Int(((raw as u8) as i8) as i32);
+                        }
+                    }
+                    stack.push(value);
+                }
+                0x36..=0x3a => {
+                    let index = op.index.unwrap_or(0);
+                    let value = pop(&mut stack);
+                    if index < locals.len() {
+                        locals[index] = value;
+                    }
+                }
+                0x3b..=0x4e => {
+                    let (base, index_base) = match op.code {
+                        0x3b..=0x3e => (0x3b, 0),
+                        0x3f..=0x42 => (0x3f, 0),
+                        0x43..=0x46 => (0x43, 0),
+                        0x47..=0x4a => (0x47, 0),
+                        _ => (0x4b, 0),
+                    };
+                    let index = (op.code - base) as usize + index_base;
+                    let value = pop(&mut stack);
+                    if index < locals.len() {
+                        locals[index] = value;
+                    }
+                }
+                0x4f..=0x56 => {
+                    let value = pop(&mut stack);
+                    let index = pop(&mut stack).as_int().unwrap_or(-1);
+                    let array = pop(&mut stack);
+                    if index < 0 {
+                        return Err(format!("array store negative index opcode 0x{:02x}", op.code));
+                    }
+                    let stored = if op.code == 0x54 {
+                        match value {
+                            Value::Int(raw) => Value::Int(((raw as u8) as i8) as i32),
+                            other => other,
+                        }
+                    } else if op.code == 0x55 {
+                        match value {
+                            Value::Int(raw) => Value::Int((raw as u16) as i32),
+                            other => other,
+                        }
+                    } else {
+                        value
+                    };
+                    if let Value::Array(items) = array {
+                        let mut items = items.borrow_mut();
+                        if (index as usize) < items.len() {
+                            items[index as usize] = stored;
+                        }
+                    }
+                }
+                0x57 => {
+                    pop(&mut stack);
+                }
+                0x58 => {
+                    pop(&mut stack);
+                    pop(&mut stack);
+                }
+                0x59 => {
+                    let value = stack.last().cloned().unwrap_or(Value::Unknown);
+                    stack.push(value);
+                }
+                0x5a => {
+                    let a = pop(&mut stack);
+                    let b = pop(&mut stack);
+                    stack.push(a.clone());
+                    stack.push(b);
+                    stack.push(a);
+                }
+                0x5c => {
+                    let a = pop(&mut stack);
+                    let b = pop(&mut stack);
+                    stack.push(b.clone());
+                    stack.push(a.clone());
+                    stack.push(b);
+                    stack.push(a);
+                }
+                0x60 | 0x61 | 0x62 | 0x63 | 0x64 | 0x65 | 0x66 | 0x67 | 0x68 | 0x69 | 0x6a | 0x6b | 0x6c | 0x6d | 0x6e | 0x6f | 0x70 | 0x71 | 0x72 | 0x73 | 0x78 | 0x79 | 0x7a | 0x7b | 0x7c | 0x7d | 0x7e | 0x7f | 0x80 | 0x81 | 0x82 | 0x83 => {
+                    let b = pop(&mut stack);
+                    let a = pop(&mut stack);
+                    let result = match op.code {
+                        0x60 => Value::Int(a.as_int().unwrap_or(0).wrapping_add(b.as_int().unwrap_or(0))),
+                        0x64 => Value::Int(a.as_int().unwrap_or(0).wrapping_sub(b.as_int().unwrap_or(0))),
+                        0x68 => Value::Int(a.as_int().unwrap_or(0).wrapping_mul(b.as_int().unwrap_or(0))),
+                        0x6c => {
+                            let divisor = b.as_int().unwrap_or(1);
+                            if divisor == 0 {
+                                return Err("integer division by zero".into());
+                            }
+                            Value::Int(a.as_int().unwrap_or(0).wrapping_div(divisor))
+                        }
+                        0x70 => {
+                            let divisor = b.as_int().unwrap_or(1);
+                            if divisor == 0 {
+                                return Err("integer remainder by zero".into());
+                            }
+                            Value::Int(a.as_int().unwrap_or(0).wrapping_rem(divisor))
+                        }
+                        0x78 => Value::Int(a.as_int().unwrap_or(0).wrapping_shl(b.as_int().unwrap_or(0) as u32)),
+                        0x7a => Value::Int(a.as_int().unwrap_or(0).wrapping_shr(b.as_int().unwrap_or(0) as u32)),
+                        0x7c => Value::Int(((a.as_int().unwrap_or(0) as u32).wrapping_shr(b.as_int().unwrap_or(0) as u32)) as i32),
+                        0x7e => Value::Int(a.as_int().unwrap_or(0) & b.as_int().unwrap_or(0)),
+                        0x80 => Value::Int(a.as_int().unwrap_or(0) | b.as_int().unwrap_or(0)),
+                        0x82 => Value::Int(a.as_int().unwrap_or(0) ^ b.as_int().unwrap_or(0)),
+                        0x62 => Value::Float(match a { Value::Float(value) => value, Value::Int(value) => value as f32, _ => 0.0 } + match b { Value::Float(value) => value, Value::Int(value) => value as f32, _ => 0.0 }),
+                        0x66 => Value::Float(match a { Value::Float(value) => value, Value::Int(value) => value as f32, _ => 0.0 } - match b { Value::Float(value) => value, Value::Int(value) => value as f32, _ => 0.0 }),
+                        0x6a => Value::Float(match a { Value::Float(value) => value, Value::Int(value) => value as f32, _ => 0.0 } * match b { Value::Float(value) => value, Value::Int(value) => value as f32, _ => 0.0 }),
+                        0x6e => Value::Float(match a { Value::Float(value) => value, Value::Int(value) => value as f32, _ => 0.0 } / match b { Value::Float(value) => value, Value::Int(value) => value as f32, _ => 1.0 }),
+                        0x63 => Value::Double(match a { Value::Double(value) => value, Value::Float(value) => value as f64, Value::Int(value) => value as f64, _ => 0.0 } + match b { Value::Double(value) => value, Value::Float(value) => value as f64, Value::Int(value) => value as f64, _ => 0.0 }),
+                        0x67 => Value::Double(match a { Value::Double(value) => value, Value::Float(value) => value as f64, Value::Int(value) => value as f64, _ => 0.0 } - match b { Value::Double(value) => value, Value::Float(value) => value as f64, Value::Int(value) => value as f64, _ => 0.0 }),
+                        0x6b => Value::Double(match a { Value::Double(value) => value, Value::Float(value) => value as f64, Value::Int(value) => value as f64, _ => 0.0 } * match b { Value::Double(value) => value, Value::Float(value) => value as f64, Value::Int(value) => value as f64, _ => 0.0 }),
+                        0x6f => Value::Double(match a { Value::Double(value) => value, Value::Float(value) => value as f64, Value::Int(value) => value as f64, _ => 0.0 } / match b { Value::Double(value) => value, Value::Float(value) => value as f64, Value::Int(value) => value as f64, _ => 1.0 }),
+                        0x61 | 0x65 | 0x69 | 0x6d | 0x71 | 0x79 | 0x7b | 0x7d | 0x7f | 0x81 | 0x83 => Value::Int(0),
+                        _ => Value::Unknown,
+                    };
+                    stack.push(result);
+                }
+                0x74 => {
+                    let value = pop(&mut stack).as_int().unwrap_or(0);
+                    stack.push(Value::Int(value.wrapping_neg()));
+                }
+                0x84 => {
+                    let index = op.index.unwrap_or(0);
+                    let delta = op.immediate.unwrap_or(0);
+                    let value = locals.get(index).and_then(Value::as_int).unwrap_or(0);
+                    if index < locals.len() {
+                        locals[index] = Value::Int(value.wrapping_add(delta));
+                    }
+                }
+                0x85 => {
+                    let value = pop(&mut stack).as_int().unwrap_or(0);
+                    stack.push(Value::Long(value as i64));
+                }
+                0x86 => {
+                    let value = pop(&mut stack).as_int().unwrap_or(0);
+                    stack.push(Value::Float(value as f32));
+                }
+                0x87 => {
+                    let value = pop(&mut stack).as_int().unwrap_or(0);
+                    stack.push(Value::Double(value as f64));
+                }
+                0x88 => {
+                    let value = match pop(&mut stack) {
+                        Value::Long(number) => number as i32,
+                        other => other.as_int().unwrap_or(0),
+                    };
+                    stack.push(Value::Int(value));
+                }
+                0x89 => {
+                    let value = match pop(&mut stack) {
+                        Value::Long(number) => number as f32,
+                        other => other.as_int().unwrap_or(0) as f32,
+                    };
+                    stack.push(Value::Float(value));
+                }
+                0x8a => {
+                    let value = match pop(&mut stack) {
+                        Value::Long(number) => number as f64,
+                        other => other.as_int().unwrap_or(0) as f64,
+                    };
+                    stack.push(Value::Double(value));
+                }
+                0x8b => {
+                    let value = pop(&mut stack);
+                    let number = match value {
+                        Value::Float(v) => v,
+                        Value::Double(v) => v as f32,
+                        Value::Long(v) => v as f32,
+                        Value::Int(v) => v as f32,
+                        _ => 0.0,
+                    };
+                    stack.push(Value::Int(number as i32));
+                }
+                0x8c => {
+                    let value = pop(&mut stack);
+                    let number = match value {
+                        Value::Float(v) => v,
+                        Value::Double(v) => v as f32,
+                        Value::Long(v) => v as f32,
+                        Value::Int(v) => v as f32,
+                        _ => 0.0,
+                    };
+                    stack.push(Value::Long(number as i64));
+                }
+                0x8d => {
+                    let value = pop(&mut stack);
+                    let number = match value {
+                        Value::Float(v) => v as f64,
+                        Value::Double(v) => v,
+                        Value::Long(v) => v as f64,
+                        Value::Int(v) => v as f64,
+                        _ => 0.0,
+                    };
+                    stack.push(Value::Double(number));
+                }
+                0x8e => {
+                    let value = pop(&mut stack);
+                    let number = match value {
+                        Value::Double(v) => v,
+                        Value::Float(v) => v as f64,
+                        Value::Long(v) => v as f64,
+                        Value::Int(v) => v as f64,
+                        _ => 0.0,
+                    };
+                    stack.push(Value::Int(number as i32));
+                }
+                0x8f => {
+                    let value = pop(&mut stack);
+                    let number = match value {
+                        Value::Double(v) => v,
+                        Value::Float(v) => v as f64,
+                        Value::Long(v) => v as f64,
+                        Value::Int(v) => v as f64,
+                        _ => 0.0,
+                    };
+                    stack.push(Value::Long(number as i64));
+                }
+                0x90 => {
+                    let value = pop(&mut stack);
+                    let number = match value {
+                        Value::Double(v) => v,
+                        Value::Float(v) => v as f64,
+                        Value::Long(v) => v as f64,
+                        Value::Int(v) => v as f64,
+                        _ => 0.0,
+                    };
+                    stack.push(Value::Float(number as f32));
+                }
+                0x91 => {
+                    let value = pop(&mut stack).as_int().unwrap_or(0);
+                    stack.push(Value::Int(((value as u8) as i8) as i32));
+                }
+                0x92 => {
+                    let value = pop(&mut stack).as_int().unwrap_or(0);
+                    stack.push(Value::Int(((value as u16) as i16) as i32));
+                }
+                0x94..=0x98 => {
+                    let right = pop(&mut stack);
+                    let left = pop(&mut stack);
+                    let order = if op.code == 0x94 {
+                        let a = match left { Value::Long(value) => value, Value::Int(value) => value as i64, _ => 0 };
+                        let b = match right { Value::Long(value) => value, Value::Int(value) => value as i64, _ => 0 };
+                        a.cmp(&b)
+                    } else if op.code == 0x95 || op.code == 0x96 {
+                        let a = match left { Value::Float(value) => value, Value::Double(value) => value as f32, Value::Int(value) => value as f32, _ => 0.0 };
+                        let b = match right { Value::Float(value) => value, Value::Double(value) => value as f32, Value::Int(value) => value as f32, _ => 0.0 };
+                        if a.is_nan() || b.is_nan() {
+                            if op.code == 0x95 { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }
+                        } else {
+                            a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
+                        }
+                    } else {
+                        let a = match left { Value::Double(value) => value, Value::Float(value) => value as f64, Value::Int(value) => value as f64, _ => 0.0 };
+                        let b = match right { Value::Double(value) => value, Value::Float(value) => value as f64, Value::Int(value) => value as f64, _ => 0.0 };
+                        if a.is_nan() || b.is_nan() {
+                            if op.code == 0x97 { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }
+                        } else {
+                            a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
+                        }
+                    };
+                    let result = match order {
+                        std::cmp::Ordering::Less => -1,
+                        std::cmp::Ordering::Equal => 0,
+                        std::cmp::Ordering::Greater => 1,
+                    };
+                    stack.push(Value::Int(result));
+                }
+                0x99..=0x9e => {
+                    let value = pop(&mut stack).as_int().unwrap_or(0);
+                    let taken = match op.code {
+                        0x99 => value == 0,
+                        0x9a => value != 0,
+                        0x9b => value < 0,
+                        0x9c => value >= 0,
+                        0x9d => value > 0,
+                        _ => value <= 0,
+                    };
+                    if taken {
+                        pc = jump(op.target, &offset_to_pc)?;
+                    }
+                }
+                0x9f..=0xa4 => {
+                    let right = pop(&mut stack).as_int().unwrap_or(0);
+                    let left = pop(&mut stack).as_int().unwrap_or(0);
+                    let taken = match op.code {
+                        0x9f => left == right,
+                        0xa0 => left != right,
+                        0xa1 => left < right,
+                        0xa2 => left >= right,
+                        0xa3 => left > right,
+                        _ => left <= right,
+                    };
+                    if taken {
+                        pc = jump(op.target, &offset_to_pc)?;
+                    }
+                }
+                0xa5 | 0xa6 => {
+                    let right = pop(&mut stack);
+                    let left = pop(&mut stack);
+                    let same = match (&left, &right) {
+                        (Value::Null, Value::Null) => true,
+                        (Value::Object(a), Value::Object(b)) => Rc::ptr_eq(a, b),
+                        (Value::State(a), Value::State(b)) => Rc::ptr_eq(a, b),
+                        (Value::Bool(a), Value::Bool(b)) => a == b,
+                        (Value::Int(a), Value::Int(b)) => a == b,
+                        (Value::Str(a), Value::Str(b)) => a == b,
+                        _ => false,
+                    };
+                    let taken = if op.code == 0xa5 { same } else { !same };
+                    if taken {
+                        pc = jump(op.target, &offset_to_pc)?;
+                    }
+                }
+                0xa7 => {
+                    pc = jump(op.target, &offset_to_pc)?;
+                }
+                0xaa | 0xab => {
+                    let key = pop(&mut stack).as_int().unwrap_or(0);
+                    let switch = op.switch.as_ref().ok_or_else(|| "switch table missing".to_string())?;
+                    let target = switch
+                        .cases
+                        .iter()
+                        .find(|(value, _)| *value == key)
+                        .map(|(_, target)| *target)
+                        .unwrap_or(switch.default);
+                    pc = jump(Some(target), &offset_to_pc)?;
+                }
+                0xac..=0xb0 => {
+                    return Ok(pop(&mut stack));
+                }
+                0xb1 => return Ok(Value::Null),
+                0xb2 => {
+                    let index = op.index.unwrap_or(0);
+                    let (owner, name, descriptor) = field_ref(&class.constants, index)
+                        .ok_or_else(|| "getstatic bad ref".to_string())?;
+                    let value = self.get_static(&owner, &name, &descriptor)?;
+                    stack.push(value);
+                }
+                0xb3 => {
+                    let index = op.index.unwrap_or(0);
+                    let (owner, name, _descriptor) = field_ref(&class.constants, index)
+                        .ok_or_else(|| "putstatic bad ref".to_string())?;
+                    let value = pop(&mut stack);
+                    self.set_static(&owner, &name, value);
+                }
+                0xb4 => {
+                    let index = op.index.unwrap_or(0);
+                    let (owner, name, descriptor) = field_ref(&class.constants, index)
+                        .ok_or_else(|| "getfield bad ref".to_string())?;
+                    let receiver = pop(&mut stack);
+                    let default = match descriptor.chars().next() {
+                        Some('I' | 'Z' | 'B' | 'C' | 'S') => Value::Int(0),
+                        Some('J') => Value::Long(0),
+                        Some('F') => Value::Float(0.0),
+                        Some('D') => Value::Double(0.0),
+                        _ => Value::Null,
+                    };
+                    let declaring = self.resolve_field_owner(&owner, &name, &descriptor);
+                    let key = format!("{declaring}.{name}");
+                    let value = match receiver {
+                        Value::Object(object) => {
+                            let borrowed = object.borrow();
+                            borrowed.fields.get(&key).or_else(|| borrowed.fields.get(&name)).cloned().unwrap_or(default)
+                        }
+                        _ => Value::Null,
+                    };
+                    stack.push(value);
+                }
+                0xb5 => {
+                    let index = op.index.unwrap_or(0);
+                    let (owner, name, descriptor) = field_ref(&class.constants, index)
+                        .ok_or_else(|| "putfield bad ref".to_string())?;
+                    let value = pop(&mut stack);
+                    let receiver = pop(&mut stack);
+                    if let Value::Object(object) = receiver {
+                        let declaring = self.resolve_field_owner(&owner, &name, &descriptor);
+                        object.borrow_mut().fields.insert(format!("{declaring}.{name}"), value);
+                    } else {
+                        return Err(format!("putfield .{name} on non-object"));
+                    }
+                }
+                0xb6 | 0xb9 => {
+                    let index = op.index.unwrap_or(0);
+                    let (owner, name, descriptor) = method_ref(&class.constants, index)
+                        .ok_or_else(|| "invokevirtual bad ref".to_string())?;
+                    let args = self.pop_args(&descriptor, &mut stack)?;
+                    let receiver = pop(&mut stack);
+                    let result = self.call_method(&owner, Some(receiver), &name, &descriptor, args, depth + 1)?;
+                    if !descriptor.ends_with(")V") {
+                        stack.push(result);
+                    }
+                }
+                0xb7 => {
+                    let index = op.index.unwrap_or(0);
+                    let (owner, name, descriptor) = method_ref(&class.constants, index)
+                        .ok_or_else(|| "invokespecial bad ref".to_string())?;
+                    let args = self.pop_args(&descriptor, &mut stack)?;
+                    let receiver = pop(&mut stack);
+                    if name == "<init>" {
+                        self.construct(&owner, &descriptor, receiver, args, depth + 1)?;
+                    } else {
+                        let result = if matches!(&receiver, Value::Object(_)) {
+                            if let Some((target_class, method)) = self.find_method(&owner, &name, &descriptor)? {
+                                if method.code.is_some() {
+                                    self.exec_method(target_class, &method, Some(receiver.clone()), args.clone(), depth + 1)?
+                                } else {
+                                    self.call_special(&receiver, &owner, &name, &descriptor, args.clone(), depth + 1)?
+                                        .unwrap_or(Value::Null)
+                                }
+                            } else {
+                                self.call_method(&owner, Some(receiver.clone()), &name, &descriptor, args.clone(), depth + 1)?
+                            }
+                        } else {
+                            self.call_method(&owner, Some(receiver.clone()), &name, &descriptor, args.clone(), depth + 1)?
+                        };
+                        if !descriptor.ends_with(")V") {
+                            stack.push(result);
+                        }
+                    }
+                }
+                0xb8 => {
+                    let index = op.index.unwrap_or(0);
+                    let (owner, name, descriptor) = method_ref(&class.constants, index)
+                        .ok_or_else(|| "invokestatic bad ref".to_string())?;
+                    let args = self.pop_args(&descriptor, &mut stack)?;
+                    let result = self.call_static(&owner, &name, &descriptor, args, depth + 1)?;
+                    if !descriptor.ends_with(")V") {
+                        stack.push(result);
+                    }
+                }
+                0xba => {
+                    return Err(format!("invokedynamic not modelled in {}.{}", class.name, method.name));
+                }
+                0xbb => {
+                    let index = op.index.unwrap_or(0);
+                    let name = class_name(&class.constants, index);
+                    let value = if name == "awu" {
+                        Value::Container(Rc::new(RefCell::new(Container::default())))
+                    } else {
+                        Value::Object(Rc::new(RefCell::new(Object {
+                            class: name,
+                            fields: BTreeMap::new(),
+                        })))
+                    };
+                    stack.push(value);
+                }
+                0xbc | 0xbd => {
+                    let count = pop(&mut stack).as_int().unwrap_or(0).max(0) as usize;
+                    stack.push(Value::Array(Rc::new(RefCell::new(vec![Value::Null; count]))));
+                }
+                0xbe => {
+                    let array = pop(&mut stack);
+                    let length = match array {
+                        Value::Array(items) => items.borrow().len() as i32,
+                        _ => 0,
+                    };
+                    stack.push(Value::Int(length));
+                }
+                0xbf => {
+                    let error = pop(&mut stack);
+                    return Err(format!("bytecode threw {error:?} in {}.{}", class.name, method.name));
+                }
+                0xc0 => {}
+                0xc1 => {
+                    let value = pop(&mut stack);
+                    let index = op.index.unwrap_or(0);
+                    let wanted = class_name(&class.constants, index);
+                    let matched = match &value {
+                        Value::Object(object) => object.borrow().class == wanted,
+                        Value::Null => false,
+                        _ => false,
+                    };
+                    stack.push(Value::Bool(matched));
+                }
+                0xc2 | 0xc3 => {
+                    pop(&mut stack);
+                }
+                0xc6 => {
+                    let value = pop(&mut stack);
+                    if matches!(value, Value::Null) {
+                        pc = jump(op.target, &offset_to_pc)?;
+                    }
+                }
+                0xc7 => {
+                    let value = pop(&mut stack);
+                    if !matches!(value, Value::Null) {
+                        pc = jump(op.target, &offset_to_pc)?;
+                    }
+                }
+                other => return Err(format!("unmodelled opcode 0x{other:02x} in {}.{}", class.name, method.name)),
+            }
+        }
+        Err(format!("fell off end of {}.{}", class.name, method.name))
+    }
+
+    fn construct(
+        &mut self,
+        owner: &str,
+        descriptor: &str,
+        receiver: Value,
+        args: Vec<Value>,
+        depth: usize,
+    ) -> Result<(), String> {
+        if args.len() > CALL_DEPTH_LIMIT {
+            return Err("too many constructor arguments".into());
+        }
+        if owner == "java/lang/Object" {
+            return Ok(());
+        }
+        if owner == "java/lang/Enum" {
+            if let Value::Object(object) = &receiver {
+                let mut borrowed = object.borrow_mut();
+                let fields = &mut borrowed.fields;
+                if let Some(Value::Str(name)) = args.first() {
+                    fields.insert("name".to_string(), Value::Str(name.clone()));
+                    fields.insert("java/lang/Enum.name".to_string(), Value::Str(name.clone()));
+                }
+                if let Some(value) = args.get(1).and_then(Value::as_int) {
+                    fields.insert("ordinal".to_string(), Value::Int(value));
+                    fields.insert("java/lang/Enum.ordinal".to_string(), Value::Int(value));
+                }
+            }
+            return Ok(());
+        }
+        if owner == "awu" {
+            let (block, block_object) = match args.first() {
+                Some(Value::Object(object)) => (object.borrow().class.clone(), Some(args[0].clone())),
+                Some(Value::Block(block)) => (block.clone(), None),
+                _ => return Err("BlockStateContainer constructor block missing".into()),
+            };
+            let items = match args.get(1) {
+                Some(Value::Array(items)) => items.clone(),
+                _ => return Err("BlockStateContainer constructor properties missing".into()),
+            };
+            let mut references = Vec::new();
+            for item in items.borrow().iter() {
+                match item {
+                    Value::Property(reference) => references.push(reference.clone()),
+                    other => return Err(format!("container property expected, got {other:?}")),
+                }
+            }
+            let base = self.base_state(&block, block_object.clone(), &references)?;
+            if let Value::Container(container) = receiver {
+                let mut container = container.borrow_mut();
+                container.block = block;
+                container.block_object = block_object;
+                container.props = references;
+                container.base = Some(base);
+            }
+            return Ok(());
+        }
+        let Some((class, method)) = self.find_method(owner, "<init>", descriptor)? else {
+            return Ok(());
+        };
+        if method.code.is_none() {
+            return Ok(());
+        }
+        self.exec_method(class, &method, Some(receiver), args, depth)?;
+        Ok(())
+    }
+
+    fn call_static(
+        &mut self,
+        owner: &str,
+        name: &str,
+        descriptor: &str,
+        args: Vec<Value>,
+        depth: usize,
+    ) -> Result<Value, String> {
+        if owner == "aow" && name == "a" && descriptor == "(Laow;)I" {
+            if let Some(Value::Object(target)) = args.first() {
+                if let Some((id, _, _)) = self.registered_blocks.iter().find(|(_, _, block)| {
+                    matches!(block, Value::Object(object) if Rc::ptr_eq(object, target))
+                }) {
+                    return Ok(Value::Int(i32::from(*id)));
+                }
+            }
+            return Err("Block.getIdFromBlock: unknown block object".into());
+        }
+        if owner == "vi" && name == "a" && descriptor == "(ILjava/lang/String;Ljava/lang/Class;Ljava/lang/String;)V" {
+            let id = args.first().and_then(Value::as_int).unwrap_or(-1);
+            let entity_name = args.get(1).cloned().and_then(|value| value.as_string()).unwrap_or_default();
+            let class_name = match args.get(2) {
+                Some(Value::Class(name)) => name.clone(),
+                Some(Value::Object(object)) => {
+                    let borrowed = object.borrow();
+                    match borrowed.fields.get("name") { Some(Value::Str(text)) => text.clone(), _ => String::new() }
+                }
+                _ => String::new(),
+            };
+            let mcp_name = args.get(3).cloned().and_then(|value| value.as_string()).unwrap_or_default();
+            if id < 0 || entity_name.is_empty() || class_name.is_empty() {
+                return Err(format!("EntityList.addSpawnInfo invalid arguments: id={id}, name={entity_name:?}, class={class_name:?}"));
+            }
+            self.captured_entities.push((id, entity_name, class_name, mcp_name));
+            return Ok(Value::Null);
+        }
+        if owner == "vi" && name == "a" && descriptor == "(Ljava/lang/String;II)Lvi$a;" {
+            let entity_name = args.first().cloned().and_then(|value| value.as_string()).unwrap_or_default();
+            let primary = args.get(1).and_then(Value::as_int).unwrap_or(-1);
+            let secondary = args.get(2).and_then(Value::as_int).unwrap_or(-1);
+            self.captured_spawn_eggs.push((entity_name, primary, secondary));
+            return Ok(Value::Null);
+        }
+        if owner == "air" && name == "a" && descriptor == "(Ljava/lang/String;)Lain;" {
+            let wanted = match args.first() {
+                Some(Value::Str(text)) => text.clone(),
+                _ => return Err("Items.getByName: name expected".into()),
+            };
+            let found = self
+                .captured_items
+                .iter()
+                .find(|(_, item_name, _)| item_name == &wanted)
+                .map(|(_, _, item)| item.clone())
+                .unwrap_or(Value::Null);
+            return Ok(found);
+        }
+        if owner == "aox" && name == "a" && descriptor == "(Ljava/lang/String;)Laow;" {
+            let wanted = match args.first() {
+                Some(Value::Str(text)) => text.clone(),
+                _ => return Err("Blocks.getBlockFromName: name expected".into()),
+            };
+            let found = self
+                .registered_blocks
+                .iter()
+                .find(|(_, block_name, _)| block_name == &wanted)
+                .map(|(_, _, block)| block.clone())
+                .ok_or_else(|| format!("Blocks.getBlockFromName: unknown block {wanted}"))?;
+            return Ok(found);
+        }
+        if owner == "ni" && name == "a" && descriptor == "()Z" {
+            return Ok(Value::Bool(true));
+        }
+        if owner == "qf" && name == "a" && descriptor == "(Ljava/lang/String;)Lqe;" {
+            let key = match args.first() { Some(Value::Str(v)) => v.clone(), _ => String::new() };
+            return Ok(Value::Object(Rc::new(RefCell::new(Object {
+                class: "qe".into(),
+                fields: BTreeMap::from([("field".to_string(), Value::Str(key))]),
+            }))));
+        }
+        if owner == "java/util/UUID" && name == "fromString" && descriptor == "(Ljava/lang/String;)Ljava/util/UUID;" {
+            let text = match args.first() { Some(Value::Str(v)) => v.clone(), _ => String::new() };
+            return Ok(Value::Object(Rc::new(RefCell::new(Object {
+                class: "java/util/UUID".into(),
+                fields: BTreeMap::from([("value".to_string(), Value::Str(text))]),
+            }))));
+        }
+        if owner == "com/google/common/collect/HashBiMap" && name == "create" && descriptor == "()Lcom/google/common/collect/HashBiMap;" {
+            return Ok(Value::Map(Rc::new(RefCell::new(BTreeMap::new()))));
+        }
+        if owner == "ain" && name == "a" && descriptor == "(Laow;Lain;)V" {
+            let block = args.first().cloned().unwrap_or(Value::Null);
+            let item = args.get(1).cloned().unwrap_or(Value::Null);
+            let (id, block_name) = match &block {
+                Value::Object(target) => self
+                    .registered_blocks
+                    .iter()
+                    .find(|(_, _, candidate)| matches!(candidate, Value::Object(o) if Rc::ptr_eq(o, target)))
+                    .map(|(id, name, _)| (*id, name.clone()))
+                    .ok_or("Item.registerBlockItem: unknown block")?,
+                _ => return Err("Item.registerBlockItem: block expected".into()),
+            };
+            self.captured_items.push((id, block_name, item));
+            return Ok(Value::Null);
+        }
+        if owner == "ain" && name == "a" && (descriptor == "(ILjava/lang/String;Lain;)V" || descriptor == "(ILnf;Lain;)V") {
+            let id = args.first().and_then(Value::as_int).unwrap_or(-1);
+            if !(0..=65535).contains(&id) {
+                return Err(format!("Item.registerItem id out of range: {id}"));
+            }
+            let name = match args.get(1) {
+                Some(Value::Str(text)) => text.clone(),
+                Some(Value::Object(object)) if object.borrow().class == "nf" => match object.borrow().fields.get("field").cloned() {
+                    Some(Value::Str(text)) => text.clone(),
+                    _ => return Err("Item.registerItem: nf without name".into()),
+                },
+                other => return Err(format!("Item.registerItem: unexpected name {other:?}")),
+            };
+            let item = args.get(2).cloned().unwrap_or(Value::Null);
+            self.captured_items.push((id as u16, name, item));
+            return Ok(Value::Null);
+        }
+        if owner == "aow"
+            && name == "a"
+            && (descriptor == "(ILjava/lang/String;Laow;)V" || descriptor == "(ILnf;Laow;)V")
+        {
+            let id = args.first().and_then(Value::as_int).unwrap_or(-1);
+            if !(0..=255).contains(&id) {
+                return Err(format!("registerBlock id out of range: {id}"));
+            }
+            let block_name = match args.get(1) {
+                Some(Value::Str(text)) => text.clone(),
+                Some(Value::Object(object)) if object.borrow().class == "nf" => "air".to_string(),
+                other => return Err(format!("registerBlock name unexpected: {other:?}")),
+            };
+            let block = args
+                .get(2)
+                .cloned()
+                .ok_or_else(|| "registerBlock block missing".to_string())?;
+            self.registered_blocks.push((id as u16, block_name, block));
+            return Ok(Value::Null);
+        }
+        if owner == "com/google/common/collect/Sets"
+            && name == "newHashSet"
+            && (descriptor == "()Ljava/util/HashSet;" || descriptor == "([Ljava/lang/Object;)Ljava/util/HashSet;")
+        {
+            let values = match args.first() {
+                Some(Value::Array(items)) => items.borrow().clone(),
+                _ => Vec::new(),
+            };
+            return Ok(Value::Array(Rc::new(RefCell::new(values))));
+        }
+        if matches!(owner, "axf" | "axi" | "axh" | "axg") && name == "a" {
+            return self.create_dynamic_property(owner, descriptor, &args);
+        }
+        if owner == "org/apache/commons/lang3/Validate"
+            && matches!(name, "notNull" | "notEmpty" | "notBlank")
+        {
+            return Ok(args.first().cloned().unwrap_or(Value::Null));
+        }
+        if owner == "org/apache/commons/lang3/StringUtils"
+            && name == "isEmpty"
+            && descriptor == "(Ljava/lang/CharSequence;)Z"
+        {
+            let empty = match args.first() {
+                Some(Value::Str(text)) => text.is_empty(),
+                Some(Value::Null) | None => true,
+                _ => false,
+            };
+            return Ok(Value::Bool(empty));
+        }
+        if owner == "java/lang/Boolean" && name == "valueOf" && descriptor == "(Z)Ljava/lang/Boolean;" {
+            let flag = args.first().and_then(Value::as_bool).unwrap_or(false);
+            let object = Value::Object(Rc::new(RefCell::new(Object {
+                class: "java/lang/Boolean".into(),
+                fields: BTreeMap::from([("value".to_string(), Value::Bool(flag))]),
+            })));
+            return Ok(object);
+        }
+        if owner == "java/lang/Integer" && name == "valueOf" && descriptor == "(I)Ljava/lang/Integer;" {
+            let number = args.first().and_then(Value::as_int).unwrap_or(0);
+            let object = Value::Object(Rc::new(RefCell::new(Object {
+                class: "java/lang/Integer".into(),
+                fields: BTreeMap::from([("value".to_string(), Value::Int(number))]),
+            })));
+            return Ok(object);
+        }
+        if owner == "java/util/regex/Pattern" && name == "compile" {
+            return Ok(Value::Object(Rc::new(RefCell::new(Object {
+                class: "java/util/regex/Pattern".to_string(),
+                fields: BTreeMap::new(),
+            }))));
+        }
+        if owner == "com/google/common/collect/Maps"
+            && (name == "newHashMap" || name == "newLinkedHashMap" || name == "newTreeMap" || name == "newIdentityHashMap")
+        {
+            return Ok(Value::Map(Rc::new(RefCell::new(BTreeMap::new()))));
+        }
+        if owner == "com/google/common/collect/Lists"
+            && ((name == "newArrayListWithExpectedSize" && descriptor == "(I)Ljava/util/ArrayList;")
+                || (name == "newArrayList" && descriptor == "()Ljava/util/ArrayList;"))
+        {
+            return Ok(Value::Array(Rc::new(RefCell::new(Vec::new()))));
+        }
+        if owner == "com/google/common/collect/Lists"
+            && name == "newArrayList"
+            && descriptor == "([Ljava/lang/Object;)Ljava/util/ArrayList;"
+        {
+            let values = match args.first() {
+                Some(Value::Array(items)) => items.borrow().clone(),
+                _ => Vec::new(),
+            };
+            return Ok(Value::Array(Rc::new(RefCell::new(values))));
+        }
+        if owner == "com/google/common/collect/Collections2"
+            && name == "filter"
+            && descriptor
+                == "(Ljava/util/Collection;Lcom/google/common/base/Predicate;)Ljava/util/Collection;"
+        {
+            let source = match args.first() {
+                Some(Value::Array(items)) => items.borrow().clone(),
+                other => return Err(format!("Collections2.filter: collection expected, got {other:?}")),
+            };
+            let predicate = args.get(1).cloned().unwrap_or(Value::Null);
+            let predicate_class = match &predicate {
+                Value::Object(object) => object.borrow().class.clone(),
+                other => return Err(format!("Collections2.filter: predicate expected, got {other:?}")),
+            };
+            let mut kept = Vec::new();
+            for value in source {
+                if self.predicate_accepts(predicate.clone(), &predicate_class, &value)? {
+                    kept.push(value);
+                }
+            }
+            return Ok(Value::Array(Rc::new(RefCell::new(kept))));
+        }
+        if owner == "java/lang/Double" && name == "longBitsToDouble" && descriptor == "(J)D" {
+            let bits = match args.first() {
+                Some(Value::Long(v)) => *v as u64,
+                Some(Value::Int(v)) => *v as u64,
+                _ => 0,
+            };
+            return Ok(Value::Double(f64::from_bits(bits)));
+        }
+        if owner == "org/apache/logging/log4j/LogManager" && name == "getLogger" {
+            return Ok(self.placeholder("org/apache/logging/log4j/Logger", "logger"));
+        }
+        if owner == "java/lang/Float" && name == "intBitsToFloat" && descriptor == "(I)F" {
+            let bits = args.first().and_then(Value::as_int).unwrap_or(0) as u32;
+            return Ok(Value::Float(f32::from_bits(bits)));
+        }
+        if owner == "java/lang/Math" {
+            let numbers: Vec<f64> = args
+                .iter()
+                .map(|value| match value {
+                    Value::Double(number) => *number,
+                    Value::Float(number) => *number as f64,
+                    Value::Long(number) => *number as f64,
+                    Value::Int(number) => *number as f64,
+                    _ => 0.0,
+                })
+                .collect();
+            match (name, descriptor) {
+                ("min", "(DD)D") => {
+                    return Ok(Value::Double(numbers.first().copied().unwrap_or(0.0).min(numbers.get(1).copied().unwrap_or(0.0))));
+                }
+                ("max", "(DD)D") => {
+                    return Ok(Value::Double(numbers.first().copied().unwrap_or(0.0).max(numbers.get(1).copied().unwrap_or(0.0))));
+                }
+                ("min", "(FF)F") => {
+                    return Ok(Value::Float((numbers.first().copied().unwrap_or(0.0) as f32).min(numbers.get(1).copied().unwrap_or(0.0) as f32)));
+                }
+                ("max", "(FF)F") => {
+                    return Ok(Value::Float((numbers.first().copied().unwrap_or(0.0) as f32).max(numbers.get(1).copied().unwrap_or(0.0) as f32)));
+                }
+                ("min", "(II)I") | ("max", "(II)I") | ("min", "(JJ)J") | ("max", "(JJ)J") => {
+                    let left = args.first().and_then(Value::as_int).unwrap_or(0);
+                    let right = args.get(1).and_then(Value::as_int).unwrap_or(0);
+                    let result = if name == "min" { left.min(right) } else { left.max(right) };
+                    if descriptor.ends_with(")J") {
+                        return Ok(Value::Long(result as i64));
+                    }
+                    return Ok(Value::Int(result));
+                }
+                ("abs", "(D)D") => return Ok(Value::Double(numbers.first().copied().unwrap_or(0.0).abs())),
+                ("floor", "(D)D") => return Ok(Value::Double(numbers.first().copied().unwrap_or(0.0).floor())),
+                ("ceil", "(D)D") => return Ok(Value::Double(numbers.first().copied().unwrap_or(0.0).ceil())),
+                ("sqrt", "(D)D") => return Ok(Value::Double(numbers.first().copied().unwrap_or(0.0).sqrt())),
+                ("sin", "(D)D") => return Ok(Value::Double(numbers.first().copied().unwrap_or(0.0).sin())),
+                ("cos", "(D)D") => return Ok(Value::Double(numbers.first().copied().unwrap_or(0.0).cos())),
+                ("tan", "(D)D") => return Ok(Value::Double(numbers.first().copied().unwrap_or(0.0).tan())),
+                ("asin", "(D)D") => return Ok(Value::Double(numbers.first().copied().unwrap_or(0.0).asin())),
+                ("acos", "(D)D") => return Ok(Value::Double(numbers.first().copied().unwrap_or(0.0).acos())),
+                ("atan", "(D)D") => return Ok(Value::Double(numbers.first().copied().unwrap_or(0.0).atan())),
+                ("atan2", "(DD)D") => return Ok(Value::Double(numbers.first().copied().unwrap_or(0.0).atan2(numbers.get(1).copied().unwrap_or(0.0)))),
+                ("pow", "(DD)D") => return Ok(Value::Double(numbers.first().copied().unwrap_or(0.0).powf(numbers.get(1).copied().unwrap_or(0.0)))),
+                ("round", "(D)J") => return Ok(Value::Long(numbers.first().copied().unwrap_or(0.0).round() as i64)),
+                ("round", "(F)I") => return Ok(Value::Int((numbers.first().copied().unwrap_or(0.0) as f32).round() as i32)),
+                ("abs", "(I)I") => return Ok(Value::Int(args.first().and_then(Value::as_int).unwrap_or(0).abs())),
+                _ => {}
+            }
+        }
+        if owner == "java/lang/String" && name == "valueOf" {
+            let text = match args.first() {
+                Some(Value::Str(text)) => text.clone(),
+                Some(Value::Int(number)) => number.to_string(),
+                Some(Value::Bool(flag)) => if *flag { "true".into() } else { "false".into() },
+                _ => String::new(),
+            };
+            return Ok(Value::Str(text));
+        }
+        self.ensure_initialized(owner)
+            .map_err(|error| format!("calling {owner}.{name}{descriptor}: {error}"))?;
+        let Some((class, method)) = self.find_method(owner, name, descriptor)? else {
+            return Err(format!("static method not found: {owner}.{name}{descriptor}"));
+        };
+        if method.code.is_none() {
+            return Err(format!("native static method not modelled: {owner}.{name}{descriptor}"));
+        }
+        self.exec_method(class, &method, None, args, depth + 1)
+    }
+}
+
+impl Vm {
+    fn create_dynamic_property(
+        &mut self,
+        factory: &str,
+        descriptor: &str,
+        args: &[Value],
+    ) -> Result<Value, String> {
+        let name = match args.first() {
+            Some(Value::Str(text)) => text.clone(),
+            other => return Err(format!("property factory {factory}{descriptor}: name expected, got {other:?}")),
+        };
+        let (kind, allowed) = match factory {
+            "axf" if descriptor == "(Ljava/lang/String;)Laxf;" => {
+                (PropertyKind::Bool, vec!["true".to_string(), "false".to_string()])
+            }
+            "axi" if descriptor == "(Ljava/lang/String;II)Laxi;" => {
+                let min = args.get(1).and_then(Value::as_int).unwrap_or(0);
+                let max = args.get(2).and_then(Value::as_int).unwrap_or(0);
+                let mut values = Vec::new();
+                for value in min..=max {
+                    values.push(value.to_string());
+                }
+                (PropertyKind::Integer { min, max }, values)
+            }
+            "axh" if descriptor == "(Ljava/lang/String;Ljava/lang/Class;)Laxh;" => {
+                let enum_class = match args.get(1) {
+                    Some(Value::Class(class)) => class.clone(),
+                    other => return Err(format!("property factory axh: enum class expected, got {other:?}")),
+                };
+                let mut values = Vec::new();
+                for (_, value) in self.enum_constants(&enum_class)? {
+                    values.push(self.enum_string(&value)?);
+                }
+                (PropertyKind::Enum { enum_class }, values)
+            }
+            "axh"
+                if descriptor
+                    == "(Ljava/lang/String;Ljava/lang/Class;Lcom/google/common/base/Predicate;)Laxh;" =>
+            {
+                let enum_class = match args.get(1) {
+                    Some(Value::Class(class)) => class.clone(),
+                    other => return Err(format!("property factory axh: enum class expected, got {other:?}")),
+                };
+                let predicate = args.get(2).cloned().unwrap_or(Value::Null);
+                let predicate_class = match &predicate {
+                    Value::Object(object) => object.borrow().class.clone(),
+                    other => return Err(format!("property factory axh: predicate expected, got {other:?}")),
+                };
+                let mut values = Vec::new();
+                for (_, value) in self.enum_constants(&enum_class)? {
+                    let property_value = self.enum_string(&value)?;
+                    if self.predicate_accepts(predicate.clone(), &predicate_class, &value)? {
+                        values.push(property_value);
+                    }
+                }
+                (PropertyKind::Enum { enum_class }, values)
+            }
+            "axh" if descriptor == "(Ljava/lang/String;Ljava/lang/Class;[Ljava/lang/Enum;)Laxh;" => {
+                let enum_class = match args.get(1) {
+                    Some(Value::Class(class)) => class.clone(),
+                    other => return Err(format!("property factory axh: enum class expected, got {other:?}")),
+                };
+                let mut values = Vec::new();
+                match args.get(2) {
+                    Some(Value::Array(items)) => {
+                        for item in items.borrow().iter() {
+                            values.push(self.enum_string(item)?);
+                        }
+                    }
+                    other => return Err(format!("property factory axh: enum array expected, got {other:?}")),
+                }
+                (PropertyKind::Enum { enum_class }, values)
+            }
+            "axg" if descriptor == "(Ljava/lang/String;)Laxg;" => {
+                let enum_class = "fa".to_string();
+                let mut values = Vec::new();
+                for (_, value) in self.enum_constants(&enum_class)? {
+                    values.push(self.enum_string(&value)?);
+                }
+                (PropertyKind::Enum { enum_class }, values)
+            }
+            "axg"
+                if descriptor
+                    == "(Ljava/lang/String;Lcom/google/common/base/Predicate;)Laxg;" =>
+            {
+                let enum_class = "fa".to_string();
+                let predicate = args.get(1).cloned().unwrap_or(Value::Null);
+                let predicate_class = match &predicate {
+                    Value::Object(object) => object.borrow().class.clone(),
+                    other => return Err(format!("property factory axg: predicate expected, got {other:?}")),
+                };
+                let mut values = Vec::new();
+                for (_, value) in self.enum_constants(&enum_class)? {
+                    let property_value = self.enum_string(&value)?;
+                    if self.predicate_accepts(predicate.clone(), &predicate_class, &value)? {
+                        values.push(property_value);
+                    }
+                }
+                (PropertyKind::Enum { enum_class }, values)
+            }
+            _ => return Err(format!("dynamic property factory not modelled: {factory}{descriptor}")),
+        };
+        let sequence = self.dynamic_next;
+        self.dynamic_next += 1;
+        let key = ("@dynamic".to_string(), sequence.to_string());
+        self.props.insert(
+            key.clone(),
+            LegacyProperty {
+                owner: key.0.clone(),
+                field: key.1.clone(),
+                name,
+                kind,
+                allowed,
+            },
+        );
+        Ok(Value::Property(PropRef { owner: key.0, field: key.1 }))
+    }
+
+    fn predicate_accepts(
+        &mut self,
+        predicate: Value,
+        predicate_class: &str,
+        candidate: &Value,
+    ) -> Result<bool, String> {
+        let result = self.call_method(
+            predicate_class,
+            Some(predicate),
+            "apply",
+            "(Ljava/lang/Object;)Z",
+            vec![candidate.clone()],
+            0,
+        )?;
+        result
+            .as_bool()
+            .ok_or_else(|| format!("predicate {predicate_class}.apply returned {result:?}"))
+    }
+
+    fn resolve_properties(&mut self, specs: &[PropSpec]) -> Result<Vec<LegacyProperty>, String> {
+        let mut resolved = Vec::with_capacity(specs.len());
+        for spec in specs {
+            let allowed = match &spec.kind_spec {
+                KindSpec::Bool => vec!["true".to_string(), "false".to_string()],
+                KindSpec::Integer { min, max } => {
+                    let mut values = Vec::new();
+                    for value in *min..=*max {
+                        values.push(value.to_string());
+                    }
+                    values
+                }
+                KindSpec::Enum { enum_class, filter } => {
+                    let constants = self.enum_constants(enum_class).map_err(|error| {
+                        format!("{}.{}: enum {enum_class}: {error}", spec.owner, spec.field)
+                    })?;
+                    let mut candidates = Vec::with_capacity(constants.len());
+                    for (field, value) in constants {
+                        let name = self.enum_string(&value)?;
+                        candidates.push((field, value, name));
+                    }
+                    match filter {
+                        EnumFilter::All => candidates
+                            .into_iter()
+                            .map(|(_, _, name)| name)
+                            .collect::<Vec<_>>(),
+                        EnumFilter::Explicit(fields) => {
+                            let mut values = Vec::new();
+                            for (owner, field) in fields {
+                                let value = self.get_static(
+                                    owner,
+                                    field,
+                                    &format!("L{enum_class};"),
+                                )?;
+                                values.push(self.enum_string(&value)?);
+                            }
+                            values
+                        }
+                        EnumFilter::PredicateNew(predicate_class) => {
+                            let object = Value::Object(Rc::new(RefCell::new(Object {
+                                class: predicate_class.clone(),
+                                fields: BTreeMap::new(),
+                            })));
+                            if self.find_method(predicate_class, "<init>", "()V")?.is_some() {
+                                self.call_method(
+                                    predicate_class,
+                                    Some(object.clone()),
+                                    "<init>",
+                                    "()V",
+                                    Vec::new(),
+                                    0,
+                                )?;
+                            }
+                            let mut values = Vec::new();
+                            for (_, value, name) in candidates {
+                                if self.predicate_accepts(object.clone(), predicate_class, &value)? {
+                                    values.push(name);
+                                }
+                            }
+                            values
+                        }
+                        EnumFilter::PredicateStatic(owner, field, descriptor) => {
+                            let predicate = self.get_static(owner, field, descriptor)?;
+                            let predicate_class = match &predicate {
+                                Value::Object(object) => object.borrow().class.clone(),
+                                other => {
+                                    return Err(format!(
+                                        "predicate static field {owner}.{field} is not an object: {other:?}"
+                                    ))
+                                }
+                            };
+                            let mut values = Vec::new();
+                            for (_, value, name) in candidates {
+                                if self.predicate_accepts(
+                                    predicate.clone(),
+                                    &predicate_class,
+                                    &value,
+                                )? {
+                                    values.push(name);
+                                }
+                            }
+                            values
+                        }
+                    }
+                }
+            };
+            if allowed.is_empty() {
+                return Err(format!("{}.{}: property has no allowed values", spec.owner, spec.field));
+            }
+            let property = LegacyProperty {
+                owner: spec.owner.clone(),
+                field: spec.field.clone(),
+                name: spec.name.clone(),
+                kind: match &spec.kind_spec {
+                    KindSpec::Bool => PropertyKind::Bool,
+                    KindSpec::Integer { min, max } => PropertyKind::Integer { min: *min, max: *max },
+                    KindSpec::Enum { enum_class, .. } => PropertyKind::Enum {
+                        enum_class: enum_class.clone(),
+                    },
+                },
+                allowed,
+            };
+            self.props.insert(
+                (property.owner.clone(), property.field.clone()),
+                property.clone(),
+            );
+            resolved.push(property);
+        }
+        Ok(resolved)
+    }
+
+    fn resolve_field_owner(&mut self, owner: &str, name: &str, descriptor: &str) -> String {
+        let mut current = owner.to_string();
+        let mut seen = std::collections::BTreeSet::new();
+        while !current.is_empty() && seen.insert(current.clone()) {
+            let Ok(class) = self.classes.load(&current) else { break; };
+            if class.fields.iter().any(|field| field.name == name && field.descriptor == descriptor) {
+                return current;
+            }
+            current = class.super_name.clone();
+        }
+        owner.to_string()
+    }
+
+    fn field_of(block: &Value, name: &str) -> Value {
+        match block {
+            Value::Object(object) => {
+                let borrowed = object.borrow();
+                if let Some(value) = borrowed.fields.get(&format!("aow.{name}")) {
+                    return value.clone();
+                }
+                if let Some(value) = borrowed.fields.get(name) {
+                    return value.clone();
+                }
+                for (key, value) in &borrowed.fields {
+                    if key.split_once('.').map(|(_, field)| field) == Some(name) {
+                        return value.clone();
+                    }
+                }
+                Value::Null
+            }
+            _ => Value::Null,
+        }
+    }
+
+    fn field_f32(block: &Value, name: &str) -> f32 {
+        match Self::field_of(block, name) {
+            Value::Float(value) => value,
+            Value::Double(value) => value as f32,
+            Value::Int(value) => value as f32,
+            _ => 0.0,
+        }
+    }
+
+    fn field_i32(block: &Value, name: &str) -> i32 {
+        Self::field_of(block, name).as_int().unwrap_or(0)
+    }
+
+    fn field_bool(block: &Value, name: &str) -> bool {
+        Self::field_of(block, name).as_bool().unwrap_or(false)
+    }
+
+    fn class_is_a(&mut self, class_name: &str, ancestor: &str) -> Result<bool, String> {
+        let mut current = class_name.to_string();
+        let mut seen = HashSet::new();
+        while !current.is_empty() && !seen.contains(&current) {
+            if current == ancestor {
+                return Ok(true);
+            }
+            if current == "java/lang/Object" {
+                return Ok(false);
+            }
+            seen.insert(current.clone());
+            let class = self.classes.load(&current)?;
+            current = class.super_name.clone();
+        }
+        Ok(false)
+    }
+
+    fn block_bounding_box(&mut self, block: &Value, class_name: &str, state: &Value, collision: bool) -> Result<Value, String> {
+        let (name, label) = if collision { ("a", "getCollisionBoundingBox") } else { ("b", "getBoundingBox") };
+        self.call_method(
+            class_name,
+            Some(block.clone()),
+            name,
+            "(Lawt;Lamy;Let;)Lbhb;",
+            vec![state.clone(), dummy_block_world(), dummy_block_pos()],
+            0,
+        )
+        .map_err(|error| format!("{label}: {error}"))
+    }
+
+    fn aabb_numbers(value: &Value) -> Option<[f64; 6]> {
+        let object = match value {
+            Value::Object(object) if object.borrow().class == "bhb" => object,
+            _ => return None,
+        };
+        let borrowed = object.borrow();
+        let mut numbers = [0.0f64; 6];
+        for (index, field) in ["a", "b", "c", "d", "e", "f"].iter().enumerate() {
+            let value = borrowed
+                .fields
+                .get(&format!("bhb.{field}"))
+                .or_else(|| borrowed.fields.get(*field))?;
+            numbers[index] = match value {
+                Value::Double(number) => *number,
+                Value::Float(number) => *number as f64,
+                Value::Int(number) => *number as f64,
+                _ => return None,
+            };
+        }
+        Some(numbers)
+    }
+
+    fn aabb_to_json(value: &Value) -> Result<Json, String> {
+        match value {
+            Value::Null => Ok(Json::Null),
+            _ => {
+                let numbers = Self::aabb_numbers(value)
+                    .ok_or_else(|| format!("invalid AxisAlignedBB value: {value:?}"))?;
+                Ok(Json::Array(numbers.iter().map(|number| json!(number)).collect()))
+            }
+        }
+    }
+
+    fn value_enum_name(&mut self, value: &Value) -> Result<String, String> {
+        if let Value::Object(object) = value {
+            if let Some(Value::Str(name)) = object.borrow().fields.get("name") {
+                return Ok(name.clone());
+            }
+        }
+        let class_name = match value {
+            Value::Object(object) => object.borrow().class.clone(),
+            other => return Err(format!("enum value expected, got {other:?}")),
+        };
+        let result = self.call_method(
+            &class_name,
+            Some(value.clone()),
+            "name",
+            "()Ljava/lang/String;",
+            Vec::new(),
+            0,
+        )?;
+        result
+            .as_string()
+            .ok_or_else(|| format!("{class_name}.name() did not return a string"))
+    }
+
+    fn enum_values(&mut self, enum_class: &str, descriptor: &str) -> Result<Vec<(String, Value)>, String> {
+        let values = self.call_static(enum_class, "values", descriptor, Vec::new(), 0)?;
+        let items = match values {
+            Value::Array(items) => items,
+            other => return Err(format!("{enum_class}.values() returned {other:?}")),
+        };
+        let mut out = Vec::new();
+        for value in items.borrow().iter() {
+            let name = self.value_enum_name(value)?;
+            out.push((name, value.clone()));
+        }
+        Ok(out)
+    }
+
+    fn vec3d_json(value: &Value) -> Result<Json, String> {
+        let object = match value {
+            Value::Object(object) if object.borrow().class == "bhe" => object,
+            other => return Err(format!("Vec3d expected, got {other:?}")),
+        };
+        let borrowed = object.borrow();
+        let mut numbers = [0.0f64; 3];
+        for (index, field) in ["b", "c", "d"].iter().enumerate() {
+            let value = borrowed
+                .fields
+                .get(&format!("bhe.{field}"))
+                .or_else(|| borrowed.fields.get(*field))
+                .ok_or_else(|| format!("Vec3d field {field} missing"))?;
+            numbers[index] = match value {
+                Value::Double(number) => *number,
+                Value::Float(number) => *number as f64,
+                Value::Int(number) => *number as f64,
+                _ => return Err(format!("Vec3d field {field} is not numeric: {value:?}")),
+            };
+        }
+        Ok(Json::Array(numbers.iter().map(|number| json!(number)).collect()))
+    }
+
+    fn default_state_of(block: &Value) -> Result<Value, String> {
+        match Self::field_of(block, "c") {
+            value @ Value::State(_) => Ok(value),
+            other => Err(format!("block default state missing: {other:?}")),
+        }
+    }
+
+    fn block_state_from_meta(&mut self, block: &Value, class_name: &str, meta: i32) -> Result<Value, String> {
+        self.call_method(
+            class_name,
+            Some(block.clone()),
+            "a",
+            "(I)Lawt;",
+            vec![Value::Int(meta)],
+            0,
+        )
+    }
+
+    fn block_state_meta(&mut self, block: &Value, class_name: &str, state: &Value) -> Result<i32, String> {
+        let result = self.call_method(
+            class_name,
+            Some(block.clone()),
+            "e",
+            "(Lawt;)I",
+            vec![state.clone()],
+            0,
+        )?;
+        result
+            .as_int()
+            .ok_or_else(|| format!("getMetaFromState returned {result:?}"))
+    }
+
+    fn block_state_light_value(&mut self, block: &Value, class_name: &str, state: &Value) -> Result<i32, String> {
+        let result = self.call_method(
+            class_name,
+            Some(block.clone()),
+            "o",
+            "(Lawt;)I",
+            vec![state.clone()],
+            0,
+        )?;
+        result
+            .as_int()
+            .ok_or_else(|| format!("getLightValue returned {result:?}"))
+    }
+
+    fn block_state_light_opacity(&mut self, block: &Value, class_name: &str, state: &Value) -> Result<i32, String> {
+        let result = self.call_method(
+            class_name,
+            Some(block.clone()),
+            "m",
+            "(Lawt;)I",
+            vec![state.clone()],
+            0,
+        )?;
+        result
+            .as_int()
+            .ok_or_else(|| format!("getLightOpacity returned {result:?}"))
+    }
+
+    fn run_register_blocks(&mut self) -> Result<(), String> {
+        let class = self.classes.load("aow")?;
+        let method = class
+            .methods
+            .iter()
+            .find(|method| method.name == "w" && method.descriptor == "()V")
+            .cloned()
+            .ok_or_else(|| "Block.registerBlocks (aow.w()V) not found".to_string())?;
+        self.exec_method(class, &method, None, Vec::new(), 0)?;
+        let air = self.get_static("bcz", "a", "Lbcz;")?;
+        let blocks: Vec<(String, Value)> = self
+            .registered_blocks
+            .iter()
+            .map(|(_, _, block)| match block {
+                Value::Object(object) => (object.borrow().class.clone(), block.clone()),
+                _ => (String::new(), block.clone()),
+            })
+            .collect();
+        for (class_name, block) in blocks {
+            let material = Self::field_of(&block, "x");
+            let is_air = match (&material, &air) {
+                (Value::Object(left), Value::Object(right)) => Rc::ptr_eq(left, right),
+                _ => false,
+            };
+            let use_neighbor = if is_air {
+                false
+            } else {
+                self.class_is_a(&class_name, "aud")?
+                    || self.class_is_a(&class_name, "arf")?
+                    || class_name == "aqn"
+                    || class_name == "arc"
+                    || Self::field_bool(&block, "n")
+                    || Self::field_i32(&block, "m") == 0
+            };
+            if let Value::Object(object) = &block {
+                object
+                    .borrow_mut()
+                    .fields
+                    .insert("p".to_string(), Value::Bool(use_neighbor));
+            }
+        }
+        Ok(())
+    }
+
+    fn run_register_items(&mut self) -> Result<(), String> {
+        self.captured_items.clear();
+        let class = self.classes.load("ain")?;
+        let method = class
+            .methods
+            .iter()
+            .find(|method| method.name == "t" && method.descriptor == "()V")
+            .cloned()
+            .ok_or_else(|| "Item.registerItems (ain.t()V) not found".to_string())?;
+        self.exec_method(class, &method, None, Vec::new(), 0)?;
+        Ok(())
+    }
+
+    fn item_getter_i32(&mut self, item: &Value, class_name: &str, name: &str, field_name: &str) -> Result<i32, String> {
+        let value = self
+            .call_method(class_name, Some(item.clone()), name, "()I", Vec::new(), 0)
+            .map_err(|error| format!("{class_name}.{name}()I: {error}"))?;
+        if let Some(number) = value.as_int() {
+            return Ok(number);
+        }
+        let field = Self::declared_field(item, "ain", field_name)?;
+        field.as_int().ok_or_else(|| format!("{class_name}.{name}()I returned {value:?}"))
+    }
+
+    fn item_getter_bool(&mut self, item: &Value, class_name: &str, name: &str, field_name: &str) -> Result<bool, String> {
+        let value = self
+            .call_method(class_name, Some(item.clone()), name, "()Z", Vec::new(), 0)
+            .map_err(|error| format!("{class_name}.{name}()Z: {error}"))?;
+        if let Some(flag) = value.as_bool() {
+            return Ok(flag);
+        }
+        let field = Self::declared_field(item, "ain", field_name)?;
+        field.as_bool().ok_or_else(|| format!("{class_name}.{name}()Z returned {value:?}"))
+    }
+
+    fn item_method_bool(&mut self, item: &Value, class_name: &str, name: &str) -> Result<bool, String> {
+        let value = self
+            .call_method(class_name, Some(item.clone()), name, "()Z", Vec::new(), 0)
+            .map_err(|error| format!("{class_name}.{name}()Z: {error}"))?;
+        value
+            .as_bool()
+            .ok_or_else(|| format!("{class_name}.{name}()Z returned {value:?}"))
+    }
+
+    fn item_getter_string(&mut self, item: &Value, class_name: &str, name: &str) -> Result<String, String> {
+        let value = self
+            .call_method(class_name, Some(item.clone()), name, "()Ljava/lang/String;", Vec::new(), 0)
+            .map_err(|error| format!("{class_name}.{name}()String: {error}"))?;
+        value
+            .as_string()
+            .ok_or_else(|| format!("{class_name}.{name}()String returned {value:?}"))
+    }
+
+    fn creative_tab_label(field: &str) -> String {
+        match field {
+            "b" => "buildingBlocks",
+            "c" => "decorations",
+            "d" => "redstone",
+            "e" => "transportation",
+            "f" | "l" => "misc",
+            "g" => "search",
+            "h" => "food",
+            "i" => "tools",
+            "j" => "combat",
+            "k" => "brewing",
+            "m" => "hotbar",
+            "n" => "inventory",
+            other => other,
+        }
+        .to_string()
+    }
+
+    fn item_creative_tab(&mut self, item: &Value, class_name: &str) -> Result<Option<String>, String> {
+        let value = self
+            .call_method(class_name, Some(item.clone()), "b", "()Lahp;", Vec::new(), 0)
+            .map_err(|error| format!("{class_name}.getCreativeTab: {error}"))?;
+        match value {
+            Value::Null => Ok(None),
+            Value::Object(object) => {
+                let borrowed = object.borrow();
+                if let Some(Value::Str(name)) = borrowed.fields.get("field") {
+                    return Ok(Some(Self::creative_tab_label(name)));
+                }
+                for key in ["ahp.b", "b", "ahp.a", "a"] {
+                    if let Some(Value::Str(name)) = borrowed.fields.get(key) {
+                        return Ok(Some(Self::creative_tab_label(name)));
+                    }
+                }
+                Ok(Some(format!("<{}>", borrowed.class)))
+            }
+            other => Err(format!("{class_name}.getCreativeTab returned {other:?}")),
+        }
+    }
+
+    fn declared_field(item: &Value, owner: &str, name: &str) -> Result<Value, String> {
+        match item {
+            Value::Object(object) => {
+                let borrowed = object.borrow();
+                borrowed
+                    .fields
+                    .get(&format!("{owner}.{name}"))
+                    .or_else(|| borrowed.fields.get(name))
+                    .cloned()
+                    .ok_or_else(|| format!("missing field {owner}.{name} on {}", borrowed.class))
+            }
+            other => Err(format!("item is not object: {other:?}")),
+        }
+    }
+
+    fn block_container_for(&mut self, block: &Value, class_name: &str) -> Result<Rc<RefCell<Container>>, String> {
+        let result = self.call_method(class_name, Some(block.clone()), "b", "()Lawu;", Vec::new(), 0)?;
+        let Value::Container(container) = result else {
+            return Err(format!("{class_name}.createBlockState returned {result:?}"));
+        };
+        Ok(container)
+    }
+
+    fn expand_container_states(&mut self, container: &Rc<RefCell<Container>>) -> Result<Vec<(BTreeMap<String, String>, Vec<(String, Vec<String>)>)>, String> {
+        let (props, base_values) = {
+            let borrowed = container.borrow();
+            let base = borrowed.base.as_ref().ok_or_else(|| "container has no base state".to_string())?;
+            (borrowed.props.clone(), base.values.clone())
+        };
+        let mut property_schema = BTreeMap::new();
+        let mut property_order = Vec::new();
+        for reference in props {
+            let property = self.property(&reference)?.clone();
+            if !property_schema.contains_key(&property.name) {
+                property_order.push((property.name.clone(), property.allowed.clone()));
+            }
+            property_schema.insert(property.name.clone(), property.allowed.clone());
+        }
+        property_order.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut rows = vec![base_values];
+        for (name, allowed) in &property_order {
+            let mut next = Vec::with_capacity(rows.len() * allowed.len().max(1));
+            for values in &rows {
+                for value in allowed {
+                    let mut extended = values.clone();
+                    extended.insert(name.clone(), value.clone());
+                    next.push(extended);
+                }
+            }
+            rows = next;
+        }
+        Ok(rows.into_iter().map(|values| (values, property_order.clone())).collect())
+    }
+
+    fn block_property_refs(&mut self, block_class: &str) -> Result<Vec<PropRef>, String> {
+        let block = Value::Object(Rc::new(RefCell::new(Object {
+            class: block_class.to_string(),
+            fields: BTreeMap::new(),
+        })));
+        let result = self.call_method(
+            block_class,
+            Some(block),
+            "b",
+            "()Lawu;",
+            Vec::new(),
+            0,
+        )?;
+        let Value::Container(container) = result else {
+            return Err(format!("{block_class}.createBlockState returned {result:?}"));
+        };
+        let references = container.borrow().props.clone();
+        Ok(references)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LegacyBlockProperties {
+    pub id: u16,
+    pub name: String,
+    pub class: String,
+    pub properties: BTreeMap<String, Vec<String>>,
+    pub property_order: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LegacyPropertySchema {
+    pub properties: Vec<LegacyProperty>,
+    pub blocks: Vec<LegacyBlockProperties>,
+}
+
+pub fn export_property_schema(jar: &Path, registry: &LegacyRegistry) -> Result<LegacyPropertySchema, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    let properties = vm.resolve_properties(&specs)?;
+    let mut blocks = Vec::with_capacity(registry.blocks.len());
+    for block in &registry.blocks {
+        let references = vm
+            .block_property_refs(&block.class)
+            .map_err(|error| format!("block {} ({}): {error}", block.name, block.class))?;
+        let mut schema = BTreeMap::new();
+        let mut order = Vec::new();
+        for reference in references {
+            let property = vm.property(&reference)?.clone();
+            if !schema.contains_key(&property.name) {
+                order.push(property.name.clone());
+            }
+            schema.insert(property.name.clone(), property.allowed.clone());
+        }
+        blocks.push(LegacyBlockProperties {
+            id: block.id,
+            name: block.name.clone(),
+            class: block.class.clone(),
+            properties: schema,
+            property_order: order,
+        });
+    }
+    Ok(LegacyPropertySchema { properties, blocks })
+}
+
+pub fn export_block_states(jar: &Path, registry: &LegacyRegistry) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    let mut blocks_json = Vec::with_capacity(registry.blocks.len());
+    let mut total_states = 0usize;
+    for entry in &registry.blocks {
+        let Some(block) = vm
+            .registered_blocks
+            .iter()
+            .find(|(id, name, _)| *id == entry.id && name == &entry.name)
+            .map(|(_, _, block)| block.clone())
+        else {
+            return Err(format!("block {} ({}) missing from registration", entry.name, entry.id));
+        };
+        let class_name = match &block {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => return Err(format!("block {} is not an object", entry.name)),
+        };
+        let container = vm
+            .block_container_for(&block, &class_name)
+            .map_err(|error| format!("{}.createBlockState: {error}", entry.name))?;
+        let default_state = Vm::default_state_of(&block)?;
+        let default_values = match &default_state {
+            Value::State(state) => state.values.clone(),
+            _ => return Err(format!("{} default state invalid", entry.name)),
+        };
+        let default_meta = vm
+            .block_state_meta(&block, &class_name, &default_state)
+            .map_err(|error| format!("{}.getMetaFromState(default): {error}", entry.name))?;
+        let default_state_id = i32::from(entry.id) + default_meta * 4096;
+        let expanded = vm
+            .expand_container_states(&container)
+            .map_err(|error| format!("{} state expansion: {error}", entry.name))?;
+        let property_order: Vec<(String, Vec<String>)> = expanded.first().map(|(_, order)| order.clone()).unwrap_or_default();
+        let mut properties_json = Map::new();
+        for (name, allowed) in &property_order {
+            properties_json.insert(name.clone(), Json::Array(allowed.iter().map(|value| Json::String(value.clone())).collect()));
+        }
+        let mut states_json = Vec::with_capacity(expanded.len());
+        for (values, _) in &expanded {
+            let state_value = Value::State(Rc::new(StateObj {
+                block: class_name.clone(),
+                values: values.clone(),
+                block_object: Some(block.clone()),
+            }));
+            let meta = vm
+                .block_state_meta(&block, &class_name, &state_value)
+                .map_err(|error| format!("{}.getMetaFromState({values:?}): {error}", entry.name))?;
+            let light_value = vm
+                .block_state_light_value(&block, &class_name, &state_value)
+                .map_err(|error| format!("{}.getLightValue({values:?}): {error}", entry.name))?;
+            let light_opacity = vm
+                .block_state_light_opacity(&block, &class_name, &state_value)
+                .map_err(|error| format!("{}.getLightOpacity({values:?}): {error}", entry.name))?;
+            let state_id = i32::from(entry.id) + meta * 4096;
+            let bounds = vm
+                .block_bounding_box(&block, &class_name, &state_value, false)
+                .map_err(|error| format!("{}.getBoundingBox({values:?}): {error}", entry.name))?;
+            let collision_box = vm
+                .block_bounding_box(&block, &class_name, &state_value, true)
+                .map_err(|error| format!("{}.getCollisionBoundingBox({values:?}): {error}", entry.name))?;
+            let bounds_json = Vm::aabb_to_json(&bounds)
+                .map_err(|error| format!("{}.bounds({values:?}): {error}", entry.name))?;
+            let collision_json = Vm::aabb_to_json(&collision_box)
+                .map_err(|error| format!("{}.collisionBox({values:?}): {error}", entry.name))?;
+            let mut state_properties = Map::new();
+            for (name, value) in values {
+                state_properties.insert(name.clone(), Json::String(value.clone()));
+            }
+            states_json.push(json!({
+                "meta": meta,
+                "stateId": state_id,
+                "default": *values == default_values,
+                "lightValue": light_value,
+                "lightOpacity": light_opacity,
+                "bounds": bounds_json,
+                "collisionBox": collision_json,
+                "properties": Json::Object(state_properties),
+            }));
+        }
+        let mut meta_states_json = Vec::with_capacity(16);
+        for meta in 0..16i32 {
+            let state = match vm.block_state_from_meta(&block, &class_name, meta) {
+                Ok(state) => state,
+                Err(error) => {
+                    meta_states_json.push(json!({
+                        "meta": meta,
+                        "error": format!("IllegalArgumentException: {error}"),
+                    }));
+                    continue;
+                }
+            };
+            let meta_of = vm
+                .block_state_meta(&block, &class_name, &state)
+                .map_err(|error| format!("{}.getMetaFromState(getStateFromMeta({meta})): {error}", entry.name))?;
+            meta_states_json.push(json!({
+                "meta": meta,
+                "metaOf": meta_of,
+                "stateId": i32::from(entry.id) + meta_of * 4096,
+            }));
+        }
+        let material = match Vm::field_of(&block, "x") {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => String::new(),
+        };
+        let sound = vm
+            .call_method(&class_name, Some(block.clone()), "v", "()Laty;", Vec::new(), 0)
+            .map_err(|error| format!("{}.getSoundType: {error}", entry.name))?;
+        let sound_type = match &sound {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => String::new(),
+        };
+        let translation = vm
+            .call_method(&class_name, Some(block.clone()), "a", "()Ljava/lang/String;", Vec::new(), 0)
+            .map_err(|error| format!("{}.getTranslationKey: {error}", entry.name))?
+            .as_string()
+            .unwrap_or_default();
+        total_states += states_json.len();
+        blocks_json.push(json!({
+            "id": entry.id,
+            "name": entry.name,
+            "class": class_name,
+            "hardness": Vm::field_f32(&block, "q"),
+            "resistance": Vm::field_f32(&block, "r"),
+            "lightValue": Vm::field_i32(&block, "o"),
+            "lightOpacity": Vm::field_i32(&block, "m"),
+            "material": material,
+            "soundType": sound_type,
+            "fullBlock": Vm::field_bool(&block, "l"),
+            "translucent": Vm::field_bool(&block, "n"),
+            "hasTileEntity": Vm::field_bool(&block, "u"),
+            "useNeighborBrightness": Vm::field_bool(&block, "p"),
+            "needsRandomTick": Vm::field_bool(&block, "t"),
+            "properties": Json::Object(properties_json),
+            "defaultMeta": default_meta,
+            "defaultStateId": default_state_id,
+            "stateCount": states_json.len(),
+            "translationKey": translation,
+            "states": states_json,
+            "metaStates": meta_states_json,
+        }));
+    }
+    Ok(json!({
+        "blocks": blocks_json.len(),
+        "totalStates": total_states,
+        "shapeStates": total_states,
+        "data": blocks_json,
+    }))
+}
+
+pub fn export_block_behaviour(jar: &Path, registry: &LegacyRegistry) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    let facings = vm.enum_values("fa", "()[Lfa;")?;
+    let mut blocks_json = Vec::with_capacity(registry.blocks.len());
+    let mut total_states = 0usize;
+    for entry in &registry.blocks {
+        let Some(block) = vm
+            .registered_blocks
+            .iter()
+            .find(|(id, name, _)| *id == entry.id && name == &entry.name)
+            .map(|(_, _, block)| block.clone())
+        else {
+            return Err(format!("block {} ({}) missing from registration", entry.name, entry.id));
+        };
+        let class_name = match &block {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => return Err(format!("block {} is not an object", entry.name)),
+        };
+        let container = vm
+            .block_container_for(&block, &class_name)
+            .map_err(|error| format!("{}.createBlockState: {error}", entry.name))?;
+        let expanded = vm
+            .expand_container_states(&container)
+            .map_err(|error| format!("{} state expansion: {error}", entry.name))?;
+        let render_layer = vm
+            .call_method(&class_name, Some(block.clone()), "f", "()Lamm;", Vec::new(), 0)
+            .map_err(|error| format!("{}.getRenderLayer: {error}", entry.name))
+            .and_then(|value| vm.value_enum_name(&value))
+            .map_err(|error| format!("{}.getRenderLayer enum: {error}", entry.name))?;
+        let mut states_json = Vec::with_capacity(expanded.len());
+        for (values, _) in &expanded {
+            let state = StateObj {
+                block: class_name.clone(),
+                values: values.clone(),
+                block_object: Some(block.clone()),
+            };
+            let meta = vm
+                .block_state_meta(&block, &class_name, &Value::State(Rc::new(state.clone())))
+                .map_err(|error| format!("{}.getMetaFromState({values:?}): {error}", entry.name))?;
+            let state_id = i32::from(entry.id) + meta * 4096;
+            let state_bool = |vm: &mut Vm, name: &str, descriptor: &str| -> Result<bool, String> {
+                vm.call_state(&state, name, descriptor, Vec::new())?
+                    .as_bool()
+                    .ok_or_else(|| format!("{}.{name}{descriptor} did not return bool", entry.name))
+            };
+            let is_full_block = state_bool(&mut vm, "b", "()Z")?;
+            let is_full_cube = state_bool(&mut vm, "g", "()Z")?;
+            let is_opaque_cube = state_bool(&mut vm, "p", "()Z")?;
+            let is_translucent = state_bool(&mut vm, "e", "()Z")?;
+            let can_provide_power = state_bool(&mut vm, "m", "()Z")?;
+            let has_comparator = state_bool(&mut vm, "n", "()Z")?;
+            let is_block_normal_cube = state_bool(&mut vm, "k", "()Z")?;
+            let is_normal_cube = state_bool(&mut vm, "l", "()Z")?;
+            let causes_suffocation = state_bool(&mut vm, "r", "()Z")?;
+            let light_opacity = vm
+                .call_state(&state, "c", "()I", Vec::new())?
+                .as_int()
+                .ok_or_else(|| format!("{}.getLightOpacity did not return int", entry.name))?;
+            let light_value = vm
+                .call_state(&state, "d", "()I", Vec::new())?
+                .as_int()
+                .ok_or_else(|| format!("{}.getLightValue did not return int", entry.name))?;
+            let ambient = vm
+                .call_state(&state, "j", "()F", Vec::new())?;
+            let ambient_occlusion_light_value = match ambient {
+                Value::Float(number) => number as f64,
+                Value::Double(number) => number,
+                Value::Int(number) => number as f64,
+                other => return Err(format!("{}.getAmbientOcclusionLightValue returned {other:?}", entry.name)),
+            };
+            let render_type_value = vm.call_state(&state, "i", "()Latj;", Vec::new())?;
+            let render_type = vm
+                .value_enum_name(&render_type_value)
+                .map_err(|error| format!("{}.getRenderType enum: {error}", entry.name))?;
+            let push_reaction_value = vm.call_state(&state, "o", "()Lbdc;", Vec::new())?;
+            let push_reaction = vm
+                .value_enum_name(&push_reaction_value)
+                .map_err(|error| format!("{}.getPushReaction enum: {error}", entry.name))?;
+            let offset = Vm::vec3d_json(
+                &vm.call_state(
+                    &state,
+                    "f",
+                    "(Lamy;Let;)Lbhe;",
+                    vec![dummy_block_world(), dummy_block_pos()],
+                )
+                .map_err(|error| format!("{}.getOffset({values:?}): {error}", entry.name))?,
+            )?;
+            let mut face_shapes = Map::new();
+            for (facing_name, facing_value) in &facings {
+                let shape = vm
+                    .call_method(
+                        &class_name,
+                        Some(block.clone()),
+                        "a",
+                        "(Lamy;Lawt;Let;Lfa;)Lawr;",
+                        vec![
+                            dummy_block_world(),
+                            Value::State(Rc::new(state.clone())),
+                            dummy_block_pos(),
+                            facing_value.clone(),
+                        ],
+                        0,
+                    )
+                    .map_err(|error| format!("{}.getBlockFaceShape({facing_name}): {error}", entry.name))?;
+                face_shapes.insert(
+                    facing_name.to_lowercase(),
+                    Json::String(
+                        vm.value_enum_name(&shape)
+                            .map_err(|error| format!("{}.getBlockFaceShape enum: {error}", entry.name))?,
+                    ),
+                );
+            }
+            states_json.push(json!({
+                "meta": meta,
+                "stateId": state_id,
+                "isFullBlock": is_full_block,
+                "isFullCube": is_full_cube,
+                "isOpaqueCube": is_opaque_cube,
+                "isTranslucent": is_translucent,
+                "canProvidePower": can_provide_power,
+                "hasComparatorInputOverride": has_comparator,
+                "isBlockNormalCube": is_block_normal_cube,
+                "isNormalCube": is_normal_cube,
+                "causesSuffocation": causes_suffocation,
+                "lightOpacity": light_opacity,
+                "lightValue": light_value,
+                "ambientOcclusionLightValue": ambient_occlusion_light_value,
+                "renderType": render_type,
+                "pushReaction": push_reaction,
+                "offset": offset,
+                "faceShapes": Json::Object(face_shapes),
+            }));
+        }
+        total_states += states_json.len();
+        blocks_json.push(json!({
+            "id": entry.id,
+            "name": entry.name,
+            "class": class_name,
+            "renderLayer": render_layer,
+            "stateCount": states_json.len(),
+            "states": states_json,
+        }));
+    }
+    Ok(json!({
+        "blocks": blocks_json.len(),
+        "totalStates": total_states,
+        "data": blocks_json,
+    }))
+}
+
+pub fn export_tool_rules(jar: &Path, registry: &LegacyRegistry) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+
+    let mut tools: Vec<(i32, String, String, Value, Json)> = Vec::new();
+    for (id, name, value) in vm.captured_items.clone() {
+        let class_name = match &value {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => continue,
+        };
+        let is_tool = vm.class_is_a(&class_name, "ahq")?
+            || class_name == "ajy"
+            || class_name == "ajl";
+        if !is_tool {
+            continue;
+        }
+        let mut material_json = Json::Null;
+        let mut material_value = None;
+        if let Value::Object(object) = &value {
+            for field in object.borrow().fields.values() {
+                if let Value::Object(candidate) = field {
+                    if candidate.borrow().class == "ain$a" {
+                        material_value = Some(field.clone());
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(material) = material_value {
+            let material_class = "ain$a";
+            let read_int = |vm: &mut Vm, method: &str| -> Result<i32, String> {
+                vm.call_method(material_class, Some(material.clone()), method, "()I", Vec::new(), 0)?
+                    .as_int()
+                    .ok_or_else(|| format!("{name}: tool material {method}()I did not return int"))
+            };
+            let read_float = |vm: &mut Vm, method: &str| -> Result<f64, String> {
+                match vm.call_method(material_class, Some(material.clone()), method, "()F", Vec::new(), 0)? {
+                    Value::Float(number) => Ok(number as f64),
+                    Value::Double(number) => Ok(number),
+                    other => Err(format!("{name}: tool material {method}()F returned {other:?}")),
+                }
+            };
+            let material_name = vm.value_enum_name(&material)?;
+            let max_uses = read_int(&mut vm, "a")?;
+            let efficiency = read_float(&mut vm, "b")?;
+            let attack_damage = read_float(&mut vm, "c")?;
+            let harvest_level = read_int(&mut vm, "d")?;
+            let enchantability = read_int(&mut vm, "e")?;
+            material_json = json!({
+                "name": material_name,
+                "maxUses": max_uses,
+                "efficiency": efficiency,
+                "attackDamage": attack_damage,
+                "harvestLevel": harvest_level,
+                "enchantability": enchantability,
+            });
+        }
+        tools.push((
+            id as i32,
+            name.clone(),
+            class_name.clone(),
+            value,
+            json!({
+                "id": id as i32,
+                "name": name,
+                "class": class_name,
+                "material": material_json,
+            }),
+        ));
+    }
+    tools.sort_by_key(|(id, name, _, _, _)| (*id, name.clone()));
+    let tools_json: Vec<Json> = tools.iter().map(|(_, _, _, _, meta)| meta.clone()).collect();
+
+    let mut blocks_json = Vec::with_capacity(registry.blocks.len());
+    for entry in &registry.blocks {
+        let Some(block) = vm
+            .registered_blocks
+            .iter()
+            .find(|(id, name, _)| *id == entry.id && name == &entry.name)
+            .map(|(_, _, block)| block.clone())
+        else {
+            return Err(format!("block {} ({}) missing from registration", entry.name, entry.id));
+        };
+        let class_name = match &block {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => return Err(format!("block {} is not an object", entry.name)),
+        };
+        let default_state = Vm::default_state_of(&block)?;
+        let mut rules = Map::new();
+        for (_, tool_name, tool_class, tool_value, _) in &tools {
+            let harvest = vm
+                .call_method(
+                    tool_class,
+                    Some(tool_value.clone()),
+                    "a",
+                    "(Lawt;)Z",
+                    vec![default_state.clone()],
+                    0,
+                )
+                .map_err(|error| format!("{}.{tool_name}.canHarvestBlock: {error}", entry.name))?
+                .as_bool()
+                .ok_or_else(|| format!("{}.{tool_name}.canHarvestBlock did not return bool", entry.name))?;
+            let speed = vm
+                .call_method(
+                    tool_class,
+                    Some(tool_value.clone()),
+                    "a",
+                    "(Laip;Lawt;)F",
+                    vec![Value::Null, default_state.clone()],
+                    0,
+                )
+                .map_err(|error| format!("{}.{tool_name}.getDestroySpeed: {error}", entry.name))?;
+            let speed = match speed {
+                Value::Float(number) => number as f64,
+                Value::Double(number) => number,
+                Value::Int(number) => number as f64,
+                other => return Err(format!("{}.{tool_name}.getDestroySpeed returned {other:?}", entry.name)),
+            };
+            rules.insert(tool_name.clone(), json!({"harvest": harvest, "speed": speed}));
+        }
+        blocks_json.push(json!({
+            "id": entry.id as i32,
+            "name": entry.name,
+            "class": class_name,
+            "tools": Json::Object(rules),
+        }));
+    }
+    Ok(json!({
+        "blocks": blocks_json.len(),
+        "tools": tools_json.len(),
+        "rules": blocks_json.len() * tools_json.len(),
+        "toolData": tools_json,
+        "data": blocks_json,
+    }))
+}
+
+fn replace_simple_pattern(text: &str, pattern: &str, replacement: &str) -> String {
+    if let Some(body) = pattern.strip_prefix("[^").and_then(|value| value.strip_suffix(']')) {
+        let mut ranges: Vec<(char, char)> = Vec::new();
+        let mut chars = body.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if chars.peek() == Some(&'-') {
+                chars.next();
+                if let Some(end) = chars.next() {
+                    ranges.push((ch, end));
+                    continue;
+                }
+            }
+            ranges.push((ch, ch));
+        }
+        let mut output = String::new();
+        for current in text.chars() {
+            let keeps = ranges
+                .iter()
+                .any(|(start, end)| current >= *start && current <= *end);
+            if keeps {
+                output.push(current);
+            } else {
+                output.push_str(replacement);
+            }
+        }
+        return output;
+    }
+    text.replace(pattern, replacement)
+}
+
+pub fn export_item_properties(jar: &Path, registry: &LegacyRegistry) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    if vm.captured_items.len() != registry.items.len() {
+        return Err(format!(
+            "item registration count mismatch: runtime {} vs registry {}",
+            vm.captured_items.len(),
+            registry.items.len()
+        ));
+    }
+    let mut items_json = Vec::with_capacity(registry.items.len());
+    let mut sorted_items = registry.items.clone();
+    sorted_items.sort_by_key(|entry| (entry.id, entry.name.clone()));
+    for entry in &sorted_items {
+        let Some((_, _, item)) = vm
+            .captured_items
+            .iter()
+            .find(|(id, name, _)| *id == entry.id && name == &entry.name)
+            .cloned()
+        else {
+            return Err(format!("item {} ({}) missing from runtime registration", entry.name, entry.id));
+        };
+        let class_name = match &item {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => return Err(format!("item {} is not an object", entry.name)),
+        };
+        let max_stack_size = vm.item_getter_i32(&item, &class_name, "j", "k")
+            .map_err(|error| format!("{}: {error}", entry.name))?;
+        let max_damage = vm.item_getter_i32(&item, &class_name, "l", "o")
+            .map_err(|error| format!("{}: {error}", entry.name))?;
+        let has_subtypes = vm.item_getter_bool(&item, &class_name, "k", "m")
+            .map_err(|error| format!("{}: {error}", entry.name))?;
+        let damageable = vm.item_method_bool(&item, &class_name, "m")
+            .map_err(|error| format!("{}: {error}", entry.name))?;
+        let unlocalized_name = vm.item_getter_string(&item, &class_name, "a")
+            .map_err(|error| format!("{}: {error}", entry.name))?;
+        let creative_tab = vm.item_creative_tab(&item, &class_name)
+            .map_err(|error| format!("{}: {error}", entry.name))?;
+        let mut obj = Map::new();
+        obj.insert("id".to_string(), Json::Number(serde_json::Number::from(entry.id)));
+        obj.insert("name".to_string(), Json::String(entry.name.clone()));
+        obj.insert("class".to_string(), Json::String(class_name));
+        obj.insert("maxStackSize".to_string(), Json::Number(serde_json::Number::from(max_stack_size)));
+        obj.insert("maxDamage".to_string(), Json::Number(serde_json::Number::from(max_damage)));
+        obj.insert("hasSubtypes".to_string(), Json::Bool(has_subtypes));
+        obj.insert("damageable".to_string(), Json::Bool(damageable));
+        obj.insert("unlocalizedName".to_string(), Json::String(unlocalized_name));
+        obj.insert(
+            "creativeTab".to_string(),
+            creative_tab.map(Json::String).unwrap_or(Json::Null),
+        );
+        items_json.push(Json::Object(obj));
+    }
+    Ok(json!({
+        "items": items_json.len(),
+        "data": items_json,
+    }))
+}
+
+pub fn export_entity_registry(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    let class = vm.classes.load("vi")?;
+    let method = class
+        .methods
+        .iter()
+        .find(|method| method.name == "c" && method.descriptor == "()V")
+        .cloned()
+        .ok_or_else(|| "EntityList.registerEntities (vi.c()V) not found".to_string())?;
+    vm.exec_method(class, &method, None, Vec::new(), 0)?;
+    let mut entities = vm.captured_entities.clone();
+    entities.sort_by_key(|(id, name, _, _)| (*id, name.clone()));
+    let mut eggs = vm.captured_spawn_eggs.clone();
+    eggs.sort_by(|left, right| left.0.cmp(&right.0));
+    let entity_json: Vec<Json> = entities
+        .iter()
+        .map(|(id, name, class_name, mcp_name)| {
+            json!({
+                "id": id,
+                "name": name,
+                "class": class_name,
+                "mcpName": mcp_name,
+            })
+        })
+        .collect();
+    let egg_json: Vec<Json> = eggs
+        .iter()
+        .map(|(name, primary, secondary)| {
+            json!({
+                "entity": name,
+                "primaryColor": primary,
+                "secondaryColor": secondary,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "entities": entity_json.len(),
+        "spawnEggs": egg_json.len(),
+        "data": entity_json,
+        "spawnEggData": egg_json,
+    }))
+}
+
+fn find_named_object(value: &Value, list: &[(u16, String, Value)], label: &str) -> Option<String> {
+    let Value::Object(target) = value else { return None; };
+    list.iter()
+        .find(|(_, _, candidate)| matches!(candidate, Value::Object(object) if Rc::ptr_eq(object, target)))
+        .map(|(_, name, _)| name.clone())
+        .or_else(|| Some(format!("<{label}:{}>", target.borrow().class)))
+}
+
+fn call_f32(vm: &mut Vm, class_name: &str, receiver: Value, name: &str, descriptor: &str, args: Vec<Value>) -> Result<f64, String> {
+    match vm.call_method(class_name, Some(receiver), name, descriptor, args, 0)? {
+        Value::Float(number) => Ok(number as f64),
+        Value::Double(number) => Ok(number),
+        Value::Int(number) => Ok(number as f64),
+        other => Err(format!("{class_name}.{name} returned {other:?}")),
+    }
+}
+
+fn call_i32(vm: &mut Vm, class_name: &str, receiver: Value, name: &str, descriptor: &str, args: Vec<Value>) -> Result<i32, String> {
+    vm.call_method(class_name, Some(receiver), name, descriptor, args, 0)?
+        .as_int()
+        .ok_or_else(|| format!("{class_name}.{name} did not return int"))
+}
+
+fn call_bool(vm: &mut Vm, class_name: &str, receiver: Value, name: &str, descriptor: &str, args: Vec<Value>) -> Result<bool, String> {
+    vm.call_method(class_name, Some(receiver), name, descriptor, args, 0)?
+        .as_bool()
+        .ok_or_else(|| format!("{class_name}.{name} did not return bool"))
+}
+
+fn record_sound_key(value: &Value) -> Option<String> {
+    let Value::Object(object) = value else { return None; };
+    let borrowed = object.borrow();
+    for key in ["field", "value", "a", "qe.a"] {
+        if let Some(Value::Str(text)) = borrowed.fields.get(key) {
+            return Some(text.clone());
+        }
+    }
+    if let Some(Value::Object(location)) = borrowed.fields.get("qe.a") {
+        for key in ["path", "value", "a", "b"] {
+            if let Some(Value::Str(text)) = location.borrow().fields.get(key) {
+                return Some(text.clone());
+            }
+        }
+    }
+    None
+}
+
+pub fn export_item_semantics(jar: &Path, registry: &LegacyRegistry) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+
+    let mut fish_types_json = Vec::new();
+    if vm.classes.load("aig$a").is_ok() {
+        let fish_constants = vm.enum_constants("aig$a")?;
+        for (_field_name, fish) in fish_constants {
+            let class_name = "aig$a";
+            let metadata = call_i32(&mut vm, class_name, fish.clone(), "a", "()I", Vec::new())?;
+            let translation_key = vm
+                .call_method(class_name, Some(fish.clone()), "b", "()Ljava/lang/String;", Vec::new(), 0)?
+                .as_string()
+                .unwrap_or_default();
+            let uncooked_heal = call_i32(&mut vm, class_name, fish.clone(), "c", "()I", Vec::new())?;
+            let uncooked_saturation = call_f32(&mut vm, class_name, fish.clone(), "d", "()F", Vec::new())?;
+            let cooked_heal = call_i32(&mut vm, class_name, fish.clone(), "e", "()I", Vec::new())?;
+            let cooked_saturation = call_f32(&mut vm, class_name, fish.clone(), "f", "()F", Vec::new())?;
+            let can_cook = call_bool(&mut vm, class_name, fish.clone(), "g", "()Z", Vec::new())?;
+            let enum_name = vm.value_enum_name(&fish)?;
+            fish_types_json.push(json!({
+                "field": enum_name,
+                "metadata": metadata,
+                "translationKey": translation_key,
+                "uncookedHeal": uncooked_heal,
+                "uncookedSaturation": uncooked_saturation,
+                "cookedHeal": cooked_heal,
+                "cookedSaturation": cooked_saturation,
+                "canCook": can_cook,
+            }));
+        }
+        fish_types_json.sort_by_key(|row| row["metadata"].as_i64().unwrap_or(0));
+    }
+
+    let mut sorted_items = registry.items.clone();
+    sorted_items.sort_by_key(|entry| (entry.id, entry.name.clone()));
+    let mut items_json = Vec::with_capacity(sorted_items.len());
+    for entry in &sorted_items {
+        let Some((_, _, item)) = vm
+            .captured_items
+            .iter()
+            .find(|(id, name, _)| *id == entry.id && name == &entry.name)
+            .cloned()
+        else {
+            return Err(format!("item {} ({}) missing from runtime registration", entry.name, entry.id));
+        };
+        let class_name = match &item {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => return Err(format!("item {} is not an object", entry.name)),
+        };
+        let mut obj = Map::new();
+        obj.insert("id".to_string(), Json::Number(serde_json::Number::from(entry.id)));
+        obj.insert("name".to_string(), Json::String(entry.name.clone()));
+        obj.insert("class".to_string(), Json::String(class_name.clone()));
+
+        let block_name = if vm.class_is_a(&class_name, "ahb")? {
+            let block = vm.call_method(&class_name, Some(item.clone()), "d", "()Laow;", Vec::new(), 0)
+                .map_err(|error| format!("{}.getBlock: {error}", entry.name))?;
+            find_named_object(&block, &vm.registered_blocks, "block")
+        } else {
+            None
+        };
+        obj.insert("block".to_string(), block_name.map(Json::String).unwrap_or(Json::Null));
+
+        let enchantability = call_i32(&mut vm, &class_name, item.clone(), "c", "()I", Vec::new())
+            .map_err(|error| format!("{}.getItemEnchantability: {error}", entry.name))?;
+        obj.insert("enchantability".to_string(), Json::Number(serde_json::Number::from(enchantability)));
+        let is_map = call_bool(&mut vm, &class_name, item.clone(), "f", "()Z", Vec::new())
+            .map_err(|error| format!("{}.isMap: {error}", entry.name))?;
+        obj.insert("isMap".to_string(), Json::Bool(is_map));
+        let is_full_3d = call_bool(&mut vm, &class_name, item.clone(), "D_", "()Z", Vec::new())
+            .map_err(|error| format!("{}.isFull3D: {error}", entry.name))?;
+        obj.insert("isFull3D".to_string(), Json::Bool(is_full_3d));
+        let rotate = call_bool(&mut vm, &class_name, item.clone(), "F_", "()Z", Vec::new())
+            .map_err(|error| format!("{}.shouldRotateAroundWhenRendering: {error}", entry.name))?;
+        obj.insert("shouldRotateAroundWhenRendering".to_string(), Json::Bool(rotate));
+
+        let has_container = call_bool(&mut vm, &class_name, item.clone(), "r", "()Z", Vec::new())
+            .map_err(|error| format!("{}.hasContainerItem: {error}", entry.name))?;
+        let container_item = if has_container {
+            let container = vm.call_method(&class_name, Some(item.clone()), "q", "()Lain;", Vec::new(), 0)
+                .map_err(|error| format!("{}.getContainerItem: {error}", entry.name))?;
+            find_named_object(&container, &vm.captured_items, "item")
+        } else {
+            None
+        };
+        obj.insert("hasContainerItem".to_string(), Json::Bool(has_container));
+        obj.insert("containerItem".to_string(), container_item.map(Json::String).unwrap_or(Json::Null));
+
+        let food = if vm.class_is_a(&class_name, "aij")? {
+            let mut food_obj = Map::new();
+            if class_name == "aig" {
+                let cooked = Vm::declared_field(&item, "aig", "b")
+                    .ok()
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false);
+                food_obj.insert("kind".to_string(), Json::String("fish".to_string()));
+                food_obj.insert("cooked".to_string(), Json::Bool(cooked));
+            } else {
+                let heal = call_i32(&mut vm, &class_name, item.clone(), "h", "(Laip;)I", vec![Value::Null])
+                    .map_err(|error| format!("{}.getHealAmount: {error}", entry.name))?;
+                let saturation = call_f32(&mut vm, &class_name, item.clone(), "i", "(Laip;)F", vec![Value::Null])
+                    .map_err(|error| format!("{}.getSaturationModifier: {error}", entry.name))?;
+                let wolf_food = call_bool(&mut vm, &class_name, item.clone(), "g", "()Z", Vec::new())
+                    .map_err(|error| format!("{}.isWolfsFavoriteMeat: {error}", entry.name))?;
+                let always_edible = Vm::declared_field(&item, "aij", "e")
+                    .ok()
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false);
+                food_obj.insert("kind".to_string(), Json::String("food".to_string()));
+                food_obj.insert("heal".to_string(), Json::Number(serde_json::Number::from(heal)));
+                food_obj.insert("saturation".to_string(), serde_json::Number::from_f64(saturation).map(Json::Number).unwrap_or(Json::Null));
+                food_obj.insert("wolfFood".to_string(), Json::Bool(wolf_food));
+                food_obj.insert("alwaysEdible".to_string(), Json::Bool(always_edible));
+            }
+            Json::Object(food_obj)
+        } else {
+            Json::Null
+        };
+        obj.insert("food".to_string(), food);
+
+        let armor = if vm.class_is_a(&class_name, "agv")? {
+            let material = vm.call_method(&class_name, Some(item.clone()), "d", "()Lagv$a;", Vec::new(), 0)
+                .map_err(|error| format!("{}.getArmorMaterial: {error}", entry.name))?;
+            let material_class = match &material {
+                Value::Object(object) => object.borrow().class.clone(),
+                _ => "agv$a".to_string(),
+            };
+            let material_name = vm.value_enum_name(&material)?;
+            let slot = vm.call_method(&class_name, Some(item.clone()), "E_", "()Lvl;", Vec::new(), 0)
+                .map_err(|error| format!("{}.getEquipmentSlot: {error}", entry.name))?;
+            let slot_name = vm.value_enum_name(&slot)?;
+            let damage_reduction = call_i32(&mut vm, &material_class, material.clone(), "b", "(Lvl;)I", vec![slot.clone()])
+                .map_err(|error| format!("{}.armor.damageReduction: {error}", entry.name))?;
+            let durability_factor = call_i32(&mut vm, &material_class, material.clone(), "a", "(Lvl;)I", vec![slot.clone()])
+                .map_err(|error| format!("{}.armor.durabilityFactor: {error}", entry.name))?;
+            let armor_enchantability = call_i32(&mut vm, &material_class, material.clone(), "a", "()I", Vec::new())
+                .map_err(|error| format!("{}.armor.enchantability: {error}", entry.name))?;
+            let toughness = call_f32(&mut vm, &material_class, material.clone(), "e", "()F", Vec::new())
+                .map_err(|error| format!("{}.armor.toughness: {error}", entry.name))?;
+            let material_display = vm
+                .call_method(&material_class, Some(material.clone()), "d", "()Ljava/lang/String;", Vec::new(), 0)
+                .ok()
+                .and_then(|value| value.as_string());
+            let repair = vm.call_method(&material_class, Some(material.clone()), "c", "()Lain;", Vec::new(), 0)
+                .map_err(|error| format!("{}.armor.repairItem: {error}", entry.name))?;
+            let repair_name = find_named_object(&repair, &vm.captured_items, "item");
+            json!({
+                "material": material_name,
+                "materialName": material_display,
+                "slot": slot_name,
+                "damageReduction": damage_reduction,
+                "durabilityFactor": durability_factor,
+                "enchantability": armor_enchantability,
+                "toughness": toughness,
+                "repairItem": repair_name,
+            })
+        } else {
+            Json::Null
+        };
+        obj.insert("armor".to_string(), armor);
+
+        let sword = if class_name == "ajy" {
+            let attack_damage = call_f32(&mut vm, &class_name, item.clone(), "g", "()F", Vec::new())
+                .map_err(|error| format!("{}.sword.attackDamage: {error}", entry.name))?;
+            let tool_material = vm
+                .call_method(&class_name, Some(item.clone()), "h", "()Ljava/lang/String;", Vec::new(), 0)
+                .ok()
+                .and_then(|value| value.as_string());
+            json!({"attackDamage": attack_damage, "toolMaterial": tool_material})
+        } else {
+            Json::Null
+        };
+        obj.insert("sword".to_string(), sword);
+
+        let record = if vm.class_is_a(&class_name, "ajf")? {
+            let sound = vm.call_method(&class_name, Some(item.clone()), "h", "()Lqe;", Vec::new(), 0)
+                .map_err(|error| format!("{}.getSound: {error}", entry.name))?;
+            let record_name = Vm::declared_field(&item, "ajf", "c")
+                .ok()
+                .and_then(|value| value.as_string());
+            json!({"sound": record_sound_key(&sound), "recordName": record_name})
+        } else {
+            Json::Null
+        };
+        obj.insert("record".to_string(), record);
+
+        items_json.push(Json::Object(obj));
+    }
+    Ok(json!({
+        "items": items_json.len(),
+        "fishTypes": fish_types_json.len(),
+        "fishTypeData": fish_types_json,
+        "data": items_json,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn property_schema_matches_local_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else {
+            return;
+        };
+        let jar = Path::new(&jar_path);
+        let registry = crate::registry::export_1_12_2(jar).expect("registry");
+        let schema = export_property_schema(jar, &registry).expect("properties");
+        assert_eq!(schema.blocks.len(), 254);
+        let oracle_path = match std::env::var("MC_1122_ORACLE") {
+            Ok(path) => path,
+            Err(_) => return,
+        };
+        let oracle_bytes = std::fs::read(&oracle_path).expect("oracle");
+        let oracle: Json = serde_json::from_slice(&oracle_bytes).expect("oracle json");
+        let oracle_blocks = oracle["data"].as_array().expect("blocks");
+        let mut mismatches = Vec::new();
+        for expected in oracle_blocks {
+            let name = expected["name"].as_str().unwrap_or_default();
+            let Some(actual) = schema.blocks.iter().find(|block| block.name == name) else {
+                mismatches.push(format!("{name}: missing"));
+                continue;
+            };
+            let expected_props = expected["properties"].as_object().expect("oracle props");
+            if expected_props.len() != actual.properties.len() {
+                mismatches.push(format!(
+                    "{name}: prop count {} != {}; actual={:?}",
+                    actual.properties.len(),
+                    expected_props.len(),
+                    actual.properties.keys().collect::<Vec<_>>()
+                ));
+                continue;
+            }
+            for (prop_name, allowed_json) in expected_props {
+                let expected_allowed: Vec<String> = allowed_json
+                    .as_array()
+                    .expect("allowed array")
+                    .iter()
+                    .map(|value| value.as_str().expect("allowed string").to_string())
+                    .collect();
+                match actual.properties.get(prop_name) {
+                    Some(actual_allowed) if *actual_allowed == expected_allowed => {}
+                    Some(actual_allowed) => mismatches.push(format!(
+                        "{name}.{prop_name}: allowed {actual_allowed:?} != {expected_allowed:?}"
+                    )),
+                    None => mismatches.push(format!("{name}: missing property {prop_name}")),
+                }
+            }
+        }
+        if !mismatches.is_empty() {
+            panic!(
+                "{} mismatches (first 30):\n{}",
+                mismatches.len(),
+                mismatches.iter().take(30).cloned().collect::<Vec<_>>().join("\n")
+            );
+        }
+    }
+    #[test]
+    fn block_registration_runs_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else {
+            return;
+        };
+        let jar = Path::new(&jar_path);
+        let registry = crate::registry::export_1_12_2(jar).expect("registry");
+        let mut classes = Classes::open(jar).expect("classes");
+        let specs = parse_property_specs(&mut classes).expect("specs");
+        let mut vm = Vm::new(classes, &specs);
+        vm.resolve_properties(&specs).expect("props");
+        vm.run_register_blocks().expect("register blocks");
+        println!("registered {} blocks", vm.registered_blocks.len());
+        let (_, _, block) = vm.registered_blocks.iter().find(|(_, name, _)| name == "stone").expect("stone");
+        if let Value::Object(object) = block {
+            let borrowed = object.borrow();
+            println!("stone class {} fields hardness={:?} resistance={:?} light={:?} opacity={:?} material={:?} full={:?} translucent={:?}",
+                borrowed.class,
+                borrowed.fields.get("q"), borrowed.fields.get("r"), borrowed.fields.get("o"), borrowed.fields.get("m"),
+                borrowed.fields.get("x"), borrowed.fields.get("l"), borrowed.fields.get("n"));
+        }
+        assert_eq!(vm.registered_blocks.len(), registry.blocks.len());
+    }
+
+    #[test]
+    fn block_static_fields_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE") else { return; };
+        let jar = Path::new(&jar_path);
+        let mut classes = Classes::open(jar).expect("classes");
+        let specs = parse_property_specs(&mut classes).expect("specs");
+        let mut vm = Vm::new(classes, &specs);
+        vm.resolve_properties(&specs).expect("props");
+        vm.run_register_blocks().expect("register blocks");
+        let oracle_bytes = std::fs::read(&oracle_path).expect("oracle");
+        let oracle: Json = serde_json::from_slice(&oracle_bytes).expect("oracle json");
+        let oracle_blocks = oracle["data"].as_array().expect("blocks");
+        let mut mismatches = Vec::new();
+        for expected in oracle_blocks {
+            let name = expected["name"].as_str().unwrap_or_default();
+            let Some(block) = vm.registered_blocks.iter().find(|(_, n, _)| n == name).map(|(_, _, block)| block.clone()) else {
+                mismatches.push(format!("{name}: missing"));
+                continue;
+            };
+            let class = match &block { Value::Object(o) => o.borrow().class.clone(), _ => String::new() };
+            let expected_class = expected["class"].as_str().unwrap_or_default();
+            if class != expected_class { mismatches.push(format!("{name}.class {class} != {expected_class}")); }
+            let hardness = Vm::field_f32(&block, "q") as f64;
+            let exp_h = expected["hardness"].as_f64().unwrap_or(0.0);
+            if (hardness - exp_h).abs() > 1e-5 { mismatches.push(format!("{name}.hardness {hardness} != {exp_h}")); }
+            let resistance = Vm::field_f32(&block, "r") as f64;
+            let exp_r = expected["resistance"].as_f64().unwrap_or(0.0);
+            if (resistance - exp_r).abs() > 1e-5 { mismatches.push(format!("{name}.resistance {resistance} != {exp_r}")); }
+            let light = Vm::field_i32(&block, "o");
+            let exp_light = expected["lightValue"].as_i64().unwrap_or(0) as i32;
+            if light != exp_light { mismatches.push(format!("{name}.lightValue {light} != {exp_light}")); }
+            let opacity = Vm::field_i32(&block, "m");
+            let exp_op = expected["lightOpacity"].as_i64().unwrap_or(0) as i32;
+            if opacity != exp_op { mismatches.push(format!("{name}.lightOpacity {opacity} != {exp_op}")); }
+            let material = match Vm::field_of(&block, "x") { Value::Object(o) => o.borrow().class.clone(), _ => "?".into() };
+            let exp_mat = expected["material"].as_str().unwrap_or_default();
+            if material != exp_mat { mismatches.push(format!("{name}.material {material} != {exp_mat}")); }
+            let full = Vm::field_bool(&block, "l");
+            let exp_full = expected["fullBlock"].as_bool().unwrap_or(false);
+            if full != exp_full { mismatches.push(format!("{name}.fullBlock {full} != {exp_full}")); }
+            let trans = Vm::field_bool(&block, "n");
+            let exp_trans = expected["translucent"].as_bool().unwrap_or(false);
+            if trans != exp_trans { mismatches.push(format!("{name}.translucent {trans} != {exp_trans}")); }
+            let tile = Vm::field_bool(&block, "u");
+            let exp_tile = expected["hasTileEntity"].as_bool().unwrap_or(false);
+            if tile != exp_tile { mismatches.push(format!("{name}.hasTileEntity {tile} != {exp_tile}")); }
+            let tick = Vm::field_bool(&block, "t");
+            let exp_tick = expected["needsRandomTick"].as_bool().unwrap_or(false);
+            if tick != exp_tick { mismatches.push(format!("{name}.needsRandomTick {tick} != {exp_tick}")); }
+            let neighbor = Vm::field_bool(&block, "p");
+            let exp_neighbor = expected["useNeighborBrightness"].as_bool().unwrap_or(false);
+            if neighbor != exp_neighbor { mismatches.push(format!("{name}.useNeighborBrightness {neighbor} != {exp_neighbor}")); }
+            let sound = vm.call_method(&class, Some(block.clone()), "v", "()Laty;", Vec::new(), 0).expect("sound");
+            let sound_class = match &sound { Value::Object(o) => o.borrow().class.clone(), other => format!("{other:?}") };
+            let exp_sound = expected["soundType"].as_str().unwrap_or_default();
+            if sound_class != exp_sound { mismatches.push(format!("{name}.soundType {sound_class} != {exp_sound}")); }
+            let key = vm.call_method(&class, Some(block.clone()), "a", "()Ljava/lang/String;", Vec::new(), 0).expect("key");
+            let key_text = key.as_string().unwrap_or_default();
+            let exp_key = expected["translationKey"].as_str().unwrap_or_default();
+            if key_text != exp_key { mismatches.push(format!("{name}.translationKey {key_text:?} != {exp_key:?}")); }
+        }
+        if !mismatches.is_empty() {
+            panic!("{} static field mismatches (first 40):\n{}", mismatches.len(), mismatches.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+        }
+    }
+
+    #[test]
+    fn entity_registry_export_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let jar = Path::new(&jar_path);
+        let produced = export_entity_registry(jar).expect("entity registry");
+        assert_eq!(produced["entities"], 83);
+        assert_eq!(produced["spawnEggs"], 43);
+    }
+
+    #[test]
+    fn entity_registry_matches_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_ENTITIES") else { return; };
+        let jar = Path::new(&jar_path);
+        let produced = export_entity_registry(jar).expect("entity registry");
+        let oracle: Json = serde_json::from_str(&std::fs::read_to_string(&oracle_path).expect("read entities oracle")).expect("parse entities oracle");
+        assert_eq!(produced["entities"], oracle["entities"]);
+        assert_eq!(produced["spawnEggs"], oracle["spawnEggs"]);
+        let produced_entities = produced["data"].as_array().expect("produced entities");
+        let oracle_entities = oracle["data"].as_array().expect("oracle entities");
+        assert_eq!(produced_entities.len(), oracle_entities.len());
+        let mut mismatches = Vec::new();
+        for (left, right) in produced_entities.iter().zip(oracle_entities.iter()) {
+            for key in ["id", "name", "class"] {
+                if left[key] != right[key] {
+                    mismatches.push(format!("entity {}.{key}: {} != {}", right["name"], left[key], right[key]));
+                }
+            }
+            if left["mcpName"].as_str().map(|text| text.is_empty()).unwrap_or(true) {
+                mismatches.push(format!("entity {}.mcpName missing", right["name"]));
+            }
+        }
+        let produced_eggs = produced["spawnEggData"].as_array().expect("produced eggs");
+        let oracle_eggs = oracle["spawnEggData"].as_array().expect("oracle eggs");
+        if produced_eggs.len() != oracle_eggs.len() {
+            mismatches.push(format!("spawnEggData len {} != {}", produced_eggs.len(), oracle_eggs.len()));
+        }
+        for (left, right) in produced_eggs.iter().zip(oracle_eggs.iter()) {
+            if left != right {
+                mismatches.push(format!("spawn egg {}: {} != {}", right["entity"], left, right));
+            }
+        }
+        if !mismatches.is_empty() {
+            panic!(
+                "{} entity registry mismatches (first 30):\n{}",
+                mismatches.len(),
+                mismatches.iter().take(30).cloned().collect::<Vec<_>>().join("\n")
+            );
+        }
+    }
+
+    #[test]
+    fn item_semantics_export_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let jar = Path::new(&jar_path);
+        let registry = crate::registry::export_1_12_2(jar).expect("registry");
+        let produced = export_item_semantics(jar, &registry).expect("item semantics");
+        assert_eq!(produced["items"], 411);
+        assert_eq!(produced["fishTypes"], 4);
+    }
+
+    #[test]
+    fn item_semantics_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_ITEM_SEMANTICS") else { return; };
+        let jar = Path::new(&jar_path);
+        let registry = crate::registry::export_1_12_2(jar).expect("registry");
+        let produced = export_item_semantics(jar, &registry).expect("item semantics");
+        let oracle: Json = serde_json::from_str(&std::fs::read_to_string(&oracle_path).expect("read item semantics oracle")).expect("parse item semantics oracle");
+        fn close(left: &Json, right: &Json) -> bool {
+            if left == right {
+                return true;
+            }
+            match (left, right) {
+                (Json::Number(a), Json::Number(b)) => match (a.as_f64(), b.as_f64()) {
+                    (Some(a), Some(b)) => (a - b).abs() <= 1e-5,
+                    _ => false,
+                },
+                (Json::Array(a), Json::Array(b)) => {
+                    a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| close(x, y))
+                }
+                (Json::Object(a), Json::Object(b)) => {
+                    a.len() == b.len()
+                        && a.iter().all(|(key, value)| b.get(key).map(|other| close(value, other)).unwrap_or(false))
+                }
+                _ => false,
+            }
+        }
+        assert_eq!(produced["items"], oracle["items"]);
+        assert_eq!(produced["fishTypes"], oracle["fishTypes"]);
+        let mut mismatches = Vec::new();
+        for key in ["fishTypeData", "data"] {
+            let left = produced[key].as_array().expect("produced array");
+            let right = oracle[key].as_array().expect("oracle array");
+            if left.len() != right.len() {
+                mismatches.push(format!("{key}: len {} != {}", left.len(), right.len()));
+                continue;
+            }
+            for (index, (a, b)) in left.iter().zip(right.iter()).enumerate() {
+                let name = b["name"].as_str().unwrap_or("?");
+                if !close(a, b) {
+                    mismatches.push(format!("{key}[{index}] {name}: {a} != {b}"));
+                }
+            }
+        }
+        if !mismatches.is_empty() {
+            panic!(
+                "{} item semantics mismatches (first 30):\n{}",
+                mismatches.len(),
+                mismatches.iter().take(30).cloned().collect::<Vec<_>>().join("\n")
+            );
+        }
+    }
+
+    #[test]
+    fn tool_rules_export_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let jar = Path::new(&jar_path);
+        let registry = crate::registry::export_1_12_2(jar).expect("registry");
+        let produced = export_tool_rules(jar, &registry).expect("tool rules");
+        assert_eq!(produced["blocks"], 254);
+        assert_eq!(produced["tools"], 21);
+        assert_eq!(produced["rules"], 5334);
+    }
+
+    #[test]
+    fn tool_rules_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_TOOLS") else { return; };
+        let jar = Path::new(&jar_path);
+        let registry = crate::registry::export_1_12_2(jar).expect("registry");
+        let produced = export_tool_rules(jar, &registry).expect("tool rules");
+        let oracle: Json = serde_json::from_str(&std::fs::read_to_string(&oracle_path).expect("read tools oracle")).expect("parse tools oracle");
+        assert_eq!(produced["tools"], oracle["tools"]);
+        assert_eq!(produced["blocks"], oracle["blocks"]);
+        let approx = |left: &Json, right: &Json| -> bool {
+            match (left.as_f64(), right.as_f64()) {
+                (Some(a), Some(b)) => (a - b).abs() <= 1e-5,
+                _ => false,
+            }
+        };
+        let mut mismatches = Vec::new();
+        let produced_tools = produced["toolData"].as_array().expect("produced tools");
+        let oracle_tools = oracle["toolData"].as_array().expect("oracle tools");
+        if produced_tools.len() != oracle_tools.len() {
+            mismatches.push(format!("toolData len {} != {}", produced_tools.len(), oracle_tools.len()));
+        }
+        for (left, right) in produced_tools.iter().zip(oracle_tools.iter()) {
+            let name = right["name"].as_str().unwrap_or("?");
+            for key in ["id", "name", "class"] {
+                if left[key] != right[key] {
+                    mismatches.push(format!("tool {name}.{key}: {} != {}", left[key], right[key]));
+                }
+            }
+            let left_material = &left["material"];
+            let right_material = &right["material"];
+            if left_material.is_null() != right_material.is_null() {
+                mismatches.push(format!("tool {name}.material null mismatch"));
+            } else if !right_material.is_null() {
+                for key in ["name", "maxUses", "harvestLevel", "enchantability"] {
+                    if left_material[key] != right_material[key] {
+                        mismatches.push(format!("tool {name}.material.{key}: {} != {}", left_material[key], right_material[key]));
+                    }
+                }
+                for key in ["efficiency", "attackDamage"] {
+                    if !approx(&left_material[key], &right_material[key]) {
+                        mismatches.push(format!("tool {name}.material.{key}: {} != {}", left_material[key], right_material[key]));
+                    }
+                }
+            }
+        }
+        let produced_blocks = produced["data"].as_array().expect("produced blocks");
+        let oracle_blocks = oracle["data"].as_array().expect("oracle blocks");
+        if produced_blocks.len() != oracle_blocks.len() {
+            mismatches.push(format!("data len {} != {}", produced_blocks.len(), oracle_blocks.len()));
+        }
+        for (left, right) in produced_blocks.iter().zip(oracle_blocks.iter()) {
+            let name = right["name"].as_str().unwrap_or("?");
+            for key in ["id", "name", "class"] {
+                if left[key] != right[key] {
+                    mismatches.push(format!("block {name}.{key}: {} != {}", left[key], right[key]));
+                }
+            }
+            let left_rules = left["tools"].as_object().expect("produced rules");
+            let right_rules = right["tools"].as_object().expect("oracle rules");
+            if left_rules.len() != right_rules.len() {
+                mismatches.push(format!("block {name}.tools len {} != {}", left_rules.len(), right_rules.len()));
+            }
+            for (tool_name, expected) in right_rules {
+                let Some(actual) = left_rules.get(tool_name) else {
+                    mismatches.push(format!("block {name}: missing tool {tool_name}"));
+                    continue;
+                };
+                if actual["harvest"] != expected["harvest"] {
+                    mismatches.push(format!("block {name}.{tool_name}.harvest: {} != {}", actual["harvest"], expected["harvest"]));
+                }
+                if !approx(&actual["speed"], &expected["speed"]) {
+                    mismatches.push(format!("block {name}.{tool_name}.speed: {} != {}", actual["speed"], expected["speed"]));
+                }
+            }
+        }
+        if !mismatches.is_empty() {
+            panic!(
+                "{} tool rule mismatches (first 30):\n{}",
+                mismatches.len(),
+                mismatches.iter().take(30).cloned().collect::<Vec<_>>().join("\n")
+            );
+        }
+    }
+
+    #[test]
+    fn block_behaviour_exports_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let jar = Path::new(&jar_path);
+        let registry = crate::registry::export_1_12_2(jar).expect("registry");
+        let produced = export_block_behaviour(jar, &registry).expect("block behaviour");
+        assert_eq!(produced["blocks"], 254);
+        assert_eq!(produced["totalStates"], 5485);
+    }
+
+    #[test]
+    fn block_behaviour_matches_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_BEHAVIOUR") else { return; };
+        let jar = Path::new(&jar_path);
+        let registry = crate::registry::export_1_12_2(jar).expect("registry");
+        let produced = export_block_behaviour(jar, &registry).expect("block behaviour");
+        let oracle: Json = serde_json::from_str(&std::fs::read_to_string(&oracle_path).expect("read behaviour oracle")).expect("parse behaviour oracle");
+        assert_eq!(produced["blocks"], oracle["blocks"]);
+        assert_eq!(produced["totalStates"], oracle["totalStates"]);
+        let produced_blocks = produced["data"].as_array().expect("produced blocks");
+        let oracle_blocks = oracle["data"].as_array().expect("oracle blocks");
+        assert_eq!(produced_blocks.len(), oracle_blocks.len());
+        let oracle_by_name: HashMap<String, &Json> = oracle_blocks
+            .iter()
+            .map(|block| (block["name"].as_str().unwrap_or("?").to_string(), block))
+            .collect();
+        let mut mismatches = Vec::new();
+        for left in produced_blocks.iter() {
+            let name = left["name"].as_str().unwrap_or("?");
+            let Some(right) = oracle_by_name.get(name) else {
+                mismatches.push(format!("{name}: missing from oracle"));
+                continue;
+            };
+            for key in ["id", "name", "class", "renderLayer", "stateCount"] {
+                if left[key] != right[key] {
+                    mismatches.push(format!("{name}.{key}: {} != {}", left[key], right[key]));
+                }
+            }
+            let left_states = left["states"].as_array().expect("produced states");
+            let right_states = right["states"].as_array().expect("oracle states");
+            if left_states.len() != right_states.len() {
+                mismatches.push(format!("{name}.states len {} != {}", left_states.len(), right_states.len()));
+                continue;
+            }
+            for (ls, rs) in left_states.iter().zip(right_states.iter()) {
+                let meta = rs["meta"].as_i64().unwrap_or(-1);
+                for key in [
+                    "meta", "stateId", "isFullBlock", "isFullCube", "isOpaqueCube", "isTranslucent",
+                    "canProvidePower", "hasComparatorInputOverride", "isBlockNormalCube", "isNormalCube",
+                    "causesSuffocation", "lightOpacity", "lightValue", "ambientOcclusionLightValue",
+                    "renderType", "pushReaction", "offset", "faceShapes",
+                ] {
+                    if ls[key] != rs[key] {
+                        mismatches.push(format!("{name}[meta={meta}].{key}: {} != {}", ls[key], rs[key]));
+                    }
+                }
+            }
+        }
+        if !mismatches.is_empty() {
+            panic!("{} block behaviour mismatches (first 40):\n{}", mismatches.len(), mismatches.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+        }
+    }
+
+    #[test]
+    fn block_states_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE") else { return; };
+        let jar = Path::new(&jar_path);
+        let registry = crate::registry::export_1_12_2(jar).expect("registry");
+        let produced = export_block_states(jar, &registry).expect("block states");
+        let oracle: Json = serde_json::from_slice(&std::fs::read(&oracle_path).expect("oracle")).expect("oracle json");
+        let produced_blocks = produced["data"].as_array().expect("produced");
+        let oracle_blocks = oracle["data"].as_array().expect("oracle");
+        let mut mismatches = Vec::new();
+        let mut produced_map = std::collections::HashMap::new();
+        for block in produced_blocks {
+            produced_map.insert(block["name"].as_str().unwrap_or_default().to_string(), block);
+        }
+        for expected in oracle_blocks {
+            let name = expected["name"].as_str().unwrap_or_default();
+            let Some(actual) = produced_map.get(name) else {
+                mismatches.push(format!("{name}: missing"));
+                continue;
+            };
+            for key in ["id", "class", "hardness", "resistance", "lightValue", "lightOpacity", "material", "soundType", "fullBlock", "translucent", "hasTileEntity", "useNeighborBrightness", "needsRandomTick", "properties", "defaultMeta", "defaultStateId", "stateCount", "translationKey", "states", "metaStates"] {
+                let left = &actual[key];
+                let right = &expected[key];
+                let equal = if key == "metaStates" {
+                    let left_items = left.as_array().cloned().unwrap_or_default();
+                    let right_items = right.as_array().cloned().unwrap_or_default();
+                    left_items.len() == right_items.len() && left_items.iter().zip(&right_items).all(|(a, b)| {
+                        let a_error = a.get("error").is_some();
+                        let b_error = b.get("error").is_some();
+                        a["meta"] == b["meta"] && a_error == b_error && (a_error || (a["metaOf"] == b["metaOf"] && a["stateId"] == b["stateId"]))
+                    })
+                } else {
+                    match (left, right) {
+                        (Json::Number(a), Json::Number(b)) => (a.as_f64().unwrap_or(0.0) - b.as_f64().unwrap_or(0.0)).abs() < 1e-5,
+                        _ => left == right,
+                    }
+                };
+                if !equal {
+                    let left_text = left.to_string();
+                    let right_text = right.to_string();
+                    mismatches.push(format!("{name}.{key}: {} != {}", left_text.chars().take(200).collect::<String>(), right_text.chars().take(200).collect::<String>()));
+                }
+            }
+        }
+        if !mismatches.is_empty() {
+            panic!("{} state mismatches (first 30):\n{}", mismatches.len(), mismatches.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+        }
+        assert_eq!(produced["totalStates"], oracle["totalStates"]);
+    }
+
+    #[test]
+    fn item_properties_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_ITEMS") else { return; };
+        let jar = Path::new(&jar_path);
+        let registry = crate::registry::export_1_12_2(jar).expect("registry");
+        let produced = export_item_properties(jar, &registry).expect("item export");
+        let oracle: Json = serde_json::from_str(&std::fs::read_to_string(&oracle_path).expect("read oracle")).expect("parse oracle");
+        assert_eq!(produced["items"], oracle["items"]);
+        let produced_items = produced["data"].as_array().expect("produced data");
+        let oracle_items = oracle["data"].as_array().expect("oracle data");
+        assert_eq!(produced_items.len(), oracle_items.len());
+        let mut mismatches = Vec::new();
+        for (left, right) in produced_items.iter().zip(oracle_items.iter()) {
+            let name = right["name"].as_str().unwrap_or("?");
+            for key in ["id", "name", "class", "maxStackSize", "maxDamage", "hasSubtypes", "damageable", "unlocalizedName", "creativeTab"] {
+                if left[key] != right[key] {
+                    mismatches.push(format!("{name}.{key}: {} != {}", left[key], right[key]));
+                }
+            }
+        }
+        if !mismatches.is_empty() {
+            panic!("{} item mismatches (first 30):\n{}", mismatches.len(), mismatches.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+        }
+    }
+
+}
