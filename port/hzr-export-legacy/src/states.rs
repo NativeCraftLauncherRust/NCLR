@@ -10100,3 +10100,465 @@ mod world_profile_tests {
         assert_eq!(got, expected);
     }
 }
+
+/// Export the configured BiomeDecorator generator instances (clay, sand,
+/// gravel, flower, mushrooms, big mushroom, reeds, cactus, waterlily) and the
+/// eleven WorldGenMinable ore generators built from the default overworld
+/// ChunkGeneratorSettings, including their block states, vein sizes, counts
+/// and height ranges / lapis center-spread placement.
+pub fn export_biome_decorator_generators(jar: &Path) -> Result<Json, String> {
+    use hzr_bytecode::classfile::Member;
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    vm.call_method("anh", None, "q", "()V", Vec::new(), 0)?;
+
+    fn block_name(vm: &Vm, value: &Value) -> Option<String> {
+        let Value::Object(object) = value else { return None; };
+        vm.registered_blocks
+            .iter()
+            .find_map(|(_, name, candidate)| match candidate {
+                Value::Object(registered) if Rc::ptr_eq(registered, object) => Some(name.clone()),
+                _ => None,
+            })
+    }
+    fn state_identity(vm: &mut Vm, state: &Value) -> Result<(String, i32), String> {
+        let Value::State(state_obj) = state else {
+            return Err(format!("expected block state, got {state:?}"));
+        };
+        let block_value = state_obj
+            .block_object
+            .clone()
+            .ok_or_else(|| format!("block state has no block object ({})", state_obj.block))?;
+        let block = block_name(vm, &block_value).ok_or_else(|| "block state block is not registered".to_string())?;
+        let block_class = match &block_value {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => return Err("block state block is not an object".to_string()),
+        };
+        let meta = vm
+            .call_method(&block_class, Some(block_value), "e", "(Lawt;)I", vec![state.clone()], 0)
+            .map_err(|error| format!("state meta: {error}"))?
+            .as_int()
+            .ok_or_else(|| "state meta did not return int".to_string())?;
+        Ok((block, meta))
+    }
+    fn describe_generator(vm: &mut Vm, instance: &Value) -> Result<Vec<Json>, String> {
+        let class_name = match instance {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => return Err("generator is not an object".to_string()),
+        };
+        let mut result = Vec::new();
+        let mut current = class_name.clone();
+        let mut seen = HashSet::new();
+        while !current.is_empty() && current != "java/lang/Object" && seen.insert(current.clone()) {
+            let class = vm.classes.load(&current).map_err(|error| format!("load {current}: {error}"))?;
+            let fields: Vec<Member> = class.fields.clone();
+            for field in fields {
+                if field.access & 0x0008 != 0 {
+                    continue;
+                }
+                if current == "azu" && field.name == "a" {
+                    continue;
+                }
+                let raw = match instance {
+                    Value::Object(object) => object
+                        .borrow()
+                        .fields
+                        .get(&format!("{current}.{}", field.name))
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                    _ => Value::Null,
+                };
+                let mut entry = Map::new();
+                entry.insert("owner".to_string(), json!(current));
+                entry.insert("name".to_string(), json!(field.name));
+                match raw {
+                    Value::Null => {
+                        if matches!(field.descriptor.as_str(), "I" | "J" | "F" | "D" | "Z") {
+                            let (kind, value) = match field.descriptor.as_str() {
+                                "I" | "J" => ("int", json!(0)),
+                                "F" | "D" => ("float", json!(0.0)),
+                                _ => ("boolean", json!(false)),
+                            };
+                            entry.insert("type".to_string(), json!(kind));
+                            entry.insert("value".to_string(), value);
+                            result.push(Json::Object(entry));
+                        }
+                        continue;
+                    }
+                    ref value => {
+                        if let Some(block) = block_name(vm, value) {
+                            entry.insert("type".to_string(), json!("block"));
+                            entry.insert("block".to_string(), json!(block));
+                        } else if let Value::State(_) = value {
+                            let (block, meta) = state_identity(vm, value)?;
+                            entry.insert("type".to_string(), json!("state"));
+                            entry.insert("block".to_string(), json!(block));
+                            entry.insert("meta".to_string(), json!(meta));
+                        } else if let Some(int) = value.as_int() {
+                            entry.insert("type".to_string(), json!("int"));
+                            entry.insert("value".to_string(), json!(int));
+                        } else if let Some(boolean) = value.as_bool() {
+                            entry.insert("type".to_string(), json!("boolean"));
+                            entry.insert("value".to_string(), json!(boolean));
+                        } else {
+                            let number = match value {
+                                Value::Float(v) => Some(*v as f64),
+                                Value::Double(v) => Some(*v),
+                                _ => None,
+                            };
+                            let Some(number) = number else {
+                                return Err(format!("{class_name}.{} has unsupported value {value:?}", field.name));
+                            };
+                            entry.insert("type".to_string(), json!("float"));
+                            entry.insert("value".to_string(), serde_json::Number::from_f64(number).map(Json::Number).unwrap());
+                        }
+                    }
+                }
+                result.push(Json::Object(entry));
+            }
+            current = class.super_name.clone();
+        }
+        Ok(result)
+    }
+
+    fn static_block(vm: &mut Vm, field: &str) -> Result<Value, String> {
+        vm.get_static("aox", field, "Laow;").map_err(|error| format!("aox.{field}: {error}"))
+    }
+    fn default_state_of(vm: &mut Vm, block: Value) -> Result<Value, String> {
+        let class = match &block {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => return Err("block is not an object".to_string()),
+        };
+        vm.call_method(&class, Some(block), "t", "()Lawt;", Vec::new(), 0)
+            .map_err(|error| format!("block default state: {error}"))
+    }
+    fn stone_variant_state(vm: &mut Vm, variant: &str) -> Result<Value, String> {
+        let base = static_block(vm, "b")?;
+        let state = default_state_of(vm, base)?;
+        let key = vm.get_static("auh", "a", "Laxh;").map_err(|error| format!("auh.a: {error}"))?;
+        let value = vm.get_static("auh$a", variant, "Lauh$a;").map_err(|error| format!("auh$a.{variant}: {error}"))?;
+        if !matches!(state, Value::State(_)) {
+            return Err("stone default state is not a block state".to_string());
+        }
+        vm.call_method("awt", Some(state), "a", "(Laxj;Ljava/lang/Comparable;)Lawt;", vec![key, value], 0)
+            .map_err(|error| format!("stone variant {variant}: {error}"))
+    }
+
+    let factory = Value::Object(Rc::new(RefCell::new(Object {
+        class: "ayx$a".to_string(),
+        fields: BTreeMap::new(),
+    })));
+    vm.construct("ayx$a", "()V", factory.clone(), Vec::new(), 0)?;
+    let settings = vm.call_method("ayx$a", Some(factory), "b", "()Layx;", Vec::new(), 0)?;
+    let setting = |name: &str| -> Result<i32, String> {
+        // Field letters are the same as the stage30 ChunkGeneratorSettings table.
+        let field = match name {
+            "dirtSize" => "J", "dirtCount" => "K", "dirtMinHeight" => "L", "dirtMaxHeight" => "M",
+            "gravelSize" => "N", "gravelCount" => "O", "gravelMinHeight" => "P", "gravelMaxHeight" => "Q",
+            "graniteSize" => "R", "graniteCount" => "S", "graniteMinHeight" => "T", "graniteMaxHeight" => "U",
+            "dioriteSize" => "V", "dioriteCount" => "W", "dioriteMinHeight" => "X", "dioriteMaxHeight" => "Y",
+            "andesiteSize" => "Z", "andesiteCount" => "aa", "andesiteMinHeight" => "ab", "andesiteMaxHeight" => "ac",
+            "coalSize" => "ad", "coalCount" => "ae", "coalMinHeight" => "af", "coalMaxHeight" => "ag",
+            "ironSize" => "ah", "ironCount" => "ai", "ironMinHeight" => "aj", "ironMaxHeight" => "ak",
+            "goldSize" => "al", "goldCount" => "am", "goldMinHeight" => "an", "goldMaxHeight" => "ao",
+            "redstoneSize" => "ap", "redstoneCount" => "aq", "redstoneMinHeight" => "ar", "redstoneMaxHeight" => "as",
+            "diamondSize" => "at", "diamondCount" => "au", "diamondMinHeight" => "av", "diamondMaxHeight" => "aw",
+            "lapisSize" => "ax", "lapisCount" => "ay", "lapisCenterHeight" => "az", "lapisSpread" => "aA",
+            _ => return Err(format!("unknown setting {name}")),
+        };
+        Vm::field_of(&settings, field).as_int().ok_or_else(|| format!("setting {name} missing"))
+    };
+
+    let mut failures = Vec::new();
+    let mut ores = Vec::new();
+    let ore_specs: [(&str, &str, &str, &str, bool); 11] = [
+        ("g", "dirt", "d", "dirt", false),
+        ("h", "gravel", "n", "gravel", false),
+        ("i", "granite", "variant:b", "granite", false),
+        ("j", "diorite", "variant:d", "diorite", false),
+        ("k", "andesite", "variant:f", "andesite", false),
+        ("l", "coal", "q", "coal", false),
+        ("m", "iron", "p", "iron", false),
+        ("n", "gold", "o", "gold", false),
+        ("o", "redstone", "aC", "redstone", false),
+        ("p", "diamond", "ag", "diamond", false),
+        ("q", "lapis", "x", "lapis", true),
+    ];
+    for (field, ore, block_spec, setting_prefix, centered) in ore_specs {
+        let state = if let Some(variant) = block_spec.strip_prefix("variant:") {
+            stone_variant_state(&mut vm, variant)
+        } else {
+            match static_block(&mut vm, block_spec) {
+                Ok(block) => default_state_of(&mut vm, block),
+                Err(error) => Err(error),
+            }
+        };
+        let state = match state {
+            Ok(state) => state,
+            Err(error) => {
+                failures.push(format!("{ore}: {error}"));
+                continue;
+            }
+        };
+        let (block, meta) = match state_identity(&mut vm, &state) {
+            Ok(pair) => pair,
+            Err(error) => {
+                failures.push(format!("{ore}: {error}"));
+                continue;
+            }
+        };
+        let size = match setting(&format!("{setting_prefix}Size")) {
+            Ok(value) => value,
+            Err(error) => {
+                failures.push(error);
+                continue;
+            }
+        };
+        // Build the real WorldGenMinable object to verify the class and fields.
+        let minable = Value::Object(Rc::new(RefCell::new(Object {
+            class: "bal".to_string(),
+            fields: BTreeMap::new(),
+        })));
+        if let Err(error) = vm.construct("bal", "(Lawt;I)V", minable.clone(), vec![state.clone(), Value::Int(size as i32)], 0) {
+            failures.push(format!("{ore} WorldGenMinable: {error}"));
+            continue;
+        }
+        let count = setting(&format!("{setting_prefix}Count"));
+        if centered {
+            let center = setting(&format!("{setting_prefix}CenterHeight"));
+            let spread = setting(&format!("{setting_prefix}Spread"));
+            match (count, center, spread) {
+                (Ok(count), Ok(center), Ok(spread)) => ores.push(json!({
+                    "field": field,
+                    "ore": ore,
+                    "class": "bal",
+                    "block": block,
+                    "meta": meta,
+                    "size": size,
+                    "count": count,
+                    "placement": "center",
+                    "centerHeight": center,
+                    "spread": spread,
+                })),
+                _ => failures.push(format!("{ore}: missing lapis placement settings")),
+            }
+        } else {
+            let min = setting(&format!("{setting_prefix}MinHeight"));
+            let max = setting(&format!("{setting_prefix}MaxHeight"));
+            match (count, min, max) {
+                (Ok(count), Ok(min), Ok(max)) => ores.push(json!({
+                    "field": field,
+                    "ore": ore,
+                    "class": "bal",
+                    "block": block,
+                    "meta": meta,
+                    "size": size,
+                    "count": count,
+                    "placement": "range",
+                    "minHeight": min,
+                    "maxHeight": max,
+                })),
+                _ => failures.push(format!("{ore}: missing height settings")),
+            }
+        }
+    }
+
+    let decorator = Value::Object(Rc::new(RefCell::new(Object {
+        class: "ank".to_string(),
+        fields: BTreeMap::new(),
+    })));
+    vm.construct("ank", "()V", decorator.clone(), Vec::new(), 0)?;
+    let generator_specs: [(&str, &str, &str); 10] = [
+        ("d", "clay", "azn"),
+        ("e", "sand", "baq"),
+        ("f", "gravel", "baq"),
+        ("r", "flower", "azv"),
+        ("s", "brown_mushroom", "azl"),
+        ("t", "red_mushroom", "azl"),
+        ("u", "big_mushroom", "bab"),
+        ("v", "reeds", "bao"),
+        ("w", "cactus", "azm"),
+        ("x", "waterlily", "baz"),
+    ];
+    let mut generators = Vec::new();
+    for (field, kind, expected_class) in generator_specs {
+        let value = Vm::field_of(&decorator, field);
+        let class_name = match &value {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => {
+                failures.push(format!("generator {field} ({kind}) is missing"));
+                continue;
+            }
+        };
+        if class_name != expected_class {
+            failures.push(format!("generator {field} ({kind}): class {class_name} != {expected_class}"));
+            continue;
+        }
+        match describe_generator(&mut vm, &value) {
+            Ok(fields) => generators.push(json!({
+                "field": field,
+                "kind": kind,
+                "class": class_name,
+                "fields": fields,
+            })),
+            Err(error) => failures.push(format!("generator {field} ({kind}): {error}")),
+        }
+    }
+
+    Ok(json!({
+        "oreCount": ores.len(),
+        "generatorCount": generators.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "ores": ores,
+        "generators": generators,
+    }))
+}
+
+#[cfg(test)]
+mod biome_decorator_generator_tests {
+    use super::*;
+    #[test]
+    fn biome_decorator_generators_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_biome_decorator_generators(Path::new(&jar_path)).expect("biome decorator generators");
+        assert_eq!(data["oreCount"], 11, "data: {data}");
+        assert_eq!(data["generatorCount"], 10, "data: {data}");
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let ores = data["ores"].as_array().expect("ores");
+        let generators = data["generators"].as_array().expect("generators");
+        assert_eq!(ores.len(), 11);
+        assert_eq!(generators.len(), 10);
+        let ore = |name: &str| -> &Json {
+            ores.iter().find(|row| row["ore"] == name).unwrap_or_else(|| panic!("missing ore {name}"))
+        };
+        let dirt = ore("dirt");
+        assert_eq!(dirt["block"], "dirt");
+        assert_eq!(dirt["meta"], 0);
+        assert_eq!(dirt["size"], 33);
+        assert_eq!(dirt["count"], 10);
+        assert_eq!(dirt["placement"], "range");
+        assert_eq!(dirt["minHeight"], 0);
+        assert_eq!(dirt["maxHeight"], 256);
+        let granite = ore("granite");
+        assert_eq!(granite["block"], "stone");
+        assert_eq!(granite["meta"], 1);
+        assert_eq!(granite["maxHeight"], 80);
+        let coal = ore("coal");
+        assert_eq!(coal["block"], "coal_ore");
+        assert_eq!(coal["size"], 17);
+        assert_eq!(coal["count"], 20);
+        assert_eq!(coal["maxHeight"], 128);
+        let redstone = ore("redstone");
+        assert_eq!(redstone["block"], "redstone_ore");
+        assert_eq!(redstone["size"], 8);
+        assert_eq!(redstone["count"], 8);
+        assert_eq!(redstone["maxHeight"], 16);
+        let lapis = ore("lapis");
+        assert_eq!(lapis["block"], "lapis_ore");
+        assert_eq!(lapis["size"], 7);
+        assert_eq!(lapis["count"], 1);
+        assert_eq!(lapis["placement"], "center");
+        assert_eq!(lapis["centerHeight"], 16);
+        assert_eq!(lapis["spread"], 16);
+        let generator = |kind: &str| -> &Json {
+            generators.iter().find(|row| row["kind"] == kind).unwrap_or_else(|| panic!("missing generator {kind}"))
+        };
+        let field = |row: &Json, key: &str| -> Option<Json> {
+            row["fields"].as_array().and_then(|fields| fields.iter().find(|field| {
+                format!("{}.{}:{}", field["owner"].as_str().unwrap(), field["name"].as_str().unwrap(), field["type"].as_str().unwrap()) == key
+            })).cloned()
+        };
+        let clay = generator("clay");
+        assert_eq!(clay["class"], "azn");
+        assert_eq!(field(clay, "azn.a:block").unwrap()["block"], "clay");
+        assert_eq!(field(clay, "azn.b:int").unwrap()["value"], 4);
+        let flower = generator("flower");
+        assert_eq!(flower["class"], "azv");
+        assert_eq!(field(flower, "azv.a:block").unwrap()["block"], "yellow_flower");
+        let flower_state = field(flower, "azv.b:state").unwrap();
+        assert_eq!(flower_state["block"], "yellow_flower");
+        assert_eq!(flower_state["meta"], 0);
+        let brown = generator("brown_mushroom");
+        assert_eq!(brown["class"], "azl");
+        assert_eq!(field(brown, "azl.a:block").unwrap()["block"], "brown_mushroom");
+        let big = generator("big_mushroom");
+        assert_eq!(big["class"], "bab");
+        assert_eq!(big["fields"].as_array().unwrap().len(), 0);
+        let reeds = generator("reeds");
+        assert_eq!(reeds["class"], "bao");
+        assert_eq!(reeds["fields"].as_array().unwrap().len(), 0);
+
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_BIOME_DECORATOR_GENERATORS") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read decorator generator oracle");
+        let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines.len(), 21);
+        let mut seen_ores = std::collections::HashSet::new();
+        let mut seen_generators = std::collections::HashSet::new();
+        for line in lines {
+            let parts: Vec<&str> = line.split('|').collect();
+            match parts[1] {
+                "GENERATOR" => {
+                    assert_eq!(parts.len(), 6, "bad generator oracle {line}");
+                    let row = generators.iter().find(|row| row["field"].as_str() == Some(parts[2]))
+                        .unwrap_or_else(|| panic!("missing generator field {}", parts[2]));
+                    assert_eq!(row["kind"].as_str(), Some(parts[3]));
+                    assert_eq!(row["class"].as_str(), Some(parts[4]));
+                    assert!(seen_generators.insert(parts[2].to_string()));
+                    let expected: Vec<&str> = if parts[5].is_empty() { Vec::new() } else { parts[5].split(';').collect() };
+                    let fields = row["fields"].as_array().unwrap();
+                    assert_eq!(fields.len(), expected.len(), "field count for {}", parts[2]);
+                    for spec in expected {
+                        let (key, want) = spec.split_once('=').unwrap();
+                        let (key, type_name) = key.split_once(':').unwrap();
+                        let (owner, name) = key.split_once('.').unwrap();
+                        let got = fields.iter().find(|field| {
+                            field["owner"].as_str() == Some(owner)
+                                && field["name"].as_str() == Some(name)
+                                && field["type"].as_str() == Some(type_name)
+                        }).unwrap_or_else(|| panic!("missing field {key} on {}", parts[2]));
+                        match type_name {
+                            "block" => assert_eq!(got["block"].as_str(), Some(want)),
+                            "state" => assert_eq!(format!("{}:{}", got["block"].as_str().unwrap(), got["meta"].as_i64().unwrap()), want),
+                            "boolean" => assert_eq!(got["value"].as_bool().map(|v| v.to_string()).as_deref(), Some(want)),
+                            "int" | "long" => assert_eq!(got["value"].as_i64().map(|v| v.to_string()).as_deref(), Some(want)),
+                            "float" | "double" => {
+                                let want: f64 = want.parse().unwrap();
+                                assert!((got["value"].as_f64().unwrap() - want).abs() < 1e-6);
+                            }
+                            other => panic!("unexpected field type {other}"),
+                        }
+                    }
+                }
+                "ORE" => {
+                    assert_eq!(parts.len(), 11, "bad ore oracle {line}");
+                    let row = ores.iter().find(|row| row["field"].as_str() == Some(parts[2]))
+                        .unwrap_or_else(|| panic!("missing ore field {}", parts[2]));
+                    assert_eq!(row["ore"].as_str(), Some(parts[3]));
+                    assert_eq!(row["class"].as_str(), Some(parts[4]));
+                    let (block, meta) = parts[5].split_once(':').unwrap();
+                    assert_eq!(row["block"].as_str(), Some(block));
+                    assert_eq!(row["meta"].as_i64().map(|v| v.to_string()).as_deref(), Some(meta));
+                    assert_eq!(row["size"].as_i64().map(|v| v.to_string()).as_deref(), Some(parts[6]));
+                    assert_eq!(row["count"].as_i64().map(|v| v.to_string()).as_deref(), Some(parts[7]));
+                    assert_eq!(row["placement"].as_str(), Some(parts[8]));
+                    if parts[8] == "center" {
+                        assert_eq!(row["centerHeight"].as_i64().map(|v| v.to_string()).as_deref(), Some(parts[9]));
+                        assert_eq!(row["spread"].as_i64().map(|v| v.to_string()).as_deref(), Some(parts[10]));
+                    } else {
+                        assert_eq!(row["minHeight"].as_i64().map(|v| v.to_string()).as_deref(), Some(parts[9]));
+                        assert_eq!(row["maxHeight"].as_i64().map(|v| v.to_string()).as_deref(), Some(parts[10]));
+                    }
+                    assert!(seen_ores.insert(parts[2].to_string()));
+                }
+                other => panic!("unexpected oracle line kind {other}"),
+            }
+        }
+        assert_eq!(seen_ores.len(), 11);
+        assert_eq!(seen_generators.len(), 10);
+    }
+}
