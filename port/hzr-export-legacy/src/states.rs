@@ -6191,6 +6191,82 @@ mod structure_generation_tests {
 }
 
 #[cfg(test)]
+mod biome_feature_selection_tests {
+    use super::*;
+    #[test]
+    fn biome_feature_selection_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_biome_feature_selection(Path::new(&jar_path)).expect("biome feature selection");
+        assert_eq!(data["sampleSeeds"], 64);
+        assert_eq!(data["flowerTypeCount"], 10, "data: {}", data);
+        assert_eq!(data["biomes"], 62, "data: {}", data);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let flowers = data["flowerTypes"].as_array().expect("flower types");
+        assert_eq!(flowers.len(), 10);
+        let dandelion = flowers.iter().find(|row| row["name"] == "DANDELION").expect("dandelion");
+        assert_eq!(dandelion["color"], "YELLOW");
+        assert_eq!(dandelion["block"], "yellow_flower");
+        assert_eq!(dandelion["meta"], 0);
+        let poppy = flowers.iter().find(|row| row["name"] == "POPPY").expect("poppy");
+        assert_eq!(poppy["color"], "RED");
+        assert_eq!(poppy["block"], "red_flower");
+        assert_eq!(poppy["meta"], 0);
+        let oxeye = flowers.iter().find(|row| row["name"] == "OXEYE_DAISY").expect("oxeye");
+        assert_eq!(oxeye["block"], "red_flower");
+        assert_eq!(oxeye["meta"], 8);
+
+        let rows = data["data"].as_array().expect("biome feature rows");
+        assert_eq!(rows.len(), 62);
+        let row = |id: i64| rows.iter().find(|row| row["id"] == id).unwrap_or_else(|| panic!("missing biome {id}"));
+        let list = |value: &Json| -> Vec<String> {
+            value.as_array().unwrap().iter().map(|item| item.as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(row(0)["name"], "Ocean");
+        assert_eq!(list(&row(0)["treeGenerators"]), vec!["azh", "bax"]);
+        assert_eq!(list(&row(0)["grassGenerators"]), vec!["baw"]);
+        assert_eq!(list(&row(0)["flowerTypes"]), vec!["DANDELION", "POPPY"]);
+        let plains = row(1);
+        assert_eq!(plains["name"], "Plains");
+        assert_eq!(list(&plains["flowerTypes"]), vec!["DANDELION", "HOUSTONIA", "OXEYE_DAISY", "POPPY"]);
+        let taiga = row(5);
+        assert_eq!(taiga["name"], "Taiga");
+        assert_eq!(list(&taiga["treeGenerators"]), vec!["bam", "bau"]);
+        let swamp = row(6);
+        assert_eq!(swamp["name"], "Swampland");
+        assert_eq!(list(&swamp["treeGenerators"]), vec!["bav"]);
+        assert_eq!(list(&swamp["flowerTypes"]), vec!["BLUE_ORCHID"]);
+
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_BIOME_FEATURE_SELECTION") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read biome feature selection oracle");
+        let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines.len(), 72, "feature oracle line count");
+        for line in lines {
+            let parts: Vec<&str> = line.split('|').collect();
+            assert_eq!(parts[0], "OK");
+            match parts[1] {
+                "FLOWER" => {
+                    assert_eq!(parts.len(), 6, "bad flower oracle {line}");
+                    let name = parts[2];
+                    let got = flowers.iter().find(|row| row["name"] == name).unwrap_or_else(|| panic!("missing flower {name}"));
+                    assert_eq!(got["color"].as_str(), Some(parts[3]), "flower {name} color");
+                    assert_eq!(got["block"].as_str(), Some(parts[4]), "flower {name} block");
+                    assert_eq!(got["meta"].as_i64(), Some(parts[5].parse().unwrap()), "flower {name} meta");
+                }
+                "FEATURES" => {
+                    assert_eq!(parts.len(), 6, "bad feature oracle {line}");
+                    let id: i64 = parts[2].parse().unwrap();
+                    let got = row(id);
+                    assert_eq!(list(&got["treeGenerators"]).join(","), parts[3], "biome {id} trees");
+                    assert_eq!(list(&got["grassGenerators"]).join(","), parts[4], "biome {id} grass");
+                    assert_eq!(list(&got["flowerTypes"]).join(","), parts[5], "biome {id} flowers");
+                }
+                other => panic!("unexpected oracle kind {other}"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -8574,6 +8650,186 @@ pub fn export_entity_dimensions(jar: &Path) -> Result<Json, String> {
 ///
 /// These counts decide how many trees, flowers, cacti, reeds, lakes and other
 /// features each biome attempts to place per chunk.
+/// Export the per-biome feature generator choices observed by probing the
+/// vanilla `getRandomWorldGenForTrees`, `getRandomWorldGenForGrass` and
+/// `pickRandomFlower` methods with 64 deterministic Java Random seeds.
+///
+/// It also exports the ten `BlockFlower.EnumFlowerType` identities (color,
+/// block name and metadata). The observed sets tell a native decorator which
+/// tree/grass generator classes and flower types each biome can select.
+pub fn export_biome_feature_selection(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    vm.call_method("anh", None, "q", "()V", Vec::new(), 0)?;
+
+    const SAMPLE_SEEDS: u32 = 64;
+    let random = |seed: u32| -> Value {
+        Value::Object(Rc::new(RefCell::new(Object {
+            class: "java/util/Random".to_string(),
+            fields: BTreeMap::from([(
+                "random.seed".to_string(),
+                Value::Long(((seed as u64) ^ 0x5DEECE66D) as i64),
+            )]),
+        })))
+    };
+    let block_name_of = |vm: &Vm, block_value: &Value| -> Option<String> {
+        vm.registered_blocks.iter().find_map(|(_, candidate_name, candidate)| match (candidate, block_value) {
+            (Value::Object(left), Value::Object(right)) if Rc::ptr_eq(left, right) => Some(candidate_name.clone()),
+            _ => None,
+        })
+    };
+
+    let mut failures = Vec::new();
+    let mut flower_types = Vec::new();
+    match vm.enum_values("aqr$a", "()[Laqr$a;") {
+        Ok(values) => {
+            for (name, value) in values {
+                let color = vm.call_method("aqr$a", Some(value.clone()), "a", "()Laqr$b;", Vec::new(), 0);
+                let color = match color {
+                    Ok(value) => value,
+                    Err(error) => {
+                        failures.push(format!("flower type {name}: color: {error}"));
+                        continue;
+                    }
+                };
+                let color_name = match vm.value_enum_name(&color) {
+                    Ok(name) => name,
+                    Err(error) => {
+                        failures.push(format!("flower type {name}: color name: {error}"));
+                        continue;
+                    }
+                };
+                let block = vm.call_method("aqr$b", Some(color), "a", "()Laqr;", Vec::new(), 0);
+                let block = match block {
+                    Ok(value) => value,
+                    Err(error) => {
+                        failures.push(format!("flower type {name}: block: {error}"));
+                        continue;
+                    }
+                };
+                let block_name = match block_name_of(&vm, &block) {
+                    Some(name) => name,
+                    None => {
+                        failures.push(format!("flower type {name}: block is not registered"));
+                        continue;
+                    }
+                };
+                let meta = match vm.call_method("aqr$a", Some(value), "b", "()I", Vec::new(), 0) {
+                    Ok(value) => match value.as_int() {
+                        Some(meta) => meta,
+                        None => {
+                            failures.push(format!("flower type {name}: meta is not int"));
+                            continue;
+                        }
+                    },
+                    Err(error) => {
+                        failures.push(format!("flower type {name}: meta: {error}"));
+                        continue;
+                    }
+                };
+                flower_types.push(json!({
+                    "name": name,
+                    "color": color_name,
+                    "block": block_name,
+                    "meta": meta,
+                }));
+            }
+        }
+        Err(error) => failures.push(format!("EnumFlowerType.values: {error}")),
+    }
+
+    let mut data = Vec::new();
+    for id in 0..256i32 {
+        let biome = match vm.call_method("anh", None, "a", "(I)Lanh;", vec![Value::Int(id)], 0) {
+            Ok(Value::Null) => continue,
+            Ok(value) => value,
+            Err(error) => return Err(format!("Biome.getBiome({id}): {error}")),
+        };
+        if !matches!(biome, Value::Object(_)) {
+            continue;
+        }
+        let class_name = match &biome {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => continue,
+        };
+        let name = vm
+            .call_method(&class_name, Some(biome.clone()), "l", "()Ljava/lang/String;", Vec::new(), 0)?
+            .as_string()
+            .ok_or_else(|| format!("biome {id} name is not string"))?;
+        let mut trees = std::collections::BTreeSet::new();
+        let mut grasses = std::collections::BTreeSet::new();
+        let mut flowers = std::collections::BTreeSet::new();
+        let mut row_failed = false;
+        for seed in 0..SAMPLE_SEEDS {
+            match vm.call_method(&class_name, Some(biome.clone()), "a", "(Ljava/util/Random;)Lazg;", vec![random(seed)], 0) {
+                Ok(value) => {
+                    if let Value::Object(object) = value {
+                        trees.insert(object.borrow().class.clone());
+                    }
+                }
+                Err(error) => {
+                    failures.push(format!("{name}: getRandomWorldGenForTrees(seed {seed}): {error}"));
+                    row_failed = true;
+                    break;
+                }
+            }
+            match vm.call_method(&class_name, Some(biome.clone()), "b", "(Ljava/util/Random;)Lazu;", vec![random(seed)], 0) {
+                Ok(value) => {
+                    if let Value::Object(object) = value {
+                        grasses.insert(object.borrow().class.clone());
+                    }
+                }
+                Err(error) => {
+                    failures.push(format!("{name}: getRandomWorldGenForGrass(seed {seed}): {error}"));
+                    row_failed = true;
+                    break;
+                }
+            }
+            match vm.call_method(&class_name, Some(biome.clone()), "a", "(Ljava/util/Random;Let;)Laqr$a;", vec![random(seed), dummy_block_pos()], 0) {
+                Ok(value) => match vm.value_enum_name(&value) {
+                    Ok(flower) => {
+                        flowers.insert(flower);
+                    }
+                    Err(error) => {
+                        failures.push(format!("{name}: pickRandomFlower name(seed {seed}): {error}"));
+                        row_failed = true;
+                        break;
+                    }
+                },
+                Err(error) => {
+                    failures.push(format!("{name}: pickRandomFlower(seed {seed}): {error}"));
+                    row_failed = true;
+                    break;
+                }
+            }
+        }
+        if row_failed {
+            continue;
+        }
+        data.push(json!({
+            "id": id,
+            "name": name,
+            "treeGenerators": trees.into_iter().collect::<Vec<_>>(),
+            "grassGenerators": grasses.into_iter().collect::<Vec<_>>(),
+            "flowerTypes": flowers.into_iter().collect::<Vec<_>>(),
+        }));
+    }
+
+    Ok(json!({
+        "sampleSeeds": SAMPLE_SEEDS,
+        "flowerTypeCount": flower_types.len(),
+        "flowerTypes": flower_types,
+        "biomes": data.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "data": data,
+    }))
+}
+
 pub fn export_biome_decorators(jar: &Path) -> Result<Json, String> {
     let mut classes = Classes::open(jar)?;
     let specs = parse_property_specs(&mut classes)?;
