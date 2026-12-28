@@ -74,6 +74,10 @@ pub struct LegacyAssembled {
     pub block_drops_randomized: usize,
     pub creative_tabs: usize,
     pub creative_tab_items: usize,
+    pub enchantments: usize,
+    pub potion_types: usize,
+    pub block_models: usize,
+    pub blockstate_files: usize,
     pub crafting_recipes: usize,
     pub smelting_recipes: usize,
     pub asset_entries: usize,
@@ -280,6 +284,34 @@ fn assemble_legacy_1_12_2_inner(
     let creative_tab_bytes = serde_json::to_vec_pretty(&creative_tabs)
         .map_err(|error| format!("serialize creative-tabs.json: {error}"))?;
     write(&out.join("creative-tabs.json"), &creative_tab_bytes)?;
+    let enchantments = hzr_export_legacy::export_enchantments(client_jar)?;
+    let enchantment_count = enchantments
+        .get("count")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("enchantments.json count missing")? as usize;
+    let enchantment_bytes = serde_json::to_vec_pretty(&enchantments)
+        .map_err(|error| format!("serialize enchantments.json: {error}"))?;
+    write(&out.join("enchantments.json"), &enchantment_bytes)?;
+    let potion_types = hzr_export_legacy::export_potion_types(client_jar)?;
+    let potion_type_count = potion_types
+        .get("count")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("potion-types.json count missing")? as usize;
+    let potion_type_bytes = serde_json::to_vec_pretty(&potion_types)
+        .map_err(|error| format!("serialize potion-types.json: {error}"))?;
+    write(&out.join("potion-types.json"), &potion_type_bytes)?;
+    let block_models = hzr_export_legacy::export_block_models(client_jar)?;
+    let block_model_count = block_models
+        .get("models")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("block-models.json models missing")? as usize;
+    let blockstate_file_count = block_models
+        .get("blockstates")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("block-models.json blockstates missing")? as usize;
+    let block_model_bytes = serde_json::to_vec_pretty(&block_models)
+        .map_err(|error| format!("serialize block-models.json: {error}"))?;
+    write(&out.join("block-models.json"), &block_model_bytes)?;
     let loot_tables = hzr_export_legacy::export_loot_tables(client_jar)?;
     let loot_count = loot_tables
         .get("tables")
@@ -398,6 +430,34 @@ fn assemble_legacy_1_12_2_inner(
             }),
         );
         object.insert(
+            "enchantments".into(),
+            serde_json::json!({
+                "file": "enchantments.json",
+                "count": enchantment_count,
+                "failures": enchantments["failureCount"],
+            }),
+        );
+        object.insert(
+            "potion_types".into(),
+            serde_json::json!({
+                "file": "potion-types.json",
+                "count": potion_type_count,
+                "failures": potion_types["failureCount"],
+            }),
+        );
+        object.insert(
+            "block_models".into(),
+            serde_json::json!({
+                "file": "block-models.json",
+                "models": block_model_count,
+                "blockstates": blockstate_file_count,
+                "referenced_models": block_models["referencedModels"],
+                "variant_entries": block_models["variantEntries"],
+                "multipart_parts": block_models["multipartParts"],
+                "failures": block_models["failureCount"],
+            }),
+        );
+        object.insert(
             "biome_spawns".into(),
             serde_json::json!({
                 "file": "biome-spawns.json",
@@ -418,7 +478,7 @@ fn assemble_legacy_1_12_2_inner(
         object.insert(
             "note".into(),
             serde_json::Value::String(
-                "M2 slice 17: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists), the 62-biome spawn list table (798 entries across MONSTER, CREATURE, AMBIENT and WATER_CREATURE with entity class, entity name, weight and min/max group counts), and per-block default-state drop probes (254 blocks, 8 fixed seeds each, marking randomized drops and keeping the deterministic seed-0 drop plus oracle-verified item/metadata/quantity), and the 12 vanilla creative inventory tabs (1726 stacks in exact Java display order with item ids, metadata, counts and variant NBT for potions, spawn eggs and enchanted books), all oracle-verified against the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
+                "M2 slice 19: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists), the 62-biome spawn list table (798 entries across MONSTER, CREATURE, AMBIENT and WATER_CREATURE with entity class, entity name, weight and min/max group counts), and per-block default-state drop probes (254 blocks, 8 fixed seeds each, marking randomized drops and keeping the deterministic seed-0 drop plus oracle-verified item/metadata/quantity), the 12 vanilla creative inventory tabs (1726 stacks in exact Java display order with item ids, metadata, counts and variant NBT for potions, spawn eggs and enchanted books), the 30 vanilla enchantments (numeric id, registry name, type, rarity, min/max level, per-level min/max enchantability arrays, curse flag and applicable equipment slots), the 37 vanilla potion types (numeric id, registry name, instant flag and effect entries with effect name, duration, amplifier, ambient and particle flags), and the vanilla blockstate/model graph (407 normalized blockstate files with 2062 variant entries and 242 multipart rules, plus 1595 models with resolved parent inheritance, merged/resolved texture variables, elements, ambient occlusion, display transforms and item overrides), all oracle-verified against the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
             ),
         );
     }
@@ -441,6 +501,10 @@ fn assemble_legacy_1_12_2_inner(
         block_drops_randomized,
         creative_tabs: creative_tab_count,
         creative_tab_items: creative_tab_item_count,
+        enchantments: enchantment_count,
+        potion_types: potion_type_count,
+        block_models: block_model_count,
+        blockstate_files: blockstate_file_count,
         crafting_recipes: crafting_count,
         smelting_recipes: smelting_count,
         asset_entries: asset_count,
@@ -472,6 +536,9 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         "biome-spawns.json",
         "block-drops.json",
         "creative-tabs.json",
+        "enchantments.json",
+        "potion-types.json",
+        "block-models.json",
         "recipes.json",
         "vanilla-assets.json",
         "lang-en_us.json",
@@ -968,6 +1035,83 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         || tab_rows.and_then(|rows| rows.get(4)).and_then(|tab| tab.get("special")).and_then(serde_json::Value::as_str) != Some("hotbar_throws_in_vanilla")
     {
         return Err(format!("1.12.2 creative tabs are incomplete: tabs={tab_count:?}, items={tab_item_total:?}, failures={tab_failures:?}, rows={:?}", tab_rows.map(|rows| rows.len())));
+    }
+    let enchantments_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("enchantments.json"))?)
+            .map_err(|e| format!("enchantments.json: {e}"))?;
+    let enchantment_count = enchantments_json.get("count").and_then(serde_json::Value::as_u64);
+    let enchantment_failures = enchantments_json.get("failureCount").and_then(serde_json::Value::as_u64);
+    let enchantment_rows = enchantments_json.get("data").and_then(serde_json::Value::as_array);
+    let protection = enchantment_rows.and_then(|rows| rows.iter().find(|row| row.get("name") == Some(&serde_json::json!("minecraft:protection"))));
+    let mending = enchantment_rows.and_then(|rows| rows.iter().find(|row| row.get("name") == Some(&serde_json::json!("minecraft:mending"))));
+    let binding_curse = enchantment_rows.and_then(|rows| rows.iter().find(|row| row.get("name") == Some(&serde_json::json!("minecraft:binding_curse"))));
+    if enchantment_count != Some(30)
+        || enchantment_failures != Some(0)
+        || enchantment_rows.map(|rows| rows.len()) != Some(30)
+        || protection.and_then(|row| row.get("maxLevel")).and_then(serde_json::Value::as_u64) != Some(4)
+        || protection.and_then(|row| row.get("minEnchantability")) != Some(&serde_json::json!([1, 12, 23, 34]))
+        || protection.and_then(|row| row.get("maxEnchantability")) != Some(&serde_json::json!([12, 23, 34, 45]))
+        || protection.and_then(|row| row.get("slots")) != Some(&serde_json::json!(["HEAD", "CHEST", "LEGS", "FEET"]))
+        || mending.and_then(|row| row.get("id")).and_then(serde_json::Value::as_u64) != Some(70)
+        || mending.and_then(|row| row.get("curse")).and_then(serde_json::Value::as_bool) != Some(false)
+        || binding_curse.and_then(|row| row.get("curse")).and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return Err(format!("1.12.2 enchantments are incomplete: count={enchantment_count:?}, failures={enchantment_failures:?}, rows={:?}", enchantment_rows.map(|rows| rows.len())));
+    }
+    let potions_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("potion-types.json"))?)
+            .map_err(|e| format!("potion-types.json: {e}"))?;
+    let potion_count = potions_json.get("count").and_then(serde_json::Value::as_u64);
+    let potion_failures = potions_json.get("failureCount").and_then(serde_json::Value::as_u64);
+    let potion_rows = potions_json.get("data").and_then(serde_json::Value::as_array);
+    let empty_potion = potion_rows.and_then(|rows| rows.iter().find(|row| row.get("name") == Some(&serde_json::json!("minecraft:empty"))));
+    let healing_potion = potion_rows.and_then(|rows| rows.iter().find(|row| row.get("name") == Some(&serde_json::json!("minecraft:healing"))));
+    let strong_strength = potion_rows.and_then(|rows| rows.iter().find(|row| row.get("name") == Some(&serde_json::json!("minecraft:strong_strength"))));
+    if potion_count != Some(37)
+        || potion_failures != Some(0)
+        || potion_rows.map(|rows| rows.len()) != Some(37)
+        || empty_potion.and_then(|row| row.get("effects")).and_then(serde_json::Value::as_array).map(Vec::len) != Some(0)
+        || healing_potion.and_then(|row| row.get("instant")).and_then(serde_json::Value::as_bool) != Some(true)
+        || healing_potion.and_then(|row| row.get("effects")).and_then(serde_json::Value::as_array).and_then(|rows| rows.first()).and_then(|effect| effect.get("effect")).and_then(serde_json::Value::as_str) != Some("effect.heal")
+        || strong_strength.and_then(|row| row.get("effects")).and_then(serde_json::Value::as_array).and_then(|rows| rows.first()).and_then(|effect| effect.get("effect")).and_then(serde_json::Value::as_str) != Some("effect.damageBoost")
+        || strong_strength.and_then(|row| row.get("effects")).and_then(serde_json::Value::as_array).and_then(|rows| rows.first()).and_then(|effect| effect.get("duration")).and_then(serde_json::Value::as_u64) != Some(1800)
+        || strong_strength.and_then(|row| row.get("effects")).and_then(serde_json::Value::as_array).and_then(|rows| rows.first()).and_then(|effect| effect.get("amplifier")).and_then(serde_json::Value::as_u64) != Some(1)
+    {
+        return Err(format!("1.12.2 potion types are incomplete: count={potion_count:?}, failures={potion_failures:?}, rows={:?}", potion_rows.map(|rows| rows.len())));
+    }
+    let models_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("block-models.json"))?)
+            .map_err(|e| format!("block-models.json: {e}"))?;
+    let model_count = models_json.get("models").and_then(serde_json::Value::as_u64);
+    let model_blockstates = models_json.get("blockstates").and_then(serde_json::Value::as_u64);
+    let model_referenced = models_json.get("referencedModels").and_then(serde_json::Value::as_u64);
+    let model_variant_entries = models_json.get("variantEntries").and_then(serde_json::Value::as_u64);
+    let model_multipart_parts = models_json.get("multipartParts").and_then(serde_json::Value::as_u64);
+    let model_failures = models_json.get("failureCount").and_then(serde_json::Value::as_u64);
+    let model_rows = models_json.get("modelData").and_then(serde_json::Value::as_array);
+    let blockstate_rows = models_json.get("blockstateData").and_then(serde_json::Value::as_array);
+    let stone_model = model_rows.and_then(|rows| rows.iter().find(|row| row.get("path") == Some(&serde_json::json!("block/stone"))));
+    let sword_model = model_rows.and_then(|rows| rows.iter().find(|row| row.get("path") == Some(&serde_json::json!("item/diamond_sword"))));
+    let bow_model = model_rows.and_then(|rows| rows.iter().find(|row| row.get("path") == Some(&serde_json::json!("item/bow"))));
+    let stone_blockstate = blockstate_rows.and_then(|rows| rows.iter().find(|row| row.get("path") == Some(&serde_json::json!("stone"))));
+    let fence_blockstate = blockstate_rows.and_then(|rows| rows.iter().find(|row| row.get("path") == Some(&serde_json::json!("fence"))));
+    if model_count != Some(1595)
+        || model_blockstates != Some(407)
+        || model_referenced != Some(783)
+        || model_variant_entries != Some(2062)
+        || model_multipart_parts != Some(242)
+        || model_failures != Some(0)
+        || model_rows.map(|rows| rows.len()) != Some(1595)
+        || blockstate_rows.map(|rows| rows.len()) != Some(407)
+        || stone_model.and_then(|row| row.get("textures")).and_then(|textures| textures.get("all")).and_then(serde_json::Value::as_str) != Some("blocks/stone")
+        || stone_model.and_then(|row| row.get("elementCount")).and_then(serde_json::Value::as_u64) != Some(1)
+        || sword_model.and_then(|row| row.get("builtinParent")).and_then(serde_json::Value::as_str) != Some("builtin/generated")
+        || sword_model.and_then(|row| row.get("textures")).and_then(|textures| textures.get("layer0")).and_then(serde_json::Value::as_str) != Some("items/diamond_sword")
+        || bow_model.and_then(|row| row.get("overrideCount")).and_then(serde_json::Value::as_u64) != Some(3)
+        || stone_blockstate.and_then(|row| row.get("variants")).and_then(|variants| variants.get("normal")).and_then(serde_json::Value::as_array).and_then(|entries| entries.first()).and_then(|entry| entry.get("model")).and_then(serde_json::Value::as_str) != Some("block/stone")
+        || !fence_blockstate.and_then(|row| row.get("multipart")).map(serde_json::Value::is_array).unwrap_or(false)
+    {
+        return Err(format!("1.12.2 block model graph is incomplete: models={model_count:?}, blockstates={model_blockstates:?}, failures={model_failures:?}, model_rows={:?}, blockstate_rows={:?}", model_rows.map(|rows| rows.len()), blockstate_rows.map(|rows| rows.len())));
     }
     let loot_json: serde_json::Value =
         serde_json::from_slice(&read(&out.join("loot-tables.json"))?)
@@ -2013,6 +2157,10 @@ mod legacy_export_tests {
         assert_eq!(done.block_drops, 254);
         assert_eq!(done.creative_tabs, 12);
         assert_eq!(done.creative_tab_items, 1726);
+        assert_eq!(done.enchantments, 30);
+        assert_eq!(done.potion_types, 37);
+        assert_eq!(done.block_models, 1595);
+        assert_eq!(done.blockstate_files, 407);
         assert_eq!(done.crafting_recipes, 432);
         assert_eq!(done.smelting_recipes, 67);
         assert_eq!(done.asset_entries, 4204);
@@ -2031,6 +2179,9 @@ mod legacy_export_tests {
         assert!(out.join("biome-spawns.json").is_file());
         assert!(out.join("block-drops.json").is_file());
         assert!(out.join("creative-tabs.json").is_file());
+        assert!(out.join("enchantments.json").is_file());
+        assert!(out.join("potion-types.json").is_file());
+        assert!(out.join("block-models.json").is_file());
         assert!(out.join("recipes.json").is_file());
         assert!(out.join("vanilla-assets.json").is_file());
         assert!(out.join("lang-en_us.json").is_file());

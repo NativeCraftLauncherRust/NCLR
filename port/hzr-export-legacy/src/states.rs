@@ -6081,6 +6081,269 @@ pub fn export_creative_tabs(jar: &Path) -> Result<Json, String> {
     }))
 }
 
+
+fn vm_registry_values(vm: &mut Vm, registry: &Value) -> Result<Vec<Value>, String> {
+    let class = match registry {
+        Value::Object(object) => object.borrow().class.clone(),
+        other => return Err(format!("registry expected object, got {other:?}")),
+    };
+    let iterator = vm.call_method(&class, Some(registry.clone()), "iterator", "()Ljava/util/Iterator;", Vec::new(), 0)?;
+    let mut values = Vec::new();
+    loop {
+        let has_next = vm.call_method("fake/Iterator", Some(iterator.clone()), "hasNext", "()Z", Vec::new(), 0)?;
+        if !has_next.as_bool().unwrap_or(false) {
+            break;
+        }
+        values.push(vm.call_method("fake/Iterator", Some(iterator.clone()), "next", "()Ljava/lang/Object;", Vec::new(), 0)?);
+    }
+    Ok(values)
+}
+
+fn vm_enum_name(vm: &mut Vm, value: &Value) -> Result<String, String> {
+    let class = match value {
+        Value::Object(object) => object.borrow().class.clone(),
+        other => return Err(format!("enum object expected, got {other:?}")),
+    };
+    let result = vm.call_method(&class, Some(value.clone()), "name", "()Ljava/lang/String;", Vec::new(), 0)?;
+    result.as_string().ok_or_else(|| format!("{class}.name() returned {result:?}"))
+}
+
+fn mob_effect_unlocalized(letter: &str) -> Option<&'static str> {
+    match letter {
+        "a" => Some("effect.moveSpeed"),
+        "b" => Some("effect.moveSlowdown"),
+        "c" => Some("effect.digSpeed"),
+        "d" => Some("effect.digSlowDown"),
+        "e" => Some("effect.damageBoost"),
+        "f" => Some("effect.heal"),
+        "g" => Some("effect.harm"),
+        "h" => Some("effect.jump"),
+        "i" => Some("effect.confusion"),
+        "j" => Some("effect.regeneration"),
+        "k" => Some("effect.resistance"),
+        "l" => Some("effect.fireResistance"),
+        "m" => Some("effect.waterBreathing"),
+        "n" => Some("effect.invisibility"),
+        "o" => Some("effect.blindness"),
+        "p" => Some("effect.nightVision"),
+        "q" => Some("effect.hunger"),
+        "r" => Some("effect.weakness"),
+        "s" => Some("effect.poison"),
+        "t" => Some("effect.wither"),
+        "u" => Some("effect.healthBoost"),
+        "v" => Some("effect.absorption"),
+        "w" => Some("effect.saturation"),
+        "x" => Some("effect.glowing"),
+        "y" => Some("effect.levitation"),
+        "z" => Some("effect.luck"),
+        "A" => Some("effect.unluck"),
+        _ => None,
+    }
+}
+
+fn mob_effect_name(value: &Value) -> Result<String, String> {
+    let Value::Object(object) = value else {
+        return Err(format!("mob effect object expected, got {value:?}"));
+    };
+    let borrowed = object.borrow();
+    if let Some(Value::Str(name)) = borrowed.fields.get("field") {
+        if let Some(letter) = name.strip_prefix("mob_effect_") {
+            if let Some(full) = mob_effect_unlocalized(letter) {
+                return Ok(full.to_string());
+            }
+        }
+        if name.starts_with("effect.") {
+            return Ok(name.clone());
+        }
+    }
+    for key in ["uz.e", "e"] {
+        if let Some(Value::Str(name)) = borrowed.fields.get(key) {
+            return Ok(name.clone());
+        }
+    }
+    Err(format!("mob effect has no name: {:?}", borrowed.fields))
+}
+
+pub fn export_enchantments(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    vm.ensure_initialized("vi")?;
+    vm.call_method("vi", None, "c", "()V", Vec::new(), 0)?;
+    vm.call_static("akg", "b", "()V", Vec::new(), 0)?;
+    vm.ensure_initialized("akj")?;
+    vm.call_static("alk", "g", "()V", Vec::new(), 0)?;
+    let registry = vm.get_static("alk", "b", "Lfh;")?;
+    let rows = vm_registry_values(&mut vm, &registry)?;
+    let mut data = Vec::new();
+    let mut failures = Vec::new();
+    for row in rows {
+        let id = Vm::field_of(&row, "__registry_id").as_int().unwrap_or(-1);
+        let name = Vm::field_of(&row, "__registry_key").as_string().unwrap_or_default();
+        let type_value = Vm::declared_field(&row, "alk", "c").unwrap_or(Value::Null);
+        let rarity_value = Vm::declared_field(&row, "alk", "e").unwrap_or(Value::Null);
+        let type_name = match vm_enum_name(&mut vm, &type_value) {
+            Ok(text) => text,
+            Err(error) => { failures.push(format!("enchantment {id} type: {error}")); continue; }
+        };
+        let rarity = match vm_enum_name(&mut vm, &rarity_value) {
+            Ok(text) => text,
+            Err(error) => { failures.push(format!("enchantment {id} rarity: {error}")); continue; }
+        };
+        let max_level = match vm.call_method("alk", Some(row.clone()), "b", "()I", Vec::new(), 0).and_then(|value| value.as_int().ok_or_else(|| "max level not int".to_string())) {
+            Ok(value) => value,
+            Err(error) => { failures.push(format!("enchantment {id} max level: {error}")); continue; }
+        };
+        let min_level = match vm.call_method("alk", Some(row.clone()), "f", "()I", Vec::new(), 0).and_then(|value| value.as_int().ok_or_else(|| "min level not int".to_string())) {
+            Ok(value) => value,
+            Err(error) => { failures.push(format!("enchantment {id} min level: {error}")); continue; }
+        };
+        let curse = match vm.call_method("alk", Some(row.clone()), "d", "()Z", Vec::new(), 0).and_then(|value| value.as_bool().ok_or_else(|| "curse not bool".to_string())) {
+            Ok(value) => value,
+            Err(error) => { failures.push(format!("enchantment {id} curse: {error}")); continue; }
+        };
+        let mut min_enchantability = Vec::new();
+        let mut max_enchantability = Vec::new();
+        let mut failed = false;
+        for level in 1..=max_level {
+            let min_value = vm.call_method("alk", Some(row.clone()), "a", "(I)I", vec![Value::Int(level)], 0);
+            let max_value = vm.call_method("alk", Some(row.clone()), "b", "(I)I", vec![Value::Int(level)], 0);
+            match (min_value, max_value) {
+                (Ok(min_value), Ok(max_value)) => {
+                    let Some(min_number) = min_value.as_int() else { failures.push(format!("enchantment {id} level {level} min not int")); failed = true; break; };
+                    let Some(max_number) = max_value.as_int() else { failures.push(format!("enchantment {id} level {level} max not int")); failed = true; break; };
+                    min_enchantability.push(min_number);
+                    max_enchantability.push(max_number);
+                }
+                (min_value, max_value) => {
+                    failures.push(format!("enchantment {id} level {level}: min={min_value:?} max={max_value:?}"));
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        if failed {
+            continue;
+        }
+        let mut slots = Vec::new();
+        if let Value::Array(array) = Vm::declared_field(&row, "alk", "a").unwrap_or(Value::Null) {
+            let mut slot_failed = false;
+            for slot in array.borrow().iter() {
+                match vm_enum_name(&mut vm, slot) {
+                    Ok(text) => slots.push(text),
+                    Err(error) => { failures.push(format!("enchantment {id} slot: {error}")); slot_failed = true; break; }
+                }
+            }
+            if slot_failed {
+                continue;
+            }
+        } else {
+            failures.push(format!("enchantment {id} ({name}) slots missing"));
+            continue;
+        }
+        data.push(json!({
+            "id": id,
+            "name": name,
+            "type": type_name,
+            "rarity": rarity,
+            "minLevel": min_level,
+            "maxLevel": max_level,
+            "minEnchantability": min_enchantability,
+            "maxEnchantability": max_enchantability,
+            "curse": curse,
+            "slots": slots,
+        }));
+    }
+    data.sort_by_key(|row| row["id"].as_i64().unwrap_or(0));
+    Ok(json!({
+        "count": data.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "data": data,
+    }))
+}
+
+pub fn export_potion_types(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    vm.ensure_initialized("vi")?;
+    vm.call_method("vi", None, "c", "()V", Vec::new(), 0)?;
+    vm.call_static("akg", "b", "()V", Vec::new(), 0)?;
+    let registry = vm.get_static("akg", "a", "Ley;")?;
+    let rows = vm_registry_values(&mut vm, &registry)?;
+    let mut data = Vec::new();
+    let mut failures = Vec::new();
+    for row in rows {
+        let id = Vm::field_of(&row, "__registry_id").as_int().unwrap_or(-1);
+        let name = Vm::field_of(&row, "__registry_key").as_string().unwrap_or_default();
+        let effect_values = match Vm::declared_field(&row, "akg", "e").unwrap_or(Value::Null) {
+            Value::Array(array) => array.borrow().clone(),
+            _ => match vm.call_method("akg", Some(row.clone()), "a", "()Ljava/util/List;", Vec::new(), 0) {
+                Ok(Value::Array(array)) => array.borrow().clone(),
+                other => { failures.push(format!("potion {id} effects: {other:?}")); continue; }
+            },
+        };
+        let mut effects = Vec::new();
+        let mut failed = false;
+        for effect in effect_values {
+            let mob = Vm::declared_field(&effect, "va", "b").unwrap_or(Value::Null);
+            let effect_name = match mob_effect_name(&mob) {
+                Ok(text) => text,
+                Err(error) => { failures.push(format!("potion {id} effect: {error}")); failed = true; break; }
+            };
+            let duration = vm.call_method("va", Some(effect.clone()), "b", "()I", Vec::new(), 0);
+            let amplifier = vm.call_method("va", Some(effect.clone()), "c", "()I", Vec::new(), 0);
+            let ambient = vm.call_method("va", Some(effect.clone()), "d", "()Z", Vec::new(), 0);
+            let show_particles = vm.call_method("va", Some(effect.clone()), "e", "()Z", Vec::new(), 0);
+            match (duration, amplifier, ambient, show_particles) {
+                (Ok(duration), Ok(amplifier), Ok(ambient), Ok(show_particles)) => {
+                    let (Some(duration), Some(amplifier), Some(ambient), Some(show_particles)) = (duration.as_int(), amplifier.as_int(), ambient.as_bool(), show_particles.as_bool()) else {
+                        failures.push(format!("potion {id} effect fields have unexpected values"));
+                        failed = true;
+                        break;
+                    };
+                    effects.push(json!({
+                        "effect": effect_name,
+                        "duration": duration,
+                        "amplifier": amplifier,
+                        "ambient": ambient,
+                        "showParticles": show_particles,
+                    }));
+                }
+                (duration, amplifier, ambient, show_particles) => {
+                    failures.push(format!("potion {id} effect methods: {duration:?} {amplifier:?} {ambient:?} {show_particles:?}"));
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        if failed {
+            continue;
+        }
+        let instant = effects.iter().any(|effect| matches!(effect["effect"].as_str(), Some("effect.heal" | "effect.harm")));
+        data.push(json!({
+            "id": id,
+            "name": name,
+            "instant": instant,
+            "effects": effects,
+        }));
+    }
+    data.sort_by_key(|row| row["id"].as_i64().unwrap_or(0));
+    Ok(json!({
+        "count": data.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "data": data,
+    }))
+}
+
 #[cfg(test)]
 mod biome_tests {
     use super::*;
@@ -6281,5 +6544,97 @@ mod creative_tab_tests {
                 assert_eq!(got["nbt"].as_str().map(str::to_string), *nbt, "tab {index} slot {slot} nbt");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod gameplay_registry_tests {
+    use super::*;
+
+    #[test]
+    fn enchantments_export_30_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_enchantments(Path::new(&jar_path)).expect("enchantments");
+        assert_eq!(data["count"], 30, "failures: {}", data["failures"]);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let rows = data["data"].as_array().expect("enchantment rows");
+        let protection = &rows[0];
+        assert_eq!(protection["name"], "minecraft:protection");
+        assert_eq!(protection["type"], "ARMOR");
+        assert_eq!(protection["rarity"], "COMMON");
+        assert_eq!(protection["maxLevel"], 4);
+        assert_eq!(protection["minEnchantability"], json!([1, 12, 23, 34]));
+        assert_eq!(protection["maxEnchantability"], json!([12, 23, 34, 45]));
+        assert_eq!(protection["slots"], json!(["HEAD", "CHEST", "LEGS", "FEET"]));
+        let mending = rows.iter().find(|row| row["name"] == "minecraft:mending").expect("mending");
+        assert_eq!(mending["id"], 70);
+        assert_eq!(mending["curse"], false);
+        assert_eq!(mending["type"], "BREAKABLE");
+        assert_eq!(mending["slots"], json!(["MAINHAND", "OFFHAND", "FEET", "LEGS", "CHEST", "HEAD"]));
+        let binding = rows.iter().find(|row| row["name"] == "minecraft:binding_curse").expect("binding_curse");
+        assert_eq!(binding["curse"], true);
+        assert_eq!(binding["type"], "WEARABLE");
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_ENCHANTMENTS") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read enchantment oracle");
+        let mut got = Vec::new();
+        for row in rows {
+            let min: Vec<String> = row["minEnchantability"].as_array().unwrap().iter().map(|v| v.to_string()).collect();
+            let max: Vec<String> = row["maxEnchantability"].as_array().unwrap().iter().map(|v| v.to_string()).collect();
+            let slots: Vec<String> = row["slots"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+            got.push(format!(
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                row["id"], row["name"].as_str().unwrap(), row["type"].as_str().unwrap(), row["rarity"].as_str().unwrap(),
+                row["minLevel"], row["maxLevel"], min.join(","), max.join(","), row["curse"], slots.join(",")
+            ));
+        }
+        let want: Vec<String> = text.lines().map(str::to_string).collect();
+        for (index, (left, right)) in got.iter().zip(want.iter()).enumerate() {
+            assert_eq!(left, right, "enchantment mismatch at row {index}");
+        }
+        assert_eq!(got.len(), want.len(), "enchantment count mismatch");
+    }
+
+    #[test]
+    fn potion_types_export_37_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_potion_types(Path::new(&jar_path)).expect("potion types");
+        assert_eq!(data["count"], 37, "failures: {}", data["failures"]);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let rows = data["data"].as_array().expect("potion rows");
+        assert_eq!(rows[0]["name"], "minecraft:empty");
+        assert_eq!(rows[0]["effects"], json!([]));
+        let water = rows.iter().find(|row| row["name"] == "minecraft:water").expect("water");
+        assert_eq!(water["instant"], false);
+        let healing = rows.iter().find(|row| row["name"] == "minecraft:healing").expect("healing");
+        assert_eq!(healing["instant"], true);
+        assert_eq!(healing["effects"][0]["effect"], "effect.heal");
+        assert_eq!(healing["effects"][0]["duration"], 1);
+        assert_eq!(healing["effects"][0]["amplifier"], 0);
+        let strength = rows.iter().find(|row| row["name"] == "minecraft:strong_strength").expect("strong_strength");
+        assert_eq!(strength["effects"][0]["effect"], "effect.damageBoost");
+        assert_eq!(strength["effects"][0]["duration"], 1800);
+        assert_eq!(strength["effects"][0]["amplifier"], 1);
+        assert_eq!(strength["effects"][0]["showParticles"], true);
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_POTION_TYPES") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read potion oracle");
+        let mut got = Vec::new();
+        for row in rows {
+            let mut effects = Vec::new();
+            for effect in row["effects"].as_array().unwrap() {
+                effects.push(format!(
+                    "{}:{}:{}:{}:{}",
+                    effect["effect"].as_str().unwrap(), effect["duration"], effect["amplifier"], effect["ambient"], effect["showParticles"]
+                ));
+            }
+            got.push(format!(
+                "{}|{}|{}|{}",
+                row["id"], row["name"].as_str().unwrap(), row["instant"], effects.join(";")
+            ));
+        }
+        let want: Vec<String> = text.lines().map(str::to_string).collect();
+        for (index, (left, right)) in got.iter().zip(want.iter()).enumerate() {
+            assert_eq!(left, right, "potion mismatch at row {index}");
+        }
+        assert_eq!(got.len(), want.len(), "potion count mismatch");
     }
 }

@@ -202,3 +202,310 @@ mod loot_table_tests {
         assert_eq!(bat["table"], json!({}));
     }
 }
+
+fn normalize_blockstate_variant(
+    value: &Json,
+    models: &std::collections::BTreeMap<String, Json>,
+    referenced: &mut std::collections::BTreeSet<String>,
+    context: &str,
+) -> Result<Vec<Json>, String> {
+    let entries = match value {
+        Json::Array(items) => items.clone(),
+        other => vec![other.clone()],
+    };
+    if entries.is_empty() {
+        return Err(format!("{context}: empty variant entry list"));
+    }
+    let mut out = Vec::new();
+    for entry in entries {
+        let object = entry.as_object().ok_or_else(|| format!("{context}: variant entry is not object"))?;
+        let raw_model = object.get("model").and_then(Json::as_str).ok_or_else(|| format!("{context}: variant entry missing model"))?;
+        let model = if let Some((_, rest)) = raw_model.split_once(':') {
+            rest.to_string()
+        } else if raw_model.starts_with("block/") {
+            raw_model.to_string()
+        } else {
+            format!("block/{raw_model}")
+        };
+        if !models.contains_key(&model) {
+            return Err(format!("{context}: variant references missing model {model} (raw {raw_model})"));
+        }
+        referenced.insert(model.clone());
+        let x = object.get("x").and_then(Json::as_i64).unwrap_or(0);
+        let y = object.get("y").and_then(Json::as_i64).unwrap_or(0);
+        let uvlock = object.get("uvlock").and_then(Json::as_bool).unwrap_or(false);
+        let weight = object.get("weight").and_then(Json::as_i64).unwrap_or(1);
+        out.push(json!({
+            "model": model,
+            "x": x,
+            "y": y,
+            "uvlock": uvlock,
+            "weight": weight,
+        }));
+    }
+    Ok(out)
+}
+
+/// Export the vanilla blockstate files and the resolved model graph: parent
+/// inheritance, merged/resolved texture variables, inherited elements, display
+/// transforms and item-generated/entity-builtin markers.
+pub fn export_block_models(jar: &Path) -> Result<Json, String> {
+    let file = File::open(jar).map_err(|error| format!("open {}: {error}", jar.display()))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|error| format!("read client.jar: {error}"))?;
+    let mut model_paths = Vec::new();
+    let mut blockstate_paths = Vec::new();
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index).map_err(|error| format!("client.jar entry {index}: {error}"))?;
+        let name = entry.name().map_err(|error| format!("client.jar entry {index} name: {error}"))?.to_string();
+        if let Some(rest) = name.strip_prefix("assets/minecraft/models/") {
+            if rest.ends_with(".json") {
+                model_paths.push(rest.trim_end_matches(".json").to_string());
+            }
+        } else if let Some(rest) = name.strip_prefix("assets/minecraft/blockstates/") {
+            if rest.ends_with(".json") {
+                blockstate_paths.push(rest.trim_end_matches(".json").to_string());
+            }
+        }
+    }
+    model_paths.sort();
+    blockstate_paths.sort();
+    let mut models = std::collections::BTreeMap::<String, Json>::new();
+    for path in &model_paths {
+        let full = format!("assets/minecraft/models/{path}.json");
+        let mut entry = archive.by_name(&full).map_err(|error| format!("read {full}: {error}"))?;
+        let mut text = String::new();
+        entry.read_to_string(&mut text).map_err(|error| format!("read {full}: {error}"))?;
+        let raw: Json = serde_json::from_str(&text).map_err(|error| format!("parse {full}: {error}"))?;
+        models.insert(path.clone(), raw);
+    }
+    let mut failures = Vec::new();
+    let mut builtin_parents = std::collections::BTreeSet::new();
+    let mut model_rows = Vec::new();
+    for (path, _) in &models {
+        let mut chain: Vec<&Json> = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut current = path.as_str();
+        let mut builtin: Option<String> = None;
+        loop {
+            if !seen.insert(current.to_string()) {
+                failures.push(format!("model {path}: parent cycle at {current}"));
+                break;
+            }
+            let Some(node) = models.get(current) else {
+                failures.push(format!("model {path}: unresolved parent {current}"));
+                break;
+            };
+            chain.push(node);
+            let Some(raw_parent) = node.get("parent").and_then(Json::as_str) else { break; };
+            let parent = raw_parent.strip_prefix("minecraft:").unwrap_or(raw_parent);
+            if parent.starts_with("builtin/") {
+                builtin = Some(parent.to_string());
+                builtin_parents.insert(parent.to_string());
+                break;
+            }
+            current = parent;
+        }
+        if !failures.is_empty() && failures.last().map(|line| line.starts_with(&format!("model {path}:"))).unwrap_or(false) {
+            continue;
+        }
+        let mut raw_textures = std::collections::BTreeMap::<String, String>::new();
+        for node in chain.iter().rev() {
+            if let Some(textures) = node.get("textures").and_then(Json::as_object) {
+                for (key, value) in textures {
+                    let Some(text) = value.as_str() else {
+                        failures.push(format!("model {path}: texture {key} is not a string"));
+                        continue;
+                    };
+                    raw_textures.insert(key.clone(), text.to_string());
+                }
+            }
+        }
+        let mut resolved_textures = serde_json::Map::new();
+        for (key, raw_value) in &raw_textures {
+            let mut current_value = raw_value.clone();
+            let mut texture_seen = std::collections::BTreeSet::new();
+            while let Some(variable) = current_value.strip_prefix('#') {
+                if !texture_seen.insert(variable.to_string()) {
+                    failures.push(format!("model {path}: texture cycle for {key} at #{variable}"));
+                    break;
+                }
+                let Some(next) = raw_textures.get(variable) else {
+                    // Abstract templates like block/cube_all intentionally leave
+                    // variables such as #all for concrete child models to fill.
+                    break;
+                };
+                current_value = next.clone();
+            }
+            if current_value.starts_with('#') {
+                continue;
+            }
+            resolved_textures.insert(key.clone(), Json::String(current_value));
+        }
+        let elements = chain
+            .iter()
+            .find_map(|node| node.get("elements").and_then(Json::as_array).filter(|items| !items.is_empty()).map(|items| Json::Array(items.clone())))
+            .unwrap_or(Json::Null);
+        let element_count = elements.as_array().map(Vec::len).unwrap_or(0);
+        let ambientocclusion = chain
+            .iter()
+            .find_map(|node| node.get("ambientocclusion").and_then(Json::as_bool))
+            .unwrap_or(true);
+        let display = chain
+            .iter()
+            .find_map(|node| node.get("display").filter(|value| !value.is_null()).cloned())
+            .unwrap_or(Json::Null);
+        let overrides = models.get(path).and_then(|node| node.get("overrides").cloned()).unwrap_or(Json::Null);
+        let override_count = overrides.as_array().map(Vec::len).unwrap_or(0);
+        let particle = resolved_textures.get("particle").cloned().unwrap_or(Json::Null);
+        model_rows.push(json!({
+            "path": path,
+            "parent": models.get(path).and_then(|node| node.get("parent").cloned()).unwrap_or(Json::Null),
+            "builtinParent": builtin.map(Json::String).unwrap_or(Json::Null),
+            "textures": Json::Object(resolved_textures),
+            "particleTexture": particle,
+            "elements": elements,
+            "elementCount": element_count,
+            "ambientocclusion": ambientocclusion,
+            "display": display,
+            "overrides": overrides,
+            "overrideCount": override_count,
+        }));
+    }
+    let mut referenced_models = std::collections::BTreeSet::new();
+    let mut variant_entries = 0usize;
+    let mut multipart_parts = 0usize;
+    let mut blockstate_rows = Vec::new();
+    for path in &blockstate_paths {
+        let full = format!("assets/minecraft/blockstates/{path}.json");
+        let mut entry = archive.by_name(&full).map_err(|error| format!("read {full}: {error}"))?;
+        let mut text = String::new();
+        entry.read_to_string(&mut text).map_err(|error| format!("read {full}: {error}"))?;
+        let raw: Json = serde_json::from_str(&text).map_err(|error| format!("parse {full}: {error}"))?;
+        let variants = if let Some(variants) = raw.get("variants") {
+            let object = variants.as_object().ok_or_else(|| format!("{full}: variants is not object"))?;
+            let mut out = serde_json::Map::new();
+            for (key, value) in object {
+                match normalize_blockstate_variant(value, &models, &mut referenced_models, &format!("{full} variant {key}")) {
+                    Ok(entries) => {
+                        variant_entries += entries.len();
+                        out.insert(key.clone(), Json::Array(entries));
+                    }
+                    Err(error) => failures.push(error),
+                }
+            }
+            Json::Object(out)
+        } else {
+            Json::Null
+        };
+        let multipart = if let Some(parts) = raw.get("multipart") {
+            let array = parts.as_array().ok_or_else(|| format!("{full}: multipart is not array"))?;
+            let mut out = Vec::new();
+            for (index, part) in array.iter().enumerate() {
+                let when = part.get("when").cloned().unwrap_or(Json::Null);
+                let apply_value = part.get("apply").ok_or_else(|| format!("{full}: multipart {index} missing apply"))?;
+                match normalize_blockstate_variant(apply_value, &models, &mut referenced_models, &format!("{full} multipart {index}")) {
+                    Ok(apply) => {
+                        multipart_parts += 1;
+                        out.push(json!({ "when": when, "apply": apply }));
+                    }
+                    Err(error) => failures.push(error),
+                }
+            }
+            Json::Array(out)
+        } else {
+            Json::Null
+        };
+        if variants.is_null() && multipart.is_null() {
+            failures.push(format!("{full}: blockstate has neither variants nor multipart"));
+        }
+        blockstate_rows.push(json!({
+            "path": path,
+            "variants": variants,
+            "multipart": multipart,
+        }));
+    }
+    Ok(json!({
+        "models": model_rows.len(),
+        "blockstates": blockstate_rows.len(),
+        "referencedModels": referenced_models.len(),
+        "variantEntries": variant_entries,
+        "multipartParts": multipart_parts,
+        "builtinParents": builtin_parents.iter().collect::<Vec<_>>(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "modelData": model_rows,
+        "blockstateData": blockstate_rows,
+    }))
+}
+
+#[cfg(test)]
+mod block_model_tests {
+    use super::*;
+
+    #[test]
+    fn block_models_export_1595_models_and_407_blockstates() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_block_models(Path::new(&jar_path)).expect("block models");
+        assert_eq!(data["models"], 1595);
+        assert_eq!(data["blockstates"], 407);
+        assert_eq!(data["referencedModels"], 783);
+        assert_eq!(data["variantEntries"], 2062);
+        assert_eq!(data["multipartParts"], 242);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        assert_eq!(data["builtinParents"], json!(["builtin/entity", "builtin/generated"]));
+        let models = data["modelData"].as_array().expect("model rows");
+        let stone = models.iter().find(|row| row["path"] == "block/stone").expect("block/stone");
+        assert_eq!(stone["parent"], "block/cube_all");
+        assert_eq!(stone["textures"]["all"], "blocks/stone");
+        assert_eq!(stone["textures"]["particle"], "blocks/stone");
+        assert_eq!(stone["textures"]["down"], "blocks/stone");
+        assert_eq!(stone["particleTexture"], "blocks/stone");
+        assert_eq!(stone["elementCount"], 1);
+        assert_eq!(stone["ambientocclusion"], true);
+        assert_eq!(stone["builtinParent"], serde_json::Value::Null);
+        let sword = models.iter().find(|row| row["path"] == "item/diamond_sword").expect("diamond_sword");
+        assert_eq!(sword["builtinParent"], "builtin/generated");
+        assert_eq!(sword["textures"]["layer0"], "items/diamond_sword");
+        assert_eq!(sword["elementCount"], 0);
+        assert_eq!(sword["elements"], serde_json::Value::Null);
+        assert!(sword["display"].is_object());
+        let chest = models.iter().find(|row| row["path"] == "entity/chest/normal").or_else(|| models.iter().find(|row| row["builtinParent"] == "builtin/entity")).expect("entity builtin model");
+        assert_eq!(chest["builtinParent"], "builtin/entity");
+        let bow = models.iter().find(|row| row["path"] == "item/bow").expect("bow");
+        assert_eq!(bow["overrideCount"], 3);
+        assert_eq!(bow["overrides"][0]["predicate"]["pulling"], 1);
+        assert_eq!(bow["overrides"][0]["model"], "item/bow_pulling_0");
+        let blockstates = data["blockstateData"].as_array().expect("blockstate rows");
+        let fence = blockstates.iter().find(|row| row["path"] == "oak_fence").or_else(|| blockstates.iter().find(|row| row["path"] == "fence")).expect("oak fence blockstate");
+        assert!(fence["multipart"].is_array());
+        assert!(fence["variants"].is_null());
+        let stone_bs = blockstates.iter().find(|row| row["path"] == "stone").expect("stone blockstate");
+        assert_eq!(stone_bs["variants"]["normal"][0]["model"], "block/stone");
+        assert_eq!(stone_bs["variants"]["normal"][0]["x"], 0);
+        assert_eq!(stone_bs["variants"]["normal"][0]["y"], 0);
+        assert_eq!(stone_bs["variants"]["normal"][0]["uvlock"], false);
+        assert_eq!(stone_bs["variants"]["normal"][0]["weight"], 1);
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_BLOCK_MODELS") else { return; };
+        let oracle_text = std::fs::read_to_string(&oracle_path).expect("read block model oracle");
+        let mut got = Vec::new();
+        for row in models {
+            let textures: Vec<String> = row["textures"].as_object().unwrap().iter().map(|(key, value)| format!("{key}={}", value.as_str().unwrap())).collect();
+            got.push(format!(
+                "{}|{}|{}|{}|{}|{}|{}|{}",
+                row["path"].as_str().unwrap(),
+                row["parent"].as_str().unwrap_or(""),
+                row["builtinParent"].as_str().unwrap_or(""),
+                textures.join(","),
+                row["elementCount"],
+                row["ambientocclusion"],
+                !row["display"].is_null(),
+                row["overrideCount"],
+            ));
+        }
+        let want: Vec<String> = oracle_text.lines().map(str::to_string).collect();
+        for (index, (left, right)) in got.iter().zip(want.iter()).enumerate() {
+            assert_eq!(left, right, "model mismatch at row {index}");
+        }
+        assert_eq!(got.len(), want.len(), "model row count mismatch");
+    }
+}

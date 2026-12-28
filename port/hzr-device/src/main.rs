@@ -124,7 +124,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 Path::new(out),
             )?;
             println!(
-                "legacy 1.12.2 export: {} blocks, {} block states, {} behaviour states, {} tool rules, {} item properties, {} item semantics, {} entities, {} spawn eggs, {} biomes, {} biome spawn entries, {} block drops ({} randomized probes), {} creative tabs / {} creative stacks, {} crafting recipes, {} smelting recipes, {} asset entries, {} lang entries, {} loot tables, {} block items, {} items; {} files, {} bytes ({} extracted, {} imported)",
+                "legacy 1.12.2 export: {} blocks, {} block states, {} behaviour states, {} tool rules, {} item properties, {} item semantics, {} entities, {} spawn eggs, {} biomes, {} biome spawn entries, {} block drops ({} randomized probes), {} creative tabs / {} creative stacks, {} enchantments, {} potion types, {} block models / {} blockstate files, {} crafting recipes, {} smelting recipes, {} asset entries, {} lang entries, {} loot tables, {} block items, {} items; {} files, {} bytes ({} extracted, {} imported)",
                 done.blocks,
                 done.block_states,
                 done.behaviour_states,
@@ -139,6 +139,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 done.block_drops_randomized,
                 done.creative_tabs,
                 done.creative_tab_items,
+                done.enchantments,
+                done.potion_types,
+                done.block_models,
+                done.blockstate_files,
                 done.crafting_recipes,
                 done.smelting_recipes,
                 done.asset_entries,
