@@ -10848,3 +10848,301 @@ mod structure_piece_weight_tests {
         assert_eq!(seen_fortress.len(), 5);
     }
 }
+
+/// Export the 1.12.2 villager trade template table from EntityVillager's
+/// static DEFAULT_TRADE_LIST_MAP (`ady.bP`). The table is indexed by
+/// profession, career and career level, and each entry records the canonical
+/// trade kind with its item, stack and price ranges.
+pub fn export_villager_trades(jar: &Path) -> Result<Json, String> {
+    use std::collections::BTreeMap;
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    fn obj_field(value: &Value, suffix: &str) -> Option<Value> {
+        let Value::Object(object) = value else { return None; };
+        let borrowed = object.borrow();
+        borrowed.fields.iter()
+            .find(|(key, _)| key.as_str() == suffix || key.ends_with(&format!(".{suffix}")))
+            .map(|(_, value)| value.clone())
+    }
+    fn value_array(value: &Value, context: &str) -> Result<Vec<Value>, String> {
+        match value {
+            Value::Array(items) => Ok(items.borrow().clone()),
+            other => Err(format!("{context}: expected array, got {other:?}")),
+        }
+    }
+    fn int_value(value: &Value, context: &str) -> Result<i32, String> {
+        if let Some(number) = value.as_int() {
+            return Ok(number);
+        }
+        if let Value::Object(object) = value {
+            let borrowed = object.borrow();
+            if let Some(number) = borrowed.fields.get("value").and_then(Value::as_int) {
+                return Ok(number);
+            }
+        }
+        Err(format!("{context}: expected int, got {value:?}"))
+    }
+    fn item_name(vm: &Vm, value: &Value, context: &str) -> Result<String, String> {
+        match value {
+            Value::Object(target) => vm.captured_items.iter()
+                .find(|(_, _, item)| matches!(item, Value::Object(o) if Rc::ptr_eq(o, target)))
+                .map(|(_, name, _)| name.clone())
+                .ok_or_else(|| {
+                    let target_class = target.borrow().class.clone();
+                    let candidates: Vec<String> = vm.captured_items.iter().filter(|(_, _, item)| matches!(item, Value::Object(o) if o.borrow().class == target_class)).map(|(id, name, _)| format!("{id}:{name}")).collect();
+                    format!("{context}: unknown item object class={target_class} candidates={candidates:?}")
+                }),
+            other => Err(format!("{context}: expected item object, got {other:?}")),
+        }
+    }
+    fn price_json(value: &Value, context: &str) -> Result<Json, String> {
+        let min = obj_field(value, "a").ok_or_else(|| format!("{context}: price missing min"))?;
+        let max = obj_field(value, "b").ok_or_else(|| format!("{context}: price missing max"))?;
+        Ok(json!({
+            "min": int_value(&min, &format!("{context}.min"))?,
+            "max": int_value(&max, &format!("{context}.max"))?,
+        }))
+    }
+    fn stack_json(vm: &Vm, value: &Value, context: &str) -> Result<Json, String> {
+        let first = obj_field(value, "first").ok_or_else(|| format!("{context}: stack missing first"))?;
+        let count = obj_field(value, "count").ok_or_else(|| format!("{context}: stack missing count"))?;
+        let meta = obj_field(value, "meta").ok_or_else(|| format!("{context}: stack missing meta"))?;
+        Ok(json!({
+            "item": item_name(vm, &first, context)?,
+            "count": int_value(&count, &format!("{context}.count"))?,
+            "meta": int_value(&meta, &format!("{context}.meta"))?,
+        }))
+    }
+    const PROFESSION_NAMES: [(&str, &[&str]); 6] = [
+        ("farmer", &["farmer", "fisherman", "shepherd", "fletcher"]),
+        ("librarian", &["librarian", "cartographer"]),
+        ("cleric", &["cleric"]),
+        ("smith", &["armor", "weapon", "tool"]),
+        ("butcher", &["butcher", "leather"]),
+        ("nitwit", &["nitwit"]),
+    ];
+    let table = vm.get_static("ady", "bP", "[[[[Lady$f;")
+        .map_err(|error| format!("ady.bP: {error}"))?;
+    let profession_values = value_array(&table, "ady.bP")?;
+    if profession_values.len() != PROFESSION_NAMES.len() {
+        return Err(format!("villager professions {} != {}", profession_values.len(), PROFESSION_NAMES.len()));
+    }
+    let mut professions = Vec::new();
+    let mut kind_counts = BTreeMap::<String, usize>::new();
+    let mut total_careers = 0usize;
+    let mut total_levels = 0usize;
+    let mut total_trades = 0usize;
+    for (profession_index, profession_value) in profession_values.iter().enumerate() {
+        let (profession_name, career_names) = PROFESSION_NAMES[profession_index];
+        let career_values = value_array(profession_value, &format!("profession {profession_index}"))?;
+        if career_values.len() != career_names.len() {
+            return Err(format!("profession {profession_name} careers {} != {}", career_values.len(), career_names.len()));
+        }
+        let mut careers = Vec::new();
+        let mut profession_trades = 0usize;
+        for (career_index, career_value) in career_values.iter().enumerate() {
+            let level_values = value_array(career_value, &format!("career {profession_name}.{}", career_names[career_index]))?;
+            let mut levels = Vec::new();
+            for (level_index, level_value) in level_values.iter().enumerate() {
+                let trade_values = value_array(level_value, &format!("level {profession_name}.{}.{level_index}", career_names[career_index]))?;
+                let mut trades = Vec::new();
+                for (trade_index, trade) in trade_values.iter().enumerate() {
+                    let context = format!("trade {profession_name}.{}.{level_index}.{trade_index}", career_names[career_index]);
+                    let Value::Object(object) = trade else {
+                        return Err(format!("{context}: expected trade object"));
+                    };
+                    let class = object.borrow().class.clone();
+                    let context = format!("{context}[{class}]");
+                    let row = match class.as_str() {
+                        "ady$a" => {
+                            let item = obj_field(trade, "a").ok_or_else(|| format!("{context}: missing item"))?;
+                            let price = obj_field(trade, "b").ok_or_else(|| format!("{context}: missing price"))?;
+                            json!({
+                                "kind": "emerald_for_items",
+                                "item": item_name(&vm, &item, &context)?,
+                                "price": price_json(&price, &context)?,
+                            })
+                        }
+                        "ady$b" => json!({"kind": "enchanted_book_for_emeralds"}),
+                        "ady$c" => {
+                            let stack = obj_field(trade, "a").ok_or_else(|| format!("{context}: missing stack"))?;
+                            let price = obj_field(trade, "b").ok_or_else(|| format!("{context}: missing price"))?;
+                            json!({
+                                "kind": "enchanted_item_for_emeralds",
+                                "stack": stack_json(&vm, &stack, &context)?,
+                                "price": price_json(&price, &context)?,
+                            })
+                        }
+                        "ady$d" => {
+                            let buy = obj_field(trade, "a").ok_or_else(|| format!("{context}: missing buy stack"))?;
+                            let buy_price = obj_field(trade, "b").ok_or_else(|| format!("{context}: missing buy price"))?;
+                            let sell = obj_field(trade, "c").ok_or_else(|| format!("{context}: missing sell stack"))?;
+                            let sell_price = obj_field(trade, "d").ok_or_else(|| format!("{context}: missing sell price"))?;
+                            json!({
+                                "kind": "item_and_emerald_to_item",
+                                "buy": stack_json(&vm, &buy, &format!("{context}.buy"))?,
+                                "buyPrice": price_json(&buy_price, &context)?,
+                                "sell": stack_json(&vm, &sell, &format!("{context}.sell"))?,
+                                "sellPrice": price_json(&sell_price, &context)?,
+                            })
+                        }
+                        "ady$e" => {
+                            let stack = obj_field(trade, "a").ok_or_else(|| format!("{context}: missing stack"))?;
+                            let price = obj_field(trade, "b").ok_or_else(|| format!("{context}: missing price"))?;
+                            json!({
+                                "kind": "item_for_emeralds",
+                                "stack": stack_json(&vm, &stack, &context)?,
+                                "price": price_json(&price, &context)?,
+                            })
+                        }
+                        "ady$h" => {
+                            let price = obj_field(trade, "a").ok_or_else(|| format!("{context}: missing price"))?;
+                            let map = obj_field(trade, "b").ok_or_else(|| format!("{context}: missing map name"))?;
+                            let icon = obj_field(trade, "c").ok_or_else(|| format!("{context}: missing map icon"))?;
+                            let map_name = match map { Value::Str(text) => text, other => return Err(format!("{context}: map name not string: {other:?}")) };
+                            let icon_name = match obj_field(&icon, "name") {
+                                Some(Value::Str(name)) => name,
+                                other => return Err(format!("{context}: map icon name missing: {other:?}")),
+                            };
+                            json!({
+                                "kind": "treasure_map_for_emeralds",
+                                "price": price_json(&price, &context)?,
+                                "map": map_name,
+                                "icon": icon_name,
+                            })
+                        }
+                        other => return Err(format!("{context}: unknown trade class {other}")),
+                    };
+                    let kind = row["kind"].as_str().unwrap().to_string();
+                    *kind_counts.entry(kind).or_default() += 1;
+                    profession_trades += 1;
+                    total_trades += 1;
+                    trades.push(row);
+                }
+                total_levels += 1;
+                levels.push(Json::Array(trades));
+            }
+            total_careers += 1;
+            careers.push(json!({
+                "id": career_index,
+                "name": career_names[career_index],
+                "levelCount": levels.len(),
+                "levels": levels,
+            }));
+        }
+        professions.push(json!({
+            "id": profession_index,
+            "name": profession_name,
+            "careerCount": careers.len(),
+            "tradeCount": profession_trades,
+            "careers": careers,
+        }));
+    }
+    kind_counts.remove("careers");
+    Ok(json!({
+        "professions": professions.len(),
+        "careers": total_careers,
+        "levels": total_levels,
+        "trades": total_trades,
+        "kinds": Json::Object(kind_counts.into_iter().map(|(key, value)| (key, json!(value))).collect()),
+        "data": professions,
+    }))
+}
+
+#[cfg(test)]
+mod villager_trade_tests {
+    use super::*;
+    #[test]
+    fn villager_trades_export_with_oracle_match() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_villager_trades(Path::new(&jar_path)).expect("villager trades");
+        assert_eq!(data["professions"], 6);
+        assert_eq!(data["careers"], 13);
+        assert_eq!(data["levels"], 39);
+        assert_eq!(data["trades"], 91);
+        assert_eq!(data["kinds"], json!({
+            "emerald_for_items": 29,
+            "enchanted_book_for_emeralds": 3,
+            "enchanted_item_for_emeralds": 9,
+            "item_and_emerald_to_item": 2,
+            "item_for_emeralds": 46,
+            "treasure_map_for_emeralds": 2,
+        }));
+        let professions = data["data"].as_array().expect("professions");
+        let farmer = &professions[0];
+        assert_eq!(farmer["name"], "farmer");
+        assert_eq!(farmer["careerCount"], 4);
+        assert_eq!(farmer["tradeCount"], 36);
+        assert_eq!(farmer["careers"][0]["name"], "farmer");
+        assert_eq!(farmer["careers"][0]["levels"][0][0]["kind"], "emerald_for_items");
+        assert_eq!(farmer["careers"][0]["levels"][0][0]["item"], "wheat");
+        assert_eq!(farmer["careers"][0]["levels"][0][0]["price"], json!({"min": 18, "max": 22}));
+        assert_eq!(farmer["careers"][0]["levels"][0][3]["kind"], "item_for_emeralds");
+        assert_eq!(farmer["careers"][0]["levels"][0][3]["stack"], json!({"item": "bread", "count": 1, "meta": 0}));
+        assert_eq!(farmer["careers"][0]["levels"][0][3]["price"], json!({"min": -4, "max": -2}));
+        let fisherman = &farmer["careers"][1];
+        assert_eq!(fisherman["name"], "fisherman");
+        assert_eq!(fisherman["levels"][0][2]["kind"], "item_and_emerald_to_item");
+        assert_eq!(fisherman["levels"][0][2]["buy"], json!({"item": "fish", "count": 1, "meta": 0}));
+        assert_eq!(fisherman["levels"][0][2]["sell"], json!({"item": "cooked_fish", "count": 1, "meta": 0}));
+        assert_eq!(fisherman["levels"][0][2]["buyPrice"], json!({"min": 6, "max": 6}));
+        assert_eq!(fisherman["levels"][0][2]["sellPrice"], json!({"min": 6, "max": 6}));
+        let shepherd = &farmer["careers"][2];
+        assert_eq!(shepherd["levels"][1].as_array().map(Vec::len), Some(16));
+        assert_eq!(shepherd["levels"][1][0]["stack"]["meta"], 0);
+        assert_eq!(shepherd["levels"][1][15]["stack"]["meta"], 15);
+        let librarian = &professions[1];
+        assert_eq!(librarian["name"], "librarian");
+        assert_eq!(librarian["careerCount"], 2);
+        assert_eq!(librarian["careers"][1]["name"], "cartographer");
+        assert_eq!(librarian["careers"][1]["levels"][3][0]["kind"], "treasure_map_for_emeralds");
+        assert_eq!(librarian["careers"][1]["levels"][3][0]["map"], "Monument");
+        assert_eq!(librarian["careers"][1]["levels"][3][0]["icon"], "MONUMENT");
+        assert_eq!(librarian["careers"][1]["levels"][3][1]["map"], "Mansion");
+        assert_eq!(librarian["careers"][1]["levels"][3][1]["icon"], "MANSION");
+        assert_eq!(professions[5]["name"], "nitwit");
+        assert_eq!(professions[5]["tradeCount"], 0);
+
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_VILLAGER_TRADES") else { return; };
+        let oracle_text = std::fs::read_to_string(&oracle_path).expect("read villager trade oracle");
+        let mut got = Vec::new();
+        for (p_index, profession) in professions.iter().enumerate() {
+            for (c_index, career) in profession["careers"].as_array().unwrap().iter().enumerate() {
+                for (level_index, level) in career["levels"].as_array().unwrap().iter().enumerate() {
+                    for (trade_index, trade) in level.as_array().unwrap().iter().enumerate() {
+                        let prefix = format!("OK|{p_index}|{c_index}|{level_index}|{trade_index}|");
+                        let kind = trade["kind"].as_str().unwrap();
+                        let line = match kind {
+                            "emerald_for_items" => format!("{prefix}emerald_for_items|{}|{}|{}", trade["item"].as_str().unwrap(), trade["price"]["min"], trade["price"]["max"]),
+                            "enchanted_book_for_emeralds" => format!("{prefix}enchanted_book_for_emeralds"),
+                            "enchanted_item_for_emeralds" | "item_for_emeralds" => {
+                                let stack = &trade["stack"];
+                                format!("{prefix}{kind}|{}|{}|{}|{}|{}", stack["item"].as_str().unwrap(), stack["count"], stack["meta"], trade["price"]["min"], trade["price"]["max"])
+                            }
+                            "item_and_emerald_to_item" => {
+                                let buy = &trade["buy"];
+                                let sell = &trade["sell"];
+                                format!("{prefix}item_and_emerald_to_item|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                                    buy["item"].as_str().unwrap(), buy["count"], buy["meta"], trade["buyPrice"]["min"], trade["buyPrice"]["max"],
+                                    sell["item"].as_str().unwrap(), sell["count"], sell["meta"], trade["sellPrice"]["min"], trade["sellPrice"]["max"])
+                            }
+                            "treasure_map_for_emeralds" => format!("{prefix}treasure_map_for_emeralds|{}|{}|{}|{}", trade["price"]["min"], trade["price"]["max"], trade["map"].as_str().unwrap(), trade["icon"].as_str().unwrap()),
+                            other => panic!("unexpected trade kind {other}"),
+                        };
+                        got.push(line);
+                    }
+                }
+            }
+        }
+        let want: Vec<String> = oracle_text.lines().map(str::to_string).collect();
+        for (index, (left, right)) in got.iter().zip(want.iter()).enumerate() {
+            assert_eq!(left, right, "villager trade mismatch at row {index}");
+        }
+        assert_eq!(got.len(), 91);
+        assert_eq!(want.len(), 91);
+    }
+}
