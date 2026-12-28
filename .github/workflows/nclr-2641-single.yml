@@ -54,6 +54,12 @@ jobs:
           key: ${{ steps.engine.outputs.cache-primary-key }}
       - name: Adapt host verifier to Loaded members
         run: git -C "$HORIZON_DIR" apply "$PWD/scripts/verify-2641.patch"
+      - name: Build WASM smoke fixture
+        run: |
+          export RUSTUP_HOME="$HOME/.rustup"
+          export CARGO_HOME="$HOME/.cargo"
+          cargo +1.100.0 build --manifest-path "$HORIZON_DIR/Cargo.toml" --target-dir "$HORIZON_DIR/target" --profile fast -p cargo-horizon-mod
+          bash scripts/build-wasm-smoke.sh
       - name: Build unsigned NCLR 26.4.1 single-core IPA
         run: |
           set -euxo pipefail
