@@ -78,6 +78,7 @@ pub struct LegacyAssembled {
     pub potion_types: usize,
     pub mob_effects: usize,
     pub entity_spawn_placements: usize,
+    pub entity_attributes: usize,
     pub brewing_mixes: usize,
     pub brewing_conversions: usize,
     pub brewing_ingredients: usize,
@@ -322,6 +323,14 @@ fn assemble_legacy_1_12_2_inner(
     let spawn_placement_bytes = serde_json::to_vec_pretty(&spawn_placements)
         .map_err(|error| format!("serialize entity-spawn-placements.json: {error}"))?;
     write(&out.join("entity-spawn-placements.json"), &spawn_placement_bytes)?;
+    let entity_attributes = hzr_export_legacy::export_entity_attributes(client_jar)?;
+    let entity_attribute_count = entity_attributes
+        .get("count")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("entity-attributes.json count missing")? as usize;
+    let entity_attribute_bytes = serde_json::to_vec_pretty(&entity_attributes)
+        .map_err(|error| format!("serialize entity-attributes.json: {error}"))?;
+    write(&out.join("entity-attributes.json"), &entity_attribute_bytes)?;
     let brewing = hzr_export_legacy::export_brewing_recipes(client_jar)?;
     let brewing_mix_count = brewing
         .get("mixes")
@@ -508,6 +517,14 @@ fn assemble_legacy_1_12_2_inner(
             }),
         );
         object.insert(
+            "entity_attributes".into(),
+            serde_json::json!({
+                "file": "entity-attributes.json",
+                "count": entity_attribute_count,
+                "failures": entity_attributes["failureCount"],
+            }),
+        );
+        object.insert(
             "brewing_recipes".into(),
             serde_json::json!({
                 "file": "brewing-recipes.json",
@@ -585,6 +602,7 @@ fn assemble_legacy_1_12_2_inner(
         potion_types: potion_type_count,
         mob_effects: mob_effect_count,
         entity_spawn_placements: spawn_placement_count,
+        entity_attributes: entity_attribute_count,
         brewing_mixes: brewing_mix_count,
         brewing_conversions: brewing_conversion_count,
         brewing_ingredients: brewing_ingredient_count,
@@ -626,6 +644,7 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         "potion-types.json",
         "mob-effects.json",
         "entity-spawn-placements.json",
+        "entity-attributes.json",
         "brewing-recipes.json",
         "fuel-values.json",
         "block-models.json",
@@ -1224,6 +1243,33 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         || placement_rows.map(|rows| rows.iter().any(|row| !matches!(row.get("placement").and_then(serde_json::Value::as_str), Some("ON_GROUND" | "IN_AIR" | "IN_WATER")))).unwrap_or(true)
     {
         return Err(format!("1.12.2 entity spawn placements are incomplete: count={placement_count:?}, failures={placement_failures:?}, rows={:?}", placement_rows.map(|rows| rows.len())));
+    }
+    let attributes_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("entity-attributes.json"))?)
+            .map_err(|e| format!("entity-attributes.json: {e}"))?;
+    let attribute_count = attributes_json.get("count").and_then(serde_json::Value::as_u64);
+    let attribute_failures = attributes_json.get("failureCount").and_then(serde_json::Value::as_u64);
+    let attribute_definitions = attributes_json.get("attributeDefinitions").and_then(serde_json::Value::as_array);
+    let attribute_rows = attributes_json.get("data").and_then(serde_json::Value::as_array);
+    let attribute_base = |name: &str, attribute: &str| -> Option<f64> {
+        attribute_rows
+            .and_then(|rows| rows.iter().find(|row| row.get("name").and_then(serde_json::Value::as_str) == Some(name)))
+            .and_then(|row| row.get("attributes"))
+            .and_then(serde_json::Value::as_array)
+            .and_then(|entries| entries.iter().find(|entry| entry.get("attribute").and_then(serde_json::Value::as_str) == Some(attribute)))
+            .and_then(|entry| entry.get("baseValue"))
+            .and_then(serde_json::Value::as_f64)
+    };
+    if attribute_count != Some(50)
+        || attribute_failures != Some(0)
+        || attribute_rows.map(|rows| rows.len()) != Some(50)
+        || attribute_definitions.map(|rows| rows.len()) != Some(10)
+        || attribute_base("cow", "minecraft:generic.maxHealth") != Some(10.0)
+        || attribute_base("ender_dragon", "minecraft:generic.maxHealth") != Some(200.0)
+        || attribute_base("wither", "minecraft:generic.armor") != Some(4.0)
+        || attribute_base("zombie", "minecraft:zombie.spawnReinforcements").map(|value| (value - 0.0637417434848368).abs() > 1e-12).unwrap_or(true)
+    {
+        return Err(format!("1.12.2 entity attributes are incomplete: count={attribute_count:?}, failures={attribute_failures:?}, definitions={:?}, rows={:?}", attribute_definitions.map(|rows| rows.len()), attribute_rows.map(|rows| rows.len())));
     }
     let brewing_json: serde_json::Value =
         serde_json::from_slice(&read(&out.join("brewing-recipes.json"))?)
@@ -2362,6 +2408,7 @@ mod legacy_export_tests {
         assert_eq!(done.potion_types, 37);
         assert_eq!(done.mob_effects, 27);
         assert_eq!(done.entity_spawn_placements, 41);
+        assert_eq!(done.entity_attributes, 50);
         assert_eq!(done.brewing_mixes, 49);
         assert_eq!(done.brewing_conversions, 2);
         assert_eq!(done.brewing_ingredients, 3);
@@ -2390,6 +2437,7 @@ mod legacy_export_tests {
         assert!(out.join("potion-types.json").is_file());
         assert!(out.join("mob-effects.json").is_file());
         assert!(out.join("entity-spawn-placements.json").is_file());
+        assert!(out.join("entity-attributes.json").is_file());
         assert!(out.join("brewing-recipes.json").is_file());
         assert!(out.join("fuel-values.json").is_file());
         assert!(out.join("block-models.json").is_file());

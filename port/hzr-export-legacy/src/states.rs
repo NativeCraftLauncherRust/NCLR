@@ -101,6 +101,7 @@ fn op_len(code: &[u8], at: usize) -> Result<(usize, Option<usize>, Option<i32>, 
         0xc5 => {
             require(code, at, 4)?;
             index = Some(u16::from_be_bytes([code[at + 1], code[at + 2]]) as usize);
+            immediate = Some(code[at + 3] as i32);
             4
         }
         0xc4 => {
@@ -668,6 +669,28 @@ fn map_lookup_key(value: Option<&Value>) -> String {
         Some(Value::Class(name)) => format!("class:{name}"),
         Some(Value::Object(object)) => {
             let borrowed = object.borrow();
+            match borrowed.class.as_str() {
+                "java/lang/Integer" | "java/lang/Short" | "java/lang/Byte" => {
+                    if let Some(Value::Int(number)) = borrowed.fields.get("value") {
+                        return format!("int:{number}");
+                    }
+                }
+                "java/lang/Long" => {
+                    if let Some(value) = borrowed.fields.get("value") {
+                        match value {
+                            Value::Long(number) => return format!("long:{number}"),
+                            Value::Int(number) => return format!("long:{number}"),
+                            _ => {}
+                        }
+                    }
+                }
+                "java/lang/Boolean" => {
+                    if let Some(Value::Bool(flag)) = borrowed.fields.get("value") {
+                        return format!("bool:{flag}");
+                    }
+                }
+                _ => {}
+            }
             if borrowed.class == "nf" {
                 if let Some(Value::Str(name)) = borrowed.fields.get("field") {
                     return format!("res:{name}");
@@ -1092,7 +1115,112 @@ impl Vm {
         if depth > CALL_DEPTH_LIMIT {
             return Err(format!("call depth limit in {owner}.{name}{descriptor}"));
         }
+        if let Some(Value::Null) = receiver.as_ref() {
+            if owner == "bhk" && name == "g" && descriptor == "(Ljava/lang/String;)Lbhh;" {
+                return Ok(Value::Null);
+            }
+        }
         if let Some(target) = receiver.as_ref() {
+            if let Value::Object(object) = target {
+                if object.borrow().class == "java/util/UUID" {
+                    match (name, descriptor) {
+                        ("toString", "()Ljava/lang/String;") => {
+                            let value = object.borrow().fields.get("value").and_then(Value::as_string)
+                                .unwrap_or_else(|| "00000000-0000-0000-0000-000000000000".to_string());
+                            return Ok(Value::Str(value.to_ascii_lowercase()));
+                        }
+                        ("equals", "(Ljava/lang/Object;)Z") => {
+                            let left = object.borrow().fields.get("value").and_then(Value::as_string).unwrap_or_default().to_ascii_lowercase();
+                            let right = match args.first() {
+                                Some(Value::Object(other)) => other.borrow().fields.get("value").and_then(Value::as_string).unwrap_or_default().to_ascii_lowercase(),
+                                _ => String::new(),
+                            };
+                            return Ok(Value::Bool(left == right));
+                        }
+                        ("hashCode", "()I") => return Ok(Value::Int(0)),
+                        _ => {}
+                    }
+                }
+            }
+            if let Value::Object(object) = target {
+                let class = object.borrow().class.clone();
+                if class == "com/google/common/base/Splitter" {
+                    match name {
+                        "limit" | "omitEmptyStrings" | "trimResults" => return Ok(Value::Object(object.clone())),
+                        "split" => return Ok(Value::Array(Rc::new(RefCell::new(Vec::new())))),
+                        _ => {}
+                    }
+                }
+                if class == "java/lang/reflect/Constructor" && name == "newInstance" {
+                    return Ok(Value::Object(Rc::new(RefCell::new(Object {
+                        class: "fake/Phase".into(),
+                        fields: BTreeMap::new(),
+                    }))));
+                }
+                if class == "java/util/regex/Pattern" && name == "matcher" {
+                    return Ok(Value::Object(Rc::new(RefCell::new(Object {
+                        class: "fake/Matcher".into(),
+                        fields: BTreeMap::from([
+                            ("input".to_string(), args.first().cloned().unwrap_or(Value::Null)),
+                        ]),
+                    }))));
+                }
+                if class == "fake/Matcher" {
+                    match (name, descriptor) {
+                        ("matches", "()Z") => return Ok(Value::Bool(true)),
+                        ("find", "()Z") => return Ok(Value::Bool(false)),
+                        ("replaceAll", "(Ljava/lang/String;)Ljava/lang/String;") | ("replaceFirst", "(Ljava/lang/String;)Ljava/lang/String;") => {
+                            return Ok(object.borrow().fields.get("input").cloned().unwrap_or(Value::Str(String::new())));
+                        }
+                        _ => {}
+                    }
+                }
+                if class == "fake/Phase" {
+                    match (name, descriptor) {
+                        ("d", "()V") | ("e", "()V") | ("b", "()V") | ("c", "()V") => return Ok(Value::Null),
+                        ("a", "()Z") => return Ok(Value::Bool(false)),
+                        ("f", "()F") | ("h", "()F") => return Ok(Value::Float(0.0)),
+                        ("i", "()Labt;") => return Ok(Value::Null),
+                        ("g", "()Lbhe;") => return Ok(Value::Null),
+                        _ => {}
+                    }
+                }
+                if class == "bhk" && name == "g" && descriptor == "(Ljava/lang/String;)Lbhh;" {
+                    return Ok(Value::Null);
+                }
+                if class == "com/google/common/base/Optional" {
+                    let present = matches!(object.borrow().fields.get("present"), Some(Value::Bool(true)));
+                    let value = object.borrow().fields.get("value").cloned().unwrap_or(Value::Null);
+                    match (name, descriptor) {
+                        ("isPresent", "()Z") => return Ok(Value::Bool(present)),
+                        ("get", "()Ljava/lang/Object;") => return Ok(if present { value } else { Value::Null }),
+                        ("orNull", "()Ljava/lang/Object;") => return Ok(if present { value } else { Value::Null }),
+                        ("or", "(Ljava/lang/Object;)Ljava/lang/Object;") | ("orElse", "(Ljava/lang/Object;)Ljava/lang/Object;") => {
+                            return Ok(if present { value } else { args.first().cloned().unwrap_or(Value::Null) });
+                        }
+                        ("toString", "()Ljava/lang/String;") => return Ok(Value::Str(if present { "Optional.present".into() } else { "Optional.absent".into() })),
+                        _ => {}
+                    }
+                }
+                if class == "com/google/common/base/Predicate" {
+                    if name == "apply" && descriptor == "(Ljava/lang/Object;)Z" { return Ok(Value::Bool(true)); }
+                }
+                if matches!(class.as_str(), "java/util/concurrent/locks/ReentrantReadWriteLock" | "java/util/concurrent/locks/ReadWriteLock") {
+                    if matches!(name, "writeLock" | "readLock") {
+                        return Ok(Value::Object(Rc::new(RefCell::new(Object {
+                            class: "java/util/concurrent/locks/Lock".into(),
+                            fields: BTreeMap::new(),
+                        }))));
+                    }
+                }
+                if class == "java/util/concurrent/locks/Lock" {
+                    match (name, descriptor) {
+                        ("lock", "()V") | ("unlock", "()V") => return Ok(Value::Null),
+                        ("tryLock", "()Z") => return Ok(Value::Bool(true)),
+                        _ => {}
+                    }
+                }
+            }
             if let Value::Map(_) = target {
                 if name == "inverse" && descriptor == "()Lcom/google/common/collect/BiMap;" {
                     return Ok(Value::Map(Rc::new(RefCell::new(BTreeMap::new()))));
@@ -1241,6 +1369,24 @@ impl Vm {
                 ("get", "(Ljava/lang/Object;)Ljava/lang/Object;") => {
                     let key = map_lookup_key(args.first());
                     return Ok(Some(map.borrow().get(&key).cloned().unwrap_or(Value::Null)));
+                }
+                ("get", "(Ljava/lang/Object;)Ljava/util/Collection;") => {
+                    let key = map_lookup_key(args.first());
+                    if let Some(existing) = map.borrow().get(&key).cloned() { return Ok(Some(existing)); }
+                    let created = Value::Array(Rc::new(RefCell::new(Vec::new())));
+                    map.borrow_mut().insert(key, created.clone());
+                    return Ok(Some(created));
+                }
+                ("put", "(Ljava/lang/Object;Ljava/lang/Object;)Z") => {
+                    let key = map_lookup_key(args.first());
+                    let value = args.get(1).cloned().unwrap_or(Value::Null);
+                    let existing = map.borrow().get(&key).cloned();
+                    match existing {
+                        Some(Value::Array(items)) => { items.borrow_mut().push(value); }
+                        Some(Value::Object(obj)) => { obj.borrow_mut().fields.insert("__multimap_added".into(), value); }
+                        _ => { map.borrow_mut().insert(key, Value::Array(Rc::new(RefCell::new(vec![value])))); }
+                    }
+                    return Ok(Some(Value::Bool(true)));
                 }
                 ("containsKey", "(Ljava/lang/Object;)Z") => {
                     let key = map_lookup_key(args.first());
@@ -1468,6 +1614,43 @@ impl Vm {
                     _ => return Err(format!("fh registry method not modelled: {name}{descriptor}")),
                 }
             }
+            if matches!(class.as_str(), "it/unimi/dsi/fastutil/ints/Int2ObjectOpenHashMap" | "it/unimi/dsi/fastutil/ints/Int2ObjectLinkedOpenHashMap" | "it/unimi/dsi/fastutil/ints/Int2ObjectMap") {
+                let map = {
+                    let mut borrowed = object.borrow_mut();
+                    if let Some(existing) = borrowed.fields.get("map") { existing.clone() } else {
+                        let created = Value::Map(Rc::new(RefCell::new(BTreeMap::new())));
+                        borrowed.fields.insert("map".to_string(), created.clone());
+                        created
+                    }
+                };
+                let key = args.first().map(|v| match v { Value::Int(n) => format!("int:{n}"), other => map_lookup_key(Some(other)) });
+                match (name, descriptor) {
+                    ("put", "(ILjava/lang/Object;)Ljava/lang/Object;") => {
+                        if let (Some(key), Some(value)) = (key, args.get(1).cloned()) {
+                            if let Value::Map(map_ref) = &map { return Ok(Some(map_ref.borrow_mut().insert(key, value).unwrap_or(Value::Null))); }
+                        }
+                        return Ok(Some(Value::Null));
+                    }
+                    ("get", "(I)Ljava/lang/Object;") => {
+                        if let (Some(key), Value::Map(map_ref)) = (key, &map) { return Ok(Some(map_ref.borrow().get(&key).cloned().unwrap_or(Value::Null))); }
+                        return Ok(Some(Value::Null));
+                    }
+                    ("containsKey", "(I)Z") => {
+                        if let (Some(key), Value::Map(map_ref)) = (key, &map) { return Ok(Some(Value::Bool(map_ref.borrow().contains_key(&key)))); }
+                        return Ok(Some(Value::Bool(false)));
+                    }
+                    ("remove", "(I)Ljava/lang/Object;") => {
+                        if let (Some(key), Value::Map(map_ref)) = (key, &map) { return Ok(Some(map_ref.borrow_mut().remove(&key).unwrap_or(Value::Null))); }
+                        return Ok(Some(Value::Null));
+                    }
+                    ("size", "()I") => { if let Value::Map(map_ref) = &map { return Ok(Some(Value::Int(map_ref.borrow().len() as i32))); } return Ok(Some(Value::Int(0))); }
+                    ("isEmpty", "()Z") => { if let Value::Map(map_ref) = &map { return Ok(Some(Value::Bool(map_ref.borrow().is_empty()))); } return Ok(Some(Value::Bool(true))); }
+                    ("clear", "()V") => { if let Value::Map(map_ref) = &map { map_ref.borrow_mut().clear(); } return Ok(Some(Value::Null)); }
+                    _ => {
+                        if name == "defaultReturnValue" || name == "defaultReturnValue" { return Ok(Some(Value::Null)); }
+                    }
+                }
+            }
             if matches!(class.as_str(), "java/util/IdentityHashMap" | "java/util/HashMap" | "java/util/LinkedHashMap" | "java/util/TreeMap") {
                 let map = {
                     let mut borrowed = object.borrow_mut();
@@ -1554,6 +1737,13 @@ impl Vm {
                     }
                     return Ok(Some(Value::Null));
                 }
+                if name == "length" && descriptor == "()I" {
+                    let length = match object.borrow().fields.get("text") {
+                        Some(Value::Str(text)) => text.chars().count() as i32,
+                        _ => 0,
+                    };
+                    return Ok(Some(Value::Int(length)));
+                }
                 if name == "append" {
                     let addition = match args.first() {
                         Some(Value::Str(text)) => text.clone(),
@@ -1585,6 +1775,27 @@ impl Vm {
                         _ => Value::Str(String::new()),
                     };
                     return Ok(Some(text));
+                }
+            }
+            if matches!(class.as_str(), "java/lang/Byte" | "java/lang/Short" | "java/lang/Long") {
+                match (name, descriptor) {
+                    ("byteValue", "()B") | ("shortValue", "()S") | ("intValue", "()I") => {
+                        let value = match object.borrow().fields.get("value").cloned() {
+                            Some(Value::Int(value)) => value,
+                            Some(Value::Long(value)) => value as i32,
+                            _ => 0,
+                        };
+                        return Ok(Some(Value::Int(value)));
+                    }
+                    ("longValue", "()J") => {
+                        let value = match object.borrow().fields.get("value").cloned() {
+                            Some(Value::Int(value)) => value as i64,
+                            Some(Value::Long(value)) => value,
+                            _ => 0,
+                        };
+                        return Ok(Some(Value::Long(value)));
+                    }
+                    _ => {}
                 }
             }
             if class == "java/lang/Boolean" {
@@ -1796,8 +2007,35 @@ impl Vm {
         args: Vec<Value>,
     ) -> Result<Value, String> {
         if owner == "java/lang/Class" {
+            let class_name = match receiver.as_ref() {
+                Some(Value::Class(name)) => Some(name.clone()),
+                Some(Value::Object(object)) => object.borrow().fields.get("name").and_then(Value::as_string),
+                _ => None,
+            };
             return match name {
-                "getResource" | "getResourceAsStream" | "getClassLoader" => Ok(Value::Null),
+                "getResource" | "getResourceAsStream" | "getClassLoader" | "getComponentType" => Ok(Value::Null),
+                "getName" => Ok(Value::Str(class_name.unwrap_or_default().replace('/', "."))),
+                "getCanonicalName" | "getSimpleName" => {
+                    let raw = class_name.unwrap_or_default();
+                    let simple = raw.rsplit('/').next().unwrap_or(&raw).to_string();
+                    Ok(Value::Str(if name == "getSimpleName" { simple } else { raw.replace('/', ".") }))
+                }
+                "getSuperclass" => {
+                    let Some(raw) = class_name else { return Ok(Value::Null) };
+                    if raw == "java/lang/Object" { return Ok(Value::Null); }
+                    if raw.contains('/') {
+                        return Ok(if raw == "java/lang/Object" { Value::Null } else { Value::Class("java/lang/Object".into()) });
+                    }
+                    match self.classes.load(&raw) {
+                        Ok(class) => Ok(if class.super_name.is_empty() { Value::Null } else { Value::Class(class.super_name.clone()) }),
+                        Err(_) => Ok(Value::Null),
+                    }
+                }
+                "isInterface" => Ok(Value::Bool(false)),
+                "getConstructor" | "getDeclaredConstructor" => Ok(Value::Object(Rc::new(RefCell::new(Object {
+                    class: "java/lang/reflect/Constructor".into(),
+                    fields: BTreeMap::new(),
+                })))),
                 _ => Err(format!("unmodelled Class method {name}{descriptor}")),
             };
         }
@@ -1874,6 +2112,62 @@ impl Vm {
                 }
             }
             return result;
+        }
+        if owner == "java/lang/Object" || (name == "toString" && descriptor == "()Ljava/lang/String;") {
+            match (name, descriptor) {
+                ("<init>", "()V") => return Ok(Value::Null),
+                ("toString", "()Ljava/lang/String;") => {
+                    let text = match receiver.as_ref() {
+                        Some(Value::Str(text)) => text.clone(),
+                        Some(Value::Object(object)) => {
+                            let borrowed = object.borrow();
+                            match borrowed.fields.get("value") {
+                                Some(Value::Str(text)) => text.clone(),
+                                Some(Value::Int(number)) => number.to_string(),
+                                Some(Value::Bool(flag)) => flag.to_string(),
+                                _ => borrowed.class.clone(),
+                            }
+                        }
+                        Some(Value::Class(name)) => name.replace('/', "."),
+                        Some(Value::Int(number)) => number.to_string(),
+                        Some(Value::Long(number)) => number.to_string(),
+                        Some(Value::Bool(flag)) => flag.to_string(),
+                        _ => String::new(),
+                    };
+                    return Ok(Value::Str(text));
+                }
+                ("getClass", "()Ljava/lang/Class;") => {
+                    let class = match receiver.as_ref() {
+                        Some(Value::Object(object)) => object.borrow().class.clone(),
+                        Some(Value::Str(_)) => "java/lang/String".to_string(),
+                        Some(Value::Int(_)) => "java/lang/Integer".to_string(),
+                        _ => "java/lang/Object".to_string(),
+                    };
+                    return Ok(Value::Class(class));
+                }
+                ("equals", "(Ljava/lang/Object;)Z") => {
+                    let equal = match (receiver.as_ref(), args.first()) {
+                        (Some(Value::Object(a)), Some(Value::Object(b))) => Rc::ptr_eq(a, b),
+                        (Some(Value::Str(a)), Some(Value::Str(b))) => a == b,
+                        (Some(Value::Int(a)), Some(Value::Int(b))) => a == b,
+                        (Some(Value::Class(a)), Some(Value::Class(b))) => a == b,
+                        (Some(Value::Null), Some(Value::Null)) => true,
+                        _ => false,
+                    };
+                    return Ok(Value::Bool(equal));
+                }
+                ("hashCode", "()I") => {
+                    let hash = match receiver.as_ref() {
+                        Some(Value::Object(object)) => Rc::as_ptr(object) as usize as i32,
+                        Some(Value::Str(text)) => text.bytes().fold(0i32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as i32)),
+                        Some(Value::Int(number)) => *number,
+                        _ => 0,
+                    };
+                    return Ok(Value::Int(hash));
+                }
+                ("notify", "()V") | ("notifyAll", "()V") => return Ok(Value::Null),
+                _ => {}
+            }
         }
         match (owner, name, descriptor) {
             ("java/lang/Object", "<init>", "()V") => Ok(Value::Null),
@@ -2660,7 +2954,8 @@ impl Vm {
                         .ok_or_else(|| "invokevirtual bad ref".to_string())?;
                     let args = self.pop_args(&descriptor, &mut stack)?;
                     let receiver = pop(&mut stack);
-                    let result = self.call_method(&owner, Some(receiver), &name, &descriptor, args, depth + 1)?;
+                    let result = self.call_method(&owner, Some(receiver), &name, &descriptor, args, depth + 1)
+                        .map_err(|e| format!("{}.{} -> {e}", class.name, method.name))?;
                     if !descriptor.ends_with(")V") {
                         stack.push(result);
                     }
@@ -2698,7 +2993,8 @@ impl Vm {
                     let (owner, name, descriptor) = method_ref(&class.constants, index)
                         .ok_or_else(|| "invokestatic bad ref".to_string())?;
                     let args = self.pop_args(&descriptor, &mut stack)?;
-                    let result = self.call_static(&owner, &name, &descriptor, args, depth + 1)?;
+                    let result = self.call_static(&owner, &name, &descriptor, args, depth + 1)
+                        .map_err(|e| format!("{}.{} -> {e}", class.name, method.name))?;
                     if !descriptor.ends_with(")V") {
                         stack.push(result);
                     }
@@ -2752,6 +3048,25 @@ impl Vm {
                 }
                 0xc2 | 0xc3 => {
                     pop(&mut stack);
+                }
+                0xc5 => {
+                    let dims = op.immediate.unwrap_or(1).max(1) as usize;
+                    let mut counts = Vec::with_capacity(dims);
+                    for _ in 0..dims {
+                        counts.push(pop(&mut stack).as_int().unwrap_or(0).max(0) as usize);
+                    }
+                    counts.reverse();
+                    fn build_multianew(counts: &[usize]) -> Value {
+                        if counts.is_empty() {
+                            return Value::Null;
+                        }
+                        let mut items = Vec::with_capacity(counts[0]);
+                        for _ in 0..counts[0] {
+                            items.push(build_multianew(&counts[1..]));
+                        }
+                        Value::Array(Rc::new(RefCell::new(items)))
+                    }
+                    stack.push(build_multianew(&counts));
                 }
                 0xc6 => {
                     let value = pop(&mut stack);
@@ -2959,6 +3274,23 @@ impl Vm {
         args: Vec<Value>,
         depth: usize,
     ) -> Result<Value, String> {
+        if owner == "java/util/UUID" && name == "randomUUID" && descriptor == "()Ljava/util/UUID;" {
+            return Ok(Value::Object(Rc::new(RefCell::new(Object {
+                class: "java/util/UUID".into(),
+                fields: BTreeMap::from([("value".to_string(), Value::Str("00000000-0000-0000-0000-000000000000".into()))]),
+            }))));
+        }
+        if owner == "java/util/Collections" {
+            match (name, descriptor) {
+                ("emptyList", "()Ljava/util/List;") => return Ok(Value::Array(Rc::new(RefCell::new(Vec::new())))),
+                ("emptySet", "()Ljava/util/Set;") => return Ok(Value::Array(Rc::new(RefCell::new(Vec::new())))),
+                ("emptyMap", "()Ljava/util/Map;") => return Ok(Value::Map(Rc::new(RefCell::new(BTreeMap::new())))),
+                ("unmodifiableList", "(Ljava/util/List;)Ljava/util/List;")
+                | ("unmodifiableSet", "(Ljava/util/Set;)Ljava/util/Set;")
+                | ("unmodifiableMap", "(Ljava/util/Map;)Ljava/util/Map;") => return Ok(args.first().cloned().unwrap_or(Value::Null)),
+                _ => {}
+            }
+        }
         if owner == "java/util/Objects" && name == "requireNonNull"
             && matches!(descriptor, "(Ljava/lang/Object;)Ljava/lang/Object;" | "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;")
         {
@@ -3219,9 +3551,12 @@ impl Vm {
             self.registered_blocks.push((id as u16, block_name, block));
             return Ok(Value::Null);
         }
+        if matches!(owner, "com/google/common/collect/HashMultimap" | "com/google/common/collect/ArrayListMultimap" | "com/google/common/collect/LinkedHashMultimap" | "com/google/common/collect/TreeMultimap") && name == "create" {
+            return Ok(Value::Map(Rc::new(RefCell::new(BTreeMap::new()))));
+        }
         if owner == "com/google/common/collect/Sets"
-            && name == "newHashSet"
-            && (descriptor == "()Ljava/util/HashSet;" || descriptor == "([Ljava/lang/Object;)Ljava/util/HashSet;")
+            && matches!(name, "newHashSet" | "newLinkedHashSet" | "newTreeSet" | "newIdentityHashSet" | "newConcurrentHashSet")
+            && (descriptor.starts_with("()Ljava/util/") || descriptor.starts_with("([Ljava/lang/Object;)Ljava/util/") || descriptor.starts_with("(Ljava/lang/Iterable;)Ljava/util/"))
         {
             let values = match args.first() {
                 Some(Value::Array(items)) => items.borrow().clone(),
@@ -3229,8 +3564,29 @@ impl Vm {
             };
             return Ok(Value::Array(Rc::new(RefCell::new(values))));
         }
+        if owner == "com/google/common/collect/Sets"
+            && name == "newHashSet"
+            && descriptor.contains("Ljava/lang/Iterable;")
+        {
+            return Ok(Value::Array(Rc::new(RefCell::new(Vec::new()))));
+        }
         if matches!(owner, "axf" | "axi" | "axh" | "axg") && name == "a" {
             return self.create_dynamic_property(owner, descriptor, &args);
+        }
+        if owner == "org/apache/commons/io/IOUtils" {
+            match name {
+                "readLines" => return Ok(Value::Array(Rc::new(RefCell::new(Vec::new())))),
+                "closeQuietly" | "copy" | "toString" => return Ok(Value::Null),
+                _ => {}
+            }
+        }
+        if owner == "org/apache/commons/lang3/ObjectUtils"
+            && matches!(name, "equal" | "equals" | "notEqual") && descriptor == "(Ljava/lang/Object;Ljava/lang/Object;)Z"
+        {
+            let left = map_lookup_key(args.first());
+            let right = map_lookup_key(args.get(1));
+            let equal = left == right;
+            return Ok(Value::Bool(if name == "notEqual" { !equal } else { equal }));
         }
         if owner == "org/apache/commons/lang3/Validate"
             && matches!(name, "notNull" | "notEmpty" | "notBlank")
@@ -3247,6 +3603,25 @@ impl Vm {
                 _ => false,
             };
             return Ok(Value::Bool(empty));
+        }
+        if matches!(owner, "java/lang/Byte" | "java/lang/Short" | "java/lang/Long") && name == "valueOf" {
+            let expected = match owner {
+                "java/lang/Byte" => "(B)Ljava/lang/Byte;",
+                "java/lang/Short" => "(S)Ljava/lang/Short;",
+                _ => "(J)Ljava/lang/Long;",
+            };
+            if descriptor == expected {
+                let number = match args.first() {
+                    Some(Value::Long(value)) => *value,
+                    Some(Value::Int(value)) => *value as i64,
+                    _ => 0,
+                };
+                let value = if owner == "java/lang/Byte" { Value::Int(number as i8 as i32) } else if owner == "java/lang/Short" { Value::Int(number as i16 as i32) } else { Value::Long(number) };
+                return Ok(Value::Object(Rc::new(RefCell::new(Object {
+                    class: owner.to_string(),
+                    fields: BTreeMap::from([("value".to_string(), value)]),
+                }))));
+            }
         }
         if owner == "java/lang/Boolean" && name == "valueOf" && descriptor == "(Z)Ljava/lang/Boolean;" {
             let flag = args.first().and_then(Value::as_bool).unwrap_or(false);
@@ -3270,8 +3645,36 @@ impl Vm {
                 fields: BTreeMap::new(),
             }))));
         }
+        if owner == "com/google/common/base/Splitter" {
+            if name == "on" {
+                return Ok(Value::Object(Rc::new(RefCell::new(Object { class: "com/google/common/base/Splitter".into(), fields: BTreeMap::new() }))));
+            }
+        }
+        if owner == "com/google/common/collect/Iterables" && name == "toArray" {
+            let items = match args.first() { Some(Value::Array(items)) => items.borrow().clone(), _ => Vec::new() };
+            return Ok(Value::Array(Rc::new(RefCell::new(items))));
+        }
+        if owner == "com/google/common/base/Predicates" && matches!(name, "and" | "or" | "not" | "alwaysTrue" | "alwaysFalse" | "isNull" | "notNull" | "equalTo" | "in") {
+            return Ok(Value::Object(Rc::new(RefCell::new(Object {
+                class: "com/google/common/base/Predicate".into(),
+                fields: BTreeMap::new(),
+            }))));
+        }
+        if owner == "com/google/common/base/Optional" {
+            match name {
+                "absent" | "of" | "ofNullable" | "fromNullable" => {
+                    let present = name != "absent" && !args.first().map(|v| matches!(v, Value::Null)).unwrap_or(true);
+                    let value = if present { args.first().cloned().unwrap_or(Value::Null) } else { Value::Null };
+                    return Ok(Value::Object(Rc::new(RefCell::new(Object {
+                        class: "com/google/common/base/Optional".into(),
+                        fields: BTreeMap::from([("present".to_string(), Value::Bool(present)), ("value".to_string(), value)]),
+                    }))));
+                }
+                _ => {}
+            }
+        }
         if owner == "com/google/common/collect/Maps"
-            && (name == "newHashMap" || name == "newLinkedHashMap" || name == "newTreeMap" || name == "newIdentityHashMap")
+            && (name == "newHashMap" || name == "newLinkedHashMap" || name == "newTreeMap" || name == "newIdentityHashMap" || name == "newEnumMap")
         {
             return Ok(Value::Map(Rc::new(RefCell::new(BTreeMap::new()))));
         }
@@ -3378,6 +3781,27 @@ impl Vm {
                 ]),
             }))));
         }
+        if owner == "java/util/Arrays" && matches!(name, "copyOf" | "copyOfRange") {
+            let source = match args.first() { Some(Value::Array(items)) => items.borrow().clone(), _ => Vec::new() };
+            if name == "copyOf" {
+                let length = args.get(1).and_then(Value::as_int).unwrap_or(source.len() as i32).max(0) as usize;
+                let mut out = vec![Value::Null; length];
+                for (index, item) in source.into_iter().take(length).enumerate() { out[index] = item; }
+                return Ok(Value::Array(Rc::new(RefCell::new(out))));
+            } else {
+                let start = args.get(1).and_then(Value::as_int).unwrap_or(0).max(0) as usize;
+                let end = args.get(2).and_then(Value::as_int).unwrap_or(source.len() as i32).max(0) as usize;
+                let slice: Vec<Value> = source.into_iter().skip(start).take(end.saturating_sub(start)).collect();
+                return Ok(Value::Array(Rc::new(RefCell::new(slice))));
+            }
+        }
+        if owner == "java/util/Arrays" && name == "fill" && descriptor.starts_with('(') {
+            if let Some(Value::Array(items)) = args.first() {
+                let value = args.get(1).cloned().unwrap_or(Value::Null);
+                for slot in items.borrow_mut().iter_mut() { *slot = value.clone(); }
+            }
+            return Ok(Value::Null);
+        }
         if owner == "java/util/Arrays" && name == "asList" && descriptor == "([Ljava/lang/Object;)Ljava/util/List;" {
             let items = match args.first() {
                 Some(Value::Array(array)) => array.borrow().clone(),
@@ -3388,6 +3812,15 @@ impl Vm {
         }
         if owner == "org/apache/logging/log4j/LogManager" && name == "getLogger" {
             return Ok(self.placeholder("org/apache/logging/log4j/Logger", "logger"));
+        }
+        if matches!(owner, "java/lang/Float" | "java/lang/Double") && matches!(name, "isInfinite" | "isNaN") {
+            let value = match args.first() {
+                Some(Value::Float(v)) => *v as f64,
+                Some(Value::Double(v)) => *v,
+                Some(Value::Int(v)) => *v as f64,
+                _ => 0.0,
+            };
+            return Ok(Value::Bool(if name == "isInfinite" { value.is_infinite() } else { value.is_nan() }));
         }
         if owner == "java/lang/Float" && name == "valueOf" && descriptor == "(F)Ljava/lang/Float;" {
             let value = match args.first() {
@@ -3459,6 +3892,7 @@ impl Vm {
                 ("round", "(D)J") => return Ok(Value::Long(numbers.first().copied().unwrap_or(0.0).round() as i64)),
                 ("round", "(F)I") => return Ok(Value::Int((numbers.first().copied().unwrap_or(0.0) as f32).round() as i32)),
                 ("abs", "(I)I") => return Ok(Value::Int(args.first().and_then(Value::as_int).unwrap_or(0).abs())),
+                ("random", "()D") => return Ok(Value::Double(0.5)),
                 _ => {}
             }
         }
@@ -7240,6 +7674,163 @@ pub fn export_entity_spawn_placements(jar: &Path) -> Result<Json, String> {
     }))
 }
 
+pub fn export_entity_attributes(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    let class = vm.classes.load("vi")?;
+    let method = class
+        .methods
+        .iter()
+        .find(|method| method.name == "c" && method.descriptor == "()V")
+        .cloned()
+        .ok_or_else(|| "EntityList.registerEntities (vi.c()V) not found".to_string())?;
+    vm.exec_method(class, &method, None, Vec::new(), 0)?;
+    let entities = vm.captured_entities.clone();
+    let to_f64 = |value: &Value| -> Option<f64> {
+        match value {
+            Value::Double(number) => Some(*number),
+            Value::Float(number) => Some(*number as f64),
+            Value::Int(number) => Some(*number as f64),
+            Value::Long(number) => Some(*number as f64),
+            _ => None,
+        }
+    };
+    let mut data = Vec::new();
+    let mut failures = Vec::new();
+    let mut definitions: BTreeMap<String, Json> = BTreeMap::new();
+    for (id, name, class_name, _mcp_name) in &entities {
+        let receiver = Value::Object(Rc::new(RefCell::new(Object {
+            class: class_name.clone(),
+            fields: BTreeMap::new(),
+        })));
+        if let Err(error) = vm.construct(class_name, "(Lamu;)V", receiver.clone(), vec![Value::Null], 0) {
+            failures.push(format!("{name} ({class_name}): construct: {error}"));
+            continue;
+        }
+        let attribute_map = match &receiver {
+            Value::Object(object) => match object.borrow().fields.get("vp.bs") {
+                Some(Value::Object(map_owner)) => match map_owner.borrow().fields.get("wg.a") {
+                    Some(Value::Map(map)) => Some(map.clone()),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(attribute_map) = attribute_map else {
+            continue;
+        };
+        let mut attributes = Vec::new();
+        let mut row_failed = false;
+        for (key, instance) in attribute_map.borrow().iter().map(|(key, value)| (key.clone(), value.clone())) {
+            let attribute = match Vm::declared_field(&instance, "wh", "b") {
+                Ok(value) => value,
+                Err(error) => {
+                    failures.push(format!("{name} ({class_name}) attribute {key}: {error}"));
+                    row_failed = true;
+                    break;
+                }
+            };
+            let attribute_class = match &attribute {
+                Value::Object(object) => object.borrow().class.clone(),
+                _ => "wf".to_string(),
+            };
+            let raw_name = match vm.call_method(&attribute_class, Some(attribute.clone()), "a", "()Ljava/lang/String;", Vec::new(), 0) {
+                Ok(value) => value.as_string().unwrap_or_default(),
+                Err(error) => {
+                    failures.push(format!("{name} ({class_name}) attribute {key} name: {error}"));
+                    row_failed = true;
+                    break;
+                }
+            };
+            let full_name = if raw_name.contains(':') {
+                raw_name.clone()
+            } else {
+                format!("minecraft:{raw_name}")
+            };
+            let base_value = match vm.call_method("wh", Some(instance.clone()), "b", "()D", Vec::new(), 0).ok().and_then(|value| to_f64(&value)) {
+                Some(value) => value,
+                None => {
+                    failures.push(format!("{name} ({class_name}) attribute {raw_name} baseValue"));
+                    row_failed = true;
+                    break;
+                }
+            };
+            let value = match vm.call_method("wh", Some(instance.clone()), "e", "()D", Vec::new(), 0).ok().and_then(|value| to_f64(&value)) {
+                Some(value) => value,
+                None => {
+                    failures.push(format!("{name} ({class_name}) attribute {raw_name} value"));
+                    row_failed = true;
+                    break;
+                }
+            };
+            let default_value = match vm.call_method(&attribute_class, Some(attribute.clone()), "b", "()D", Vec::new(), 0).ok().and_then(|value| to_f64(&value)) {
+                Some(value) => value,
+                None => {
+                    failures.push(format!("{name} ({class_name}) attribute {raw_name} defaultValue"));
+                    row_failed = true;
+                    break;
+                }
+            };
+            let watch = vm.call_method(&attribute_class, Some(attribute.clone()), "c", "()Z", Vec::new(), 0).ok().and_then(|value| value.as_bool()).unwrap_or(false);
+            if !definitions.contains_key(&full_name) {
+                let mut definition = json!({
+                    "name": full_name,
+                    "defaultValue": default_value,
+                    "watch": watch,
+                    "ranged": attribute_class == "wj",
+                });
+                if attribute_class == "wj" {
+                    match (
+                        Vm::declared_field(&attribute, "wj", "a").ok().and_then(|value| to_f64(&value)),
+                        Vm::declared_field(&attribute, "wj", "b").ok().and_then(|value| to_f64(&value)),
+                    ) {
+                        (Some(minimum), Some(maximum)) => {
+                            definition["minValue"] = json!(minimum);
+                            definition["maxValue"] = json!(maximum);
+                        }
+                        _ => {
+                            failures.push(format!("{name} ({class_name}) attribute {raw_name} range"));
+                            row_failed = true;
+                            break;
+                        }
+                    }
+                }
+                definitions.insert(full_name.clone(), definition);
+            }
+            attributes.push(json!({
+                "attribute": full_name,
+                "baseValue": base_value,
+                "value": value,
+            }));
+        }
+        if row_failed {
+            continue;
+        }
+        attributes.sort_by(|left, right| left["attribute"].as_str().cmp(&right["attribute"].as_str()));
+        data.push(json!({
+            "id": id,
+            "name": name,
+            "class": class_name,
+            "attributes": attributes,
+        }));
+    }
+    data.sort_by_key(|row| row["id"].as_i64().unwrap_or(0));
+    let definitions: Vec<Json> = definitions.into_values().collect();
+    Ok(json!({
+        "entities": entities.len(),
+        "attributeDefinitions": definitions,
+        "count": data.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "data": data,
+    }))
+}
+
 #[cfg(test)]
 mod entity_spawn_placement_tests {
     use super::*;
@@ -7269,6 +7860,73 @@ mod entity_spawn_placement_tests {
             .iter()
             .map(|row| format!("{}|{}", row["name"].as_str().unwrap(), row["placement"].as_str().unwrap()))
             .collect();
+        got.sort();
+        assert_eq!(got, expected);
+    }
+}
+
+#[cfg(test)]
+mod entity_attribute_tests {
+    use super::*;
+
+    #[test]
+    fn entity_attributes_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_entity_attributes(Path::new(&jar_path)).expect("entity attributes");
+        assert_eq!(data["entities"], 83);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let rows = data["data"].as_array().expect("attribute rows");
+        assert_eq!(data["count"].as_u64().unwrap() as usize, rows.len());
+        assert_eq!(rows.len(), 50);
+        let definitions = data["attributeDefinitions"].as_array().expect("attribute definitions");
+        assert_eq!(definitions.len(), 10);
+        let definition = |name: &str| definitions.iter().find(|row| row["name"] == name).unwrap_or_else(|| panic!("missing attribute definition {name}"));
+        assert_eq!(definition("minecraft:generic.maxHealth")["defaultValue"], 20.0);
+        assert_eq!(definition("minecraft:generic.maxHealth")["minValue"], 0.0);
+        assert_eq!(definition("minecraft:generic.maxHealth")["maxValue"], 1024.0);
+        assert_eq!(definition("minecraft:generic.movementSpeed")["defaultValue"], 0.699999988079071);
+        assert_eq!(definition("minecraft:horse.jumpStrength")["ranged"], true);
+        assert_eq!(definition("minecraft:horse.jumpStrength")["minValue"], 0.0);
+        assert_eq!(definition("minecraft:horse.jumpStrength")["maxValue"], 2.0);
+        assert_eq!(definition("minecraft:zombie.spawnReinforcements")["maxValue"], 1.0);
+        let row = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap_or_else(|| panic!("missing entity attributes {name}"));
+        let attr = |name: &str, attribute: &str| -> f64 {
+            row(name)["attributes"].as_array().unwrap().iter()
+                .find(|entry| entry["attribute"] == attribute)
+                .unwrap_or_else(|| panic!("missing {name}.{attribute}"))["baseValue"].as_f64().unwrap()
+        };
+        assert_eq!(attr("cow", "minecraft:generic.maxHealth"), 10.0);
+        assert!((attr("cow", "minecraft:generic.movementSpeed") - 0.20000000298023224).abs() < 1e-12);
+        assert_eq!(attr("cow", "minecraft:generic.followRange"), 16.0);
+        assert_eq!(attr("ender_dragon", "minecraft:generic.maxHealth"), 200.0);
+        assert!((attr("ender_dragon", "minecraft:generic.movementSpeed") - 0.699999988079071).abs() < 1e-9);
+        assert_eq!(attr("wither", "minecraft:generic.maxHealth"), 300.0);
+        assert_eq!(attr("wither", "minecraft:generic.armor"), 4.0);
+        assert_eq!(attr("zombie", "minecraft:generic.followRange"), 35.0);
+        assert!((attr("zombie", "minecraft:zombie.spawnReinforcements") - 0.0637417434848368).abs() < 1e-12);
+        assert_eq!(attr("horse", "minecraft:horse.jumpStrength"), 0.849842654523066);
+        assert_eq!(attr("skeleton_horse", "minecraft:horse.jumpStrength"), 0.7570799476134533);
+        assert_eq!(attr("wolf", "minecraft:generic.maxHealth"), 8.0);
+        assert_eq!(row("cow")["attributes"].as_array().unwrap().len(), 6);
+        assert_eq!(row("zombie")["attributes"].as_array().unwrap().len(), 8);
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_ENTITY_ATTRIBUTES") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read entity attribute oracle");
+        let mut expected: Vec<String> = text
+            .lines()
+            .filter(|line| line.starts_with("OK|"))
+            .map(|line| line.replacen("OK|minecraft:", "OK|", 1))
+            .collect();
+        let mut got: Vec<String> = rows
+            .iter()
+            .map(|row| {
+                let attrs = row["attributes"].as_array().unwrap().iter().map(|entry| {
+                    let name = entry["attribute"].as_str().unwrap().strip_prefix("minecraft:").unwrap_or(entry["attribute"].as_str().unwrap());
+                    format!("{}={:.8}:{:.8}", name, entry["baseValue"].as_f64().unwrap(), entry["value"].as_f64().unwrap())
+                }).collect::<Vec<_>>();
+                format!("OK|{}|{}|{}", row["name"].as_str().unwrap(), row["class"].as_str().unwrap(), attrs.join(","))
+            })
+            .collect();
+        expected.sort();
         got.sort();
         assert_eq!(got, expected);
     }
