@@ -5977,6 +5977,76 @@ pub fn export_biome_generation(jar: &Path) -> Result<Json, String> {
 }
 
 #[cfg(test)]
+mod chunk_generator_settings_tests {
+    use super::*;
+    #[test]
+    fn chunk_generator_settings_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_chunk_generator_settings(Path::new(&jar_path)).expect("chunk generator settings");
+        assert_eq!(data["fieldCount"], 79);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let settings = data["settings"].as_object().expect("settings");
+        assert_eq!(settings.len(), 79);
+        assert_eq!(data["preset"], "default");
+        let float = |key: &str| settings[key].as_f64().unwrap_or(f64::NAN);
+        let int = |key: &str| settings[key].as_i64().unwrap_or(i64::MIN);
+        let boolean = |key: &str| settings[key].as_bool().unwrap_or(false);
+        assert!((float("coordinateScale") - 684.412).abs() < 1e-4);
+        assert!((float("heightScale") - 684.412).abs() < 1e-4);
+        assert!((float("baseSize") - 8.5).abs() < 1e-4);
+        assert_eq!(int("seaLevel"), 63);
+        assert_eq!(int("dungeonChance"), 8);
+        assert_eq!(int("biomeSize"), 4);
+        assert_eq!(int("riverSize"), 4);
+        assert_eq!(int("dirtSize"), 33);
+        assert_eq!(int("dirtCount"), 10);
+        assert_eq!(int("coalSize"), 17);
+        assert_eq!(int("coalCount"), 20);
+        assert_eq!(int("ironSize"), 9);
+        assert_eq!(int("ironCount"), 20);
+        assert_eq!(int("goldCount"), 2);
+        assert_eq!(int("redstoneCount"), 8);
+        assert_eq!(int("diamondCount"), 1);
+        assert_eq!(int("lapisCount"), 1);
+        assert_eq!(int("lapisCenterHeight"), 16);
+        assert_eq!(int("lapisSpread"), 16);
+        assert_eq!(boolean("useCaves"), true);
+        assert_eq!(boolean("useStrongholds"), true);
+        assert_eq!(boolean("useVillages"), true);
+        assert_eq!(boolean("useLavaOceans"), false);
+        assert_eq!(int("fixedBiome"), -1);
+
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_CHUNK_GENERATOR_SETTINGS") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read chunk generator settings oracle");
+        let expected: Vec<String> = text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect();
+        assert_eq!(expected.len(), 79, "chunk generator settings oracle line count");
+        for line in expected {
+            let parts: Vec<&str> = line.split('|').collect();
+            assert_eq!(parts.len(), 4, "bad oracle line {line}");
+            assert_eq!(parts[0], "OK");
+            assert_eq!(parts[1], "SETTING");
+            let key = parts[2];
+            let want = parts[3];
+            let got = settings.get(key).unwrap_or_else(|| panic!("missing setting {key}"));
+            match got {
+                Json::Bool(value) => assert_eq!(*value, want.parse::<bool>().unwrap(), "{key}"),
+                Json::Number(_) => {
+                    if let Some(got_int) = got.as_i64() {
+                        let want_int: i64 = want.parse().unwrap();
+                        assert_eq!(got_int, want_int, "{key}");
+                    } else {
+                        let want_value: f64 = want.parse().unwrap();
+                        let got_value = got.as_f64().unwrap();
+                        assert!((got_value - want_value).abs() < 1e-4, "{key}: got {got_value}, want {want_value}");
+                    }
+                }
+                other => panic!("unexpected JSON type for {key}: {other:?}"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -8346,6 +8416,93 @@ pub fn export_entity_dimensions(jar: &Path) -> Result<Json, String> {
         "failureCount": failures.len(),
         "failures": failures,
         "data": data,
+    }))
+}
+
+/// Export the vanilla `ChunkGeneratorSettings` used by the overworld
+/// generator.
+///
+/// These 79 scalars describe terrain noise, feature toggles and the exact ore
+/// vein size/count/height ranges for every overworld ore. Without them a
+/// native generator cannot reproduce 1.12.2 terrain or ore distribution.
+pub fn export_chunk_generator_settings(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.ensure_initialized("ayx")?;
+
+    let fields: [(&str, &str, &str); 79] = [
+        ("coordinateScale", "a", "float"), ("heightScale", "b", "float"), ("lowerLimitScale", "c", "float"),
+        ("upperLimitScale", "d", "float"), ("depthNoiseScaleX", "e", "float"), ("depthNoiseScaleZ", "f", "float"),
+        ("depthNoiseScaleExponent", "g", "float"), ("mainNoiseScaleX", "h", "float"), ("mainNoiseScaleY", "i", "float"),
+        ("mainNoiseScaleZ", "j", "float"), ("baseSize", "k", "float"), ("stretchY", "l", "float"),
+        ("biomeDepthWeight", "m", "float"), ("biomeDepthOffset", "n", "float"), ("biomeScaleWeight", "o", "float"),
+        ("biomeScaleOffset", "p", "float"), ("seaLevel", "q", "int"), ("useCaves", "r", "bool"),
+        ("useDungeons", "s", "bool"), ("dungeonChance", "t", "int"), ("useStrongholds", "u", "bool"),
+        ("useVillages", "v", "bool"), ("useMineShafts", "w", "bool"), ("useTemples", "x", "bool"),
+        ("useMonuments", "y", "bool"), ("useMansions", "z", "bool"), ("useRavines", "A", "bool"),
+        ("useWaterLakes", "B", "bool"), ("waterLakeChance", "C", "int"), ("useLavaLakes", "D", "bool"),
+        ("lavaLakeChance", "E", "int"), ("useLavaOceans", "F", "bool"), ("fixedBiome", "G", "int"),
+        ("biomeSize", "H", "int"), ("riverSize", "I", "int"), ("dirtSize", "J", "int"),
+        ("dirtCount", "K", "int"), ("dirtMinHeight", "L", "int"), ("dirtMaxHeight", "M", "int"),
+        ("gravelSize", "N", "int"), ("gravelCount", "O", "int"), ("gravelMinHeight", "P", "int"),
+        ("gravelMaxHeight", "Q", "int"), ("graniteSize", "R", "int"), ("graniteCount", "S", "int"),
+        ("graniteMinHeight", "T", "int"), ("graniteMaxHeight", "U", "int"), ("dioriteSize", "V", "int"),
+        ("dioriteCount", "W", "int"), ("dioriteMinHeight", "X", "int"), ("dioriteMaxHeight", "Y", "int"),
+        ("andesiteSize", "Z", "int"), ("andesiteCount", "aa", "int"), ("andesiteMinHeight", "ab", "int"),
+        ("andesiteMaxHeight", "ac", "int"), ("coalSize", "ad", "int"), ("coalCount", "ae", "int"),
+        ("coalMinHeight", "af", "int"), ("coalMaxHeight", "ag", "int"), ("ironSize", "ah", "int"),
+        ("ironCount", "ai", "int"), ("ironMinHeight", "aj", "int"), ("ironMaxHeight", "ak", "int"),
+        ("goldSize", "al", "int"), ("goldCount", "am", "int"), ("goldMinHeight", "an", "int"),
+        ("goldMaxHeight", "ao", "int"), ("redstoneSize", "ap", "int"), ("redstoneCount", "aq", "int"),
+        ("redstoneMinHeight", "ar", "int"), ("redstoneMaxHeight", "as", "int"), ("diamondSize", "at", "int"),
+        ("diamondCount", "au", "int"), ("diamondMinHeight", "av", "int"), ("diamondMaxHeight", "aw", "int"),
+        ("lapisSize", "ax", "int"), ("lapisCount", "ay", "int"), ("lapisCenterHeight", "az", "int"),
+        ("lapisSpread", "aA", "int"),
+    ];
+
+    // Construct the factory directly: the string lookup path routes through
+    // Gson's JsonReader, which is not part of the interpreter surface. The
+    // no-argument constructor installs the same vanilla default values.
+    let factory = Value::Object(Rc::new(RefCell::new(Object {
+        class: "ayx$a".to_string(),
+        fields: BTreeMap::new(),
+    })));
+    vm.construct("ayx$a", "()V", factory.clone(), Vec::new(), 0)?;
+    let settings = vm.call_method("ayx$a", Some(factory), "b", "()Layx;", Vec::new(), 0)?;
+    if !matches!(settings, Value::Object(_)) {
+        return Err("ChunkGeneratorSettings factory did not produce an object".into());
+    }
+
+    let mut failures = Vec::new();
+    let mut values = Map::new();
+    for (name, field, kind) in fields {
+        let raw = Vm::field_of(&settings, field);
+        let value = match kind {
+            "float" => match raw {
+                Value::Float(number) => serde_json::Number::from_f64(number as f64).map(Json::Number),
+                Value::Double(number) => serde_json::Number::from_f64(number).map(Json::Number),
+                _ => None,
+            },
+            "int" => raw.as_int().map(|number| Json::Number(serde_json::Number::from(number))),
+            "bool" => raw.as_bool().map(Json::Bool),
+            _ => None,
+        };
+        match value {
+            Some(value) => {
+                values.insert(name.to_string(), value);
+            }
+            None => failures.push(format!("{name} ({field}): missing or wrong type")),
+        }
+    }
+
+    Ok(json!({
+        "preset": "default",
+        "fieldCount": values.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "settings": Json::Object(values),
     }))
 }
 
