@@ -124,7 +124,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 Path::new(out),
             )?;
             println!(
-                "legacy 1.12.2 export: {} blocks, {} block states, {} behaviour states, {} tool rules, {} item properties, {} item semantics, {} entities, {} spawn eggs, {} biomes, {} crafting recipes, {} smelting recipes, {} asset entries, {} lang entries, {} block items, {} items; {} files, {} bytes ({} extracted, {} imported)",
+                "legacy 1.12.2 export: {} blocks, {} block states, {} behaviour states, {} tool rules, {} item properties, {} item semantics, {} entities, {} spawn eggs, {} biomes, {} crafting recipes, {} smelting recipes, {} asset entries, {} lang entries, {} loot tables, {} block items, {} items; {} files, {} bytes ({} extracted, {} imported)",
                 done.blocks,
                 done.block_states,
                 done.behaviour_states,
@@ -138,6 +138,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 done.smelting_recipes,
                 done.asset_entries,
                 done.lang_entries,
+                done.loot_tables,
                 done.block_items,
                 done.items,
                 done.files,

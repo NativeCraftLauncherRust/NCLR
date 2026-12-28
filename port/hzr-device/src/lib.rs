@@ -73,6 +73,7 @@ pub struct LegacyAssembled {
     pub smelting_recipes: usize,
     pub asset_entries: usize,
     pub lang_entries: usize,
+    pub loot_tables: usize,
     pub block_items: usize,
     pub items: usize,
     pub extracted_files: usize,
@@ -242,6 +243,14 @@ fn assemble_legacy_1_12_2_inner(
     let lang_count = lang.get("entries").and_then(serde_json::Value::as_u64).ok_or("lang-en_us.json entries missing")? as usize;
     let lang_bytes = serde_json::to_vec_pretty(&lang).map_err(|error| format!("serialize lang-en_us.json: {error}"))?;
     write(&out.join("lang-en_us.json"), &lang_bytes)?;
+    let loot_tables = hzr_export_legacy::export_loot_tables(client_jar)?;
+    let loot_count = loot_tables
+        .get("tables")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("loot-tables.json tables missing")? as usize;
+    let loot_bytes = serde_json::to_vec_pretty(&loot_tables)
+        .map_err(|error| format!("serialize loot-tables.json: {error}"))?;
+    write(&out.join("loot-tables.json"), &loot_bytes)?;
     let mut meta: serde_json::Value = serde_json::from_slice(&read(&out.join("legacy-export.json"))?)
         .map_err(|error| format!("legacy-export.json: {error}"))?;
     if let Some(object) = meta.as_object_mut() {
@@ -333,9 +342,18 @@ fn assemble_legacy_1_12_2_inner(
             }),
         );
         object.insert(
+            "loot_tables".into(),
+            serde_json::json!({
+                "file": "loot-tables.json",
+                "tables": loot_count,
+                "non_empty": loot_tables["nonEmpty"],
+                "referenced_items": loot_tables["referencedItems"],
+            }),
+        );
+        object.insert(
             "note".into(),
             serde_json::Value::String(
-                "M2 slice 13: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, and the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category) from the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
+                "M2 slice 14: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists) from the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
             ),
         );
     }
@@ -357,6 +375,7 @@ fn assemble_legacy_1_12_2_inner(
         smelting_recipes: smelting_count,
         asset_entries: asset_count,
         lang_entries: lang_count,
+        loot_tables: loot_count,
         block_items: registry.block_item_count(),
         items: registry.items.len(),
         extracted_files: extracted.files,
@@ -383,6 +402,7 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         "recipes.json",
         "vanilla-assets.json",
         "lang-en_us.json",
+        "loot-tables.json",
         "legacy-export.json",
     ] {
         if !out.join(name).is_file() {
@@ -806,6 +826,18 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         || biome_rows.and_then(|rows| rows.iter().find(|row| row.get("id") == Some(&serde_json::json!(1)))).and_then(|row| row.get("name")).and_then(serde_json::Value::as_str) != Some("Plains")
     {
         return Err(format!("1.12.2 biome registry is incomplete: biomes={biome_count:?}, rows={:?}", biome_rows.map(|rows| rows.len())));
+    }
+    let loot_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("loot-tables.json"))?)
+            .map_err(|e| format!("loot-tables.json: {e}"))?;
+    let loot_count = loot_json.get("tables").and_then(serde_json::Value::as_u64);
+    let loot_rows = loot_json.get("data").and_then(serde_json::Value::as_array);
+    if loot_count != Some(82)
+        || loot_rows.map(|rows| rows.len()) != Some(82)
+        || !loot_rows.map(|rows| rows.iter().any(|row| row.get("path") == Some(&serde_json::json!("chests/abandoned_mineshaft.json")))).unwrap_or(false)
+        || !loot_rows.map(|rows| rows.iter().any(|row| row.get("path") == Some(&serde_json::json!("gameplay/fishing/fish.json")))).unwrap_or(false)
+    {
+        return Err(format!("1.12.2 loot tables are incomplete: tables={loot_count:?}, rows={:?}", loot_rows.map(|rows| rows.len())));
     }
     let item_props: serde_json::Value =
         serde_json::from_slice(&read(&out.join("item-properties.json"))?)
@@ -1839,6 +1871,7 @@ mod legacy_export_tests {
         assert_eq!(done.smelting_recipes, 67);
         assert_eq!(done.asset_entries, 4204);
         assert_eq!(done.lang_entries, 3303);
+        assert_eq!(done.loot_tables, 82);
         assert_eq!(done.block_items, 202);
         assert_eq!(done.items, 411);
         assert!(out.join("registries.json").is_file());
@@ -1852,6 +1885,7 @@ mod legacy_export_tests {
         assert!(out.join("recipes.json").is_file());
         assert!(out.join("vanilla-assets.json").is_file());
         assert!(out.join("lang-en_us.json").is_file());
+        assert!(out.join("loot-tables.json").is_file());
         assert!(out.join("legacy-export.json").is_file());
         let states_json: serde_json::Value = serde_json::from_slice(
             &read(&out.join("block-states.json")).expect("read block states"),
@@ -2021,6 +2055,9 @@ mod legacy_export_tests {
         let lang: serde_json::Value = serde_json::from_slice(&read(&out.join("lang-en_us.json")).expect("read lang")).expect("parse lang");
         assert_eq!(lang["entries"], 3303);
         assert_eq!(lang["data"]["item.diamond.name"], "Diamond");
+        let loot: serde_json::Value = serde_json::from_slice(&read(&out.join("loot-tables.json")).expect("read loot tables")).expect("parse loot tables");
+        assert_eq!(loot["tables"], 82);
+        assert!(loot["data"].as_array().unwrap().iter().any(|row| row["path"] == "chests/abandoned_mineshaft.json" && row["pools"] == 3));
         assert!(out.join("assets").join("minecraft").join("blockstates").is_dir());
         assert!(!out.join("worldgen").exists(), "1.12.2 has no 26.3 worldgen view");
         verify_legacy_1_12_2(&out).expect("legacy export verifies");
