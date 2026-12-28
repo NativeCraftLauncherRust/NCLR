@@ -65,6 +65,8 @@ pub struct LegacyAssembled {
     pub behaviour_states: usize,
     pub block_sounds: usize,
     pub sound_types: usize,
+    pub materials: usize,
+    pub material_blocks: usize,
     pub tool_rules: usize,
     pub item_properties: usize,
     pub item_semantics: usize,
@@ -203,6 +205,18 @@ fn assemble_legacy_1_12_2_inner(
     let block_sounds_bytes = serde_json::to_vec_pretty(&block_sounds)
         .map_err(|error| format!("serialize block-sounds.json: {error}"))?;
     write(&out.join("block-sounds.json"), &block_sounds_bytes)?;
+    let material_properties = hzr_export_legacy::export_material_properties(client_jar, &registry)?;
+    let material_count = material_properties
+        .get("count")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("material-properties.json count missing")? as usize;
+    let material_block_count = material_properties
+        .get("blockCount")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("material-properties.json blockCount missing")? as usize;
+    let material_bytes = serde_json::to_vec_pretty(&material_properties)
+        .map_err(|error| format!("serialize material-properties.json: {error}"))?;
+    write(&out.join("material-properties.json"), &material_bytes)?;
     let tool_rules = hzr_export_legacy::export_tool_rules(client_jar, &registry)?;
     let tool_rule_count = tool_rules
         .get("rules")
@@ -449,6 +463,15 @@ fn assemble_legacy_1_12_2_inner(
             }),
         );
         object.insert(
+            "material_properties".into(),
+            serde_json::json!({
+                "file": "material-properties.json",
+                "materials": material_count,
+                "blocks": material_block_count,
+                "failures": material_properties["failureCount"],
+            }),
+        );
+        object.insert(
             "tool_rules".into(),
             serde_json::json!({
                 "file": "tool-rules.json",
@@ -638,7 +661,7 @@ fn assemble_legacy_1_12_2_inner(
         object.insert(
             "note".into(),
             serde_json::Value::String(
-                "M2 slice 27: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists), the 62-biome spawn list table (798 entries across MONSTER, CREATURE, AMBIENT and WATER_CREATURE with entity class, entity name, weight and min/max group counts), and per-block default-state drop probes (254 blocks, 8 fixed seeds each, marking randomized drops and keeping the deterministic seed-0 drop plus oracle-verified item/metadata/quantity), the 12 vanilla creative inventory tabs (1726 stacks in exact Java display order with item ids, metadata, counts and variant NBT for potions, spawn eggs and enchanted books), the 30 vanilla enchantments (numeric id, registry name, type, rarity, min/max level, per-level min/max enchantability arrays, curse flag and applicable equipment slots), the 37 vanilla potion types (numeric id, registry name, instant flag and effect entries with effect name, duration, amplifier, ambient and particle flags), the 27 vanilla mob effects (numeric id, registry name, localized name, liquid color, bad-effect/beneficial/instant flags, status icon index, effectiveness and attribute modifier entries with base, level-1 and level-2 amounts), the 41 living-entity spawn placements (entity id, name, class and ON_GROUND/IN_WATER placement from the client registry), the 50 living-entity default attribute tables (attribute definitions with default/min/max values plus per-entity base/value entries constructed from the client entity classes with a fixed RNG seed), the 3 dimension types with provider flags and cloud/fog constants plus the 7 world types (generator versions and creation/versioned/amplified flags), the vanilla blockstate/model graph (407 normalized blockstate files with 2062 variant entries and 242 multipart rules, plus 1595 models with resolved parent inheritance, merged/resolved texture variables, elements, ambient occlusion, display transforms and item overrides), the vanilla brewing table (49 potion mixes, 2 container conversions and 3 potion-container ingredients), and the vanilla furnace fuel table (411 item registrations probed across metadata 0-15 with 1040 positive burn-time rows), the 12 SoundType instances (volume, pitch and break/step/place/hit/fall sound event names) and the sound type selected by each of the 254 blocks, the default width, height, eye height, step height and fire immunity of all 83 entity classes, all oracle-verified against the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
+                "M2 slice 28: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists), the 62-biome spawn list table (798 entries across MONSTER, CREATURE, AMBIENT and WATER_CREATURE with entity class, entity name, weight and min/max group counts), and per-block default-state drop probes (254 blocks, 8 fixed seeds each, marking randomized drops and keeping the deterministic seed-0 drop plus oracle-verified item/metadata/quantity), the 12 vanilla creative inventory tabs (1726 stacks in exact Java display order with item ids, metadata, counts and variant NBT for potions, spawn eggs and enchanted books), the 30 vanilla enchantments (numeric id, registry name, type, rarity, min/max level, per-level min/max enchantability arrays, curse flag and applicable equipment slots), the 37 vanilla potion types (numeric id, registry name, instant flag and effect entries with effect name, duration, amplifier, ambient and particle flags), the 27 vanilla mob effects (numeric id, registry name, localized name, liquid color, bad-effect/beneficial/instant flags, status icon index, effectiveness and attribute modifier entries with base, level-1 and level-2 amounts), the 41 living-entity spawn placements (entity id, name, class and ON_GROUND/IN_WATER placement from the client registry), the 50 living-entity default attribute tables (attribute definitions with default/min/max values plus per-entity base/value entries constructed from the client entity classes with a fixed RNG seed), the 3 dimension types with provider flags and cloud/fog constants plus the 7 world types (generator versions and creation/versioned/amplified flags), the vanilla blockstate/model graph (407 normalized blockstate files with 2062 variant entries and 242 multipart rules, plus 1595 models with resolved parent inheritance, merged/resolved texture variables, elements, ambient occlusion, display transforms and item overrides), the vanilla brewing table (49 potion mixes, 2 container conversions and 3 potion-container ingredients), and the vanilla furnace fuel table (411 item registrations probed across metadata 0-15 with 1040 positive burn-time rows), the 12 SoundType instances (volume, pitch and break/step/place/hit/fall sound event names) and the sound type selected by each of the 254 blocks, the default width, height, eye height, step height and fire immunity of all 83 entity classes, all oracle-verified against the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
             ),
         );
     }
@@ -652,6 +675,8 @@ fn assemble_legacy_1_12_2_inner(
         behaviour_states,
         block_sounds: block_sound_count,
         sound_types: sound_type_count,
+        materials: material_count,
+        material_blocks: material_block_count,
         tool_rules: tool_rule_count,
         item_properties: item_property_count,
         item_semantics: item_semantics_count,
@@ -702,6 +727,7 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         "item-properties.json",
         "block-behaviour.json",
         "block-sounds.json",
+        "material-properties.json",
         "tool-rules.json",
         "item-semantics.json",
         "entity-registry.json",
@@ -885,6 +911,58 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
                 return Err(format!("block-sounds.json: {sound_type}.{field} is missing or invalid"));
             }
         }
+    }
+    let materials_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("material-properties.json"))?)
+            .map_err(|e| format!("material-properties.json: {e}"))?;
+    let material_count = materials_json.get("count").and_then(serde_json::Value::as_u64);
+    let material_block_count = materials_json.get("blockCount").and_then(serde_json::Value::as_u64);
+    let material_failures = materials_json.get("failureCount").and_then(serde_json::Value::as_u64);
+    let material_map = materials_json.get("materials").and_then(serde_json::Value::as_object);
+    let material_rows = materials_json.get("data").and_then(serde_json::Value::as_array);
+    let material_valid = material_map.map(|materials| {
+        if materials.len() != 36 {
+            return false;
+        }
+        materials.values().all(|row| {
+            ["isOpaque", "isSolid", "blocksMovement", "isLiquid", "canBurn", "isReplaceable", "canBlockGrass", "requiresNoTool"]
+                .iter().all(|key| row.get(*key).and_then(serde_json::Value::as_bool).is_some())
+                && matches!(row.get("pushReaction").and_then(serde_json::Value::as_str), Some("NORMAL" | "DESTROY" | "BLOCK" | "PUSH_ONLY" | "IGNORE"))
+                && row.get("mapColor").and_then(serde_json::Value::as_i64).is_some()
+                && row.get("mapColorIndex").and_then(serde_json::Value::as_i64).is_some()
+                && row.get("staticField").and_then(serde_json::Value::as_str).is_some()
+        })
+    }).unwrap_or(false);
+    if material_count != Some(36)
+        || material_failures != Some(0)
+        || material_block_count != Some(254)
+        || material_rows.map(|rows| rows.len()) != Some(254)
+        || !material_valid
+    {
+        return Err(format!(
+            "1.12.2 material properties are incomplete: count={material_count:?}, blocks={material_block_count:?}, failures={material_failures:?}, map={:?}, rows={:?}",
+            material_map.map(|map| map.len()),
+            material_rows.map(|rows| rows.len())
+        ));
+    }
+    let materials = material_map.expect("validated material map");
+    for row in material_rows.expect("validated material rows") {
+        let name = row.get("name").and_then(serde_json::Value::as_str).unwrap_or("?");
+        let material = row.get("material").and_then(serde_json::Value::as_str).unwrap_or("");
+        if !materials.contains_key(material) {
+            return Err(format!("material-properties.json: {name} references unknown material {material:?}"));
+        }
+    }
+    let water_material = &materials["water"];
+    let air_material = &materials["air"];
+    if water_material.get("isLiquid").and_then(serde_json::Value::as_bool) != Some(true)
+        || water_material.get("blocksMovement").and_then(serde_json::Value::as_bool) != Some(false)
+        || water_material.get("mapColor").and_then(serde_json::Value::as_i64) != Some(4210943)
+        || air_material.get("isReplaceable").and_then(serde_json::Value::as_bool) != Some(true)
+        || air_material.get("requiresNoTool").and_then(serde_json::Value::as_bool) != Some(true)
+        || materials["barrier"].get("pushReaction").and_then(serde_json::Value::as_str) != Some("BLOCK")
+    {
+        return Err("material-properties.json: spot-check material values did not match the vanilla oracle".into());
     }
     let tool_rules_json: serde_json::Value =
         serde_json::from_slice(&read(&out.join("tool-rules.json"))?)
@@ -2560,6 +2638,8 @@ mod legacy_export_tests {
         assert_eq!(done.behaviour_states, 5485);
         assert_eq!(done.block_sounds, 254);
         assert_eq!(done.sound_types, 12);
+        assert_eq!(done.materials, 36);
+        assert_eq!(done.material_blocks, 254);
         assert_eq!(done.tool_rules, 5334);
         assert_eq!(done.item_properties, 411);
         assert_eq!(done.item_semantics, 411);
@@ -2596,6 +2676,7 @@ mod legacy_export_tests {
         assert!(out.join("item-properties.json").is_file());
         assert!(out.join("block-behaviour.json").is_file());
         assert!(out.join("block-sounds.json").is_file());
+        assert!(out.join("material-properties.json").is_file());
         assert!(out.join("tool-rules.json").is_file());
         assert!(out.join("item-semantics.json").is_file());
         assert!(out.join("entity-registry.json").is_file());

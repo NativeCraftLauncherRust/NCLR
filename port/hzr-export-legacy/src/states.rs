@@ -964,9 +964,6 @@ impl Vm {
         if owner == "vb" && descriptor == "Luz;" {
             return Ok(self.placeholder("luz", &format!("mob_effect_{name}")));
         }
-        if owner == "bda" {
-            return Ok(self.placeholder(owner, name));
-        }
         if PROPERTY_DESCRIPTORS.contains(&descriptor) {
             return Ok(Value::Property(PropRef {
                 owner: owner.to_string(),
@@ -4834,6 +4831,141 @@ pub fn export_block_states(jar: &Path, registry: &LegacyRegistry) -> Result<Json
     }))
 }
 
+/// Export every vanilla `Material` constant and the material bound to each
+/// block.
+///
+/// `block-behaviour.json` records only the returned class name (`bcz`). The
+/// actual material determines liquidity, solidity, collision movement,
+/// flammability, replaceability, grass blocking, tool requirements, piston
+/// push reaction and map colour, so this table resolves both the 36 static
+/// `Material` instances and each of the 254 blocks' material identity.
+pub fn export_material_properties(jar: &Path, registry: &LegacyRegistry) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+
+    let material_fields: [(&str, &str); 36] = [
+        ("a", "air"), ("b", "grass"), ("c", "ground"), ("d", "wood"), ("e", "rock"),
+        ("f", "iron"), ("g", "anvil"), ("h", "water"), ("i", "lava"), ("j", "leaves"),
+        ("k", "plants"), ("l", "vine"), ("m", "sponge"), ("n", "cloth"), ("o", "fire"),
+        ("p", "sand"), ("q", "circuits"), ("r", "carpet"), ("s", "glass"), ("t", "redstone_light"),
+        ("u", "tnt"), ("v", "coral"), ("w", "ice"), ("x", "packed_ice"), ("y", "snow"),
+        ("z", "crafted_snow"), ("A", "cactus"), ("B", "clay"), ("C", "gourd"), ("D", "dragon_egg"),
+        ("E", "portal"), ("F", "cake"), ("G", "web"), ("H", "piston"), ("I", "barrier"),
+        ("J", "structure_void"),
+    ];
+    let call_bool = |vm: &mut Vm, material: &Value, class_name: &str, name: &str| -> Result<bool, String> {
+        Ok(vm
+            .call_method(class_name, Some(material.clone()), name, "()Z", Vec::new(), 0)
+            .map_err(|error| format!("Material.{name}: {error}"))?
+            .as_bool()
+            .unwrap_or(false))
+    };
+    let mut material_values: Vec<(String, Value)> = Vec::new();
+    let mut materials = Map::new();
+    let mut failures = Vec::new();
+    for (field, key) in material_fields {
+        let material = match vm.get_static("bcz", field, "Lbcz;") {
+            Ok(value) => value,
+            Err(error) => {
+                failures.push(format!("Material.{field}: {error}"));
+                continue;
+            }
+        };
+        let class_name = match &material {
+            Value::Object(object) => object.borrow().class.clone(),
+            other => {
+                failures.push(format!("Material.{field}: not object ({other:?})"));
+                continue;
+            }
+        };
+        let profile = (|| -> Result<Json, String> {
+            let is_opaque = call_bool(&mut vm, &material, &class_name, "a")?;
+            let is_solid = call_bool(&mut vm, &material, &class_name, "b")?;
+            let blocks_movement = call_bool(&mut vm, &material, &class_name, "c")?;
+            let is_liquid = call_bool(&mut vm, &material, &class_name, "d")?;
+            let can_burn = call_bool(&mut vm, &material, &class_name, "h")?;
+            let replaceable = call_bool(&mut vm, &material, &class_name, "j")?;
+            let can_block_grass = call_bool(&mut vm, &material, &class_name, "k")?;
+            let requires_no_tool = call_bool(&mut vm, &material, &class_name, "l")?;
+            let push_value = vm.call_method(&class_name, Some(material.clone()), "m", "()Lbdc;", Vec::new(), 0)?;
+            let push_reaction = vm.value_enum_name(&push_value)?;
+            let map_color = Vm::field_of(&material, "N");
+            if matches!(map_color, Value::Null) {
+                return Err("material map color missing".into());
+            }
+            let map_color_value = Vm::field_i32(&map_color, "ac");
+            let map_color_index = Vm::field_i32(&map_color, "ad");
+            Ok(json!({
+                "staticField": field,
+                "isOpaque": is_opaque,
+                "isSolid": is_solid,
+                "blocksMovement": blocks_movement,
+                "isLiquid": is_liquid,
+                "canBurn": can_burn,
+                "isReplaceable": replaceable,
+                "canBlockGrass": can_block_grass,
+                "requiresNoTool": requires_no_tool,
+                "pushReaction": push_reaction,
+                "mapColor": map_color_value,
+                "mapColorIndex": map_color_index,
+            }))
+        })();
+        match profile {
+            Ok(profile) => {
+                material_values.push((key.to_string(), material));
+                materials.insert(key.to_string(), profile);
+            }
+            Err(error) => failures.push(format!("Material.{field} ({key}): {error}")),
+        }
+    }
+
+    let mut blocks_json = Vec::with_capacity(registry.blocks.len());
+    for entry in &registry.blocks {
+        let Some(block) = vm
+            .registered_blocks
+            .iter()
+            .find(|(id, name, _)| *id == entry.id && name == &entry.name)
+            .map(|(_, _, block)| block.clone())
+        else {
+            failures.push(format!("block {} ({}) missing from registration", entry.name, entry.id));
+            continue;
+        };
+        let material = Vm::field_of(&block, "x");
+        let material_ptr = match &material {
+            Value::Object(object) => Rc::as_ptr(object),
+            _ => {
+                failures.push(format!("block {} material is not an object", entry.name));
+                continue;
+            }
+        };
+        let Some(key) = material_values.iter().find_map(|(key, value)| match value {
+            Value::Object(object) if Rc::as_ptr(object) == material_ptr => Some(key.clone()),
+            _ => None,
+        }) else {
+            failures.push(format!("block {} material is not a known static Material", entry.name));
+            continue;
+        };
+        blocks_json.push(json!({
+            "id": entry.id,
+            "name": entry.name,
+            "material": key,
+        }));
+    }
+
+    Ok(json!({
+        "count": materials.len(),
+        "blockCount": blocks_json.len(),
+        "totalBlocks": registry.blocks.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "materials": Json::Object(materials),
+        "data": blocks_json,
+    }))
+}
+
 pub fn export_block_behaviour(jar: &Path, registry: &LegacyRegistry) -> Result<Json, String> {
     let mut classes = Classes::open(jar)?;
     let specs = parse_property_specs(&mut classes)?;
@@ -8310,6 +8442,116 @@ mod entity_attribute_tests {
         expected.sort();
         got.sort();
         assert_eq!(got, expected);
+    }
+}
+
+#[cfg(test)]
+mod material_tests {
+    use super::*;
+
+    #[test]
+    fn material_properties_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let jar = Path::new(&jar_path);
+        let registry = crate::registry::export_1_12_2(jar).expect("registry");
+        let produced = export_material_properties(jar, &registry).expect("material properties");
+        assert_eq!(produced["failureCount"], 0, "failures: {}", produced["failures"]);
+        assert_eq!(produced["count"], 36);
+        assert_eq!(produced["blockCount"], 254);
+        let materials = produced["materials"].as_object().expect("materials");
+        let air = &materials["air"];
+        assert_eq!(air["staticField"], "a");
+        assert_eq!(air["isOpaque"], false);
+        assert_eq!(air["isSolid"], false);
+        assert_eq!(air["blocksMovement"], false);
+        assert_eq!(air["isLiquid"], false);
+        assert_eq!(air["canBurn"], false);
+        assert_eq!(air["isReplaceable"], true);
+        assert_eq!(air["canBlockGrass"], false);
+        assert_eq!(air["requiresNoTool"], true);
+        assert_eq!(air["pushReaction"], "NORMAL");
+        assert_eq!(air["mapColor"], 0);
+        assert_eq!(air["mapColorIndex"], 0);
+        let water = &materials["water"];
+        assert_eq!(water["staticField"], "h");
+        assert_eq!(water["isOpaque"], false);
+        assert_eq!(water["isSolid"], true);
+        assert_eq!(water["blocksMovement"], false);
+        assert_eq!(water["isLiquid"], true);
+        assert_eq!(water["isReplaceable"], true);
+        assert_eq!(water["canBlockGrass"], false);
+        assert_eq!(water["pushReaction"], "DESTROY");
+        assert_eq!(water["mapColor"], 4210943);
+        assert_eq!(water["mapColorIndex"], 12);
+        let wood = &materials["wood"];
+        assert_eq!(wood["canBurn"], true);
+        assert_eq!(wood["requiresNoTool"], true);
+        let rock = &materials["rock"];
+        assert_eq!(rock["requiresNoTool"], false);
+        assert_eq!(rock["mapColor"], 7368816);
+        assert_eq!(rock["mapColorIndex"], 11);
+        let leaves = &materials["leaves"];
+        assert_eq!(leaves["canBurn"], true);
+        assert_eq!(leaves["canBlockGrass"], false);
+        assert_eq!(leaves["pushReaction"], "DESTROY");
+        let glass = &materials["glass"];
+        assert_eq!(glass["canBlockGrass"], false);
+        assert_eq!(glass["requiresNoTool"], true);
+        let barrier = &materials["barrier"];
+        assert_eq!(barrier["requiresNoTool"], false);
+        assert_eq!(barrier["pushReaction"], "BLOCK");
+        let blocks = produced["data"].as_array().expect("blocks");
+        assert_eq!(blocks.len(), 254);
+        let block = |name: &str| blocks.iter().find(|row| row["name"] == name).unwrap_or_else(|| panic!("missing block {name}"));
+        assert_eq!(block("air")["material"], "air");
+        assert_eq!(block("stone")["material"], "rock");
+        assert_eq!(block("planks")["material"], "wood");
+        assert_eq!(block("water")["material"], "water");
+        assert_eq!(block("lava")["material"], "lava");
+        assert_eq!(block("tallgrass")["material"], "vine");
+        assert_eq!(block("redstone_lamp")["material"], "redstone_light");
+
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_MATERIALS") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read materials oracle");
+        let expected: Vec<String> = text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect();
+        let order = [
+            "air", "grass", "ground", "wood", "rock", "iron", "anvil", "water", "lava", "leaves",
+            "plants", "vine", "sponge", "cloth", "fire", "sand", "circuits", "carpet", "glass",
+            "redstone_light", "tnt", "coral", "ice", "packed_ice", "snow", "crafted_snow", "cactus",
+            "clay", "gourd", "dragon_egg", "portal", "cake", "web", "piston", "barrier", "structure_void",
+        ];
+        let mut got = Vec::new();
+        for key in order {
+            let row = &materials[key];
+            got.push(format!(
+                "OK|MAT|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                key,
+                row["staticField"].as_str().unwrap(),
+                row["isOpaque"],
+                row["isSolid"],
+                row["blocksMovement"],
+                row["isLiquid"],
+                row["canBurn"],
+                row["isReplaceable"],
+                row["canBlockGrass"],
+                row["requiresNoTool"],
+                row["pushReaction"].as_str().unwrap(),
+                row["mapColor"],
+                row["mapColorIndex"],
+            ));
+        }
+        for row in blocks {
+            got.push(format!(
+                "OK|BLOCK|{}|{}|{}",
+                row["id"],
+                row["name"].as_str().unwrap(),
+                row["material"].as_str().unwrap(),
+            ));
+        }
+        assert_eq!(got.len(), expected.len(), "material oracle line count");
+        for (index, (left, right)) in got.iter().zip(expected.iter()).enumerate() {
+            assert_eq!(left, right, "material oracle mismatch at line {}", index + 1);
+        }
     }
 }
 
