@@ -52,7 +52,7 @@ if grep -q 'NCLRMenuCursor' "$SOURCE"; then
 fi
 EXECUTABLE="$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
 test -f "$EXECUTABLE"
-xcrun lipo -verify_arch "$ARCH" "$EXECUTABLE"
+xcrun lipo "$EXECUTABLE" -verify_arch "$ARCH"
 xcrun otool -l "$EXECUTABLE" > "$UPLOAD/load-commands.txt"
 xcrun otool -L "$EXECUTABLE" > "$UPLOAD/libraries.txt"
 xcrun nm -m -U "$EXECUTABLE" > "$UPLOAD/symbols.txt"
@@ -170,7 +170,7 @@ if nclr_uses_swift_sidebar "$SOURCE"; then
     done < "$UPLOAD/swift-libraries.txt"
     for library in "$APP/Frameworks/"*.dylib; do
         [ -f "$library" ] || continue
-        xcrun lipo -verify_arch "$ARCH" "$library"
+        xcrun lipo "$library" -verify_arch "$ARCH"
         codesign --verify --strict "$library"
     done
     printf 'SwiftUI sidebar and Swift runtime check passed\n'
