@@ -114,6 +114,7 @@ pub struct LegacyAssembled {
     pub structure_template_blocks: usize,
     pub villager_trades: usize,
     pub villager_careers: usize,
+    pub nether_bridge_pieces: usize,
     pub block_items: usize,
     pub items: usize,
     pub extracted_files: usize,
@@ -555,6 +556,14 @@ fn assemble_legacy_1_12_2_inner(
     let villager_trade_bytes = serde_json::to_vec_pretty(&villager_trades)
         .map_err(|error| format!("serialize villager-trades.json: {error}"))?;
     write(&out.join("villager-trades.json"), &villager_trade_bytes)?;
+    let nether_bridge_pieces = hzr_export_legacy::export_nether_bridge_piece_weights(client_jar)?;
+    let nether_bridge_piece_count = nether_bridge_pieces
+        .get("pieceCount")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("nether-bridge-pieces.json pieceCount missing")? as usize;
+    let nether_bridge_bytes = serde_json::to_vec_pretty(&nether_bridge_pieces)
+        .map_err(|error| format!("serialize nether-bridge-pieces.json: {error}"))?;
+    write(&out.join("nether-bridge-pieces.json"), &nether_bridge_bytes)?;
     let mut meta: serde_json::Value = serde_json::from_slice(&read(&out.join("legacy-export.json"))?)
         .map_err(|error| format!("legacy-export.json: {error}"))?;
     if let Some(object) = meta.as_object_mut() {
@@ -894,9 +903,19 @@ fn assemble_legacy_1_12_2_inner(
             }),
         );
         object.insert(
+            "nether_bridge_pieces".into(),
+            serde_json::json!({
+                "file": "nether-bridge-pieces.json",
+                "pieces": nether_bridge_piece_count,
+                "primary": nether_bridge_pieces["primaryCount"],
+                "secondary": nether_bridge_pieces["secondaryCount"],
+                "failures": nether_bridge_pieces["failureCount"],
+            }),
+        );
+        object.insert(
             "note".into(),
             serde_json::Value::String(
-                "M2 slice 39: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists), the 62-biome spawn list table (798 entries across MONSTER, CREATURE, AMBIENT and WATER_CREATURE with entity class, entity name, weight and min/max group counts), and per-block default-state drop probes (254 blocks, 8 fixed seeds each, marking randomized drops and keeping the deterministic seed-0 drop plus oracle-verified item/metadata/quantity), the 12 vanilla creative inventory tabs (1726 stacks in exact Java display order with item ids, metadata, counts and variant NBT for potions, spawn eggs and enchanted books), the 30 vanilla enchantments (numeric id, registry name, type, rarity, min/max level, per-level min/max enchantability arrays, curse flag and applicable equipment slots), the 37 vanilla potion types (numeric id, registry name, instant flag and effect entries with effect name, duration, amplifier, ambient and particle flags), the 27 vanilla mob effects (numeric id, registry name, localized name, liquid color, bad-effect/beneficial/instant flags, status icon index, effectiveness and attribute modifier entries with base, level-1 and level-2 amounts), the 41 living-entity spawn placements (entity id, name, class and ON_GROUND/IN_WATER placement from the client registry), the 50 living-entity default attribute tables (attribute definitions with default/min/max values plus per-entity base/value entries constructed from the client entity classes with a fixed RNG seed), the 3 dimension types with provider flags and cloud/fog constants plus the 7 world types (generator versions and creation/versioned/amplified flags), the vanilla blockstate/model graph (407 normalized blockstate files with 2062 variant entries and 242 multipart rules, plus 1595 models with resolved parent inheritance, merged/resolved texture variables, elements, ambient occlusion, display transforms and item overrides), the vanilla brewing table (49 potion mixes, 2 container conversions and 3 potion-container ingredients), and the vanilla furnace fuel table (411 item registrations probed across metadata 0-15 with 1040 positive burn-time rows), the 12 SoundType instances (volume, pitch and break/step/place/hit/fall sound event names) and the sound type selected by each of the 254 blocks, the default width, height, eye height, step height and fire immunity of all 83 entity classes, the 62 biomes' surface and filler block states with biome and decorator classes plus snow/rain/humidity flags, the 79 default overworld ChunkGeneratorSettings scalars (terrain noise scales, feature toggles, sea level, biome/river sizes and ore vein size/count/height ranges), the configured per-biome BiomeDecorator counts for all 62 biomes (trees, extra tree chance, flowers, grass, dead bushes, mushrooms, reeds, cacti, gravel, sand, clay, waterlilies, big mushrooms and lakes), the overworld structure generation settings (stronghold distance/count and 52 allowed biomes, village 32/8 spacing with spawn biomes, mineshaft 0.004 chance, scattered-feature 32/8 spacing with 7 spawn biomes, ocean-monument 32/5 spacing with spawn/deep-ocean biomes, woodland-mansion 80/20 spacing and nether-bridge base range), the ten BlockFlower.EnumFlowerType identities and each of the 62 biomes' observed tree-generator classes, grass-generator classes and flower types probed over 64 deterministic Random seeds, the 22 distinct configured tree/grass generator templates (block-state species fields, height/width scalars, static final log/leaves states and biome membership), the configured BiomeDecorator generator instances (clay, sand, gravel, flower, brown/red mushrooms, big mushroom, reeds, cactus and waterlily) and the eleven WorldGenMinable ore generators (dirt, gravel, granite/diorite/andesite stone variants, coal, iron, gold, redstone, diamond and centered lapis) with block states, vein sizes, counts and height ranges / center-spread placement, the 11 stronghold piece weights, the seeded village piece-weight tables for sizes 0-2 (8-9 weighted buildings each) and the 5 Nether fortress structure mob spawns, the 488 vanilla advancement definitions (criteria triggers, requirements, reward recipes/experience, parent links and display metadata preserved verbatim), and the 113 decoded vanilla structure templates (gzip-NBT block arrays, palettes, block entities, entities and block-state histograms covering 21 end-city, 16 fossil, 3 igloo and 73 woodland-mansion pieces), and the 91 vanilla villager trade templates across 6 professions, 13 careers and 39 career levels (emerald-for-items, enchanted book, enchanted item, item-and-emerald conversion, item-for-emeralds and treasure-map offers with item metadata, counts and price ranges), all oracle-verified against the player's official client.jar; entity behaviour, chunk population and runtime are not exported yet".into(),
+                "M2 slice 40: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists), the 62-biome spawn list table (798 entries across MONSTER, CREATURE, AMBIENT and WATER_CREATURE with entity class, entity name, weight and min/max group counts), and per-block default-state drop probes (254 blocks, 8 fixed seeds each, marking randomized drops and keeping the deterministic seed-0 drop plus oracle-verified item/metadata/quantity), the 12 vanilla creative inventory tabs (1726 stacks in exact Java display order with item ids, metadata, counts and variant NBT for potions, spawn eggs and enchanted books), the 30 vanilla enchantments (numeric id, registry name, type, rarity, min/max level, per-level min/max enchantability arrays, curse flag and applicable equipment slots), the 37 vanilla potion types (numeric id, registry name, instant flag and effect entries with effect name, duration, amplifier, ambient and particle flags), the 27 vanilla mob effects (numeric id, registry name, localized name, liquid color, bad-effect/beneficial/instant flags, status icon index, effectiveness and attribute modifier entries with base, level-1 and level-2 amounts), the 41 living-entity spawn placements (entity id, name, class and ON_GROUND/IN_WATER placement from the client registry), the 50 living-entity default attribute tables (attribute definitions with default/min/max values plus per-entity base/value entries constructed from the client entity classes with a fixed RNG seed), the 3 dimension types with provider flags and cloud/fog constants plus the 7 world types (generator versions and creation/versioned/amplified flags), the vanilla blockstate/model graph (407 normalized blockstate files with 2062 variant entries and 242 multipart rules, plus 1595 models with resolved parent inheritance, merged/resolved texture variables, elements, ambient occlusion, display transforms and item overrides), the vanilla brewing table (49 potion mixes, 2 container conversions and 3 potion-container ingredients), and the vanilla furnace fuel table (411 item registrations probed across metadata 0-15 with 1040 positive burn-time rows), the 12 SoundType instances (volume, pitch and break/step/place/hit/fall sound event names) and the sound type selected by each of the 254 blocks, the default width, height, eye height, step height and fire immunity of all 83 entity classes, the 62 biomes' surface and filler block states with biome and decorator classes plus snow/rain/humidity flags, the 79 default overworld ChunkGeneratorSettings scalars (terrain noise scales, feature toggles, sea level, biome/river sizes and ore vein size/count/height ranges), the configured per-biome BiomeDecorator counts for all 62 biomes (trees, extra tree chance, flowers, grass, dead bushes, mushrooms, reeds, cacti, gravel, sand, clay, waterlilies, big mushrooms and lakes), the overworld structure generation settings (stronghold distance/count and 52 allowed biomes, village 32/8 spacing with spawn biomes, mineshaft 0.004 chance, scattered-feature 32/8 spacing with 7 spawn biomes, ocean-monument 32/5 spacing with spawn/deep-ocean biomes, woodland-mansion 80/20 spacing and nether-bridge base range), the ten BlockFlower.EnumFlowerType identities and each of the 62 biomes' observed tree-generator classes, grass-generator classes and flower types probed over 64 deterministic Random seeds, the 22 distinct configured tree/grass generator templates (block-state species fields, height/width scalars, static final log/leaves states and biome membership), the configured BiomeDecorator generator instances (clay, sand, gravel, flower, brown/red mushrooms, big mushroom, reeds, cactus and waterlily) and the eleven WorldGenMinable ore generators (dirt, gravel, granite/diorite/andesite stone variants, coal, iron, gold, redstone, diamond and centered lapis) with block states, vein sizes, counts and height ranges / center-spread placement, the 11 stronghold piece weights, the seeded village piece-weight tables for sizes 0-2 (8-9 weighted buildings each) and the 5 Nether fortress structure mob spawns, the 488 vanilla advancement definitions (criteria triggers, requirements, reward recipes/experience, parent links and display metadata preserved verbatim), and the 113 decoded vanilla structure templates (gzip-NBT block arrays, palettes, block entities, entities and block-state histograms covering 21 end-city, 16 fossil, 3 igloo and 73 woodland-mansion pieces), and the 91 vanilla villager trade templates across 6 professions, 13 careers and 39 career levels (emerald-for-items, enchanted book, enchanted item, item-and-emerald conversion, item-for-emeralds and treasure-map offers with item metadata, counts and price ranges), all oracle-verified against the player's official client.jar; entity behaviour, chunk population and runtime are not exported yet".into(),
             ),
         );
     }
@@ -959,6 +978,7 @@ fn assemble_legacy_1_12_2_inner(
         structure_template_blocks: structure_template_block_count,
         villager_trades: villager_trade_count,
         villager_careers: villager_career_count,
+        nether_bridge_pieces: nether_bridge_piece_count,
         block_items: registry.block_item_count(),
         items: registry.items.len(),
         extracted_files: extracted.files,
@@ -1012,6 +1032,7 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         "advancements.json",
         "structure-templates.json",
         "villager-trades.json",
+        "nether-bridge-pieces.json",
         "legacy-export.json",
     ] {
         if !out.join(name).is_file() {
@@ -2433,6 +2454,43 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
     {
         return Err(format!("1.12.2 villager trades are incomplete: professions={vt_professions:?}, careers={vt_careers:?}, levels={vt_levels:?}, trades={vt_trades:?}, rows={:?}", vt_rows.map(|rows| rows.len())));
     }
+    let nb_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("nether-bridge-pieces.json"))?)
+            .map_err(|e| format!("nether-bridge-pieces.json: {e}"))?;
+    let nb_primary = nb_json.get("primary").and_then(serde_json::Value::as_array);
+    let nb_secondary = nb_json.get("secondary").and_then(serde_json::Value::as_array);
+    let nb_shape_ok = |rows: Option<&Vec<serde_json::Value>>| rows.map(|rows| rows.iter().all(|row| {
+        row.get("class").and_then(serde_json::Value::as_str).map(|name| name.starts_with("bbn$")).unwrap_or(false)
+            && row.get("piece").and_then(serde_json::Value::as_str).map(|name| !name.is_empty() && !name.starts_with("bbn$")).unwrap_or(false)
+            && row.get("weight").and_then(serde_json::Value::as_i64).map(|value| value > 0).unwrap_or(false)
+            && row.get("placedCount").and_then(serde_json::Value::as_i64).unwrap_or(-1) >= 0
+            && row.get("maxPlaceCount").and_then(serde_json::Value::as_i64).unwrap_or(-1) >= 0
+            && row.get("allowInRow").and_then(serde_json::Value::as_bool).is_some()
+    })).unwrap_or(false);
+    fn nb_row<'a>(group: Option<&'a Vec<serde_json::Value>>, class: &str) -> Option<&'a serde_json::Value> {
+        group.and_then(|rows| rows.iter().find(|row| row.get("class").and_then(serde_json::Value::as_str) == Some(class)))
+    }
+    let nb_straight = nb_row(nb_primary, "bbn$c");
+    let nb_corridor5 = nb_row(nb_secondary, "bbn$i");
+    let nb_stalk = nb_row(nb_secondary, "bbn$k");
+    if nb_json.get("pieceCount").and_then(serde_json::Value::as_u64) != Some(13)
+        || nb_json.get("primaryCount").and_then(serde_json::Value::as_u64) != Some(6)
+        || nb_json.get("secondaryCount").and_then(serde_json::Value::as_u64) != Some(7)
+        || nb_json.get("failureCount").and_then(serde_json::Value::as_u64) != Some(0)
+        || nb_primary.map(|rows| rows.len()) != Some(6)
+        || nb_secondary.map(|rows| rows.len()) != Some(7)
+        || !nb_shape_ok(nb_primary)
+        || !nb_shape_ok(nb_secondary)
+        || nb_straight.and_then(|row| row.get("piece")).and_then(serde_json::Value::as_str) != Some("straight")
+        || nb_straight.and_then(|row| row.get("weight")).and_then(serde_json::Value::as_i64) != Some(30)
+        || nb_straight.and_then(|row| row.get("allowInRow")).and_then(serde_json::Value::as_bool) != Some(true)
+        || nb_corridor5.and_then(|row| row.get("piece")).and_then(serde_json::Value::as_str) != Some("corridor5")
+        || nb_corridor5.and_then(|row| row.get("weight")).and_then(serde_json::Value::as_i64) != Some(25)
+        || nb_stalk.and_then(|row| row.get("piece")).and_then(serde_json::Value::as_str) != Some("nether_stalk_room")
+        || nb_stalk.and_then(|row| row.get("maxPlaceCount")).and_then(serde_json::Value::as_i64) != Some(2)
+    {
+        return Err(format!("1.12.2 Nether bridge piece weights are incomplete: pieces={:?}, primary={:?}, secondary={:?}, failures={:?}", nb_json.get("pieceCount"), nb_json.get("primaryCount"), nb_json.get("secondaryCount"), nb_json.get("failureCount")));
+    }
     let item_props: serde_json::Value =
         serde_json::from_slice(&read(&out.join("item-properties.json"))?)
             .map_err(|e| format!("item-properties.json: {e}"))?;
@@ -3505,6 +3563,7 @@ mod legacy_export_tests {
         assert_eq!(done.structure_template_blocks, 91067);
         assert_eq!(done.villager_trades, 91);
         assert_eq!(done.villager_careers, 13);
+        assert_eq!(done.nether_bridge_pieces, 13);
         assert_eq!(done.block_items, 202);
         assert_eq!(done.items, 411);
         assert!(out.join("registries.json").is_file());
@@ -3545,6 +3604,7 @@ mod legacy_export_tests {
         assert!(out.join("advancements.json").is_file());
         assert!(out.join("structure-templates.json").is_file());
         assert!(out.join("villager-trades.json").is_file());
+        assert!(out.join("nether-bridge-pieces.json").is_file());
         assert!(out.join("legacy-export.json").is_file());
         let states_json: serde_json::Value = serde_json::from_slice(
             &read(&out.join("block-states.json")).expect("read block states"),
@@ -3751,6 +3811,17 @@ mod legacy_export_tests {
         assert_eq!(farmer["careers"][0]["levels"][0][0]["item"], "wheat");
         assert_eq!(farmer["careers"][0]["levels"][0][0]["price"], serde_json::json!({"min": 18, "max": 22}));
         assert_eq!(villager["data"][1]["careers"][1]["levels"][3][0]["icon"], "MONUMENT");
+        let nether: serde_json::Value = serde_json::from_slice(&read(&out.join("nether-bridge-pieces.json")).expect("read nether bridge pieces")).expect("parse nether bridge pieces");
+        assert_eq!(nether["pieceCount"], 13);
+        assert_eq!(nether["primaryCount"], 6);
+        assert_eq!(nether["secondaryCount"], 7);
+        assert_eq!(nether["primary"][0]["class"], "bbn$c");
+        assert_eq!(nether["primary"][0]["piece"], "straight");
+        assert_eq!(nether["primary"][0]["weight"], 30);
+        assert_eq!(nether["secondary"][0]["class"], "bbn$i");
+        assert_eq!(nether["secondary"][0]["piece"], "corridor5");
+        assert_eq!(nether["secondary"][0]["weight"], 25);
+        assert_eq!(nether["secondary"][6]["piece"], "nether_stalk_room");
         assert!(out.join("assets").join("minecraft").join("blockstates").is_dir());
         assert!(!out.join("worldgen").exists(), "1.12.2 has no 26.3 worldgen view");
         verify_legacy_1_12_2(&out).expect("legacy export verifies");

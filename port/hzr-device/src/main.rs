@@ -124,7 +124,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 Path::new(out),
             )?;
             println!(
-                "legacy 1.12.2 export: {} blocks, {} block states, {} behaviour states, {} block sound rows / {} sound types, {} materials / {} material blocks, {} tool rules, {} item properties, {} item semantics, {} entities, {} spawn eggs, {} biomes, {} biome generation rows, {} biome decorators, {} biome feature rows / {} flower types, {} generator templates, {} decorator ores / {} decorator generators, {} stronghold pieces / {} village sizes / {} fortress spawns, {} chunk generator settings, {} structure generators, {} biome spawn entries, {} block drops ({} randomized probes), {} creative tabs / {} creative stacks, {} enchantments, {} potion types, {} mob effects, {} entity spawn placements, {} entity attributes, {} entity dimensions, {} dimensions / {} world types, {} brewing mixes / {} conversions / {} ingredients, {} furnace fuel values, {} block models / {} blockstate files, {} crafting recipes, {} smelting recipes, {} asset entries, {} lang entries, {} loot tables, {} advancements, {} structure templates / {} structure blocks, {} villager trades / {} villager careers, {} block items, {} items; {} files, {} bytes ({} extracted, {} imported)",
+                "legacy 1.12.2 export: {} blocks, {} block states, {} behaviour states, {} block sound rows / {} sound types, {} materials / {} material blocks, {} tool rules, {} item properties, {} item semantics, {} entities, {} spawn eggs, {} biomes, {} biome generation rows, {} biome decorators, {} biome feature rows / {} flower types, {} generator templates, {} decorator ores / {} decorator generators, {} stronghold pieces / {} village sizes / {} fortress spawns, {} chunk generator settings, {} structure generators, {} biome spawn entries, {} block drops ({} randomized probes), {} creative tabs / {} creative stacks, {} enchantments, {} potion types, {} mob effects, {} entity spawn placements, {} entity attributes, {} entity dimensions, {} dimensions / {} world types, {} brewing mixes / {} conversions / {} ingredients, {} furnace fuel values, {} block models / {} blockstate files, {} crafting recipes, {} smelting recipes, {} asset entries, {} lang entries, {} loot tables, {} advancements, {} structure templates / {} structure blocks, {} villager trades / {} villager careers, {} Nether bridge pieces, {} block items, {} items; {} files, {} bytes ({} extracted, {} imported)",
                 done.blocks,
                 done.block_states,
                 done.behaviour_states,
@@ -179,6 +179,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 done.structure_template_blocks,
                 done.villager_trades,
                 done.villager_careers,
+                done.nether_bridge_pieces,
                 done.block_items,
                 done.items,
                 done.files,

@@ -11146,3 +11146,133 @@ mod villager_trade_tests {
         assert_eq!(want.len(), 91);
     }
 }
+
+/// Export the 1.12.2 Nether fortress piece-weight tables from
+/// StructureNetherBridgePieces (`bbn.a` primary and `bbn.b` secondary).
+pub fn export_nether_bridge_piece_weights(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    fn field_by_name(value: &Value, suffix: &str) -> Option<Value> {
+        let Value::Object(object) = value else { return None; };
+        let borrowed = object.borrow();
+        borrowed.fields.iter()
+            .find(|(key, _)| key.as_str() == suffix || key.ends_with(&format!(".{suffix}")))
+            .map(|(_, value)| value.clone())
+    }
+    fn class_field(value: &Value, suffix: &str) -> Result<String, String> {
+        match field_by_name(value, suffix) {
+            Some(Value::Class(name)) | Some(Value::Str(name)) => Ok(name),
+            Some(Value::Object(object)) => match object.borrow().fields.get("name") {
+                Some(Value::Str(name)) => Ok(name.clone()),
+                _ => Err(format!("piece class field {suffix} object missing name")),
+            },
+            other => Err(format!("piece class field {suffix} invalid: {other:?}")),
+        }
+    }
+    fn piece_name(class: &str) -> &str {
+        match class {
+            "bbn$c" => "straight",
+            "bbn$a" => "crossing3",
+            "bbn$o" => "crossing",
+            "bbn$p" => "stairs",
+            "bbn$l" => "throne",
+            "bbn$f" => "entrance",
+            "bbn$i" => "corridor5",
+            "bbn$g" => "crossing2",
+            "bbn$j" => "corridor2",
+            "bbn$h" => "corridor",
+            "bbn$d" => "corridor3",
+            "bbn$e" => "corridor4",
+            "bbn$k" => "nether_stalk_room",
+            other => other,
+        }
+    }
+    fn group(vm: &mut Vm, field: &str, ordinal: &str) -> Result<Vec<Json>, String> {
+        let array = vm.get_static("bbn", field, "[Lbbn$n;")
+            .map_err(|error| format!("bbn.{field}: {error}"))?;
+        let items = match array {
+            Value::Array(items) => items.borrow().clone(),
+            other => return Err(format!("bbn.{field}: expected array, got {other:?}")),
+        };
+        let mut rows = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            let class = class_field(item, "a").map_err(|error| format!("{ordinal}[{index}]: {error}"))?;
+            let weight = field_by_name(item, "b").and_then(|v| v.as_int()).unwrap_or(0);
+            let placed = field_by_name(item, "c").and_then(|v| v.as_int()).unwrap_or(0);
+            let max = field_by_name(item, "d").and_then(|v| v.as_int()).unwrap_or(0);
+            let flag = field_by_name(item, "e").and_then(|v| v.as_bool()).unwrap_or(false);
+            rows.push(json!({
+                "class": class,
+                "piece": piece_name(&class),
+                "weight": weight,
+                "placedCount": placed,
+                "maxPlaceCount": max,
+                "allowInRow": flag,
+            }));
+        }
+        Ok(rows)
+    }
+    let primary = group(&mut vm, "a", "primary")?;
+    let secondary = group(&mut vm, "b", "secondary")?;
+    let total = primary.len() + secondary.len();
+    Ok(json!({
+        "primaryCount": primary.len(),
+        "secondaryCount": secondary.len(),
+        "pieceCount": total,
+        "failureCount": 0,
+        "primary": primary,
+        "secondary": secondary,
+    }))
+}
+
+#[cfg(test)]
+mod nether_bridge_piece_weight_tests {
+    use super::*;
+    #[test]
+    fn nether_bridge_piece_weights_match_oracle() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_nether_bridge_piece_weights(Path::new(&jar_path)).expect("nether bridge piece weights");
+        assert_eq!(data["primaryCount"], 6);
+        assert_eq!(data["secondaryCount"], 7);
+        assert_eq!(data["pieceCount"], 13);
+        assert_eq!(data["failureCount"], 0);
+        let primary = data["primary"].as_array().unwrap();
+        let secondary = data["secondary"].as_array().unwrap();
+        assert!(primary.iter().any(|row| row["class"] == "bbn$c" && row["piece"] == "straight" && row["weight"] == 30 && row["placedCount"] == 0 && row["maxPlaceCount"] == 0 && row["allowInRow"] == true));
+        assert!(primary.iter().any(|row| row["class"] == "bbn$a" && row["piece"] == "crossing3" && row["weight"] == 10 && row["maxPlaceCount"] == 4));
+        assert!(primary.iter().any(|row| row["class"] == "bbn$l" && row["piece"] == "throne" && row["weight"] == 5 && row["maxPlaceCount"] == 2));
+        assert!(secondary.iter().any(|row| row["class"] == "bbn$i" && row["piece"] == "corridor5" && row["weight"] == 25 && row["allowInRow"] == true));
+        assert!(secondary.iter().any(|row| row["class"] == "bbn$g" && row["piece"] == "crossing2" && row["weight"] == 15 && row["maxPlaceCount"] == 5));
+        assert!(secondary.iter().any(|row| row["class"] == "bbn$k" && row["piece"] == "nether_stalk_room" && row["weight"] == 5 && row["maxPlaceCount"] == 2));
+        assert!(primary.iter().all(|row| row["piece"].as_str().unwrap() != row["class"].as_str().unwrap()));
+        assert!(secondary.iter().all(|row| row["piece"].as_str().unwrap() != row["class"].as_str().unwrap()));
+
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_NETHER_BRIDGE_PIECES") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read nether bridge oracle");
+        let mut got = Vec::new();
+        for (group_name, rows) in [("PRIMARY", primary), ("SECONDARY", secondary)] {
+            for row in rows {
+                got.push(format!(
+                    "OK|{}|{}|{}|{}|{}|{}|{}",
+                    group_name,
+                    row["class"].as_str().unwrap(),
+                    row["piece"].as_str().unwrap(),
+                    row["weight"].as_i64().unwrap(),
+                    row["placedCount"].as_i64().unwrap(),
+                    row["maxPlaceCount"].as_i64().unwrap(),
+                    row["allowInRow"].as_bool().unwrap(),
+                ));
+            }
+        }
+        let want: Vec<String> = text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect();
+        for (index, (left, right)) in got.iter().zip(want.iter()).enumerate() {
+            assert_eq!(left, right, "nether bridge piece mismatch at row {index}");
+        }
+        assert_eq!(got.len(), 13);
+        assert_eq!(want.len(), 13);
+    }
+}
