@@ -203,6 +203,101 @@ mod loot_table_tests {
     }
 }
 
+/// Export every vanilla advancement definition from the client jar.
+///
+/// Each row keeps the original advancement JSON verbatim (criteria triggers,
+/// requirements, rewards, parent and display) plus a few summary fields so
+/// the native runtime can build the advancement tree and validate triggers
+/// without re-parsing the jar's resource pack format.
+pub fn export_advancements(jar: &Path) -> Result<Json, String> {
+    let file = File::open(jar).map_err(|error| format!("open {}: {error}", jar.display()))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|error| format!("read client.jar: {error}"))?;
+    let mut paths = Vec::new();
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index).map_err(|error| format!("client.jar entry {index}: {error}"))?;
+        let name = entry.name().map_err(|error| format!("client.jar entry {index} name: {error}"))?.to_string();
+        if let Some(rest) = name.strip_prefix("assets/minecraft/advancements/") {
+            if rest.ends_with(".json") {
+                paths.push(rest.to_string());
+            }
+        }
+    }
+    paths.sort();
+    let mut rows = Vec::new();
+    let mut roots = 0usize;
+    let mut with_display = 0usize;
+    let mut criteria_total = 0usize;
+    let mut trigger_types = std::collections::BTreeSet::new();
+    for path in paths {
+        let full = format!("assets/minecraft/advancements/{path}");
+        let mut entry = archive.by_name(&full).map_err(|error| format!("read {full}: {error}"))?;
+        let mut text = String::new();
+        entry.read_to_string(&mut text).map_err(|error| format!("read {full}: {error}"))?;
+        let advancement: Json = serde_json::from_str(&text).map_err(|error| format!("parse {full}: {error}"))?;
+        let parent = advancement.get("parent").and_then(Json::as_str).map(str::to_string);
+        if parent.is_none() {
+            roots += 1;
+        }
+        let criteria = advancement.get("criteria").and_then(Json::as_object).cloned().unwrap_or_default();
+        criteria_total += criteria.len();
+        let mut triggers = Vec::new();
+        for criterion in criteria.values() {
+            if let Some(trigger) = criterion.get("trigger").and_then(Json::as_str) {
+                trigger_types.insert(trigger.to_string());
+                if !triggers.iter().any(|seen| seen == trigger) {
+                    triggers.push(trigger.to_string());
+                }
+            }
+        }
+        triggers.sort();
+        let requirements = advancement.get("requirements").cloned().unwrap_or_else(|| json!([]));
+        let rewards = advancement.get("rewards").cloned().unwrap_or_else(|| json!({}));
+        let reward_recipes = rewards.get("recipes").and_then(Json::as_array).map(Vec::len).unwrap_or(0);
+        let reward_experience = rewards.get("experience").cloned().unwrap_or(Json::Null);
+        let display = advancement.get("display").cloned().unwrap_or(Json::Null);
+        let has_display = display.is_object();
+        if has_display {
+            with_display += 1;
+        }
+        let display_summary = if has_display {
+            json!({
+                "title": display.get("title").cloned().unwrap_or(Json::Null),
+                "description": display.get("description").cloned().unwrap_or(Json::Null),
+                "icon": display.get("icon").cloned().unwrap_or(Json::Null),
+                "frame": display.get("frame").and_then(Json::as_str).unwrap_or("task"),
+                "hidden": display.get("hidden").and_then(Json::as_bool).unwrap_or(false),
+                "background": display.get("background").cloned().unwrap_or(Json::Null),
+                "showToast": display.get("show_toast").and_then(Json::as_bool).unwrap_or(true),
+                "announceToChat": display.get("announce_to_chat").and_then(Json::as_bool).unwrap_or(true),
+            })
+        } else {
+            Json::Null
+        };
+        rows.push(json!({
+            "path": path,
+            "parent": parent,
+            "root": parent.is_none(),
+            "criteriaCount": criteria.len(),
+            "criteriaTriggers": triggers,
+            "requirements": requirements,
+            "rewards": rewards,
+            "rewardRecipes": reward_recipes,
+            "rewardExperience": reward_experience,
+            "displayPresent": has_display,
+            "display": display_summary,
+            "advancement": advancement,
+        }));
+    }
+    Ok(json!({
+        "advancements": rows.len(),
+        "roots": roots,
+        "withDisplay": with_display,
+        "criteria": criteria_total,
+        "triggerTypes": trigger_types.iter().collect::<Vec<_>>(),
+        "data": rows,
+    }))
+}
+
 fn normalize_blockstate_variant(
     value: &Json,
     models: &std::collections::BTreeMap<String, Json>,
@@ -436,6 +531,46 @@ pub fn export_block_models(jar: &Path) -> Result<Json, String> {
         "modelData": model_rows,
         "blockstateData": blockstate_rows,
     }))
+}
+
+#[cfg(test)]
+mod advancement_tests {
+    use super::*;
+    #[test]
+    fn advancements_export_all_488_with_tree_anchors() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_advancements(Path::new(&jar_path)).expect("advancements");
+        assert_eq!(data["advancements"], 488);
+        assert_eq!(data["data"].as_array().map(Vec::len), Some(488));
+        assert_eq!(data["roots"], 6);
+        assert_eq!(data["withDisplay"], 55);
+        assert_eq!(data["criteria"], 1093);
+        assert_eq!(data["triggerTypes"].as_array().map(Vec::len), Some(27));
+        let rows = data["data"].as_array().unwrap();
+        let story_root = rows.iter().find(|row| row["path"] == "story/root.json").expect("story root");
+        assert_eq!(story_root["root"], true);
+        assert_eq!(story_root["parent"], serde_json::Value::Null);
+        assert_eq!(story_root["criteriaCount"], 1);
+        assert_eq!(story_root["criteriaTriggers"], json!(["minecraft:inventory_changed"]));
+        assert_eq!(story_root["requirements"], json!([]));
+        assert_eq!(story_root["display"]["frame"], "task");
+        assert_eq!(story_root["display"]["title"]["translate"], "advancements.story.root.title");
+        assert_eq!(story_root["display"]["background"], "minecraft:textures/gui/advancements/backgrounds/stone.png");
+        let all_effects = rows.iter().find(|row| row["path"] == "nether/all_effects.json").expect("all effects");
+        assert_eq!(all_effects["display"]["frame"], "challenge");
+        assert_eq!(all_effects["display"]["hidden"], true);
+        assert_eq!(all_effects["rewardExperience"], 1000);
+        assert_eq!(all_effects["criteriaTriggers"], json!(["minecraft:effects_changed"]));
+        let recipes_root = rows.iter().find(|row| row["path"] == "recipes/root.json").expect("recipes root");
+        assert_eq!(recipes_root["displayPresent"], false);
+        assert_eq!(recipes_root["criteriaTriggers"], json!(["minecraft:impossible"]));
+        assert_eq!(recipes_root["rewards"], json!({}));
+        let bred = rows.iter().find(|row| row["path"] == "husbandry/bred_all_animals.json").expect("bred all");
+        assert_eq!(bred["display"]["frame"], "challenge");
+        assert_eq!(bred["rewardExperience"], 100);
+        assert_eq!(bred["advancement"]["display"]["icon"]["item"], "minecraft:golden_carrot");
+        assert_eq!(data["triggerTypes"].as_array().unwrap().iter().any(|v| v == "minecraft:inventory_changed"), true);
+    }
 }
 
 #[cfg(test)]
