@@ -5868,6 +5868,114 @@ pub fn export_biomes(jar: &Path) -> Result<Json, String> {
     }))
 }
 
+/// Export biome terrain generation inputs: surface/filler block states and
+/// climate flags for all vanilla biomes.
+///
+/// `biomes.json` holds the scalar climate/height values; worldgen also needs
+/// the exact top/filler block states and the snow/rain/humidity flags used by
+/// chunk decoration, grass spawning and weather.
+pub fn export_biome_generation(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    vm.call_method("anh", None, "q", "()V", Vec::new(), 0)?;
+
+    let mut data = Vec::new();
+    let mut failures = Vec::new();
+    for id in 0..256i32 {
+        let biome = match vm.call_method("anh", None, "a", "(I)Lanh;", vec![Value::Int(id)], 0) {
+            Ok(Value::Null) => continue,
+            Ok(value) => value,
+            Err(error) => return Err(format!("Biome.getBiome({id}): {error}")),
+        };
+        if !matches!(biome, Value::Object(_)) {
+            continue;
+        }
+        let class_name = match &biome {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => continue,
+        };
+        let name = vm
+            .call_method(&class_name, Some(biome.clone()), "l", "()Ljava/lang/String;", Vec::new(), 0)?
+            .as_string()
+            .ok_or_else(|| format!("biome {id} name is not string"))?;
+        let mut state_fields = |field: &str, label: &str| -> Result<(String, i32), String> {
+            let state = Vm::field_of(&biome, field);
+            let block_value = match &state {
+                Value::State(state_obj) => state_obj
+                    .block_object
+                    .clone()
+                    .ok_or_else(|| format!("{name}.{label}: block state has no block object ({})", state_obj.block))?,
+                _ => return Err(format!("{name}.{label}: field {field} is not a block state")),
+            };
+            let block_name = vm
+                .registered_blocks
+                .iter()
+                .find_map(|(_, candidate_name, candidate)| match (candidate, &block_value) {
+                    (Value::Object(left), Value::Object(right)) if Rc::ptr_eq(left, right) => Some(candidate_name.clone()),
+                    _ => None,
+                })
+                .ok_or_else(|| format!("{name}.{label}: block state block is not registered"))?;
+            let block_class = match &block_value {
+                Value::Object(object) => object.borrow().class.clone(),
+                _ => return Err(format!("{name}.{label}: block state has no block object")),
+            };
+            let meta = vm
+                .call_method(&block_class, Some(block_value), "e", "(Lawt;)I", vec![state], 0)
+                .map_err(|error| format!("{name}.{label}.meta: {error}"))?
+                .as_int()
+                .ok_or_else(|| format!("{name}.{label}.meta did not return int"))?;
+            Ok((block_name, meta))
+        };
+        let (top_block, top_meta) = match state_fields("q", "topBlock") {
+            Ok(value) => value,
+            Err(error) => {
+                failures.push(error);
+                continue;
+            }
+        };
+        let (filler_block, filler_meta) = match state_fields("r", "fillerBlock") {
+            Ok(value) => value,
+            Err(error) => {
+                failures.push(error);
+                continue;
+            }
+        };
+        let enable_snow = call_bool(&mut vm, &class_name, biome.clone(), "c", "()Z", Vec::new())?;
+        let can_rain = call_bool(&mut vm, &class_name, biome.clone(), "d", "()Z", Vec::new())?;
+        let high_humidity = call_bool(&mut vm, &class_name, biome.clone(), "e", "()Z", Vec::new())?;
+        let decorator = vm
+            .call_method(&class_name, Some(biome.clone()), "a", "()Lank;", Vec::new(), 0)
+            .map_err(|error| format!("{name}.createBiomeDecorator: {error}"))?;
+        let decorator_class = match &decorator {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => String::new(),
+        };
+        data.push(json!({
+            "id": id,
+            "name": name,
+            "class": class_name,
+            "decoratorClass": decorator_class,
+            "topBlock": top_block,
+            "topMeta": top_meta,
+            "fillerBlock": filler_block,
+            "fillerMeta": filler_meta,
+            "enableSnow": enable_snow,
+            "canRain": can_rain,
+            "highHumidity": high_humidity,
+        }));
+    }
+    Ok(json!({
+        "biomes": data.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "data": data,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7082,6 +7190,66 @@ mod biome_tests {
             }
             assert_eq!(row["waterColor"].as_i64(), Some(parts[6].parse().unwrap()));
             assert_eq!(row["tempCategory"].as_str(), Some(parts[7]));
+        }
+    }
+}
+
+#[cfg(test)]
+mod biome_generation_tests {
+    use super::*;
+    #[test]
+    fn biome_generation_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_biome_generation(Path::new(&jar_path)).expect("biome generation");
+        assert_eq!(data["biomes"], 62);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let rows = data["data"].as_array().expect("rows");
+        assert_eq!(rows.len(), 62);
+        let row = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap_or_else(|| panic!("missing biome {name}"));
+        let ocean = row("Ocean");
+        assert_eq!(ocean["id"], 0);
+        assert_eq!(ocean["topBlock"], "grass");
+        assert_eq!(ocean["topMeta"], 0);
+        assert_eq!(ocean["fillerBlock"], "dirt");
+        assert_eq!(ocean["fillerMeta"], 0);
+        assert_eq!(ocean["enableSnow"], false);
+        assert_eq!(ocean["canRain"], true);
+        assert_eq!(ocean["highHumidity"], false);
+        let desert = row("Desert");
+        assert_eq!(desert["topBlock"], "sand");
+        assert_eq!(desert["fillerBlock"], "sand");
+        assert_eq!(desert["canRain"], false);
+        let mushroom = row("MushroomIsland");
+        assert_eq!(mushroom["topBlock"], "mycelium");
+        assert_eq!(mushroom["highHumidity"], true);
+        let swamp = row("Swampland");
+        assert_eq!(swamp["highHumidity"], true);
+        let frozen = row("FrozenOcean");
+        assert_eq!(frozen["enableSnow"], true);
+        assert_eq!(frozen["canRain"], false);
+        assert!(rows.iter().all(|row| row["class"].as_str().map(|v| !v.is_empty()).unwrap_or(false)));
+        assert!(rows.iter().all(|row| row["decoratorClass"].as_str().map(|v| !v.is_empty()).unwrap_or(false)));
+
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_BIOME_GENERATION") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read biome generation oracle");
+        let expected: Vec<String> = text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect();
+        assert_eq!(rows.len(), expected.len(), "biome generation oracle line count");
+        for (index, (row, line)) in rows.iter().zip(expected.iter()).enumerate() {
+            let got = format!(
+                "OK|BIOME|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                row["id"],
+                row["name"].as_str().unwrap(),
+                row["class"].as_str().unwrap(),
+                row["decoratorClass"].as_str().unwrap(),
+                row["topBlock"].as_str().unwrap(),
+                row["topMeta"],
+                row["fillerBlock"].as_str().unwrap(),
+                row["fillerMeta"],
+                row["enableSnow"],
+                row["canRain"],
+                row["highHumidity"],
+            );
+            assert_eq!(&got, line, "biome generation oracle mismatch at line {}", index + 1);
         }
     }
 }
