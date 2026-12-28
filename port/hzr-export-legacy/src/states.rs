@@ -787,6 +787,7 @@ struct Vm {
     captured_items: Vec<(u16, String, Value)>,
     captured_entities: Vec<(i32, String, String, String)>,
     captured_spawn_eggs: Vec<(String, i32, i32)>,
+    captured_smelting: Vec<(String, i32, String, i32, i32, f32)>,
 }
 
 impl Vm {
@@ -822,6 +823,7 @@ impl Vm {
             captured_items: Vec::new(),
             captured_entities: Vec::new(),
             captured_spawn_eggs: Vec::new(),
+            captured_smelting: Vec::new(),
         }
     }
 
@@ -1104,6 +1106,10 @@ impl Vm {
             return self.call_state(state, name, descriptor, args).map(Some);
         }
         if let Value::Object(object) = target {
+            if object.borrow().class == "akp" && matches!(descriptor, "(Laow;Laip;F)V" | "(Lain;Laip;F)V" | "(Laip;Laip;F)V") {
+                self.capture_smelting(descriptor, &args)?;
+                return Ok(Some(Value::Null));
+            }
             if object.borrow().class == "amy" {
                 match (name, descriptor) {
                     ("o", "(Let;)Lawt;") => {
@@ -1154,6 +1160,16 @@ impl Vm {
         if let Value::Int(number) = target {
             if name == "intValue" && descriptor == "()I" {
                 return Ok(Some(Value::Int(*number)));
+            }
+        }
+        if let Value::Float(number) = target {
+            if matches!(name, "floatValue" | "doubleValue") {
+                return Ok(Some(Value::Float(*number)));
+            }
+        }
+        if let Value::Double(number) = target {
+            if name == "doubleValue" {
+                return Ok(Some(Value::Double(*number)));
             }
         }
         if let Value::Map(map) = target {
@@ -2458,6 +2474,28 @@ impl Vm {
             }
             return Ok(());
         }
+        if owner == "aip" {
+            if let Value::Object(object) = &receiver {
+                let mut borrowed = object.borrow_mut();
+                let first = args.first().cloned().unwrap_or(Value::Null);
+                let (count, meta) = match descriptor {
+                    "(Lain;I)V" | "(Laow;I)V" => (args.get(1).and_then(Value::as_int).unwrap_or(1), 0),
+                    "(Lain;II)V" | "(Laow;II)V" => (
+                        args.get(1).and_then(Value::as_int).unwrap_or(1),
+                        args.get(2).and_then(Value::as_int).unwrap_or(0),
+                    ),
+                    "(Lain;IIZ)V" | "(Laow;IIZ)V" => (
+                        args.get(1).and_then(Value::as_int).unwrap_or(1),
+                        args.get(2).and_then(Value::as_int).unwrap_or(0),
+                    ),
+                    _ => (1, 0),
+                };
+                borrowed.fields.insert("aip.first".to_string(), first);
+                borrowed.fields.insert("aip.count".to_string(), Value::Int(count));
+                borrowed.fields.insert("aip.meta".to_string(), Value::Int(meta));
+            }
+            return Ok(());
+        }
         let Some((class, method)) = self.find_method(owner, "<init>", descriptor)? else {
             return Ok(());
         };
@@ -2468,6 +2506,72 @@ impl Vm {
         Ok(())
     }
 
+    fn capture_smelting(&mut self, descriptor: &str, args: &[Value]) -> Result<(), String> {
+        let input = args.first().cloned().unwrap_or(Value::Null);
+        let output = args.get(1).cloned().unwrap_or(Value::Null);
+        let experience = match args.get(2) {
+            Some(Value::Float(v)) => *v,
+            Some(Value::Double(v)) => *v as f32,
+            Some(Value::Int(v)) => *v as f32,
+            _ => 0.0,
+        };
+        let input_info = match descriptor {
+            "(Laow;Laip;F)V" => {
+                let name = match &input {
+                    Value::Object(target) => self.registered_blocks.iter()
+                        .find(|(_, _, block)| matches!(block, Value::Object(o) if Rc::ptr_eq(o, target)))
+                        .map(|(_, name, _)| name.clone()),
+                    _ => None,
+                }.ok_or_else(|| "FurnaceRecipes.addSmeltingRecipeForBlock: unknown block".to_string())?;
+                // addSmeltingRecipeForBlock wraps the block in an ItemStack with
+                // metadata 32767 (the wildcard ItemStack uses for block/item overloads).
+                (name, 32767)
+            }
+            "(Lain;Laip;F)V" => {
+                let name = match &input {
+                    Value::Object(target) => self.captured_items.iter()
+                        .find(|(_, _, item)| matches!(item, Value::Object(o) if Rc::ptr_eq(o, target)))
+                        .map(|(_, name, _)| name.clone()),
+                    _ => None,
+                }.ok_or_else(|| "FurnaceRecipes.addSmelting: unknown input item".to_string())?;
+                (name, 32767)
+            }
+            _ => self.stack_item_identity(&input)?.ok_or_else(|| "FurnaceRecipes.addSmelting: unknown input stack".to_string())?,
+        };
+        let (out_name, out_meta, out_count) = self.stack_item_identity(&output)?
+            .map(|(name, meta)| (name, meta, self.stack_count(&output)))
+            .ok_or_else(|| "FurnaceRecipes.addSmelting: unknown output stack".to_string())?;
+        self.captured_smelting.push((input_info.0, input_info.1, out_name, out_meta, out_count, experience));
+        Ok(())
+    }
+
+    fn stack_count(&self, stack: &Value) -> i32 {
+        match stack {
+            Value::Object(object) => object.borrow().fields.get("aip.count").and_then(Value::as_int).unwrap_or(1),
+            _ => 1,
+        }
+    }
+
+    fn stack_item_identity(&self, stack: &Value) -> Result<Option<(String, i32)>, String> {
+        let Value::Object(object) = stack else { return Ok(None); };
+        let borrowed = object.borrow();
+        if borrowed.class != "aip" {
+            return Ok(None);
+        }
+        let first = borrowed.fields.get("aip.first").cloned().unwrap_or(Value::Null);
+        let meta = borrowed.fields.get("aip.meta").and_then(Value::as_int).unwrap_or(0);
+        let name = match &first {
+            Value::Object(target) => self.captured_items.iter()
+                .find(|(_, _, item)| matches!(item, Value::Object(o) if Rc::ptr_eq(o, target)))
+                .map(|(_, name, _)| name.clone())
+                .or_else(|| self.registered_blocks.iter()
+                    .find(|(_, _, block)| matches!(block, Value::Object(o) if Rc::ptr_eq(o, target)))
+                    .map(|(_, name, _)| name.clone())),
+            _ => None,
+        };
+        Ok(name.map(|name| (name, meta)))
+    }
+
     fn call_static(
         &mut self,
         owner: &str,
@@ -2476,6 +2580,13 @@ impl Vm {
         args: Vec<Value>,
         depth: usize,
     ) -> Result<Value, String> {
+        if owner == "akp"
+            && name == "a"
+            && matches!(descriptor, "(Laow;Laip;F)V" | "(Lain;Laip;F)V" | "(Laip;Laip;F)V")
+        {
+            self.capture_smelting(descriptor, &args)?;
+            return Ok(Value::Null);
+        }
         if owner == "aow" && name == "a" && descriptor == "(Laow;)I" {
             if let Some(Value::Object(target)) = args.first() {
                 if let Some((id, _, _)) = self.registered_blocks.iter().find(|(_, _, block)| {
@@ -2713,6 +2824,24 @@ impl Vm {
         }
         if owner == "org/apache/logging/log4j/LogManager" && name == "getLogger" {
             return Ok(self.placeholder("org/apache/logging/log4j/Logger", "logger"));
+        }
+        if owner == "java/lang/Float" && name == "valueOf" && descriptor == "(F)Ljava/lang/Float;" {
+            let value = match args.first() {
+                Some(Value::Float(v)) => *v,
+                Some(Value::Double(v)) => *v as f32,
+                Some(Value::Int(v)) => *v as f32,
+                _ => 0.0,
+            };
+            return Ok(Value::Float(value));
+        }
+        if owner == "java/lang/Double" && name == "valueOf" && descriptor == "(D)Ljava/lang/Double;" {
+            let value = match args.first() {
+                Some(Value::Float(v)) => *v as f64,
+                Some(Value::Double(v)) => *v,
+                Some(Value::Int(v)) => *v as f64,
+                _ => 0.0,
+            };
+            return Ok(Value::Double(value));
         }
         if owner == "java/lang/Float" && name == "intBitsToFloat" && descriptor == "(I)F" {
             let bits = args.first().and_then(Value::as_int).unwrap_or(0) as u32;
@@ -4070,6 +4199,40 @@ pub fn export_item_properties(jar: &Path, registry: &LegacyRegistry) -> Result<J
     }))
 }
 
+pub fn export_smelting_recipes(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    let instance = vm.get_static("akp", "a", "Lakp;")
+        .map_err(|error| format!("FurnaceRecipes.instance: {error}"))?;
+    if matches!(instance, Value::Null) {
+        return Err("FurnaceRecipes.instance returned null".into());
+    }
+    let mut rows = vm.captured_smelting.clone();
+    // FurnaceRecipes stores recipes in a map keyed by input item+metadata;
+    // later registrations of the same input replace earlier ones.
+    let mut by_input: std::collections::BTreeMap<(String, i32), (String, i32, i32, f32)> = std::collections::BTreeMap::new();
+    for (input, input_meta, output, output_meta, count, experience) in rows.drain(..) {
+        by_input.insert((input, input_meta), (output, output_meta, count, experience));
+    }
+    rows = by_input.into_iter().map(|((input, input_meta), (output, output_meta, count, experience))| (input, input_meta, output, output_meta, count, experience)).collect();
+    let data: Vec<Json> = rows
+        .iter()
+        .map(|(input, input_meta, output, output_meta, count, experience)| json!({
+            "input": {"item": input, "data": input_meta},
+            "output": {"item": output, "data": output_meta, "count": count},
+            "experience": experience,
+        }))
+        .collect();
+    Ok(json!({
+        "recipes": data.len(),
+        "data": data,
+    }))
+}
+
 pub fn export_entity_registry(jar: &Path) -> Result<Json, String> {
     let mut classes = Classes::open(jar)?;
     let specs = parse_property_specs(&mut classes)?;
@@ -4564,6 +4727,85 @@ mod tests {
                 mismatches.iter().take(30).cloned().collect::<Vec<_>>().join("\n")
             );
         }
+    }
+
+    #[test]
+    fn smelting_recipes_export_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let jar = Path::new(&jar_path);
+        let produced = export_smelting_recipes(jar).expect("smelting recipes");
+        let rows = produced["data"].as_array().expect("smelting rows");
+        assert_eq!(produced["recipes"], 67);
+        assert_eq!(rows.len(), 67);
+        let iron = rows.iter().find(|row| row["input"]["item"] == "iron_ore").expect("iron ore smelting");
+        assert_eq!(iron["output"]["item"], "iron_ingot");
+        assert_eq!(iron["output"]["count"], 1);
+        let log = rows.iter().find(|row| row["input"]["item"] == "log").expect("log smelting");
+        assert_eq!(log["output"]["item"], "coal");
+        assert_eq!(log["input"]["data"], 32767);
+        assert_eq!(log["output"]["data"], 1);
+    }
+
+    #[test]
+    fn smelting_recipes_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_SMELTING") else { return; };
+        let jar = Path::new(&jar_path);
+        let registry = crate::registry::export_1_12_2(jar).expect("registry");
+        let by_id: HashMap<u16, String> = registry.items.iter().map(|item| (item.id, item.name.clone())).collect();
+        let produced = export_smelting_recipes(jar).expect("smelting recipes");
+        let oracle: Json = serde_json::from_str(&std::fs::read_to_string(&oracle_path).expect("read smelting oracle")).expect("parse smelting oracle");
+        assert_eq!(produced["recipes"], oracle["recipes"]);
+        let normalize = |row: &Json| -> (String, i64, String, i64, i64, f64) {
+            (
+                row["input"]["item"].as_str().unwrap_or("").to_string(),
+                row["input"]["data"].as_i64().unwrap_or(-1),
+                row["output"]["item"].as_str().unwrap_or("").to_string(),
+                row["output"]["data"].as_i64().unwrap_or(-1),
+                row["output"]["count"].as_i64().unwrap_or(-1),
+                row["experience"].as_f64().unwrap_or(-1.0),
+            )
+        };
+        let mut left: Vec<_> = produced["data"].as_array().expect("produced rows").iter().map(&normalize).collect();
+        let mut right: Vec<_> = oracle["data"].as_array().expect("oracle rows").iter().map(|row| {
+            let input_id = row["input"]["id"].as_u64().unwrap_or(9999) as u16;
+            let output_id = row["output"]["id"].as_u64().unwrap_or(9999) as u16;
+            (
+                by_id.get(&input_id).cloned().unwrap_or_else(|| format!("#{input_id}")),
+                row["input"]["data"].as_i64().unwrap_or(-1),
+                by_id.get(&output_id).cloned().unwrap_or_else(|| format!("#{output_id}")),
+                row["output"]["data"].as_i64().unwrap_or(-1),
+                row["output"]["count"].as_i64().unwrap_or(-1),
+                row["experience"].as_f64().unwrap_or(-1.0),
+            )
+        }).collect();
+        left.sort_by(|a, b| (a.0.clone(), a.1, a.2.clone(), a.3, a.4).cmp(&(b.0.clone(), b.1, b.2.clone(), b.3, b.4)));
+        right.sort_by(|a, b| (a.0.clone(), a.1, a.2.clone(), a.3, a.4).cmp(&(b.0.clone(), b.1, b.2.clone(), b.3, b.4)));
+        assert_eq!(left.len(), right.len());
+        for (l, r) in left.iter().zip(right.iter()) {
+            assert_eq!((&l.0, l.1, &l.2, l.3, l.4), (&r.0, r.1, &r.2, r.3, r.4), "row {l:?} != {r:?}");
+            assert!((l.5 - r.5).abs() < 1e-4, "experience {} != {} for {l:?}", l.5, r.5);
+        }
+    }
+
+    #[test]
+    fn recipes_export_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let jar = Path::new(&jar_path);
+        let produced = crate::export_recipes(jar).expect("recipes");
+        assert_eq!(produced["crafting"], 432);
+        assert_eq!(produced["shaped"], 342);
+        assert_eq!(produced["shapeless"], 90);
+        assert_eq!(produced["smelting"], 67);
+        let rows = produced["data"].as_array().expect("crafting rows");
+        let boat = rows.iter().find(|row| row["id"] == "acacia_boat").expect("acacia boat recipe");
+        assert_eq!(boat["type"], "crafting_shaped");
+        assert_eq!(boat["recipe"]["result"]["item"], "minecraft:acacia_boat");
+        let andesite = rows.iter().find(|row| row["id"] == "andesite").expect("andesite recipe");
+        assert_eq!(andesite["type"], "crafting_shapeless");
+        assert_eq!(andesite["recipe"]["result"]["count"], 2);
+        let smelting = produced["smeltingData"].as_array().expect("smelting rows");
+        assert_eq!(smelting.len(), 67);
     }
 
     #[test]

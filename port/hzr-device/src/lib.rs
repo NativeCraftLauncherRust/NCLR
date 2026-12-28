@@ -68,6 +68,8 @@ pub struct LegacyAssembled {
     pub item_semantics: usize,
     pub entities: usize,
     pub spawn_eggs: usize,
+    pub crafting_recipes: usize,
+    pub smelting_recipes: usize,
     pub block_items: usize,
     pub items: usize,
     pub extracted_files: usize,
@@ -196,6 +198,26 @@ fn assemble_legacy_1_12_2_inner(
     let entity_bytes = serde_json::to_vec_pretty(&entity_registry)
         .map_err(|error| format!("serialize entity-registry.json: {error}"))?;
     write(&out.join("entity-registry.json"), &entity_bytes)?;
+    let recipes = hzr_export_legacy::export_recipes(client_jar)?;
+    let crafting_count = recipes
+        .get("crafting")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("recipes.json crafting missing")? as usize;
+    let shaped_count = recipes
+        .get("shaped")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("recipes.json shaped missing")? as usize;
+    let shapeless_count = recipes
+        .get("shapeless")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("recipes.json shapeless missing")? as usize;
+    let smelting_count = recipes
+        .get("smelting")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("recipes.json smelting missing")? as usize;
+    let recipe_bytes = serde_json::to_vec_pretty(&recipes)
+        .map_err(|error| format!("serialize recipes.json: {error}"))?;
+    write(&out.join("recipes.json"), &recipe_bytes)?;
     let mut meta: serde_json::Value = serde_json::from_slice(&read(&out.join("legacy-export.json"))?)
         .map_err(|error| format!("legacy-export.json: {error}"))?;
     if let Some(object) = meta.as_object_mut() {
@@ -249,9 +271,19 @@ fn assemble_legacy_1_12_2_inner(
             }),
         );
         object.insert(
+            "recipes".into(),
+            serde_json::json!({
+                "file": "recipes.json",
+                "crafting": crafting_count,
+                "shaped": shaped_count,
+                "shapeless": shapeless_count,
+                "smelting": smelting_count,
+            }),
+        );
+        object.insert(
             "note".into(),
             serde_json::Value::String(
-                "M2 slice 8: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), and the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs) from the player's official client.jar bytecode; entity behaviour, worldgen and runtime are not exported yet".into(),
+                "M2 slice 9: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), and recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience) from the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
             ),
         );
     }
@@ -268,6 +300,8 @@ fn assemble_legacy_1_12_2_inner(
         item_semantics: item_semantics_count,
         entities: entity_count,
         spawn_eggs: spawn_egg_count,
+        crafting_recipes: crafting_count,
+        smelting_recipes: smelting_count,
         block_items: registry.block_item_count(),
         items: registry.items.len(),
         extracted_files: extracted.files,
@@ -290,6 +324,7 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         "tool-rules.json",
         "item-semantics.json",
         "entity-registry.json",
+        "recipes.json",
         "legacy-export.json",
     ] {
         if !out.join(name).is_file() {
@@ -605,6 +640,58 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
             && egg.get("secondaryColor").and_then(serde_json::Value::as_i64).is_some();
         if !valid {
             return Err(format!("entity-registry.json: invalid spawn egg {entity_name}"));
+        }
+    }
+    let recipes_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("recipes.json"))?)
+            .map_err(|e| format!("recipes.json: {e}"))?;
+    let recipe_counts = [
+        recipes_json.get("crafting").and_then(serde_json::Value::as_u64),
+        recipes_json.get("shaped").and_then(serde_json::Value::as_u64),
+        recipes_json.get("shapeless").and_then(serde_json::Value::as_u64),
+        recipes_json.get("smelting").and_then(serde_json::Value::as_u64),
+    ];
+    let recipe_rows = recipes_json.get("data").and_then(serde_json::Value::as_array);
+    let smelting_rows = recipes_json.get("smeltingData").and_then(serde_json::Value::as_array);
+    if recipe_counts != [Some(432), Some(342), Some(90), Some(67)]
+        || recipe_rows.map(|rows| rows.len()) != Some(432)
+        || smelting_rows.map(|rows| rows.len()) != Some(67)
+    {
+        return Err(format!(
+            "1.12.2 recipe table is incomplete: counts={recipe_counts:?}, rows={:?}, smelting={:?}",
+            recipe_rows.map(|rows| rows.len()),
+            smelting_rows.map(|rows| rows.len())
+        ));
+    }
+    let mut recipe_ids = std::collections::HashSet::new();
+    for recipe in recipe_rows.unwrap_or(&Vec::new()) {
+        let id = recipe.get("id").and_then(serde_json::Value::as_str).unwrap_or("");
+        let kind = recipe.get("type").and_then(serde_json::Value::as_str).unwrap_or("");
+        let result_item = recipe
+            .get("recipe")
+            .and_then(|value| value.get("result"))
+            .and_then(|value| value.get("item"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        if id.is_empty() || !matches!(kind, "crafting_shaped" | "crafting_shapeless") || result_item.is_empty() {
+            return Err("recipes.json: invalid crafting recipe row".into());
+        }
+        if !recipe_ids.insert(id.to_string()) {
+            return Err(format!("recipes.json: duplicate recipe {id}"));
+        }
+    }
+    for recipe in smelting_rows.unwrap_or(&Vec::new()) {
+        let input = recipe.get("input").and_then(|value| value.get("item")).and_then(serde_json::Value::as_str).unwrap_or("");
+        let output = recipe.get("output");
+        let output_item = output.and_then(|value| value.get("item")).and_then(serde_json::Value::as_str).unwrap_or("");
+        let valid = !input.is_empty()
+            && !output_item.is_empty()
+            && output.and_then(|value| value.get("data")).and_then(serde_json::Value::as_i64).is_some()
+            && output.and_then(|value| value.get("count")).and_then(serde_json::Value::as_i64).is_some()
+            && recipe.get("input").and_then(|value| value.get("data")).and_then(serde_json::Value::as_i64).is_some()
+            && recipe.get("experience").and_then(serde_json::Value::as_f64).is_some();
+        if !valid {
+            return Err("recipes.json: invalid smelting recipe row".into());
         }
     }
     let item_props: serde_json::Value =
@@ -1634,6 +1721,8 @@ mod legacy_export_tests {
         assert_eq!(done.item_semantics, 411);
         assert_eq!(done.entities, 83);
         assert_eq!(done.spawn_eggs, 43);
+        assert_eq!(done.crafting_recipes, 432);
+        assert_eq!(done.smelting_recipes, 67);
         assert_eq!(done.block_items, 202);
         assert_eq!(done.items, 411);
         assert!(out.join("registries.json").is_file());
@@ -1643,6 +1732,7 @@ mod legacy_export_tests {
         assert!(out.join("tool-rules.json").is_file());
         assert!(out.join("item-semantics.json").is_file());
         assert!(out.join("entity-registry.json").is_file());
+        assert!(out.join("recipes.json").is_file());
         assert!(out.join("legacy-export.json").is_file());
         let states_json: serde_json::Value = serde_json::from_slice(
             &read(&out.join("block-states.json")).expect("read block states"),
@@ -1778,6 +1868,20 @@ mod legacy_export_tests {
             .expect("bat spawn egg");
         assert_eq!(bat_egg["primaryColor"], 4996656);
         assert_eq!(bat_egg["secondaryColor"], 986895);
+        let recipes: serde_json::Value = serde_json::from_slice(
+            &read(&out.join("recipes.json")).expect("read recipes"),
+        )
+        .expect("parse recipes");
+        assert_eq!(recipes["crafting"], 432);
+        assert_eq!(recipes["shaped"], 342);
+        assert_eq!(recipes["shapeless"], 90);
+        assert_eq!(recipes["smelting"], 67);
+        let boat = recipes["data"].as_array().unwrap().iter()
+            .find(|row| row["id"] == "acacia_boat").expect("acacia boat recipe");
+        assert_eq!(boat["recipe"]["result"]["item"], "minecraft:acacia_boat");
+        let iron = recipes["smeltingData"].as_array().unwrap().iter()
+            .find(|row| row["input"]["item"] == "iron_ore").expect("iron ore smelting");
+        assert_eq!(iron["output"]["item"], "iron_ingot");
         assert!(out.join("assets").join("minecraft").join("blockstates").is_dir());
         assert!(!out.join("worldgen").exists(), "1.12.2 has no 26.3 worldgen view");
         verify_legacy_1_12_2(&out).expect("legacy export verifies");
