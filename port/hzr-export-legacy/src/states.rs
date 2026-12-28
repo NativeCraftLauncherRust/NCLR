@@ -7192,3 +7192,84 @@ mod mob_effect_tests {
         }
     }
 }
+pub fn export_entity_spawn_placements(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    let class = vm.classes.load("vi")?;
+    let method = class
+        .methods
+        .iter()
+        .find(|method| method.name == "c" && method.descriptor == "()V")
+        .cloned()
+        .ok_or_else(|| "EntityList.registerEntities (vi.c()V) not found".to_string())?;
+    vm.exec_method(class, &method, None, Vec::new(), 0)?;
+    vm.ensure_initialized("vt")?;
+    let entities = vm.captured_entities.clone();
+    let mut data = Vec::new();
+    let mut failures = Vec::new();
+    for (id, name, class_name, _mcp_name) in &entities {
+        let result = vm.call_static(
+            "vt",
+            "a",
+            "(Ljava/lang/Class;)Lvq$a;",
+            vec![Value::Class(class_name.clone())],
+            0,
+        );
+        match result {
+            Ok(Value::Null) => {}
+            Ok(value) => match vm_enum_name(&mut vm, &value) {
+                Ok(placement) => data.push(json!({
+                    "id": id,
+                    "name": name,
+                    "class": class_name,
+                    "placement": placement,
+                })),
+                Err(error) => failures.push(format!("{name} ({class_name}): {error}")),
+            },
+            Err(error) => failures.push(format!("{name} ({class_name}): {error}")),
+        }
+    }
+    data.sort_by_key(|row| row["id"].as_i64().unwrap_or(0));
+    Ok(json!({
+        "entities": entities.len(),
+        "count": data.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "data": data,
+    }))
+}
+
+#[cfg(test)]
+mod entity_spawn_placement_tests {
+    use super::*;
+
+    #[test]
+    fn entity_spawn_placements_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_entity_spawn_placements(Path::new(&jar_path)).expect("spawn placements");
+        assert_eq!(data["entities"], 83);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let rows = data["data"].as_array().expect("placement rows");
+        assert_eq!(data["count"].as_u64().unwrap() as usize, rows.len());
+        let row = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap_or_else(|| panic!("missing placement {name}"));
+        assert_eq!(row("cow")["placement"], "ON_GROUND");
+        assert_eq!(row("bat")["placement"], "ON_GROUND");
+        assert_eq!(row("squid")["placement"], "IN_WATER");
+        assert_eq!(row("guardian")["placement"], "IN_WATER");
+        assert!(rows.iter().all(|row| matches!(row["placement"].as_str(), Some("ON_GROUND" | "IN_AIR" | "IN_WATER"))));
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_SPAWN_PLACEMENTS") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read spawn placement oracle");
+        let expected: Vec<String> = text
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_string)
+            .collect();
+        let mut got: Vec<String> = rows
+            .iter()
+            .map(|row| format!("{}|{}", row["name"].as_str().unwrap(), row["placement"].as_str().unwrap()))
+            .collect();
+        got.sort();
+        assert_eq!(got, expected);
+    }
+}
