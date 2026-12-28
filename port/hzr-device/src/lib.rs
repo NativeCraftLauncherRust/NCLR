@@ -68,6 +68,7 @@ pub struct LegacyAssembled {
     pub item_semantics: usize,
     pub entities: usize,
     pub spawn_eggs: usize,
+    pub biomes: usize,
     pub crafting_recipes: usize,
     pub smelting_recipes: usize,
     pub asset_entries: usize,
@@ -200,6 +201,14 @@ fn assemble_legacy_1_12_2_inner(
     let entity_bytes = serde_json::to_vec_pretty(&entity_registry)
         .map_err(|error| format!("serialize entity-registry.json: {error}"))?;
     write(&out.join("entity-registry.json"), &entity_bytes)?;
+    let biomes = hzr_export_legacy::export_biomes(client_jar)?;
+    let biome_count = biomes
+        .get("biomes")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("biomes.json biomes missing")? as usize;
+    let biome_bytes = serde_json::to_vec_pretty(&biomes)
+        .map_err(|error| format!("serialize biomes.json: {error}"))?;
+    write(&out.join("biomes.json"), &biome_bytes)?;
     let recipes = hzr_export_legacy::export_recipes(client_jar)?;
     let crafting_count = recipes
         .get("crafting")
@@ -286,6 +295,13 @@ fn assemble_legacy_1_12_2_inner(
             }),
         );
         object.insert(
+            "biomes".into(),
+            serde_json::json!({
+                "file": "biomes.json",
+                "biomes": biome_count,
+            }),
+        );
+        object.insert(
             "recipes".into(),
             serde_json::json!({
                 "file": "recipes.json",
@@ -319,7 +335,7 @@ fn assemble_legacy_1_12_2_inner(
         object.insert(
             "note".into(),
             serde_json::Value::String(
-                "M2 slice 11: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table from the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
+                "M2 slice 13: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, and the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category) from the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
             ),
         );
     }
@@ -336,6 +352,7 @@ fn assemble_legacy_1_12_2_inner(
         item_semantics: item_semantics_count,
         entities: entity_count,
         spawn_eggs: spawn_egg_count,
+        biomes: biome_count,
         crafting_recipes: crafting_count,
         smelting_recipes: smelting_count,
         asset_entries: asset_count,
@@ -362,6 +379,7 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         "tool-rules.json",
         "item-semantics.json",
         "entity-registry.json",
+        "biomes.json",
         "recipes.json",
         "vanilla-assets.json",
         "lang-en_us.json",
@@ -776,6 +794,18 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         || lang_data.and_then(|map| map.get("item.diamond.name")).and_then(serde_json::Value::as_str) != Some("Diamond")
     {
         return Err(format!("1.12.2 en_us localization table is incomplete: entries={lang_entries:?}, keys={:?}", lang_data.map(|map| map.len())));
+    }
+    let biomes_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("biomes.json"))?)
+            .map_err(|e| format!("biomes.json: {e}"))?;
+    let biome_count = biomes_json.get("biomes").and_then(serde_json::Value::as_u64);
+    let biome_rows = biomes_json.get("data").and_then(serde_json::Value::as_array);
+    if biome_count != Some(62)
+        || biome_rows.map(|rows| rows.len()) != Some(62)
+        || biome_rows.and_then(|rows| rows.first()).and_then(|row| row.get("name")).and_then(serde_json::Value::as_str) != Some("Ocean")
+        || biome_rows.and_then(|rows| rows.iter().find(|row| row.get("id") == Some(&serde_json::json!(1)))).and_then(|row| row.get("name")).and_then(serde_json::Value::as_str) != Some("Plains")
+    {
+        return Err(format!("1.12.2 biome registry is incomplete: biomes={biome_count:?}, rows={:?}", biome_rows.map(|rows| rows.len())));
     }
     let item_props: serde_json::Value =
         serde_json::from_slice(&read(&out.join("item-properties.json"))?)
@@ -1804,6 +1834,7 @@ mod legacy_export_tests {
         assert_eq!(done.item_semantics, 411);
         assert_eq!(done.entities, 83);
         assert_eq!(done.spawn_eggs, 43);
+        assert_eq!(done.biomes, 62);
         assert_eq!(done.crafting_recipes, 432);
         assert_eq!(done.smelting_recipes, 67);
         assert_eq!(done.asset_entries, 4204);
@@ -1817,6 +1848,7 @@ mod legacy_export_tests {
         assert!(out.join("tool-rules.json").is_file());
         assert!(out.join("item-semantics.json").is_file());
         assert!(out.join("entity-registry.json").is_file());
+        assert!(out.join("biomes.json").is_file());
         assert!(out.join("recipes.json").is_file());
         assert!(out.join("vanilla-assets.json").is_file());
         assert!(out.join("lang-en_us.json").is_file());
@@ -1955,6 +1987,13 @@ mod legacy_export_tests {
             .expect("bat spawn egg");
         assert_eq!(bat_egg["primaryColor"], 4996656);
         assert_eq!(bat_egg["secondaryColor"], 986895);
+        let biomes: serde_json::Value = serde_json::from_slice(
+            &read(&out.join("biomes.json")).expect("read biomes"),
+        )
+        .expect("parse biomes");
+        assert_eq!(biomes["biomes"], 62);
+        assert_eq!(biomes["data"][0]["name"], "Ocean");
+        assert_eq!(biomes["data"][1]["name"], "Plains");
         let recipes: serde_json::Value = serde_json::from_slice(
             &read(&out.join("recipes.json")).expect("read recipes"),
         )
