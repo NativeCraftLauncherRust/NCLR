@@ -81,6 +81,7 @@ pub struct LegacyAssembled {
     pub mob_effects: usize,
     pub entity_spawn_placements: usize,
     pub entity_attributes: usize,
+    pub entity_dimensions: usize,
     pub dimensions: usize,
     pub world_types: usize,
     pub brewing_mixes: usize,
@@ -347,6 +348,14 @@ fn assemble_legacy_1_12_2_inner(
     let entity_attribute_bytes = serde_json::to_vec_pretty(&entity_attributes)
         .map_err(|error| format!("serialize entity-attributes.json: {error}"))?;
     write(&out.join("entity-attributes.json"), &entity_attribute_bytes)?;
+    let entity_dimensions = hzr_export_legacy::export_entity_dimensions(client_jar)?;
+    let entity_dimension_count = entity_dimensions
+        .get("count")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("entity-dimensions.json count missing")? as usize;
+    let entity_dimensions_bytes = serde_json::to_vec_pretty(&entity_dimensions)
+        .map_err(|error| format!("serialize entity-dimensions.json: {error}"))?;
+    write(&out.join("entity-dimensions.json"), &entity_dimensions_bytes)?;
     let world_profile = hzr_export_legacy::export_world_profile(client_jar)?;
     let dimension_count = world_profile
         .get("count")
@@ -562,6 +571,14 @@ fn assemble_legacy_1_12_2_inner(
             }),
         );
         object.insert(
+            "entity_dimensions".into(),
+            serde_json::json!({
+                "file": "entity-dimensions.json",
+                "count": entity_dimension_count,
+                "failures": entity_dimensions["failureCount"],
+            }),
+        );
+        object.insert(
             "world_profile".into(),
             serde_json::json!({
                 "file": "world-profile.json",
@@ -621,7 +638,7 @@ fn assemble_legacy_1_12_2_inner(
         object.insert(
             "note".into(),
             serde_json::Value::String(
-                "M2 slice 26: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists), the 62-biome spawn list table (798 entries across MONSTER, CREATURE, AMBIENT and WATER_CREATURE with entity class, entity name, weight and min/max group counts), and per-block default-state drop probes (254 blocks, 8 fixed seeds each, marking randomized drops and keeping the deterministic seed-0 drop plus oracle-verified item/metadata/quantity), the 12 vanilla creative inventory tabs (1726 stacks in exact Java display order with item ids, metadata, counts and variant NBT for potions, spawn eggs and enchanted books), the 30 vanilla enchantments (numeric id, registry name, type, rarity, min/max level, per-level min/max enchantability arrays, curse flag and applicable equipment slots), the 37 vanilla potion types (numeric id, registry name, instant flag and effect entries with effect name, duration, amplifier, ambient and particle flags), the 27 vanilla mob effects (numeric id, registry name, localized name, liquid color, bad-effect/beneficial/instant flags, status icon index, effectiveness and attribute modifier entries with base, level-1 and level-2 amounts), the 41 living-entity spawn placements (entity id, name, class and ON_GROUND/IN_WATER placement from the client registry), the 50 living-entity default attribute tables (attribute definitions with default/min/max values plus per-entity base/value entries constructed from the client entity classes with a fixed RNG seed), the 3 dimension types with provider flags and cloud/fog constants plus the 7 world types (generator versions and creation/versioned/amplified flags), the vanilla blockstate/model graph (407 normalized blockstate files with 2062 variant entries and 242 multipart rules, plus 1595 models with resolved parent inheritance, merged/resolved texture variables, elements, ambient occlusion, display transforms and item overrides), the vanilla brewing table (49 potion mixes, 2 container conversions and 3 potion-container ingredients), and the vanilla furnace fuel table (411 item registrations probed across metadata 0-15 with 1040 positive burn-time rows), the 12 SoundType instances (volume, pitch and break/step/place/hit/fall sound event names) and the sound type selected by each of the 254 blocks, all oracle-verified against the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
+                "M2 slice 27: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists), the 62-biome spawn list table (798 entries across MONSTER, CREATURE, AMBIENT and WATER_CREATURE with entity class, entity name, weight and min/max group counts), and per-block default-state drop probes (254 blocks, 8 fixed seeds each, marking randomized drops and keeping the deterministic seed-0 drop plus oracle-verified item/metadata/quantity), the 12 vanilla creative inventory tabs (1726 stacks in exact Java display order with item ids, metadata, counts and variant NBT for potions, spawn eggs and enchanted books), the 30 vanilla enchantments (numeric id, registry name, type, rarity, min/max level, per-level min/max enchantability arrays, curse flag and applicable equipment slots), the 37 vanilla potion types (numeric id, registry name, instant flag and effect entries with effect name, duration, amplifier, ambient and particle flags), the 27 vanilla mob effects (numeric id, registry name, localized name, liquid color, bad-effect/beneficial/instant flags, status icon index, effectiveness and attribute modifier entries with base, level-1 and level-2 amounts), the 41 living-entity spawn placements (entity id, name, class and ON_GROUND/IN_WATER placement from the client registry), the 50 living-entity default attribute tables (attribute definitions with default/min/max values plus per-entity base/value entries constructed from the client entity classes with a fixed RNG seed), the 3 dimension types with provider flags and cloud/fog constants plus the 7 world types (generator versions and creation/versioned/amplified flags), the vanilla blockstate/model graph (407 normalized blockstate files with 2062 variant entries and 242 multipart rules, plus 1595 models with resolved parent inheritance, merged/resolved texture variables, elements, ambient occlusion, display transforms and item overrides), the vanilla brewing table (49 potion mixes, 2 container conversions and 3 potion-container ingredients), and the vanilla furnace fuel table (411 item registrations probed across metadata 0-15 with 1040 positive burn-time rows), the 12 SoundType instances (volume, pitch and break/step/place/hit/fall sound event names) and the sound type selected by each of the 254 blocks, the default width, height, eye height, step height and fire immunity of all 83 entity classes, all oracle-verified against the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
             ),
         );
     }
@@ -651,6 +668,7 @@ fn assemble_legacy_1_12_2_inner(
         mob_effects: mob_effect_count,
         entity_spawn_placements: spawn_placement_count,
         entity_attributes: entity_attribute_count,
+        entity_dimensions: entity_dimension_count,
         dimensions: dimension_count,
         world_types: world_type_count,
         brewing_mixes: brewing_mix_count,
@@ -696,6 +714,7 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         "mob-effects.json",
         "entity-spawn-placements.json",
         "entity-attributes.json",
+        "entity-dimensions.json",
         "world-profile.json",
         "brewing-recipes.json",
         "fuel-values.json",
@@ -1355,6 +1374,37 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         || attribute_base("zombie", "minecraft:zombie.spawnReinforcements").map(|value| (value - 0.0637417434848368).abs() > 1e-12).unwrap_or(true)
     {
         return Err(format!("1.12.2 entity attributes are incomplete: count={attribute_count:?}, failures={attribute_failures:?}, definitions={:?}, rows={:?}", attribute_definitions.map(|rows| rows.len()), attribute_rows.map(|rows| rows.len())));
+    }
+    let entity_dimensions_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("entity-dimensions.json"))?)
+            .map_err(|e| format!("entity-dimensions.json: {e}"))?;
+    let dimension_entity_count = entity_dimensions_json.get("count").and_then(serde_json::Value::as_u64);
+    let dimension_entity_failures = entity_dimensions_json.get("failureCount").and_then(serde_json::Value::as_u64);
+    let dimension_entity_rows = entity_dimensions_json.get("data").and_then(serde_json::Value::as_array);
+    let dimension_entity = |name: &str| {
+        dimension_entity_rows.and_then(|rows| rows.iter().find(|row| row.get("name").and_then(serde_json::Value::as_str) == Some(name)))
+    };
+    if dimension_entity_count != Some(83)
+        || dimension_entity_failures != Some(0)
+        || dimension_entity_rows.map(|rows| rows.len()) != Some(83)
+        || dimension_entity("pig").and_then(|row| row.get("width")).and_then(serde_json::Value::as_f64) != Some(0.8999999761581421)
+        || dimension_entity("pig").and_then(|row| row.get("eyeHeight")).and_then(serde_json::Value::as_f64) != Some(0.7649999856948853)
+        || dimension_entity("ender_dragon").and_then(|row| row.get("width")).and_then(serde_json::Value::as_f64) != Some(16.0)
+        || dimension_entity("ender_dragon").and_then(|row| row.get("fireImmune")).and_then(serde_json::Value::as_bool) != Some(true)
+        || dimension_entity("wither").and_then(|row| row.get("fireImmune")).and_then(serde_json::Value::as_bool) != Some(true)
+        || dimension_entity_rows.map(|rows| rows.iter().any(|row| {
+            let width = row.get("width").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+            let height = row.get("height").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+            let eye = row.get("eyeHeight").and_then(serde_json::Value::as_f64).unwrap_or(-1.0);
+            width <= 0.0 || height <= 0.0 || eye < -1.0
+                || row.get("stepHeight").and_then(serde_json::Value::as_f64).is_none()
+                || row.get("fireImmune").and_then(serde_json::Value::as_bool).is_none()
+        })).unwrap_or(true)
+    {
+        return Err(format!(
+            "1.12.2 entity dimensions are incomplete: count={dimension_entity_count:?}, failures={dimension_entity_failures:?}, rows={:?}",
+            dimension_entity_rows.map(|rows| rows.len())
+        ));
     }
     let world_json: serde_json::Value =
         serde_json::from_slice(&read(&out.join("world-profile.json"))?)
@@ -2525,6 +2575,7 @@ mod legacy_export_tests {
         assert_eq!(done.mob_effects, 27);
         assert_eq!(done.entity_spawn_placements, 41);
         assert_eq!(done.entity_attributes, 50);
+        assert_eq!(done.entity_dimensions, 83);
         assert_eq!(done.dimensions, 3);
         assert_eq!(done.world_types, 7);
         assert_eq!(done.brewing_mixes, 49);
@@ -2557,6 +2608,7 @@ mod legacy_export_tests {
         assert!(out.join("mob-effects.json").is_file());
         assert!(out.join("entity-spawn-placements.json").is_file());
         assert!(out.join("entity-attributes.json").is_file());
+        assert!(out.join("entity-dimensions.json").is_file());
         assert!(out.join("world-profile.json").is_file());
         assert!(out.join("brewing-recipes.json").is_file());
         assert!(out.join("fuel-values.json").is_file());

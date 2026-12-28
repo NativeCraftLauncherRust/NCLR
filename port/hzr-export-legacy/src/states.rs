@@ -7966,6 +7966,89 @@ pub fn export_entity_attributes(jar: &Path) -> Result<Json, String> {
     }))
 }
 
+/// Export the default collision box and behaviour constants of every 1.12.2
+/// entity class.
+///
+/// Each entity constructor calls `Entity.setSize(width, height)` with its
+/// vanilla dimensions; `getEyeHeight()` derives the eye offset and
+/// `stepHeight` controls auto-stepping. `fireImmune` is the `Entity` field
+/// toggled by classes such as the wither, ender dragon, blaze and magma cube.
+/// All values are read from constructed entity instances so the native
+/// runtime does not need a copied entity table.
+pub fn export_entity_dimensions(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    let class = vm.classes.load("vi")?;
+    let method = class
+        .methods
+        .iter()
+        .find(|method| method.name == "c" && method.descriptor == "()V")
+        .cloned()
+        .ok_or_else(|| "EntityList.registerEntities (vi.c()V) not found".to_string())?;
+    vm.exec_method(class, &method, None, Vec::new(), 0)?;
+    let entities = vm.captured_entities.clone();
+    let to_f64 = |value: &Value| -> Option<f64> {
+        match value {
+            Value::Double(number) => Some(*number),
+            Value::Float(number) => Some(*number as f64),
+            Value::Int(number) => Some(*number as f64),
+            Value::Long(number) => Some(*number as f64),
+            _ => None,
+        }
+    };
+    let mut data = Vec::with_capacity(entities.len());
+    let mut failures = Vec::new();
+    for (id, name, class_name, _mcp_name) in &entities {
+        let receiver = Value::Object(Rc::new(RefCell::new(Object {
+            class: class_name.clone(),
+            fields: BTreeMap::new(),
+        })));
+        if let Err(error) = vm.construct(class_name, "(Lamu;)V", receiver.clone(), vec![Value::Null], 0) {
+            failures.push(format!("{name} ({class_name}): construct: {error}"));
+            continue;
+        }
+        let width = Vm::field_f32(&receiver, "G") as f64;
+        let height = Vm::field_f32(&receiver, "H") as f64;
+        let step_height = Vm::field_f32(&receiver, "P") as f64;
+        let fire_immune = Vm::field_bool(&receiver, "X");
+        let eye_height = match vm.call_method(class_name, Some(receiver), "by", "()F", Vec::new(), 0) {
+            Ok(value) => match to_f64(&value) {
+                Some(number) => number,
+                None => {
+                    failures.push(format!("{name} ({class_name}): getEyeHeight returned {value:?}"));
+                    continue;
+                }
+            },
+            Err(error) => {
+                failures.push(format!("{name} ({class_name}): getEyeHeight: {error}"));
+                continue;
+            }
+        };
+        data.push(json!({
+            "id": id,
+            "name": name,
+            "class": class_name,
+            "width": width,
+            "height": height,
+            "eyeHeight": eye_height,
+            "stepHeight": step_height,
+            "fireImmune": fire_immune,
+        }));
+    }
+    data.sort_by_key(|row| row["id"].as_i64().unwrap_or(0));
+    Ok(json!({
+        "entities": entities.len(),
+        "count": data.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "data": data,
+    }))
+}
+
 pub fn export_world_profile(jar: &Path) -> Result<Json, String> {
     let mut classes = Classes::open(jar)?;
     let specs = parse_property_specs(&mut classes)?;
@@ -8307,6 +8390,74 @@ mod block_sound_tests {
         assert_eq!(got.len(), expected.len(), "oracle line count");
         for (index, (left, right)) in got.iter().zip(expected.iter()).enumerate() {
             assert_eq!(left, right, "block sound oracle mismatch at line {}", index + 1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod entity_dimension_tests {
+    use super::*;
+
+    #[test]
+    fn entity_dimensions_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_entity_dimensions(Path::new(&jar_path)).expect("entity dimensions");
+        assert_eq!(data["entities"], 83);
+        assert_eq!(data["count"], 83, "failures: {}", data["failures"]);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let rows = data["data"].as_array().expect("dimension rows");
+        assert_eq!(rows.len(), 83);
+        let entity = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap_or_else(|| panic!("missing entity {name}"));
+        let pig = entity("pig");
+        assert_eq!(pig["width"], 0.8999999761581421);
+        assert_eq!(pig["height"], 0.8999999761581421);
+        assert_eq!(pig["eyeHeight"], 0.7649999856948853);
+        assert_eq!(pig["stepHeight"], 0.6000000238418579);
+        assert_eq!(pig["fireImmune"], false);
+        let cow = entity("cow");
+        assert_eq!(cow["width"], 0.8999999761581421);
+        assert_eq!(cow["height"], 1.399999976158142);
+        assert_eq!(cow["eyeHeight"], 1.2999999523162842);
+        let horse = entity("horse");
+        assert_eq!(horse["height"], 1.600000023841858);
+        assert_eq!(horse["eyeHeight"], 1.600000023841858);
+        assert_eq!(horse["stepHeight"], 1.0);
+        let dragon = entity("ender_dragon");
+        assert_eq!(dragon["width"], 16.0);
+        assert_eq!(dragon["height"], 8.0);
+        assert_eq!(dragon["eyeHeight"], 6.800000190734863);
+        assert_eq!(dragon["fireImmune"], true);
+        let wither = entity("wither");
+        assert_eq!(wither["width"], 0.8999999761581421);
+        assert_eq!(wither["height"], 3.5);
+        assert_eq!(wither["eyeHeight"], 2.9750001430511475);
+        assert_eq!(wither["fireImmune"], true);
+        let items = entity("item");
+        assert_eq!(items["width"], 0.25);
+        assert_eq!(items["height"], 0.25);
+        assert_eq!(items["stepHeight"], 0.0);
+
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_ENTITY_DIMENSIONS") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read entity dimensions oracle");
+        let expected: Vec<String> = text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect();
+        let mut got: Vec<String> = rows
+            .iter()
+            .map(|row| format!(
+                "OK|{}|{}|{}|{:.9}|{:.9}|{:.9}|{:.9}|{}",
+                row["id"],
+                row["name"].as_str().unwrap(),
+                row["class"].as_str().unwrap(),
+                row["width"].as_f64().unwrap(),
+                row["height"].as_f64().unwrap(),
+                row["eyeHeight"].as_f64().unwrap(),
+                row["stepHeight"].as_f64().unwrap(),
+                row["fireImmune"].as_bool().unwrap(),
+            ))
+            .collect();
+        got.sort_by_key(|line| line.split('|').nth(1).unwrap().parse::<i64>().unwrap_or(0));
+        assert_eq!(got.len(), expected.len(), "entity dimension rows");
+        for (index, (left, right)) in got.iter().zip(expected.iter()).enumerate() {
+            assert_eq!(left, right, "entity dimension row {index}");
         }
     }
 }
