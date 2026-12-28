@@ -2390,14 +2390,18 @@ index f19e1b57..49169190 100644
   "zrip-core",
 diff --git a/abi/nclr-payload-projections.json b/abi/nclr-payload-projections.json
 new file mode 100644
-index 00000000..0b1e622a
+index 00000000..70da4b36
 --- /dev/null
 +++ b/abi/nclr-payload-projections.json
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,35 @@
 +{
 +  "schema": 1,
 +  "comment": "P1 declarations + legacy ABI1 payload projection table. projected_ids is read by scripts/check-abi-diff.py (future upstream changes requiring a legacy payload projection); legacy_abi1_fields and legacy_abi1_callbacks are the single source of truth read at compile time by horizon-mod-api-gen's legacy_abi1_payloads (previous hardcoded text replacements).",
-+  "projected_ids": [],
++  "projected_ids": [
++    "type:RenderPipeline",
++    "type:PipelineTexture",
++    "hook:item_stack_max_stack_size"
++  ],
 +  "legacy_abi1_fields": [
 +    {
 +      "field": "p1.screen.menu_window",
@@ -24138,7 +24142,7 @@ index af841f5e..7384e408 100644
              Opt::PadInvertX,
              Opt::PadInvertY,
 diff --git a/crates/horizon-client-render/src/gfx.rs b/crates/horizon-client-render/src/gfx.rs
-index c822894e..8a21e4a4 100644
+index c822894e..af9fc8be 100644
 --- a/crates/horizon-client-render/src/gfx.rs
 +++ b/crates/horizon-client-render/src/gfx.rs
 @@ -955,6 +955,191 @@ mod world_features;
@@ -24534,7 +24538,19 @@ index c822894e..8a21e4a4 100644
          crate::spans::time("world view visibility", || {
              self.walk_world_views(&mut encoder, frame, radius)
          });
-@@ -10400,9 +10700,21 @@ impl Renderer {
+@@ -10244,6 +10544,11 @@ impl Renderer {
+                 .set_core_blocks(&pack, views.primary(), pose, jitter, fog_color);
+             self.world_primitives
+                 .set_world_warp(WorldWarp::uniform(frame.world_warp));
++            self.world_primitives.pipelines.bind_dynamic(
++                &self.device,
++                &frame.world_primitives.pipelines,
++                frame.hud.dynamic_store.as_ref().map(|s| s.lock().unwrap()).as_deref(),
++            );
+             self.world_primitives.prepare(
+                 &self.device,
+                 &mut |buffer, offset, bytes| uploads.buffer(encoder, buffer, offset, bytes),
+@@ -10400,9 +10705,21 @@ impl Renderer {
          {
              cull.forget_depth();
          }
@@ -24559,7 +24575,7 @@ index c822894e..8a21e4a4 100644
          // A Java shader pack rebuilds the picture from its own buffers, over whatever the world
          // pass drew: see-through text and mods' primitives (every stage in order) draw over its
          // output instead. A pack that draws no geometry and reads no depth keeps the world pass's
-@@ -11675,7 +11987,7 @@ impl Renderer {
+@@ -11675,7 +11992,7 @@ impl Renderer {
                      group: &self.static_entity_group,
                      indices: &self.static_entity_indices,
                      sections: (self.static_entity_sections.values())
@@ -24568,7 +24584,7 @@ index c822894e..8a21e4a4 100644
                          .map(|gpu| external::StaticEntitySection {
                              vertices: &gpu.buffer,
                              origin: &gpu.origin_buffer,
-@@ -13577,21 +13889,6 @@ impl Renderer {
+@@ -13577,21 +13894,6 @@ impl Renderer {
              && pack_post
              && let Some((dimension, Some(mut post))) = self.pack_post.take()
          {
@@ -24590,7 +24606,7 @@ index c822894e..8a21e4a4 100644
              let size = self.world_post.size().unwrap_or([1, 1]);
              let weather = match &self.hud.atlas_texture {
                  Some(atlas) if pack_draws_weather => self
-@@ -13726,6 +14023,7 @@ impl Renderer {
+@@ -13726,6 +14028,7 @@ impl Renderer {
                                      calls,
                                      flat_vertices(&self.arena, self.translucent_arena.as_ref()),
                                      page,
@@ -24598,7 +24614,7 @@ index c822894e..8a21e4a4 100644
                                  ),
                              }
                          }
-@@ -13797,12 +14095,18 @@ impl Renderer {
+@@ -13797,12 +14100,18 @@ impl Renderer {
                  indices: self.indices.clone(),
                  quads: cloud_quads,
              }));
@@ -24619,7 +24635,7 @@ index c822894e..8a21e4a4 100644
                  pack_post::ModFrame {
                      primitives: routed_in_pack.then_some(&self.world_primitives),
                      uniforms: frame.world_primitives.pack_uniforms,
-@@ -13826,6 +14130,11 @@ impl Renderer {
+@@ -13826,6 +14135,11 @@ impl Renderer {
              // See-through text, then native mods' primitives, over the pack's picture as after the
              // world: the primitives depth tested against the pack's depth, before the hand
              // (RenderLevelStageEvent.AfterLevel), the text behind a hand the pack drew.
@@ -24631,7 +24647,7 @@ index c822894e..8a21e4a4 100644
              let pack_depth = (self.pack_post.as_ref())
                  .and_then(|p| p.1.as_ref())
                  .and_then(|p| p.depth_texture());
-@@ -14918,6 +15227,7 @@ impl Renderer {
+@@ -14918,6 +15232,7 @@ impl Renderer {
              let first = overlay.first_crosshair;
              pass.draw(0..4, first..first + overlay.crosshair);
          }
@@ -25438,6 +25454,260 @@ index a001c738..e75ffcc3 100644
 +        }
 +    }
  }
+diff --git a/crates/horizon-client-render/src/gfx/mod_pipelines.rs b/crates/horizon-client-render/src/gfx/mod_pipelines.rs
+index 88d91521..3be57454 100644
+--- a/crates/horizon-client-render/src/gfx/mod_pipelines.rs
++++ b/crates/horizon-client-render/src/gfx/mod_pipelines.rs
+@@ -69,6 +69,9 @@ pub struct Batch<'a> {
+     /// The frame's writes into the pipelines' buffers, in the order written.
+     pub writes: &'a [PipelineBufferWrite],
+     pub bytes: &'a [u8],
++    /// The live standalone texture handles by their id, for
++    /// pipelines registered with [`mod_api::PipelineTexture::Dynamic`].
++    pub dynamic_textures: &'a [(String, u32)],
+ }
+ 
+ #[repr(C)]
+@@ -198,10 +201,20 @@ enum BindingKind {
+     Glsl(Option<wgpu::BindGroup>),
+ }
+ 
++/// A dynamic texture binding's rect uniform buffer, its id, and the last rect uploaded.
++struct DynamicTexture {
++    id: String,
++    rect: wgpu::Buffer,
++    bound: Option<(u32, u64)>,
++    present: bool,
++}
++
+ /// A built pipeline together with its binding strategy.
+ struct Compiled {
+     pipeline: wgpu::RenderPipeline,
+     binding: BindingKind,
++    /// Present for a pipeline whose texture is a dynamic texture.
++    dynamic: Option<DynamicTexture>,
+ }
+ 
+ /// The opaque world's depth as this frame copied it, for the pipelines that read it.
+@@ -502,6 +515,21 @@ impl ModPipelines {
+         buffers: &[wgpu::Buffer],
+         textures: Option<TextureSources<'_>>,
+     ) -> Result<Compiled, String> {
++        let dynamic = match &built.texture {
++            Some(BuiltTexture::Dynamic(id)) => Some(DynamicTexture {
++                id: id.to_string(),
++                rect: device.create_buffer(&wgpu::BufferDescriptor {
++                    label: Some("Mod pipeline dynamic texture rect"),
++                    size: 16,
++                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
++                    mapped_at_creation: false,
++                }),
++                bound: None,
++                present: false,
++            }),
++            _ => None,
++        };
++        let dynamic_rect = dynamic.as_ref().map(|texture| &texture.rect);
+         let (binding, wgsl_layout) = match &built.shader {
+             BuiltShader::Wgsl(_) => {
+                 if built.buffers.len() as u32 > device.limits().max_storage_buffers_per_shader_stage
+@@ -513,9 +541,14 @@ impl ModPipelines {
+                 let resources = resources_layout(device, built);
+                 let group = match &resources {
+                     None => None,
+-                    Some(layout) => {
+-                        Some(self.resources_group(device, layout, built, buffers, textures)?)
+-                    }
++                    Some(layout) => Some(self.resources_group(
++                        device,
++                        layout,
++                        built,
++                        buffers,
++                        textures,
++                        dynamic_rect,
++                    )?),
+                 };
+                 // What every depth reader shares comes before what differs between pipelines, so a
+                 // switch between two depth readers never disturbs the depth's binding.
+@@ -545,7 +578,12 @@ impl ModPipelines {
+                     None => BindingKind::Glsl(None),
+                     Some(texture) => {
+                         let textures = textures.ok_or("no texture can be bound here")?;
+-                        BindingKind::Glsl(Some(self.core_texture_group(device, texture, textures)?))
++                        BindingKind::Glsl(Some(self.core_texture_group(
++                            device,
++                            texture,
++                            textures,
++                            dynamic_rect,
++                        )?))
+                     }
+                 };
+                 (binding, None)
+@@ -657,7 +695,11 @@ impl ModPipelines {
+         let internal = pollster::block_on(internal.pop());
+         let validation = pollster::block_on(validation.pop());
+         match internal.or(validation) {
+-            None => Ok(Compiled { pipeline, binding }),
++            None => Ok(Compiled {
++                pipeline,
++                binding,
++                dynamic,
++            }),
+             Some(error) => Err(error.to_string()),
+         }
+     }
+@@ -669,23 +711,36 @@ impl ModPipelines {
+         device: &wgpu::Device,
+         texture: &BuiltTexture,
+         sources: TextureSources<'_>,
++        dynamic_rect: Option<&wgpu::Buffer>,
+     ) -> Result<wgpu::BindGroup, String> {
+         use wgpu::util::DeviceExt;
+         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+-        let BuiltTexture::Sprite(name) = texture;
+-        let Some(rect) = (sources.sprite)(name) else {
+-            drop(pollster::block_on(validation.pop()));
+-            return Err(format!(
+-                "its texture sprite {name}: {}",
+-                crate::mod_pipelines::texture_refusal(mod_api::PipelineTextureError::NoSuchSprite)
+-            ));
+-        };
+         let view = sources.atlas.clone();
+-        let rect = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+-            label: Some("Mod GLSL pipeline sprite rect"),
+-            contents: bytemuck::cast_slice(&rect),
+-            usage: wgpu::BufferUsages::UNIFORM,
+-        });
++        let rect = match texture {
++            BuiltTexture::Sprite(name) => {
++                let Some(rect) = (sources.sprite)(name) else {
++                    drop(pollster::block_on(validation.pop()));
++                    return Err(format!(
++                        "its texture sprite {name}: {}",
++                        crate::mod_pipelines::texture_refusal(
++                            mod_api::PipelineTextureError::NoSuchSprite
++                        )
++                    ));
++                };
++                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
++                    label: Some("Mod GLSL pipeline sprite rect"),
++                    contents: bytemuck::cast_slice(&rect),
++                    usage: wgpu::BufferUsages::UNIFORM,
++                })
++            }
++            BuiltTexture::Dynamic(_) => match dynamic_rect {
++                Some(rect) => rect.clone(),
++                None => {
++                    drop(pollster::block_on(validation.pop()));
++                    return Err("its dynamic texture rect is missing".into());
++                }
++            },
++        };
+         let mut entries: Vec<wgpu::BindGroupEntry<'_>> = (0..4)
+             .map(|i| wgpu::BindGroupEntry {
+                 binding: i as u32,
+@@ -731,6 +786,7 @@ impl ModPipelines {
+         built: &Built,
+         buffers: &[wgpu::Buffer],
+         sources: Option<TextureSources<'_>>,
++        dynamic_rect: Option<&wgpu::Buffer>,
+     ) -> Result<wgpu::BindGroup, String> {
+         use wgpu::util::DeviceExt;
+         let texture = match &built.texture {
+@@ -752,6 +808,13 @@ impl ModPipelines {
+                 });
+                 Some((sources.atlas.clone(), rect))
+             }
++            Some(BuiltTexture::Dynamic(_)) => {
++                let sources = sources.ok_or("no texture can be bound here")?;
++                let rect = dynamic_rect
++                    .ok_or("its dynamic texture rect is missing")?
++                    .clone();
++                Some((sources.atlas.clone(), rect))
++            }
+         };
+         if buffers.len() != built.buffers.len() {
+             return Err("its buffers are not made".into());
+@@ -1079,6 +1142,53 @@ impl ModPipelines {
+             .any(|run| run.slot == slot && run.stage < 4)
+     }
+ 
++    // A recreated named texture has its own GPU view even if its size is unchanged.
++    pub(super) fn bind_dynamic(
++        &mut self,
++        device: &wgpu::Device,
++        batch: &Batch<'_>,
++        store: Option<&crate::hud::dynamic_textures::DynamicTextureGpuStore>,
++    ) {
++        for slot in 0..self.pipelines.len() {
++            let Some(compiled) = self.pipelines[slot].as_mut() else { continue };
++            let Some(dynamic) = compiled.dynamic.as_mut() else { continue };
++            dynamic.present = false;
++            let Some(set) = batch.set.filter(|s| s.generation() == self.generation) else { continue };
++            let Some(built) = set.built()[slot].as_ref() else { continue };
++            let Some(texture) = built.texture.as_ref() else { continue };
++            let Some((_, handle)) = batch.dynamic_textures.iter().find(|(id,_)| *id == dynamic.id) else { continue };
++            let Some((view, revision)) = store.and_then(|s| s.pipeline_view(*handle)) else { continue };
++            let key = (*handle, revision);
++            if dynamic.bound == Some(key) {
++                dynamic.present = true;
++                continue;
++            }
++            let rect = dynamic.rect.clone();
++            let sources = TextureSources { atlas: view, sprite: &|_| None };
++            let result = match &compiled.binding {
++                BindingKind::Wgsl { .. } => {
++                    let layout = compiled.pipeline.get_bind_group_layout(2);
++                    let buffers = self.buffers.get(slot).map_or(&[][..], Vec::as_slice);
++                    self.resources_group(device, &layout, built, buffers, Some(sources), Some(&rect))
++                }
++                BindingKind::Glsl(_) => self.core_texture_group(device, texture, sources, Some(&rect)),
++            };
++            let compiled = self.pipelines[slot].as_mut().unwrap();
++            let dynamic = compiled.dynamic.as_mut().unwrap();
++            match result {
++                Ok(group) => {
++                    match &mut compiled.binding {
++                        BindingKind::Wgsl { resources, .. } => *resources = Some(group),
++                        BindingKind::Glsl(resources) => *resources = Some(group),
++                    }
++                    dynamic.bound = Some(key);
++                    dynamic.present = true;
++                }
++                Err(error) => log::warn!("NCLR: dynamic texture {}: {error}", dynamic.id),
++            }
++        }
++    }
++
+     /// Uploads the frame's quads, drawn with `view_proj` into a frame `viewport` pixels big. The
+     /// number of quads to draw: the caller's quad indices must reach that far. A set this
+     /// renderer was not built with draws nothing.
+@@ -1092,6 +1202,11 @@ impl ModPipelines {
+     ) -> u32 {
+         self.runs.clear();
+         self.copied = false;
++        for dynamic in self.pipelines.iter().flatten().filter_map(|p| p.dynamic.as_ref()) {
++            if dynamic.present {
++                upload(&dynamic.rect, 0, bytemuck::cast_slice(&[0.0f32, 0.0, 1.0, 1.0]));
++            }
++        }
+         // Before the frame's own checks: a buffer belongs to its slot, whatever load drew.
+         let kept = contents();
+         let caught_up = self
+@@ -1328,6 +1443,13 @@ impl ModPipelines {
+             let Some(Some(compiled)) = self.pipelines.get(run.slot) else {
+                 continue;
+             };
++            if compiled
++                .dynamic
++                .as_ref()
++                .is_some_and(|texture| !texture.present)
++            {
++                continue;
++            }
+             if !bound {
+                 bound = true;
+                 pass.set_vertex_buffer(0, self.vertices.slice(..));
 diff --git a/crates/horizon-client-render/src/gfx/pack_hand.rs b/crates/horizon-client-render/src/gfx/pack_hand.rs
 index ea6a809d..00052098 100644
 --- a/crates/horizon-client-render/src/gfx/pack_hand.rs
@@ -27577,7 +27847,7 @@ index 79f4fb4c..4ba941d5 100644
                              pass.set_pipeline(pipeline);
                              pass.draw(part, 0..1);
 diff --git a/crates/horizon-client-render/src/hud/dynamic_textures.rs b/crates/horizon-client-render/src/hud/dynamic_textures.rs
-index 36b4e24d..21fac323 100644
+index 36b4e24d..379aed81 100644
 --- a/crates/horizon-client-render/src/hud/dynamic_textures.rs
 +++ b/crates/horizon-client-render/src/hud/dynamic_textures.rs
 @@ -29,6 +29,18 @@ const DEFAULT_MAX_SIDE: u32 = 8192;
@@ -27599,6 +27869,17 @@ index 36b4e24d..21fac323 100644
  
  /// Entity render-type kind for [`DynamicRenderTypes`] (`RenderAssets::entity_solid`,
  /// `entity_cutout`, `entity_translucent`).
+@@ -138,6 +150,10 @@ impl Default for DynamicTextureGpuStore {
+ }
+ 
+ impl DynamicTextureGpuStore {
++    pub(crate) fn pipeline_view(&self, handle: u32) -> Option<(&wgpu::TextureView, u64)> {
++        self.textures.get(&handle).map(|texture| (&texture.view, texture.revision))
++    }
++
+     pub(crate) fn revision(&self, handle: u32) -> Option<u64> {
+         self.textures.get(&handle).map(|t| t.revision)
+     }
 diff --git a/crates/horizon-client-render/src/hud/pictures.rs b/crates/horizon-client-render/src/hud/pictures.rs
 index 23d44a7b..f619e47d 100644
 --- a/crates/horizon-client-render/src/hud/pictures.rs
@@ -32006,9 +32287,22 @@ index 2ef2f0ed..f7978127 100644
 +[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
 +winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
 diff --git a/crates/horizon-client/assets/horizon/lang/en_us.json b/crates/horizon-client/assets/horizon/lang/en_us.json
-index 2d28cc7d..c977e006 100644
+index 2d28cc7d..d176df20 100644
 --- a/crates/horizon-client/assets/horizon/lang/en_us.json
 +++ b/crates/horizon-client/assets/horizon/lang/en_us.json
+@@ -1,10 +1,10 @@
+ {
+-  "horizon.graphics_api.ask_message": "If the picture looks right, keep it. Without an answer, Horizon goes back to %s the next time it starts.",
++  "horizon.graphics_api.ask_message": "If the picture looks right, keep it. Without an answer, NCLR goes back to %s the next time it starts.",
+   "horizon.graphics_api.ask_title": "Keep %s?",
+   "horizon.graphics_api.closes_in": "Closes in %s seconds.",
+   "horizon.graphics_api.go_back": "Go Back to %s",
+   "horizon.graphics_api.keep": "Keep %s",
+-  "horizon.graphics_api.reverted_message": "The last start with %s was not confirmed, so Horizon now uses %s. You can choose %s again in Video Settings.",
++  "horizon.graphics_api.reverted_message": "The last start with %s was not confirmed, so NCLR now uses %s. You can choose %s again in Video Settings.",
+   "horizon.graphics_api.reverted_title": "Back to %s",
+   "horizon.storage.player_read_failed": "Your player data couldn't be read. Please try again. Your player data hasn't been changed.",
+   "horizon.storage.failed": "Native chunk storage failed",
 @@ -13,9 +13,9 @@
    "horizon.no_resources.prepare": "Prepare them with horizon-prepare --prepare, or pass --resources <folder>.",
    "horizon.no_resources.looked_in": "No prepared game files in %s",
@@ -32057,7 +32351,7 @@ index 2d28cc7d..c977e006 100644
    "horizon.pages.agent": "AI Agent",
    "horizon.split.leave": "Leave",
    "horizon.pages.split_settings": "Splitscreen Settings",
-@@ -323,22 +323,22 @@
+@@ -323,32 +323,32 @@
    "horizon.pages.music.other": "Other music",
    "horizon.pages.music.empty": "No music tracks: the game's sounds are not loaded.",
    "horizon.pages.music.tooltip": "The built-in tracks, by situation: play one now, or turn any off so the game stops picking it.",
@@ -32085,7 +32379,10 @@ index 2d28cc7d..c977e006 100644
    "horizon.pages.open.music": "Music...",
    "horizon.mods.not_built": " (Not built)",
    "horizon.mods.settings": "Settings",
-@@ -348,7 +348,7 @@
+   "horizon.mods.open_folder": "Open Mods Folder",
+-  "horizon.mods.cache_discarded": "Horizon could not read its mod content cache and threw it away. Start the game again to rebuild it. If this comes back, check that the disk is healthy and has free space.",
++  "horizon.mods.cache_discarded": "NCLR could not read its mod content cache and threw it away. Start the game again to rebuild it. If this comes back, check that the disk is healthy and has free space.",
+   "horizon.mods.browse": "Browse Mods...",
    "horizon.mods.browse.title": "Browse Mods",
    "horizon.mods.browse.search": "Search mods...",
    "horizon.mods.browse.project": "Mod",
@@ -32124,6 +32421,15 @@ index 2d28cc7d..c977e006 100644
    "Your display or system doesn't offer HDR output.": "Your display or system doesn't offer HDR output.",
    "Turn HDR on to use it.": "Turn HDR on to use it.",
    "The shader pack lights the world. Pick it under Shaders.": "The shader pack lights the world. Pick it under Shaders.",
+@@ -485,7 +485,7 @@
+   "%s KiB/frame": "%s KiB/frame",
+   "Auto (%s)": "Auto (%s)",
+   "Full-detail terrain range. LOD Distance can extend local worlds farther.": "Full-detail terrain range. LOD Distance can extend local worlds farther.",
+-  "horizon.graphics.crash_switch": "Horizon switched to %s after graphics crashes.",
++  "horizon.graphics.crash_switch": "NCLR switched to %s after graphics crashes.",
+   "horizon.graphics.frame_refused": "Could not apply the new graphics settings: %s",
+   "horizon.graphics.mesh_memory": "High mesh memory (~%s GB). Try 32 chunks at full detail, then LOD Distance.",
+   "Reduced draws far terrain coarser, for GPUs it slows down.": "Reduced draws far terrain coarser, for GPUs it slows down.",
 @@ -550,15 +550,15 @@
    "Mesh data sent to the GPU per frame. Lower is smoother while loading.": "Mesh data sent to the GPU per frame. Lower is smoother while loading.",
    "Frame rate and frame times over the game, with a graph.": "Frame rate and frame times over the game, with a graph.",
@@ -32259,6 +32565,22 @@ index 2d28cc7d..c977e006 100644
    "horizon.mods.screen.issues": "Issues",
    "horizon.mods.screen.license": "License: %s",
    "horizon.mods.screen.license.none": "All Rights Reserved",
+@@ -1463,13 +1463,13 @@
+   "Run thorough benchmark": "Run thorough benchmark",
+   "Measure each fixed scene twice per candidate. This takes longer.": "Measure each fixed scene twice per candidate. This takes longer.",
+   "Apply recommended settings": "Apply recommended settings",
+-  "Only the settings shown below change. A different graphics API takes effect the next time you start Horizon.": "Only the settings shown below change. A different graphics API takes effect the next time you start Horizon.",
++  "Only the settings shown below change. A different graphics API takes effect the next time you start Horizon.": "Only the settings shown below change. A different graphics API takes effect the next time you start NCLR.",
+   "Undo benchmark settings": "Undo benchmark settings",
+   "Restore the settings from before the last recommendation was applied.": "Restore the settings from before the last recommendation was applied.",
+   "Benchmark controls": "Benchmark controls",
+   "Trial comparison": "Trial comparison",
+   "Could not access the local benchmark. Try again.": "Could not access the local benchmark. Try again.",
+-  "Benchmark running. Close Horizon to pause it.": "Benchmark running. Close Horizon to pause it.",
++  "Benchmark running. Close Horizon to pause it.": "Benchmark running. Close NCLR to pause it.",
+   "Benchmark interrupted. It resumes at the next trial.": "Benchmark interrupted. It resumes at the next trial.",
+   "Recommendation ready. Review before applying.": "Recommendation ready. Review before applying.",
+   "Your benchmark settings are up to date.": "Your benchmark settings are up to date.",
 @@ -1480,5 +1480,88 @@
    "Crashed (skipped)": "Crashed (skipped)",
    "Timed out (skipped)": "Timed out (skipped)",
@@ -32350,7 +32672,7 @@ index 2d28cc7d..c977e006 100644
 +  "horizon.touch.keyboard": "Keyboard"
  }
 diff --git a/crates/horizon-client/assets/horizon/lang/zh_cn.json b/crates/horizon-client/assets/horizon/lang/zh_cn.json
-index 7cf674d2..0fba3d1d 100644
+index 7cf674d2..40c1ec93 100644
 --- a/crates/horizon-client/assets/horizon/lang/zh_cn.json
 +++ b/crates/horizon-client/assets/horizon/lang/zh_cn.json
 @@ -10,12 +10,12 @@
@@ -32534,6 +32856,37 @@ index 7cf674d2..0fba3d1d 100644
    "horizon.recipe_transfer.missing": "缺少物品",
    "horizon.recipe_transfer.no_room": "物品栏已满",
    "horizon.recipe_transfer.unavailable": "此菜单不适用该配方",
+@@ -936,7 +936,7 @@
+   "Run thorough benchmark": "运行彻底的基准测试",
+   "Measure each fixed scene twice per candidate. This takes longer.": "每个候选者对每个固定场景测量两次。这需要更长的时间。",
+   "Apply recommended settings": "应用推荐设置",
+-  "Only the settings shown below change. A different graphics API takes effect the next time you start Horizon.": "仅下面所示的设置发生变化。下次启动 Horizon 时，不同的图形 API 就会生效。",
++  "Only the settings shown below change. A different graphics API takes effect the next time you start Horizon.": "仅下面所示的设置发生变化。下次启动 NCLR 时，不同的图形 API 就会生效。",
+   "Undo benchmark settings": "撤消基准设置",
+   "Restore the settings from before the last recommendation was applied.": "恢复应用上次建议之前的设置。",
+   "Measuring…": "测量…",
+@@ -944,7 +944,7 @@
+   "Benchmark controls": "基准控制",
+   "Trial comparison": "试用比较",
+   "Could not access the local benchmark. Try again.": "无法访问本地基准。再试一次。",
+-  "Benchmark running. Close Horizon to pause it.": "基准运行。关闭 Horizon 以暂停它。",
++  "Benchmark running. Close Horizon to pause it.": "基准运行。关闭 NCLR 以暂停它。",
+   "Benchmark interrupted. It resumes at the next trial.": "基准中断了。它会在下一次试验中恢复。",
+   "Recommendation ready. Review before applying.": "推荐准备好了。申请前先审查。",
+   "Your benchmark settings are up to date.": "您的基准设置是最新的。",
+@@ -960,9 +960,9 @@
+   "horizon.no_resources.prepare": "使用 horizon-prepare --prepare 来准备，或传入 --resources <folder>。",
+   "horizon.no_resources.looked_in": "%s 中没有准备好的游戏文件",
+   "horizon.no_resources.quit": "退出",
+-  "horizon.get_the_game.title": "从启动器启动 Horizon",
+-  "horizon.get_the_game.about": "这是由 Horizon 启动器安装并启动的游戏。它本身没有任何 Minecraft 文件，因此无法启动。",
+-  "horizon.get_the_game.minecraft": "Horizon需要你自己拥有Minecraft：Java Edition。启动器会为你登录并准备游戏文件。",
++  "horizon.get_the_game.title": "从启动器启动 NCLR",
++  "horizon.get_the_game.about": "这是由 NCLR 启动器安装并启动的游戏。它本身没有任何 Minecraft 文件，因此无法启动。",
++  "horizon.get_the_game.minecraft": "NCLR需要你自己拥有Minecraft：Java Edition。启动器会为你登录并准备游戏文件。",
+   "horizon.get_the_game.download": "在 %s下载启动器，然后点击开始游戏。",
+   "horizon.get_the_game.button": "下载启动器",
+   "horizon.options.better_grass": "更好的草地",
 @@ -970,18 +970,18 @@
    "horizon.options.better_grass.tooltip": "将草方块顶面的纹理延续到侧面。“资源包默认”仅在资源包定义了更好的草地时使用“高品质”。",
    "horizon.options.vibration_strength": "振动强度",
@@ -32652,7 +33005,7 @@ index 7cf674d2..0fba3d1d 100644
    "horizon.radial.slot.0": "上",
    "horizon.radial.slot.1": "右上",
    "horizon.radial.slot.2": "右",
-@@ -1050,26 +1050,26 @@
+@@ -1050,27 +1050,27 @@
    "horizon.radial.slot.5": "左下",
    "horizon.radial.slot.6": "左",
    "horizon.radial.slot.7": "左上",
@@ -32683,6 +33036,7 @@ index 7cf674d2..0fba3d1d 100644
 -  "horizon.radial.conflict": "与其他操作共用：游戏中菜单会占用该按键。按此键以选择其他按键。",
 -  "Radial Menu": "轮盘菜单",
 -  "Named pages of eight actions, held open with a button.": "以按键按住打开的命名页面，每页包含八个操作。",
+-  "Horizon Preset": "Horizon 预设",
 +  "horizon.radial.reset.about": "恢复默认的常用和镜头页面，并移除其他页面，可通过撤销恢复。",
 +  "horizon.radial.reset.default": "当前已是默认页面。",
 +  "horizon.radial.opener": "菜单开启键",
@@ -32693,18 +33047,58 @@ index 7cf674d2..0fba3d1d 100644
 +  "horizon.radial.conflict": "此键与其他动作共用，游戏中优先开启径向菜单。点击可选择其他按键。",
 +  "Radial Menu": "径向菜单",
 +  "Named pages of eight actions, held open with a button.": "每页包含八个动作，按住开启键打开菜单。",
-   "Horizon Preset": "Horizon 预设",
++  "Horizon Preset": "NCLR 预设",
    "Dynamic Resolution": "动态分辨率",
    "Target FPS": "目标 FPS",
-@@ -1121,7 +1121,7 @@
+   "%s nits": "%s 尼特",
+@@ -1078,7 +1078,7 @@
+   "Color Boost": "色彩增强",
+   "horizon.hdr.look": "观感",
+   "horizon.hdr.look.vanilla": "原版",
+-  "Horizon: light sources and the sun shine past white. Vanilla: just as SDR.": "Horizon：光源和太阳可以比白色更亮。原版：与 SDR 完全一致。",
++  "Horizon: light sources and the sun shine past white. Vanilla: just as SDR.": "NCLR：光源和太阳可以比白色更亮。原版：与 SDR 完全一致。",
+   "Full Performance": "完全性能",
+   "The shader pack lights the world. Pick it under Shaders.": "光影包负责世界光照。在“光影”中选择它。",
+   "The shader pack's picture is shown at Paper White.": "光影包的画面以纸白亮度显示。",
+@@ -1091,7 +1091,7 @@
+   "FXAA: softer. TAA: may trail. 4x MSAA: terrain and foliage, more GPU memory.": "FXAA：更柔和。TAA：可能拖影。4x MSAA：用于地形和植被，占用更多显存。",
+   "horizon.multiplayer.incoming_too_large": "服务器一次性发送的数据包超过游戏容量(%s 字节)",
+   "horizon.multiplayer.build_mismatch": "这个服务器运行 %s；你的游戏是 %s。",
+-  "horizon.multiplayer.build_mismatch.older": "旧的Horizon构建",
++  "horizon.multiplayer.build_mismatch.older": "旧的NCLR构建",
+   "horizon.multiplayer.build_mismatch.update_game": "更新你的游戏以加入。",
+   "horizon.multiplayer.build_mismatch.update_server": "服务器需要更新以匹配您的游戏。",
+   "horizon.multiplayer.build_mismatch.same_build": "使用服务器对应的构建加入。",
+@@ -1121,9 +1121,9 @@
    "key.fullbright": "切换全亮",
    "How hard the handles buzz. Lower it if the pad rattles on a desk.": "握把振动的强度。若手柄放在桌上会晃动，请调低。",
    "How hard an Xbox pad's triggers buzz. Lower it if its triggers rattle.": "Xbox 手柄扳机振动的强度。若扳机会晃动，请调低。",
 -  "horizon.pad.action.radial": "轮盘菜单",
 +  "horizon.pad.action.radial": "径向菜单",
    "horizon.pad.virtual_controller": "虚拟控制器",
-   "horizon.debug.pass_detail.title": "Horizon 渲染通道详情（%s）",
+-  "horizon.debug.pass_detail.title": "Horizon 渲染通道详情（%s）",
++  "horizon.debug.pass_detail.title": "NCLR 渲染通道详情（%s）",
    "horizon.debug.pass_detail.inside_passes": "在通道内部计时",
+   "horizon.debug.pass_detail.separate_passes": "通道单独计时，会增加 GPU 开销",
+   "horizon.debug.pass_detail.part": "%s › %s：%s 毫秒",
+@@ -1145,7 +1145,7 @@
+   "horizon.perf.open_failed": "无法打开分析文件：%s。%s",
+   "horizon.perf.not_found": "没有名为 %s 的已保存分析文件。",
+   "horizon.perf.error": "分析器：%s",
+-  "horizon.perf.not_horizon": "该服务器未运行 Horizon",
++  "horizon.perf.not_horizon": "该服务器未运行 NCLR",
+   "horizon.perf.denied": "服务器分析需要管理员权限等级 4",
+   "horizon.perf.already_running": "服务器已在运行分析",
+   "horizon.perf.not_running": "没有正在运行的服务器分析",
+@@ -1227,7 +1227,7 @@
+   "horizon.mods.screen.copy_version": "点击复制模组版本",
+   "horizon.mods.screen.credits": "致谢：%s",
+   "horizon.mods.screen.homepage": "主页",
+-  "horizon.mods.screen.horizon.description": "Horizon 是 Minecraft: Java Edition 的 Rust 移植版。horizon-mods 文件夹中的模组在沙盒中运行并对其进行扩展。",
++  "horizon.mods.screen.horizon.description": "NCLR 是 Minecraft: Java Edition 的 Rust 移植版。horizon-mods 文件夹中的模组在沙盒中运行并对其进行扩展。",
+   "horizon.mods.screen.issues": "问题反馈",
+   "horizon.mods.screen.license": "许可证：%s",
+   "horizon.mods.screen.license.none": "保留所有权利",
 @@ -1246,5 +1246,82 @@
    "horizon.screenshot.success_hdr": "已将屏幕截图保存为 %s 和 %s",
    "horizon.graphics.os_energy_saver": "操作系统的节能模式已开启：这是系统自身的开关，不受这些设置控制。",
@@ -33965,7 +34359,7 @@ index 72af4c8e..a3a2bc3d 100644
 +#[cfg(target_os = "ios")]
 +pub static DISPLAY_HINT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
-index 1ae43623..3f071652 100644
+index 1ae43623..484a5302 100644
 --- a/crates/horizon-client/src/game.rs
 +++ b/crates/horizon-client/src/game.rs
 @@ -101,6 +101,62 @@ fn pack_files(world_tables: &Option<Arc<WorldTables>>) -> horizon_world::loot::P
@@ -34606,19 +35000,23 @@ index 1ae43623..3f071652 100644
          let fog = self.frame_fog(camera, &sky, biome, water_fog);
          if !title {
              // Cloud colour follows the frame's sky, as fog does: a client mod may tint it
-@@ -10043,6 +10475,11 @@ impl Game<'_> {
+@@ -10043,6 +10475,15 @@ impl Game<'_> {
          // Client mods' standalone dynamic textures queued this frame.
          hud.dynamic_commands = self.dynamic_textures.take_commands();
          hud.dynamic_store = Some(self.dynamic_textures.gpu_store());
 +        let dynamic_sprites = if self.pack.render.mod_pipelines.uses_dynamic_textures() {
-+            self.gui.atlas.dynamic_sprites.keys().filter(|name| self.dynamic_textures.lookup(name).is_some()).map(|name| (name.clone(), [0.0, 0.0, 1.0, 1.0])).collect()
++            self.gui.atlas.dynamic_sprites.iter()
++                .filter_map(|(name, &handle)| self.dynamic_textures.lookup(name)
++                    .filter(|(live, _)| *live == handle)
++                    .map(|_| (name.clone(), handle)))
++                .collect()
 +        } else {
 +            Vec::new()
 +        };
          hud.patches.append(self.text_patches.get_mut());
          let entity_spans = std::mem::take(self.entity_spans.get_mut());
          let entity_motion = std::mem::take(self.entity_motion.get_mut());
-@@ -10053,6 +10490,9 @@ impl Game<'_> {
+@@ -10053,6 +10494,9 @@ impl Game<'_> {
          let outline_radius = self.ask_outline_radius(&glowing, skin.outline_vertices);
          let shader_game_time =
              horizon_client::gfx::shader_game_time(self.world.game_time, alpha as f32);
@@ -34628,7 +35026,7 @@ index 1ae43623..3f071652 100644
          let frame = Frame {
              weather: &weather,
              weather_time: horizon_client::weather::Time::new(self.world.game_time, alpha as f32),
-@@ -10158,7 +10598,8 @@ impl Game<'_> {
+@@ -10158,7 +10602,8 @@ impl Game<'_> {
              },
              additive: &additive,
              see_through: &see_through,
@@ -34638,7 +35036,7 @@ index 1ae43623..3f071652 100644
              shadow_only: &shadow_only,
              celestial: if self.settings.horizon.sky || title {
                  &celestial
-@@ -10396,6 +10837,19 @@ impl Game<'_> {
+@@ -10396,6 +10841,19 @@ impl Game<'_> {
      /// it a handler both can call and a `gamepad::Route` (screenshot and fullscreen do this). A
      /// screen's own raw keys, text and mods' key hooks stay raw on purpose.
      fn handle_window_event_inner(&mut self, event_loop: &dyn EventLoopCtl, mut event: WindowEvent) {
@@ -34658,7 +35056,7 @@ index 1ae43623..3f071652 100644
          let pressed = match &event {
              WindowEvent::KeyboardInput { event, .. } => {
                  event.state == ElementState::Pressed && !event.repeat
-@@ -10407,7 +10861,18 @@ impl Game<'_> {
+@@ -10407,7 +10865,18 @@ impl Game<'_> {
              self.pad_radial_cancel();
          }
          if let WindowEvent::Focused(false) = &event {
@@ -34677,7 +35075,7 @@ index 1ae43623..3f071652 100644
              self.physical_keys.clear();
              self.physical_buttons.clear();
              self.raw_physical_buttons.clear();
-@@ -10859,7 +11324,7 @@ impl Game<'_> {
+@@ -10859,7 +11328,7 @@ impl Game<'_> {
                  && self.screen_mouse_hooks_input()
                  && let Some(screen) = self.screen_view_now()
              {
@@ -34686,7 +35084,7 @@ index 1ae43623..3f071652 100644
                  let mut canceled = false;
                  if *state == ElementState::Pressed {
                      self.native_screen_mouse_button_pressed_pre(
-@@ -11069,7 +11534,7 @@ impl Game<'_> {
+@@ -11069,7 +11538,7 @@ impl Game<'_> {
                          self.native_screen_mouse_scrolled_pre(
                              &screen,
                              [scaled(raw_x), scaled(raw_y)],
@@ -34695,7 +35093,7 @@ index 1ae43623..3f071652 100644
                              &mut canceled,
                          );
                          if canceled {
-@@ -11241,7 +11706,10 @@ impl Game<'_> {
+@@ -11241,7 +11710,10 @@ impl Game<'_> {
                  }
                  WindowEvent::MouseInput { .. } if self.screen == Screen::Win => {}
                  WindowEvent::MouseInput { state, button, .. } if self.screen == Screen::Options => {
@@ -34707,7 +35105,7 @@ index 1ae43623..3f071652 100644
                          self.options_bind_mouse(button)?;
                      } else if matches!(button, MouseButton::Left | MouseButton::Right) {
                          self.options_mouse(
-@@ -11363,9 +11831,10 @@ impl Game<'_> {
+@@ -11363,9 +11835,10 @@ impl Game<'_> {
                      }
                      match self.screen {
                          Screen::Playing => {
@@ -34721,7 +35119,7 @@ index 1ae43623..3f071652 100644
                                  self.capture_vanilla_grab();
                                  return Ok(());
                              }
-@@ -11633,6 +12102,13 @@ impl Game<'_> {
+@@ -11633,6 +12106,13 @@ impl Game<'_> {
                      // A mod's item panel's search box, as the recipe book's.
                      self.mod_browser_key(&event);
                  }
@@ -34735,7 +35133,7 @@ index 1ae43623..3f071652 100644
                  WindowEvent::KeyboardInput { event, .. }
                      if self.station_typing()
                          && event.state == ElementState::Pressed
-@@ -11801,6 +12277,54 @@ impl Game<'_> {
+@@ -11801,6 +12281,54 @@ impl Game<'_> {
                      horizon_client::spans::time("recover_device", || self.recover_device())?;
                      self.observe_fullscreen();
                      self.sync_ime();
@@ -34790,7 +35188,7 @@ index 1ae43623..3f071652 100644
                      let now = Instant::now();
                      horizon_threads::work::tick_start();
                      // The simulation delta: every pass advances `previous`, so ticking,
-@@ -12028,8 +12552,8 @@ impl Game<'_> {
+@@ -12028,8 +12556,8 @@ impl Game<'_> {
                      if let Some(server) = &self.integrated {
                          server.set_paused(self.pause);
                          server.set_distances(
@@ -34801,7 +35199,7 @@ index 1ae43623..3f071652 100644
                              self.settings.entity_distance,
                          );
                          self.apply_pvp_legacy_rules();
-@@ -12402,6 +12926,7 @@ impl<'a> Game<'a> {
+@@ -12402,6 +12930,7 @@ impl<'a> Game<'a> {
              scratch_slot: None,
              mining: None,
              destroying: HashMap::new(),
@@ -34809,7 +35207,7 @@ index 1ae43623..3f071652 100644
              destroy_delay: 0,
              use_delay: 0,
              creative,
-@@ -12438,9 +12963,16 @@ impl<'a> Game<'a> {
+@@ -12438,9 +12967,16 @@ impl<'a> Game<'a> {
              unclaimed_modifiers: None,
              focus_after_run: None,
              ime_allowed: false,
@@ -34826,7 +35224,7 @@ index 1ae43623..3f071652 100644
              fullscreen: horizon_client::window::FullscreenState::new(false),
              video_modes: Default::default(),
              mouse: MouseLook::default(),
-@@ -12453,6 +12985,10 @@ impl<'a> Game<'a> {
+@@ -12453,6 +12989,10 @@ impl<'a> Game<'a> {
              gpu_passes: false,
              gpu_pass_detail: false,
              screen: Screen::Playing,
@@ -34837,7 +35235,7 @@ index 1ae43623..3f071652 100644
              screen_state: screen_build::ScreenState::default(),
              window: None,
              resize_state: None,
-@@ -12490,6 +13026,24 @@ impl<'a> Game<'a> {
+@@ -12490,6 +13030,24 @@ impl<'a> Game<'a> {
              pad: Default::default(),
              touch_play: Default::default(),
              input_source: play_input::input_source(role),
@@ -34862,7 +35260,7 @@ index 1ae43623..3f071652 100644
              frames: 0,
              framerate_limit_answer: None,
              glint_frame: Default::default(),
-@@ -12747,6 +13301,7 @@ impl<'a> Game<'a> {
+@@ -12747,6 +13305,7 @@ impl<'a> Game<'a> {
              crystal_model: prepared.crystal_model,
              cushion_model: prepared.cushion_model,
              entity_models: prepared.entity_models,
@@ -34870,7 +35268,7 @@ index 1ae43623..3f071652 100644
              carts: Default::default(),
              watched_vehicles: Vec::new(),
              jukebox_sounds: HashMap::new(),
-@@ -12912,6 +13467,10 @@ impl<'a> Game<'a> {
+@@ -12912,6 +13471,10 @@ impl<'a> Game<'a> {
              game_tests: game_tests::GameTests::default(),
              #[cfg(feature = "friends")]
              friends: None,
@@ -34881,7 +35279,7 @@ index 1ae43623..3f071652 100644
              social: Default::default(),
              debug_keys: Default::default(),
              debug_charts: Default::default(),
-@@ -12968,6 +13527,7 @@ impl<'a> Game<'a> {
+@@ -12968,6 +13531,7 @@ impl<'a> Game<'a> {
              entity_reach_override: std::cell::Cell::new(None),
              client_targeting: Default::default(),
              guest_use: None,
@@ -34889,7 +35287,7 @@ index 1ae43623..3f071652 100644
              use_failed: false,
              block_use_original: Vec::new(),
              lan_events: Vec::new(),
-@@ -13121,7 +13681,9 @@ pub(crate) fn run_with(
+@@ -13121,7 +13685,9 @@ pub(crate) fn run_with(
      native: horizon_mod_package::runtime::Runtime,
      packages: horizon_mod_package::selection::StartupPackages,
  ) -> Result<()> {
@@ -34899,7 +35297,7 @@ index 1ae43623..3f071652 100644
      options.mods.native = Arc::new(native);
      options.mods.startup_packages = Some(Arc::new(packages));
      // `convert --server` takes the dedicated server's mod side but runs no server: no EULA or
-@@ -13231,8 +13793,14 @@ pub(crate) fn run_with(
+@@ -13231,8 +13797,14 @@ pub(crate) fn run_with(
      crate::game::part_admission::admit_parts(mod_api::__private::mods())?;
      // The structure types those mods registered, handed to the engine before
      // any world opens, as its StructureRegistry reads them.
@@ -34915,7 +35313,7 @@ index 1ae43623..3f071652 100644
      )
      .is_err()
      {
-@@ -13274,6 +13842,7 @@ pub(crate) fn run_with(
+@@ -13274,6 +13846,7 @@ pub(crate) fn run_with(
      mods::register_particles(options.execution_role);
      horizon_client::spans::startup::tick("mods.freeze");
      mods::freeze_declarations()?;
@@ -34923,7 +35321,7 @@ index 1ae43623..3f071652 100644
      mod_phase.advance(mod_api::__private::ModPhase::Setup)?;
      if let Some(convert) = options.convert.as_ref() {
          return world_convert::run(&vanilla_root, &options, convert);
-@@ -13293,7 +13862,8 @@ pub(crate) fn run_with(
+@@ -13293,7 +13866,8 @@ pub(crate) fn run_with(
          if !Game::options_path().exists() {
              FIRST_LAUNCH.store(true, std::sync::atomic::Ordering::Relaxed);
          }
@@ -34933,7 +35331,7 @@ index 1ae43623..3f071652 100644
              log::warn!(
                  "Detected unexpected shutdown during last game startup: resetting fullscreen mode and MSAA"
              );
-@@ -13306,7 +13876,9 @@ pub(crate) fn run_with(
+@@ -13306,7 +13880,9 @@ pub(crate) fn run_with(
      }
      // Minecraft's constructor opens the narrator; a server has none.
      if options.execution_role.is_client() {
@@ -34943,7 +35341,7 @@ index 1ae43623..3f071652 100644
      }
      // Someone is playing: the anonymous ping behind the launcher's "N playing now", and the
      // official server in their list (servers.dat in the game folder, the working directory). Not
-@@ -13326,6 +13898,7 @@ pub(crate) fn run_with(
+@@ -13326,6 +13902,7 @@ pub(crate) fn run_with(
      horizon_client::hud::decode_cache::set_cache_dir(&cache_dir);
      Behaviours::set_cache_dir(cache_dir);
      if !synchronous_startup(&options) {
@@ -34951,7 +35349,7 @@ index 1ae43623..3f071652 100644
          return run_loading(options, early_settings, vanilla_root, None, started);
      }
      let mut pack_error = None;
-@@ -13358,6 +13931,7 @@ pub(crate) fn run_with(
+@@ -13358,6 +13935,7 @@ pub(crate) fn run_with(
          false,
          mods::LoadRole::startup(options.execution_role),
          &Progress::new(),
@@ -50230,7 +50628,7 @@ index 8782300b..c79dab9c 100644
          assert_eq!(row_at(3, 0, (100.0, 70.9), size, 0.0), Some(Row::Server(0)));
          assert_eq!(row_at(3, 0, (100.0, 71.0), size, 0.0), Some(Row::Server(1)));
 diff --git a/crates/horizon-client/src/net.rs b/crates/horizon-client/src/net.rs
-index 46bec5f9..81e36fed 100644
+index 46bec5f9..16383720 100644
 --- a/crates/horizon-client/src/net.rs
 +++ b/crates/horizon-client/src/net.rs
 @@ -366,7 +366,21 @@ impl Session {
@@ -50492,7 +50890,24 @@ index 46bec5f9..81e36fed 100644
      if e.is_timed_out() {
          Reason::plain(tr(lang, "disconnect.timeout"))
      } else if e.is_end_of_stream() {
-@@ -1527,10 +1569,8 @@ fn login_once(
+@@ -1449,6 +1491,7 @@ fn wait_out_rate_limit(
+ /// A LAN entry that goes on after a failed join keeps doing so at once, rate
+ /// limit included. `Ok(None)`: joined, or going on without it.
+ fn join_server_waiting(
++    on_join: impl FnOnce() -> Result<(), Reason>,
+     auth: Option<&AuthSession>,
+     hash: &str,
+     lan: bool,
+@@ -1468,7 +1511,7 @@ fn join_server_waiting(
+             return Err(aborted(lang));
+         }
+         match crate::auth::join_server(account, hash) {
+-            Ok(()) => return Ok(None),
++            Ok(()) => { on_join()?; return Ok(None); },
+             Err(error) => {
+                 let retry_after = error.retry_after();
+                 if matches!(error, crate::auth::JoinError::RateLimited { .. })
+@@ -1527,10 +1570,8 @@ fn login_once(
      reached: &AtomicU8,
      cancelled: &AtomicBool,
      rate_limit_waits: &mut usize,
@@ -50505,7 +50920,7 @@ index 46bec5f9..81e36fed 100644
  ) -> Result<LoginAttempt, Reason> {
      let fresh_socket = local.is_none();
      let mut query_suffix = String::new();
-@@ -1539,7 +1579,7 @@ fn login_once(
+@@ -1539,7 +1580,7 @@ fn login_once(
          (address.to_owned(), 0, Connection::local(pipe))
      } else {
          let (host, port, token) = match address.strip_prefix(FRIEND) {
@@ -50514,7 +50929,7 @@ index 46bec5f9..81e36fed 100644
              None => {
                  let target = if lan {
                      lan_target(address).map(|(host, port)| (host, port, String::new()))
-@@ -1574,17 +1614,11 @@ fn login_once(
+@@ -1574,17 +1615,11 @@ fn login_once(
          if let Some(account) = auth {
              crate::auth::warm_session();
              // Once: a login made again joins with the key it is shown.
@@ -50533,7 +50948,7 @@ index 46bec5f9..81e36fed 100644
          let (mut c, host, port) =
              connect_tcp(&host, port, address.starts_with(FRIEND), READ_TIMEOUT)
                  .map_err(|e| connect_failed(&e, lang))?;
-@@ -1597,13 +1631,9 @@ fn login_once(
+@@ -1597,13 +1632,9 @@ fn login_once(
                  .write_raw(&token)
                  .map_err(|e| Reason::plain(e.to_string()))?;
          }
@@ -50550,7 +50965,7 @@ index 46bec5f9..81e36fed 100644
          }
          (host, port, c)
      };
-@@ -1628,6 +1658,15 @@ fn login_once(
+@@ -1628,6 +1659,15 @@ fn login_once(
      .map_err(e)?;
      // Vanilla's login sends the account's profile id, or the offline one.
      let uuid = auth.map_or_else(|| offline_uuid(name), |a| a.uuid);
@@ -50566,7 +50981,28 @@ index 46bec5f9..81e36fed 100644
      c.send(
          &login::Serverbound::Hello(login::ServerHello {
              name: name.to_owned(),
-@@ -1882,7 +1921,7 @@ fn run(
+@@ -1723,6 +1763,12 @@ fn login_once(
+                     if should_authenticate && joined.is_none() {
+                         let hash = server_hash(&server_id, &secret, &public_key);
+                         rate_limited = join_server_waiting(
++                            || {
++                                if let Some((chat, keys)) = legacy_identity.as_ref() {
++                                    chat.prove(uuid, &keys.private, &challenge).map_err(e)?;
++                                }
++                                Ok(())
++                            },
+                             auth,
+                             &hash,
+                             lan,
+@@ -1817,6 +1863,7 @@ fn login_once(
+                 if hello.should_authenticate {
+                     let hash = keys.authentication_digest();
+                     rate_limited = join_server_waiting(
++                        || Ok(()),
+                         auth,
+                         &hash,
+                         lan,
+@@ -1882,7 +1929,7 @@ fn run(
      local: Option<horizon_protocol::connection::Pipe>,
      address: &str,
      name: &str,
@@ -50575,7 +51011,7 @@ index 46bec5f9..81e36fed 100644
      info: cfg::ClientInformation,
      lang: &Language,
      send: &ingress::Producer<Event>,
-@@ -1899,7 +1938,38 @@ fn run(
+@@ -1899,7 +1946,38 @@ fn run(
      payloads: &Arc<crate::raw_payloads::Transport>,
      reached: &AtomicU8,
      cancelled: &AtomicBool,
@@ -50614,7 +51050,7 @@ index 46bec5f9..81e36fed 100644
      // A 429 from the session service ends the login, not the connection:
      // wait it out on the connecting screen (cancellable there), then start
      // a fresh handshake on a fresh socket. A connection over a local pipe
-@@ -1908,50 +1978,32 @@ fn run(
+@@ -1908,50 +1986,32 @@ fn run(
      let mut local = local;
      let mut rate_limit_waits = 0usize;
      crate::chunk_ref_net::connect(address);
@@ -50684,7 +51120,7 @@ index 46bec5f9..81e36fed 100644
          match attempt? {
              LoginAttempt::LoggedIn(c, profile) => break (c, profile),
              LoginAttempt::Ended(result) => return result,
-@@ -2378,13 +2430,44 @@ fn receive_play(
+@@ -2378,13 +2438,44 @@ fn receive_play(
                  )?;
                  continue;
              }
@@ -50732,7 +51168,7 @@ index 46bec5f9..81e36fed 100644
                      if id == horizon_protocol::ids::play::clientbound::PLAYER_POSITION
                          && (34..=38).contains(&payload.len())
                          && shared_writer
-@@ -2890,6 +2973,16 @@ fn configure(
+@@ -2890,6 +2981,16 @@ fn configure(
      let mut content_verified = false;
      let mut announced_mods = false;
      let mut reset_chat = false;
@@ -50749,7 +51185,7 @@ index 46bec5f9..81e36fed 100644
      payloads.begin_configuration();
      crate::chunk_ref_net::close();
      let mut negotiation =
-@@ -2998,6 +3091,26 @@ fn configure(
+@@ -2998,6 +3099,26 @@ fn configure(
                  }
              }
              cfg::Clientbound::CustomPayload(p) => {
@@ -50776,7 +51212,7 @@ index 46bec5f9..81e36fed 100644
                  let endpoint = crate::raw_payloads::Endpoint::client(
                      writer.clone(),
                      configuring.clone(),
-@@ -3057,6 +3170,9 @@ fn configure(
+@@ -3057,6 +3178,9 @@ fn configure(
              }
              cfg::Clientbound::Ping(p) => reply(cfg::Serverbound::Pong(p))?,
              cfg::Clientbound::SelectKnownPacks(p) => {
@@ -50786,7 +51222,7 @@ index 46bec5f9..81e36fed 100644
                  reply(cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks {
                      packs: select_known_packs(p.packs),
                  }))?
-@@ -3114,6 +3230,9 @@ fn configure(
+@@ -3114,6 +3238,9 @@ fn configure(
              }
              cfg::Clientbound::Disconnect(d) => return Err(Reason::tag(&d.reason, lang)),
              cfg::Clientbound::FinishConfiguration(_) => {
@@ -50796,7 +51232,7 @@ index 46bec5f9..81e36fed 100644
                  // A Horizon server that never sent on horizon:payloads predates the
                  // negotiation: play on with nothing negotiated, as on a vanilla server.
                  // Only on the first configuration: a server that goes silent when it
-@@ -3143,6 +3262,14 @@ fn configure(
+@@ -3143,6 +3270,14 @@ fn configure(
                  crate::datapack_net::finish_transfer().map_err(Reason::plain)?;
                  data_maps.finish().map_err(Reason::plain)?;
                  registries.custom_components = content_verified;
@@ -50811,7 +51247,7 @@ index 46bec5f9..81e36fed 100644
                  // A failed write keeps its exception for the disconnect report.
                  let mut lost = None;
                  payloads
-@@ -5020,13 +5147,14 @@ mod tests {
+@@ -5020,13 +5155,14 @@ mod tests {
          ] {
              let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
              let port = listener.local_addr().unwrap().port();
@@ -50827,7 +51263,7 @@ index 46bec5f9..81e36fed 100644
              );
              let (mut server, packet) = accept_login(&listener, Duration::from_secs(5));
              assert_eq!((packet.host.as_str(), packet.port), ("localhost", port));
-@@ -6460,6 +6588,10 @@ mod tests {
+@@ -6460,6 +6596,10 @@ mod tests {
                  true
              });
              let address = format!("127.0.0.1:{port}");
@@ -50839,9 +51275,18 @@ index 46bec5f9..81e36fed 100644
                  Session::connect_lan
              } else {
 diff --git a/crates/horizon-client/src/net/early_login.rs b/crates/horizon-client/src/net/early_login.rs
-index 7ced16c3..16f02ca0 100644
+index 7ced16c3..7785de12 100644
 --- a/crates/horizon-client/src/net/early_login.rs
 +++ b/crates/horizon-client/src/net/early_login.rs
+@@ -138,7 +138,7 @@ impl EarlyLogin {
+             .name("horizon-early-login".into())
+             .spawn(move || {
+                 let _step = crate::spans::startup::quiet_step("net.early_login");
+-                let mut guess = None;
++                let guess = None;
+                 let result = login_once(
+                     None,
+                     &address,
 @@ -153,8 +153,8 @@ impl EarlyLogin {
                      &shared.reached,
                      &shared.cancelled,
@@ -51714,7 +52159,7 @@ index 001835fd..d424a9d9 100644
              if drawn == max_rows {
                  break 'lines;
 diff --git a/crates/horizon-client/src/world_geometry.rs b/crates/horizon-client/src/world_geometry.rs
-index 944cbed0..e330ee99 100644
+index 944cbed0..f49ad5c5 100644
 --- a/crates/horizon-client/src/world_geometry.rs
 +++ b/crates/horizon-client/src/world_geometry.rs
 @@ -4,7 +4,7 @@ use crate::gfx::world_primitives::{Batch, DEFAULT_CAPACITY as CAPACITY, STAGES};
@@ -51823,7 +52268,7 @@ index 944cbed0..e330ee99 100644
 +    pub fn batch_with<'a>(
 +        &'a self,
 +        pipelines: &'a crate::mod_pipelines::Pipelines,
-+        dynamic_textures: &'a [(String, [f32; 4])],
++        dynamic_textures: &'a [(String, u32)],
 +    ) -> Batch<'a> {
          let mut batch = self.batch();
          batch.pipelines.set = Some(pipelines);

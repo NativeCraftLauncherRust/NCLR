@@ -1,6 +1,6 @@
 # Horizon 26.4.1 移植进度
 
-本分支处于移植阶段。默认构建仍使用 2da1c007 和 26.3。暂时不要将未完成的引擎用于正式存档。
+本分支默认构建使用 10b09609 和 26.4.1。保留 Fabric 26.3 和 1.21.1 的协议选择。真机回归完成前，请使用存档副本。
 
 | 项目 | 原版 | 目标 |
 | --- | --- | --- |
@@ -21,13 +21,31 @@ python3 scripts/stage-horizon-26.4.1.py ../horizon-10b09609.tar.gz ../horizon-in
 git -C ../horizon-integration diff --name-only --diff-filter=U
 ```
 
-脚本按 prepare-horizon.sh 的顺序重放 100 个补丁。base 仅包含补丁输入，nclr 表示叠加完成的旧引擎，upstream 包含新版常规文件，integration 保留三方合并索引。此目录只供移植，未复制 port、资源或执行品牌替换。存在待处理冲突时脚本返回 2。
+脚本按 legacy-overlays.txt 的顺序重放 103 个旧补丁，再应用 resolved.patch。复现结果为 0 个未解决文件。手柄光标和性能面板分别迁移到 horizon-controllers 和 horizon-client-perf。三方合并目录只供移植，未复制 port、资源或执行品牌替换。
 
-首次合并有 200 个冲突文件。已将 28 个文件的处理结果记录在 patches/horizon-10b09609。重新执行得到 172 个未解决文件，包括上游删除的 pad_cursor.rs 与 perf_overlay.rs。保留这些文件，先查找相应的新模块再迁移功能。resolved.txt 中包含两个由上游 Apple 平台条件编译覆盖需求的文件，故与上游无差异。
+## 构建和验证
 
-## 验证与后续工作
+在空目录中准备引擎。准备脚本解压 vendor 中的 10b09609 分卷并应用 nclr-engine-10b09609.patch。
 
-- hzr-export 与 hzr-device 从客户端 version.json 读取并校验版本组合。已运行清单单测、模拟 JAR 导出和 hzr-device 的 cargo check。这只验证清单。旧资源转换表和准备器输出仍需适配。
-- 触控输入位掩码扩大至 16 位。使用简化键值和动作类型隔离运行 held.rs 的 4 个测试，全部通过。需在完整引擎中复测手柄、触摸、输入法和物理键盘。
-- 下一步处理客户端、渲染、网络协议、存档和模组接口。保留冻结的导入和导出编号、旧 ABI 投影、Fabric 旧实例和局域网登录策略。检查上游 wgpu 31 与 NCLR Metal 路径。
-- 完成冲突处理后，按上游基线重新导出引擎补丁，接入 port、winit、资源和 ABI 检查。更新启动器版本、缓存隔离和资源准备。校验旧存档副本、iOS 构建和真机，再考虑切换默认引擎。
+```sh
+export HORIZON_DIR="$PWD/../horizon-26.4.1"
+bash scripts/prepare-horizon.sh
+python3 scripts/check-ios-features.py
+python3 scripts/check-media-abi.py "$HORIZON_DIR"
+cd "$HORIZON_DIR"
+cargo test -p hzr-export --lib
+cargo build -p horizon-ios --target aarch64-apple-ios --release
+```
+
+### 本轮验证
+
+- 从空目录运行新的 prepare-horizon.sh，再对同一份已应用补丁的源码运行 cargo check -p horizon-ios，Windows GNU 宿主通过。
+- 同一份源码运行 cargo build -p horizon-ios，Windows GNU 调试静态库构建通过。宿主构建覆盖 Rust 类型、链接和补丁一致性，不能替代设备测试。
+- python3 scripts/check-ios-features.py 通过，保留 4 个 WASM std 候选。
+- python3 scripts/check-media-abi.py 通过，固定导入前缀为 2339 个导入与 1127 个回调。
+- cargo test -p hzr-export --lib 通过 2 个测试，检查 26.4.1 版本与 DataVersion 5141 的组合及元数据导出。
+- python3 scripts/check-abi-diff.py 尚未通过，报告 1148 项变化，其中 1048 项为新增，97 项未声明的破坏性变化涉及上游 26.4.1 的公开 trait、事件布局及 wire revision。当前保留 NCLR 的冻结编号、旧库表和 LegacyCodec，但未把该报告声称为全部旧模组均已兼容。
+
+### 仍需设备验证
+
+iOS 目标需要 Apple SDK。本机缺少 TargetConditionals.h，无法链接 macOS 交叉依赖。升级分支的推送触发了现有 Xcode 工作流，但运行未分配 runner 即被取消，未产生构建日志。发布前需在 Apple 环境验证 UIKit、Metal、触控、设备端资源准备、旧 ABI 1 模组、Fabric 26.3 和 1.21.1、存档副本、联机登录与动态纹理。

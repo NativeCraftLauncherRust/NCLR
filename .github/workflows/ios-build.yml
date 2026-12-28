@@ -2,7 +2,7 @@ name: nclr-build
 
 on:
   push:
-    branches: [main, upgrade/horizon-26.4.1]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

@@ -19,6 +19,7 @@ crates/horizon-client-render/src/gfx/device.rs
 crates/horizon-client-render/src/gfx/flat.rs
 crates/horizon-client-render/src/gfx/frame_gen.rs
 crates/horizon-client-render/src/gfx/frame_gen/interpolation.rs
+crates/horizon-client-render/src/gfx/mod_pipelines.rs
 crates/horizon-client-render/src/gfx/pack_hand.rs
 crates/horizon-client-render/src/gfx/pack_post.rs
 crates/horizon-client-render/src/gfx/pack_post/atlas_filter_tests.rs
