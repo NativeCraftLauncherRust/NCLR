@@ -1650,37 +1650,69 @@ impl Vm {
             return Ok(Value::Null);
         }
         if owner == "java/util/Random" {
-            let seed = match receiver.as_ref() {
+            const MULTIPLIER: u64 = 0x5DEECE66D;
+            const ADDEND: u64 = 0xB;
+            const MASK: u64 = (1u64 << 48) - 1;
+            let mut state = match receiver.as_ref() {
                 Some(Value::Object(object)) => match object.borrow().fields.get("random.seed") {
-                    Some(Value::Long(seed)) => *seed,
-                    Some(Value::Int(seed)) => *seed as i64,
+                    Some(Value::Long(seed)) => (*seed as u64) & MASK,
+                    Some(Value::Int(seed)) => (*seed as u64) & MASK,
                     _ => 0,
                 },
                 _ => 0,
             };
-            let next = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            if let Some(Value::Object(object)) = receiver.as_ref() {
-                object.borrow_mut().fields.insert("random.seed".to_string(), Value::Long(next));
-            }
-            let unit = ((next as u64) >> 11) as f64 / ((1u64 << 53) as f64);
-            return match (name, descriptor) {
-                ("nextDouble", "()D") => Ok(Value::Double(unit)),
-                ("nextFloat", "()F") => Ok(Value::Float(unit as f32)),
-                ("nextInt", "()I") => Ok(Value::Int((next as u64 >> 32) as i32)),
-                ("nextInt", "(I)I") => {
-                    let bound = args.first().and_then(Value::as_int).unwrap_or(1).max(1);
-                    Ok(Value::Int(((unit * bound as f64).floor() as i32) % bound))
+            let mut advance = |bits: u32| -> i32 {
+                state = state.wrapping_mul(MULTIPLIER).wrapping_add(ADDEND) & MASK;
+                (state >> (48 - bits)) as i32
+            };
+            let is_seed = name == "setSeed";
+            let result = match (name, descriptor) {
+                ("nextDouble", "()D") => {
+                    let high = advance(26) as i64;
+                    let low = advance(27) as i64;
+                    Ok(Value::Double(((high << 27) + low) as f64 / ((1u64 << 53) as f64)))
                 }
-                ("nextLong", "()J") => Ok(Value::Long(next)),
-                ("nextBoolean", "()Z") => Ok(Value::Bool((next & 1) != 0)),
-                ("setSeed", "(J)V") => {
-                    if let (Some(Value::Object(object)), Some(Value::Long(value))) = (receiver, args.first()) {
-                        object.borrow_mut().fields.insert("random.seed".to_string(), Value::Long(*value));
+                ("nextFloat", "()F") => Ok(Value::Float(advance(24) as f32 / ((1u32 << 24) as f32))),
+                ("nextInt", "()I") => Ok(Value::Int(advance(32))),
+                ("nextInt", "(I)I") => {
+                    let bound = args.first().and_then(Value::as_int).unwrap_or(1);
+                    if bound <= 0 {
+                        Err("Random.nextInt bound must be positive".to_string())
+                    } else if bound & (bound - 1) == 0 {
+                        Ok(Value::Int(((bound as i64).wrapping_mul(advance(31) as i64) >> 31) as i32))
+                    } else {
+                        loop {
+                            let bits = advance(31);
+                            let val = bits % bound;
+                            if bits - val + (bound - 1) >= 0 {
+                                break Ok(Value::Int(val));
+                            }
+                        }
                     }
+                }
+                ("nextLong", "()J") => {
+                    let high = advance(32) as i64;
+                    let low = advance(32) as i64;
+                    Ok(Value::Long((high << 32).wrapping_add(low)))
+                }
+                ("nextBoolean", "()Z") => Ok(Value::Bool(advance(1) != 0)),
+                ("setSeed", "(J)V") => {
+                    let seed = match args.first() {
+                        Some(Value::Long(value)) => *value,
+                        Some(Value::Int(value)) => *value as i64,
+                        _ => 0,
+                    };
+                    state = ((seed as u64) ^ MULTIPLIER) & MASK;
                     Ok(Value::Null)
                 }
                 _ => Err(format!("unmodelled Random method {name}{descriptor}")),
             };
+            if let Some(Value::Object(object)) = receiver.as_ref() {
+                if !is_seed || name == "setSeed" {
+                    object.borrow_mut().fields.insert("random.seed".to_string(), Value::Long(state as i64));
+                }
+            }
+            return result;
         }
         match (owner, name, descriptor) {
             ("java/lang/Object", "<init>", "()V") => Ok(Value::Null),
@@ -2596,7 +2628,8 @@ impl Vm {
                     Some(Value::Int(value)) => *value as i64,
                     _ => 0,
                 };
-                object.borrow_mut().fields.insert("random.seed".to_string(), Value::Long(seed));
+                let internal = ((seed as u64) ^ 0x5DEECE66D) & ((1u64 << 48) - 1);
+                object.borrow_mut().fields.insert("random.seed".to_string(), Value::Long(internal as i64));
             }
             return Ok(());
         }
@@ -2847,6 +2880,20 @@ impl Vm {
                 }
             }
             return Ok(Value::Array(Rc::new(RefCell::new(items))));
+        }
+        if owner == "ain" && name == "a" && descriptor == "(Laow;)Lain;" {
+            let block = args.first().cloned().unwrap_or(Value::Null);
+            let block_name = match &block {
+                Value::Object(target) => self.registered_blocks.iter()
+                    .find(|(_, _, candidate)| matches!(candidate, Value::Object(o) if Rc::ptr_eq(o, target)))
+                    .map(|(_, name, _)| name.clone()),
+                _ => None,
+            };
+            let found = block_name.and_then(|name| self.captured_items.iter()
+                .find(|(_, item_name, _)| item_name == &name)
+                .map(|(_, _, item)| item.clone()))
+                .unwrap_or(Value::Null);
+            return Ok(found);
         }
         if owner == "ain" && name == "a" && descriptor == "(Laow;Lain;)V" {
             let block = args.first().cloned().unwrap_or(Value::Null);
@@ -5478,6 +5525,131 @@ pub fn export_biome_spawns(jar: &Path) -> Result<Json, String> {
     }))
 }
 
+
+fn item_identity_for(vm: &Vm, item: &Value, valid_item_names: &std::collections::BTreeSet<String>) -> (Option<String>, Option<u16>) {
+    match item {
+        Value::Null => (None, None),
+        Value::Object(target) => {
+            for (id, name, candidate) in &vm.captured_items {
+                if let Value::Object(o) = candidate {
+                    if Rc::ptr_eq(o, target) && valid_item_names.contains(name) {
+                        return (Some(name.clone()), Some(*id));
+                    }
+                }
+            }
+            let fallback = vm
+                .captured_items
+                .iter()
+                .find(|(_, _, candidate)| matches!(candidate, Value::Object(o) if Rc::ptr_eq(o, target)))
+                .map(|(id, name, _)| (Some(name.clone()), Some(*id)));
+            fallback.unwrap_or((None, None))
+        }
+        _ => (None, None),
+    }
+}
+
+pub fn export_block_drops(jar: &Path) -> Result<Json, String> {
+    let registry = crate::registry::export_1_12_2(jar)?;
+    let valid_item_names: std::collections::BTreeSet<String> = registry.items.iter().map(|item| item.name.clone()).collect();
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    let mut blocks = vm.registered_blocks.clone();
+    blocks.sort_by_key(|(id, _, _)| *id);
+    let mut data = Vec::new();
+    let mut failures = Vec::new();
+    for (id, name, block) in blocks {
+        let class_name = match &block {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => continue,
+        };
+        let state = match Vm::default_state_of(&block) {
+            Ok(state) => state,
+            Err(error) => {
+                failures.push(format!("{name}: default state: {error}"));
+                continue;
+            }
+        };
+        let mut samples = Vec::new();
+        let mut failed = false;
+        for seed in 0..8i64 {
+            let random = || Value::Object(Rc::new(RefCell::new(Object {
+                class: "java/util/Random".to_string(),
+                fields: BTreeMap::from([(
+                    "random.seed".to_string(),
+                    Value::Long(((seed as u64) ^ 0x5DEECE66D) as i64),
+                )]),
+            })));
+            let item = match vm.call_method(&class_name, Some(block.clone()), "a", "(Lawt;Ljava/util/Random;I)Lain;", vec![state.clone(), random(), Value::Int(0)], 0) {
+                Ok(item) => item,
+                Err(error) => {
+                    failures.push(format!("{name}: getItemDropped(seed {seed}): {error}"));
+                    failed = true;
+                    break;
+                }
+            };
+            let (item_name, item_id) = item_identity_for(&vm, &item, &valid_item_names);
+            let quantity = match vm.call_method(&class_name, Some(block.clone()), "a", "(ILjava/util/Random;)I", vec![Value::Int(0), random()], 0) {
+                Ok(value) => value.as_int(),
+                Err(error) => {
+                    failures.push(format!("{name}: quantityDroppedWithBonus(seed {seed}): {error}"));
+                    failed = true;
+                    break;
+                }
+            };
+            let damage = match vm.call_method(&class_name, Some(block.clone()), "d", "(Lawt;)I", vec![state.clone()], 0) {
+                Ok(value) => value.as_int(),
+                Err(error) => {
+                    failures.push(format!("{name}: damageDropped(seed {seed}): {error}"));
+                    failed = true;
+                    break;
+                }
+            };
+            let sample = match &item_name {
+                Some(item) if item != "air" && quantity.unwrap_or(0) > 0 => json!({
+                    "item": item,
+                    "itemId": item_id,
+                    "metadata": damage,
+                    "quantity": quantity,
+                }),
+                _ => Json::Null,
+            };
+            samples.push(sample);
+        }
+        if failed {
+            continue;
+        }
+        let drops = match &samples[0] {
+            Json::Null => json!([]),
+            other => json!([other]),
+        };
+        let randomized = samples.iter().any(|sample| sample != &samples[0]);
+        let compact: Vec<Json> = samples.iter().map(|sample| match sample {
+            Json::Null => json!({"itemId": 0, "metadata": 0, "quantity": 0}),
+            other => other.clone(),
+        }).collect();
+        data.push(json!({
+            "id": id,
+            "name": name,
+            "class": class_name,
+            "randomized": randomized,
+            "drops": drops,
+            "samples": compact,
+        }));
+    }
+    Ok(json!({
+        "blocks": data.len(),
+        "drops": data.iter().filter(|row| !row["drops"].as_array().map(|a| a.is_empty()).unwrap_or(true)).count(),
+        "randomized": data.iter().filter(|row| row["randomized"] == json!(true)).count(),
+        "failureCount": failures.len(),
+        "failureData": failures,
+        "data": data,
+    }))
+}
+
 #[cfg(test)]
 mod biome_tests {
     use super::*;
@@ -5547,5 +5719,55 @@ mod biome_spawn_tests {
             assert_eq!(left, right, "spawn mismatch at row {index}");
         }
         assert_eq!(got.len(), want.len(), "spawn count mismatch");
+    }
+}
+
+#[cfg(test)]
+mod block_drop_tests {
+    use super::*;
+    #[test]
+    fn block_drops_export_254_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_block_drops(Path::new(&jar_path)).expect("block drops");
+        assert_eq!(data["blocks"], 254);
+        assert_eq!(data["failureCount"], 0);
+        assert!(data["randomized"].as_u64().unwrap() > 0);
+        let rows = data["data"].as_array().unwrap();
+        let stone = rows.iter().find(|row| row["name"] == "stone").unwrap();
+        assert_eq!(stone["drops"][0]["item"], "cobblestone");
+        let coal = rows.iter().find(|row| row["name"] == "coal_ore").unwrap();
+        assert_eq!(coal["drops"][0]["item"], "coal");
+        let diamond = rows.iter().find(|row| row["name"] == "diamond_ore").unwrap();
+        assert_eq!(diamond["drops"][0]["item"], "diamond");
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_BLOCK_DROPS") else { return; };
+        let oracle_text = std::fs::read_to_string(&oracle_path).expect("read drop oracle");
+        let oracle_by_id: BTreeMap<i64, &str> = oracle_text
+            .lines()
+            .filter_map(|line| {
+                let id = line.split('|').next()?.parse::<i64>().ok()?;
+                Some((id, line))
+            })
+            .collect();
+        assert_eq!(oracle_by_id.len(), 256);
+        for row in rows {
+            let row_id = row["id"].as_i64().unwrap();
+            let line = oracle_by_id.get(&row_id).unwrap_or_else(|| panic!("missing oracle row for block {row_id}"));
+            let parts: Vec<&str> = line.split('|').collect();
+            assert_eq!(parts.len(), 4, "bad oracle line {line}");
+            let id: i64 = parts[0].parse().unwrap();
+            let item_id: i64 = parts[1].parse().unwrap();
+            let damage: i64 = parts[2].parse().unwrap();
+            let quantity: i64 = parts[3].parse().unwrap();
+            assert_eq!(row["id"].as_i64(), Some(id));
+            let drops = row["drops"].as_array().unwrap();
+            if item_id == 0 || quantity <= 0 {
+                assert!(drops.is_empty(), "block {id} ({}) should not drop: {drops:?}", row["name"]);
+            } else {
+                assert_eq!(drops.len(), 1, "block {id} ({}) drops: {drops:?} (oracle item {item_id})", row["name"]);
+                assert_eq!(drops[0]["itemId"].as_i64(), Some(item_id), "block {id} item");
+                assert_eq!(drops[0]["metadata"].as_i64(), Some(damage), "block {id} metadata");
+                assert_eq!(drops[0]["quantity"].as_i64(), Some(quantity), "block {id} quantity");
+            }
+        }
     }
 }
