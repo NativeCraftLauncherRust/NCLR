@@ -1341,6 +1341,21 @@ impl Vm {
                         borrowed.fields.insert("index".to_string(), Value::Int(index as i32 + 1));
                         return Ok(Some(item.unwrap_or(Value::Null)));
                     }
+                    ("remove", "()V") => {
+                        let mut borrowed = object.borrow_mut();
+                        let index = borrowed.fields.get("index").and_then(Value::as_int).unwrap_or(0);
+                        if index > 0 {
+                            if let Some(Value::Array(items)) = borrowed.fields.get("items") {
+                                let mut items = items.borrow_mut();
+                                let at = (index as usize - 1).min(items.len().saturating_sub(1));
+                                if at < items.len() {
+                                    items.remove(at);
+                                }
+                            }
+                            borrowed.fields.insert("index".to_string(), Value::Int(index - 1));
+                        }
+                        return Ok(Some(Value::Null));
+                    }
                     _ => {}
                 }
             }
@@ -2370,6 +2385,7 @@ impl Vm {
                         (Value::Bool(a), Value::Bool(b)) => a == b,
                         (Value::Int(a), Value::Int(b)) => a == b,
                         (Value::Str(a), Value::Str(b)) => a == b,
+                        (Value::Class(a), Value::Class(b)) => a == b,
                         _ => false,
                     };
                     let taken = if op.code == 0xa5 { same } else { !same };
@@ -5385,6 +5401,83 @@ mod tests {
 
 }
 
+
+pub fn export_biome_spawns(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    vm.call_method("vi", None, "c", "()V", Vec::new(), 0)?;
+    vm.call_method("anh", None, "q", "()V", Vec::new(), 0)?;
+    let entity_by_class: BTreeMap<String, String> = vm
+        .captured_entities
+        .iter()
+        .map(|(_, name, class_name, _)| (class_name.clone(), name.clone()))
+        .collect();
+    let types = vm.enum_values("vr", "()[Lvr;")?;
+    let mut data = Vec::new();
+    let mut total_entries = 0usize;
+    for id in 0..256i32 {
+        let biome = match vm.call_method("anh", None, "a", "(I)Lanh;", vec![Value::Int(id)], 0)? {
+            Value::Null => continue,
+            value => value,
+        };
+        if !matches!(biome, Value::Object(_)) {
+            continue;
+        }
+        let name = vm
+            .call_method("anh", Some(biome.clone()), "l", "()Ljava/lang/String;", Vec::new(), 0)?
+            .as_string()
+            .ok_or_else(|| format!("biome {id} name is not string"))?;
+        let mut spawns = serde_json::Map::new();
+        for (type_name, type_value) in &types {
+            let list = vm.call_method("anh", Some(biome.clone()), "a", "(Lvr;)Ljava/util/List;", vec![type_value.clone()], 0)?;
+            let items: Vec<Value> = match list {
+                Value::Array(array) => array.borrow().clone(),
+                Value::Null => Vec::new(),
+                other => return Err(format!("biome {id} {type_name} spawn list is {other:?}")),
+            };
+            let mut rows = Vec::new();
+            for item in items {
+                let class_name = match Vm::field_of(&item, "b") {
+                    Value::Class(class) => class,
+                    Value::Str(class) => class,
+                    _ => String::new(),
+                };
+                if class_name.is_empty() {
+                    continue;
+                }
+                let weight = Vm::field_i32(&item, "a");
+                let min_count = Vm::field_i32(&item, "c");
+                let max_count = Vm::field_i32(&item, "d");
+                let entity = entity_by_class.get(&class_name).cloned();
+                rows.push(json!({
+                    "class": class_name,
+                    "entity": entity,
+                    "weight": weight,
+                    "minCount": min_count,
+                    "maxCount": max_count,
+                }));
+                total_entries += 1;
+            }
+            spawns.insert(type_name.clone(), Json::Array(rows));
+        }
+        data.push(json!({
+            "id": id,
+            "name": name,
+            "spawns": Json::Object(spawns),
+        }));
+    }
+    Ok(json!({
+        "biomes": data.len(),
+        "spawnTypes": types.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>(),
+        "entries": total_entries,
+        "data": data,
+    }))
+}
+
 #[cfg(test)]
 mod biome_tests {
     use super::*;
@@ -5412,5 +5505,47 @@ mod biome_tests {
             assert_eq!(row["waterColor"].as_i64(), Some(parts[6].parse().unwrap()));
             assert_eq!(row["tempCategory"].as_str(), Some(parts[7]));
         }
+    }
+}
+
+#[cfg(test)]
+mod biome_spawn_tests {
+    use super::*;
+    #[test]
+    fn biome_spawns_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_biome_spawns(Path::new(&jar_path)).expect("biome spawns");
+        assert_eq!(data["biomes"], 62);
+        assert_eq!(data["spawnTypes"], json!(["MONSTER", "CREATURE", "AMBIENT", "WATER_CREATURE"]));
+        let rows = data["data"].as_array().unwrap();
+        let plains = rows.iter().find(|row| row["id"] == 1).expect("plains");
+        let creatures = plains["spawns"]["CREATURE"].as_array().unwrap();
+        let pigs = creatures.iter().find(|row| row["entity"] == "pig").unwrap_or_else(|| panic!("plains creatures: {creatures:?}"));
+        assert_eq!(pigs["weight"], 10);
+        assert_eq!(pigs["minCount"], 4);
+        assert_eq!(pigs["maxCount"], 4);
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_BIOME_SPAWNS") else { return; };
+        let oracle_text = std::fs::read_to_string(&oracle_path).expect("read spawn oracle");
+        let mut got = Vec::new();
+        for row in rows {
+            let id = row["id"].as_i64().unwrap();
+            for type_name in ["MONSTER", "CREATURE", "AMBIENT", "WATER_CREATURE"] {
+                for spawn in row["spawns"][type_name].as_array().unwrap() {
+                    got.push(format!(
+                        "{}|{}|{}|{}|{}|{}",
+                        id, type_name,
+                        spawn["class"].as_str().unwrap_or(""),
+                        spawn["weight"].as_i64().unwrap_or(0),
+                        spawn["minCount"].as_i64().unwrap_or(0),
+                        spawn["maxCount"].as_i64().unwrap_or(0),
+                    ));
+                }
+            }
+        }
+        let want: Vec<String> = oracle_text.lines().map(str::to_string).collect();
+        for (index, (left, right)) in got.iter().zip(want.iter()).enumerate() {
+            assert_eq!(left, right, "spawn mismatch at row {index}");
+        }
+        assert_eq!(got.len(), want.len(), "spawn count mismatch");
     }
 }
