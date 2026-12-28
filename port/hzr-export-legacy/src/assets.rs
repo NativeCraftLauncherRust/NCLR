@@ -573,6 +573,418 @@ mod advancement_tests {
     }
 }
 
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+enum Nbt {
+    Byte(i8),
+    Short(i16),
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+    ByteArray(Vec<i8>),
+    Str(String),
+    List(Vec<Nbt>),
+    Compound(std::collections::BTreeMap<String, Nbt>),
+    IntArray(Vec<i32>),
+    LongArray(Vec<i64>),
+}
+
+struct NbtReader<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> NbtReader<'a> {
+    fn take(&mut self, count: usize) -> Result<&'a [u8], String> {
+        if self.pos.checked_add(count).map(|end| end > self.data.len()).unwrap_or(true) {
+            return Err(format!("NBT truncated at offset {} needing {count} bytes", self.pos));
+        }
+        let bytes = &self.data[self.pos..self.pos + count];
+        self.pos += count;
+        Ok(bytes)
+    }
+    fn u8(&mut self) -> Result<u8, String> { Ok(self.take(1)?[0]) }
+    fn i8(&mut self) -> Result<i8, String> { Ok(self.u8()? as i8) }
+    fn i16(&mut self) -> Result<i16, String> { Ok(i16::from_be_bytes(self.take(2)?.try_into().unwrap())) }
+    fn i32(&mut self) -> Result<i32, String> { Ok(i32::from_be_bytes(self.take(4)?.try_into().unwrap())) }
+    fn i64(&mut self) -> Result<i64, String> { Ok(i64::from_be_bytes(self.take(8)?.try_into().unwrap())) }
+    fn f32(&mut self) -> Result<f32, String> { Ok(f32::from_be_bytes(self.take(4)?.try_into().unwrap())) }
+    fn f64(&mut self) -> Result<f64, String> { Ok(f64::from_be_bytes(self.take(8)?.try_into().unwrap())) }
+    fn string(&mut self) -> Result<String, String> {
+        let len = self.i16()?;
+        if len < 0 {
+            return Err(format!("NBT negative string length {len}"));
+        }
+        let bytes = self.take(len as usize)?;
+        String::from_utf8(bytes.to_vec()).map_err(|error| format!("NBT non-UTF8 string: {error}"))
+    }
+    fn payload(&mut self, tag: u8, depth: usize) -> Result<Nbt, String> {
+        if depth > 64 {
+            return Err("NBT nesting too deep".into());
+        }
+        match tag {
+            1 => Ok(Nbt::Byte(self.i8()?)),
+            2 => Ok(Nbt::Short(self.i16()?)),
+            3 => Ok(Nbt::Int(self.i32()?)),
+            4 => Ok(Nbt::Long(self.i64()?)),
+            5 => Ok(Nbt::Float(self.f32()?)),
+            6 => Ok(Nbt::Double(self.f64()?)),
+            7 => {
+                let len = self.i32()?;
+                if len < 0 {
+                    return Err(format!("NBT negative byte array length {len}"));
+                }
+                Ok(Nbt::ByteArray((0..len).map(|_| self.i8()).collect::<Result<Vec<_>, _>>()?))
+            }
+            8 => Ok(Nbt::Str(self.string()?)),
+            9 => {
+                let item_tag = self.u8()?;
+                let len = self.i32()?;
+                if len < 0 {
+                    return Err(format!("NBT negative list length {len}"));
+                }
+                let mut items = Vec::with_capacity(len.min(4096) as usize);
+                for _ in 0..len {
+                    items.push(self.payload(item_tag, depth + 1)?);
+                }
+                Ok(Nbt::List(items))
+            }
+            10 => {
+                let mut fields = std::collections::BTreeMap::new();
+                loop {
+                    let field_tag = self.u8()?;
+                    if field_tag == 0 {
+                        break;
+                    }
+                    let name = self.string()?;
+                    let value = self.payload(field_tag, depth + 1)?;
+                    fields.insert(name, value);
+                }
+                Ok(Nbt::Compound(fields))
+            }
+            11 => {
+                let len = self.i32()?;
+                if len < 0 {
+                    return Err(format!("NBT negative int array length {len}"));
+                }
+                Ok(Nbt::IntArray((0..len).map(|_| self.i32()).collect::<Result<Vec<_>, _>>()?))
+            }
+            12 => {
+                let len = self.i32()?;
+                if len < 0 {
+                    return Err(format!("NBT negative long array length {len}"));
+                }
+                Ok(Nbt::LongArray((0..len).map(|_| self.i64()).collect::<Result<Vec<_>, _>>()?))
+            }
+            other => Err(format!("NBT unknown tag {other}")),
+        }
+    }
+}
+
+fn parse_nbt_root(data: &[u8]) -> Result<Nbt, String> {
+    let mut reader = NbtReader { data, pos: 0 };
+    let tag = reader.u8()?;
+    if tag != 10 {
+        return Err(format!("NBT root tag is {tag}, expected compound"));
+    }
+    let _name = reader.string()?;
+    reader.payload(tag, 0)
+}
+
+impl Nbt {
+    fn get(&self, name: &str) -> Option<&Nbt> {
+        match self {
+            Nbt::Compound(fields) => fields.get(name),
+            _ => None,
+        }
+    }
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            Nbt::Str(value) => Some(value),
+            _ => None,
+        }
+    }
+    fn as_i32(&self) -> Option<i32> {
+        match self {
+            Nbt::Int(value) => Some(*value),
+            Nbt::Short(value) => Some(*value as i32),
+            Nbt::Byte(value) => Some(*value as i32),
+            _ => None,
+        }
+    }
+    fn as_f64(&self) -> Option<f64> {
+        match self {
+            Nbt::Double(value) => Some(*value),
+            Nbt::Float(value) => Some(*value as f64),
+            _ => None,
+        }
+    }
+    fn as_list(&self) -> Option<&[Nbt]> {
+        match self {
+            Nbt::List(items) => Some(items),
+            _ => None,
+        }
+    }
+    fn as_compound(&self) -> Option<&std::collections::BTreeMap<String, Nbt>> {
+        match self {
+            Nbt::Compound(fields) => Some(fields),
+            _ => None,
+        }
+    }
+}
+
+fn nbt_int_list(value: &Nbt, len: usize, context: &str) -> Result<Vec<i32>, String> {
+    let items = value.as_list().ok_or_else(|| format!("{context}: expected list"))?;
+    if items.len() != len {
+        return Err(format!("{context}: expected {len} ints, got {}", items.len()));
+    }
+    items.iter().map(|item| item.as_i32().ok_or_else(|| format!("{context}: non-int list item"))).collect()
+}
+
+fn nbt_double_list(value: &Nbt, len: usize, context: &str) -> Result<Vec<f64>, String> {
+    let items = value.as_list().ok_or_else(|| format!("{context}: expected double list"))?;
+    if items.len() != len {
+        return Err(format!("{context}: expected {len} doubles, got {}", items.len()));
+    }
+    items.iter().map(|item| item.as_f64().ok_or_else(|| format!("{context}: non-double list item"))).collect()
+}
+
+/// Export every vanilla 1.12.2 structure template from the client jar by
+/// decoding its gzip-compressed NBT in Rust. Each row keeps the template size,
+/// palette, block array, block entities, entities and a block-state histogram
+/// so the native world generator can place structures without an NBT runtime.
+pub fn export_structure_templates(jar: &Path) -> Result<Json, String> {
+    use flate2::read::GzDecoder;
+    let file = File::open(jar).map_err(|error| format!("open {}: {error}", jar.display()))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|error| format!("read client.jar: {error}"))?;
+    let mut paths = Vec::new();
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index).map_err(|error| format!("client.jar entry {index}: {error}"))?;
+        let name = entry.name().map_err(|error| format!("client.jar entry {index} name: {error}"))?.to_string();
+        if let Some(rest) = name.strip_prefix("assets/minecraft/structures/") {
+            if rest.ends_with(".nbt") {
+                paths.push(rest.to_string());
+            }
+        }
+    }
+    paths.sort();
+    let mut rows = Vec::new();
+    let mut total_blocks = 0usize;
+    let mut total_non_air = 0usize;
+    let mut total_block_entities = 0usize;
+    let mut total_entities = 0usize;
+    let mut total_palette_entries = 0usize;
+    let mut folders = std::collections::BTreeMap::<String, usize>::new();
+    for path in paths {
+        let full = format!("assets/minecraft/structures/{path}");
+        let mut entry = archive.by_name(&full).map_err(|error| format!("read {full}: {error}"))?;
+        let mut compressed = Vec::with_capacity(entry.size() as usize);
+        entry.read_to_end(&mut compressed).map_err(|error| format!("read {full}: {error}"))?;
+        let compressed_len = compressed.len();
+        let mut decoder = GzDecoder::new(&compressed[..]);
+        let mut raw = Vec::new();
+        decoder.read_to_end(&mut raw).map_err(|error| format!("gunzip {full}: {error}"))?;
+        let root = parse_nbt_root(&raw).map_err(|error| format!("{full}: {error}"))?;
+        let size = nbt_int_list(root.get("size").ok_or_else(|| format!("{full}: missing size"))?, 3, &format!("{full} size"))?;
+        if size.iter().any(|value| *value <= 0) {
+            return Err(format!("{full}: non-positive size {size:?}"));
+        }
+        let palette_items = root.get("palette").and_then(Nbt::as_list).ok_or_else(|| format!("{full}: missing palette"))?;
+        let mut palette = Vec::new();
+        let mut palette_signatures = Vec::new();
+        for (index, item) in palette_items.iter().enumerate() {
+            let name = item.get("Name").and_then(Nbt::as_str).ok_or_else(|| format!("{full}: palette[{index}] missing Name"))?;
+            if !name.starts_with("minecraft:") {
+                return Err(format!("{full}: palette[{index}] invalid name {name:?}"));
+            }
+            let mut properties = std::collections::BTreeMap::new();
+            let mut signature = name.to_string();
+            if let Some(props) = item.get("Properties").and_then(Nbt::as_compound) {
+                let mut prop_sigs = Vec::new();
+                for (key, value) in props {
+                    let text = value.as_str().ok_or_else(|| format!("{full}: palette[{index}].{key} not string"))?;
+                    properties.insert(key.clone(), Json::String(text.to_string()));
+                    prop_sigs.push(format!("{key}={text}"));
+                }
+                if !prop_sigs.is_empty() {
+                    signature = format!("{name}({})", prop_sigs.join(";"));
+                }
+            }
+            palette_signatures.push(signature);
+            palette.push(json!({
+                "name": name,
+                "properties": Json::Object(properties.into_iter().collect()),
+            }));
+        }
+        let blocks_items = root.get("blocks").and_then(Nbt::as_list).ok_or_else(|| format!("{full}: missing blocks"))?;
+        let mut blocks = Vec::new();
+        let mut block_entities = Vec::new();
+        let mut histogram = std::collections::BTreeMap::<String, usize>::new();
+        let mut non_air = 0usize;
+        for (index, block) in blocks_items.iter().enumerate() {
+            let pos = nbt_int_list(block.get("pos").ok_or_else(|| format!("{full}: blocks[{index}] missing pos"))?, 3, &format!("{full} blocks[{index}] pos"))?;
+            let state = block.get("state").and_then(Nbt::as_i32).ok_or_else(|| format!("{full}: blocks[{index}] missing state"))?;
+            if state < 0 || state as usize >= palette.len() {
+                return Err(format!("{full}: blocks[{index}] state {state} out of palette range {}", palette.len()));
+            }
+            let palette_name = palette_items[state as usize].get("Name").and_then(Nbt::as_str).unwrap_or("?");
+            *histogram.entry(palette_name.to_string()).or_default() += 1;
+            if palette_name != "minecraft:air" {
+                non_air += 1;
+            }
+            blocks.push(json!([pos[0], pos[1], pos[2], state]));
+            if let Some(nbt) = block.get("nbt").and_then(Nbt::as_compound) {
+                let id = nbt.get("id").and_then(Nbt::as_str).unwrap_or("");
+                let meta = nbt.get("metadata").and_then(Nbt::as_str).unwrap_or("");
+                let name = nbt.get("name").and_then(Nbt::as_str).unwrap_or("");
+                block_entities.push(json!({
+                    "pos": [pos[0], pos[1], pos[2]],
+                    "id": id,
+                    "name": name,
+                    "metadata": meta,
+                }));
+            }
+        }
+        let entities_items = root.get("entities").and_then(Nbt::as_list).map(|items| items.to_vec()).unwrap_or_default();
+        let mut entities = Vec::new();
+        for (index, entity) in entities_items.iter().enumerate() {
+            let pos = nbt_double_list(entity.get("pos").ok_or_else(|| format!("{full}: entities[{index}] missing pos"))?, 3, &format!("{full} entities[{index}] pos"))?;
+            let block_pos = nbt_int_list(entity.get("blockPos").ok_or_else(|| format!("{full}: entities[{index}] missing blockPos"))?, 3, &format!("{full} entities[{index}] blockPos"))?;
+            let id = entity.get("nbt").and_then(|nbt| nbt.get("id")).and_then(Nbt::as_str).unwrap_or("");
+            entities.push(json!({
+                "pos": pos,
+                "blockPos": block_pos,
+                "id": id,
+            }));
+        }
+        let author = root.get("author").and_then(Nbt::as_str).unwrap_or("").to_string();
+        let version = root.get("version").and_then(Nbt::as_i32);
+        let folder = path.split('/').next().unwrap_or("").to_string();
+        *folders.entry(folder).or_default() += 1;
+        total_blocks += blocks.len();
+        total_non_air += non_air;
+        total_block_entities += block_entities.len();
+        total_entities += entities.len();
+        total_palette_entries += palette.len();
+        rows.push(json!({
+            "path": path,
+            "bytes": compressed_len,
+            "nbtBytes": raw.len(),
+            "size": size,
+            "author": author,
+            "version": version,
+            "paletteCount": palette.len(),
+            "palette": palette,
+            "blockCount": blocks.len(),
+            "nonAirBlocks": non_air,
+            "blockEntityCount": block_entities.len(),
+            "entityCount": entities.len(),
+            "stateHistogram": Json::Object(histogram.into_iter().map(|(key, value)| (key, json!(value))).collect()),
+            "blocks": blocks,
+            "blockEntities": block_entities,
+            "entities": entities,
+        }));
+    }
+    Ok(json!({
+        "structures": rows.len(),
+        "blocks": total_blocks,
+        "nonAirBlocks": total_non_air,
+        "blockEntities": total_block_entities,
+        "entities": total_entities,
+        "paletteEntries": total_palette_entries,
+        "folders": Json::Object(folders.into_iter().map(|(key, value)| (key, json!(value))).collect()),
+        "data": rows,
+    }))
+}
+
+#[cfg(test)]
+mod structure_template_tests {
+    use super::*;
+    #[test]
+    fn structure_templates_export_all_113_nbt_files_with_anchors() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_structure_templates(Path::new(&jar_path)).expect("structure templates");
+        assert_eq!(data["structures"], 113);
+        assert_eq!(data["data"].as_array().map(Vec::len), Some(113));
+        assert_eq!(data["blocks"], 91067);
+        assert_eq!(data["nonAirBlocks"], 23306);
+        assert_eq!(data["blockEntities"], 195);
+        assert_eq!(data["entities"], 2);
+        assert_eq!(data["paletteEntries"], 1079);
+        assert_eq!(data["folders"], json!({"endcity": 21, "fossils": 16, "igloo": 3, "mansion": 73}));
+        let rows = data["data"].as_array().unwrap();
+        let base = rows.iter().find(|row| row["path"] == "endcity/base_floor.nbt").expect("base floor");
+        assert_eq!(base["size"], json!([10, 4, 10]));
+        assert_eq!(base["paletteCount"], 7);
+        assert_eq!(base["blockCount"], 400);
+        assert_eq!(base["nonAirBlocks"], 150);
+        assert_eq!(base["blockEntityCount"], 2);
+        assert_eq!(base["entityCount"], 0);
+        assert_eq!(base["author"], "jeb_");
+        assert_eq!(base["version"], 1);
+        assert_eq!(base["palette"][0], json!({"name": "minecraft:air", "properties": {}}));
+        assert_eq!(base["stateHistogram"]["minecraft:air"], 250);
+        assert_eq!(base["blocks"][0], json!([0, 0, 0, 0]));
+        let ship = rows.iter().find(|row| row["path"] == "endcity/ship.nbt").expect("ship");
+        assert_eq!(ship["size"], json!([13, 24, 29]));
+        assert_eq!(ship["blockCount"], 9048);
+        assert_eq!(ship["nonAirBlocks"], 935);
+        assert_eq!(ship["blockEntityCount"], 10);
+        assert_eq!(ship["paletteCount"], 24);
+        let igloo = rows.iter().find(|row| row["path"] == "igloo/igloo_bottom.nbt").expect("igloo bottom");
+        assert_eq!(igloo["size"], json!([7, 6, 9]));
+        assert_eq!(igloo["blockCount"], 244);
+        assert_eq!(igloo["nonAirBlocks"], 180);
+        assert_eq!(igloo["blockEntityCount"], 5);
+        assert_eq!(igloo["entityCount"], 2);
+        assert_eq!(igloo["author"], "Searge_DP");
+        let mansion = rows.iter().find(|row| row["path"] == "mansion/1x1_a1.nbt").expect("mansion 1x1");
+        assert_eq!(mansion["size"], json!([7, 8, 7]));
+        assert_eq!(mansion["blockCount"], 392);
+        assert_eq!(mansion["nonAirBlocks"], 111);
+        assert_eq!(mansion["author"], "Player63");
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_STRUCTURE_TEMPLATES") else { return; };
+        let oracle_text = std::fs::read_to_string(&oracle_path).expect("read structure template oracle");
+        let mut got = Vec::new();
+        for row in rows {
+            let size = row["size"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap().to_string()).collect::<Vec<_>>().join(",");
+            let palette_sig = row["palette"].as_array().unwrap().iter().map(|item| {
+                let name = item["name"].as_str().unwrap();
+                let props = item["properties"].as_object().unwrap();
+                if props.is_empty() {
+                    name.to_string()
+                } else {
+                    let values = props.iter().map(|(key, value)| format!("{key}={}", value.as_str().unwrap())).collect::<Vec<_>>().join(";");
+                    format!("{name}({values})")
+                }
+            }).collect::<Vec<_>>().join(",");
+            let histogram = row["stateHistogram"].as_object().unwrap().iter().map(|(key, value)| format!("{key}:{}", value.as_u64().unwrap())).collect::<Vec<_>>().join(",");
+            got.push(format!(
+                "OK|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                row["path"].as_str().unwrap(),
+                size,
+                row["author"].as_str().unwrap(),
+                row["version"].as_i64().map(|v| v.to_string()).unwrap_or_default(),
+                palette_sig,
+                row["paletteCount"],
+                row["blockCount"],
+                row["nonAirBlocks"],
+                row["blockEntityCount"],
+                row["entityCount"],
+                row["bytes"],
+                histogram,
+            ));
+        }
+        let want: Vec<String> = oracle_text.lines().map(str::to_string).collect();
+        for (index, (left, right)) in got.iter().zip(want.iter()).enumerate() {
+            assert_eq!(left, right, "structure template mismatch at row {index}");
+        }
+        assert_eq!(got.len(), want.len(), "structure template row count mismatch");
+    }
+}
+
 #[cfg(test)]
 mod block_model_tests {
     use super::*;

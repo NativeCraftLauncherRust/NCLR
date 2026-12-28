@@ -232,6 +232,7 @@ dependencies = [
 name = "hzr-export-legacy"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "hzr-bytecode",
  "serde_json",
  "zip",
