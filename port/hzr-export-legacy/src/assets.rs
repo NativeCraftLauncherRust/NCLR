@@ -72,3 +72,29 @@ pub fn export_asset_catalog(jar: &Path) -> Result<Json, String> {
         "data": rows,
     }))
 }
+
+pub fn export_en_us_lang(jar: &Path) -> Result<Json, String> {
+    let file = File::open(jar).map_err(|error| format!("open {}: {error}", jar.display()))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|error| format!("read client.jar: {error}"))?;
+    let mut entry = archive.by_name("assets/minecraft/lang/en_us.lang")
+        .map_err(|error| format!("client.jar missing assets/minecraft/lang/en_us.lang: {error}"))?;
+    let mut text = String::new();
+    entry.read_to_string(&mut text).map_err(|error| format!("read en_us.lang: {error}"))?;
+    let mut data = serde_json::Map::new();
+    for line in text.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue; };
+        if key.is_empty() {
+            continue;
+        }
+        data.insert(key.to_string(), Json::String(value.to_string()));
+    }
+    Ok(json!({
+        "locale": "en_us",
+        "entries": data.len(),
+        "data": Json::Object(data),
+    }))
+}

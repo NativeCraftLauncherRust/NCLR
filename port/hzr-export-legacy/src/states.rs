@@ -4829,6 +4829,19 @@ mod tests {
     }
 
     #[test]
+    fn en_us_lang_exports_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let jar = Path::new(&jar_path);
+        let produced = crate::export_en_us_lang(jar).expect("en_us lang");
+        assert_eq!(produced["locale"], "en_us");
+        assert_eq!(produced["entries"], 3303);
+        let data = produced["data"].as_object().expect("lang map");
+        assert_eq!(data.get("item.diamond.name").and_then(|v| v.as_str()), Some("Diamond"));
+        assert_eq!(data.get("entity.Bat.name").and_then(|v| v.as_str()), Some("Bat"));
+        assert_eq!(data.get("language.name").and_then(|v| v.as_str()), Some("English"));
+    }
+
+    #[test]
     fn item_semantics_export_when_available() {
         let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
         let jar = Path::new(&jar_path);

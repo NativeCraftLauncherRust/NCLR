@@ -10,7 +10,7 @@ mod registry;
 mod states;
 
 pub use mapping::{LegacyMapping, MethodKey, MCP_STABLE_39_1_12_2};
-pub use assets::export_asset_catalog;
+pub use assets::{export_asset_catalog, export_en_us_lang};
 pub use recipes::export_recipes;
 pub use states::{export_block_behaviour, export_block_states, export_entity_registry, export_item_properties, export_item_semantics, export_smelting_recipes, export_tool_rules, export_property_schema, LegacyBlockProperties, LegacyProperty, LegacyPropertySchema, PropertyKind};
 pub use registry::{
