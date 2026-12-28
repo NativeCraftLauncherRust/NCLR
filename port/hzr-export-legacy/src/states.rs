@@ -6047,6 +6047,81 @@ mod chunk_generator_settings_tests {
 }
 
 #[cfg(test)]
+mod biome_decorator_tests {
+    use super::*;
+    #[test]
+    fn biome_decorators_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_biome_decorators(Path::new(&jar_path)).expect("biome decorators");
+        assert_eq!(data["biomes"], 62);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let rows = data["data"].as_array().expect("biome decorator rows");
+        assert_eq!(rows.len(), 62);
+        let row = |id: i64| rows.iter().find(|row| row["id"] == id).unwrap_or_else(|| panic!("missing biome {id}"));
+        let ocean = row(0);
+        assert_eq!(ocean["name"], "Ocean");
+        assert_eq!(ocean["decoratorClass"], "ank");
+        assert_eq!(ocean["waterlilyPerChunk"], 0);
+        assert_eq!(ocean["flowersPerChunk"], 2);
+        assert_eq!(ocean["grassPerChunk"], 1);
+        assert_eq!(ocean["sandPerChunk"], 3);
+        assert_eq!(ocean["clayPerChunk"], 1);
+        assert_eq!(ocean["generateLakes"], true);
+        let plains = row(1);
+        assert_eq!(plains["name"], "Plains");
+        assert_eq!(plains["flowersPerChunk"], 4);
+        assert_eq!(plains["grassPerChunk"], 10);
+        let mesa = row(37);
+        assert_eq!(mesa["decoratorClass"], "anw$a");
+        assert_eq!(mesa["treesPerChunk"], -999);
+        assert_eq!(mesa["deadBushPerChunk"], 20);
+        assert_eq!(mesa["reedsPerChunk"], 3);
+        assert_eq!(mesa["cactiPerChunk"], 5);
+        let mut ids: Vec<i64> = rows.iter().map(|row| row["id"].as_i64().unwrap()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 62, "biome decorator ids are unique");
+
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_BIOME_DECORATORS") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read biome decorator oracle");
+        let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines.len(), 62, "biome decorator oracle line count");
+        let labels = [
+            "waterlilyPerChunk", "treesPerChunk", "extraTreeChance", "flowersPerChunk",
+            "grassPerChunk", "deadBushPerChunk", "mushroomsPerChunk", "reedsPerChunk",
+            "cactiPerChunk", "gravelPerChunk", "sandPerChunk", "clayPerChunk",
+            "bigMushroomsPerChunk", "generateLakes",
+        ];
+        for line in lines {
+            let parts: Vec<&str> = line.split('|').collect();
+            assert_eq!(parts.len(), 18, "bad oracle line {line}");
+            assert_eq!(parts[0], "OK");
+            assert_eq!(parts[1], "DECORATOR");
+            let id: i64 = parts[2].parse().unwrap();
+            let got = row(id);
+            assert_eq!(got["decoratorClass"].as_str(), Some(parts[3]), "biome {id} decorator class");
+            for (index, label) in labels.iter().enumerate() {
+                let want = parts[4 + index];
+                let value = &got[*label];
+                match value {
+                    Json::Bool(flag) => assert_eq!(*flag, want.parse::<bool>().unwrap(), "biome {id} {label}"),
+                    Json::Number(_) => {
+                        if let Some(got_int) = value.as_i64() {
+                            assert_eq!(got_int, want.parse::<i64>().unwrap(), "biome {id} {label}");
+                        } else {
+                            let want_value: f64 = want.parse().unwrap();
+                            let got_value = value.as_f64().unwrap();
+                            assert!((got_value - want_value).abs() < 1e-4, "biome {id} {label}: got {got_value}, want {want_value}");
+                        }
+                    }
+                    other => panic!("biome {id} {label}: unexpected JSON {other:?}"),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -8425,6 +8500,127 @@ pub fn export_entity_dimensions(jar: &Path) -> Result<Json, String> {
 /// These 79 scalars describe terrain noise, feature toggles and the exact ore
 /// vein size/count/height ranges for every overworld ore. Without them a
 /// native generator cannot reproduce 1.12.2 terrain or ore distribution.
+/// Export the configured per-biome `BiomeDecorator` counts (the field `s` on
+/// each registered `Biome`, not the fresh default returned by `createBiomeDecorator`).
+///
+/// These counts decide how many trees, flowers, cacti, reeds, lakes and other
+/// features each biome attempts to place per chunk.
+pub fn export_biome_decorators(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    vm.call_method("anh", None, "q", "()V", Vec::new(), 0)?;
+
+    let fields: [(&str, &str, &str); 14] = [
+        ("waterlilyPerChunk", "y", "int"),
+        ("treesPerChunk", "z", "int"),
+        ("extraTreeChance", "A", "float"),
+        ("flowersPerChunk", "B", "int"),
+        ("grassPerChunk", "C", "int"),
+        ("deadBushPerChunk", "D", "int"),
+        ("mushroomsPerChunk", "E", "int"),
+        ("reedsPerChunk", "F", "int"),
+        ("cactiPerChunk", "G", "int"),
+        ("gravelPerChunk", "H", "int"),
+        ("sandPerChunk", "I", "int"),
+        ("clayPerChunk", "J", "int"),
+        ("bigMushroomsPerChunk", "K", "int"),
+        ("generateLakes", "L", "bool"),
+    ];
+
+    let mut data = Vec::new();
+    let mut failures = Vec::new();
+    for id in 0..256i32 {
+        let biome = match vm.call_method("anh", None, "a", "(I)Lanh;", vec![Value::Int(id)], 0) {
+            Ok(Value::Null) => continue,
+            Ok(value) => value,
+            Err(error) => return Err(format!("Biome.getBiome({id}): {error}")),
+        };
+        if !matches!(biome, Value::Object(_)) {
+            continue;
+        }
+        let class_name = match &biome {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => continue,
+        };
+        let name = vm
+            .call_method(&class_name, Some(biome.clone()), "l", "()Ljava/lang/String;", Vec::new(), 0)?
+            .as_string()
+            .ok_or_else(|| format!("biome {id} name is not string"))?;
+        let decorator = Vm::field_of(&biome, "s");
+        let decorator_class = match &decorator {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => {
+                failures.push(format!("{name} ({id}): biome field s is not a decorator object"));
+                continue;
+            }
+        };
+        let mut row = Map::new();
+        let mut row_failed = false;
+        for (label, field, kind) in fields {
+            let raw = Vm::field_of(&decorator, field);
+            // The VM omits Java default-valued fields (0 / 0.0 / false) from
+            // the object field map, so an absent scalar reads as its Java
+            // default. Every field was validated against the JVM oracle.
+            let value = match kind {
+                "int" => match &raw {
+                    Value::Null => Some(Json::Number(serde_json::Number::from(0))),
+                    _ => raw.as_int().map(|number| Json::Number(serde_json::Number::from(number))),
+                },
+                "float" => match &raw {
+                    Value::Null => serde_json::Number::from_f64(0.0).map(Json::Number),
+                    Value::Float(number) => serde_json::Number::from_f64(*number as f64).map(Json::Number),
+                    Value::Double(number) => serde_json::Number::from_f64(*number).map(Json::Number),
+                    Value::Int(number) => serde_json::Number::from_f64(*number as f64).map(Json::Number),
+                    _ => None,
+                },
+                "bool" => match &raw {
+                    Value::Null => Some(Json::Bool(false)),
+                    _ => raw.as_bool().map(Json::Bool),
+                },
+                _ => None,
+            };
+            match value {
+                Some(value) => {
+                    row.insert(label.to_string(), value);
+                }
+                None => {
+                    failures.push(format!("{name} ({id}).{label}: decorator field {field} missing or wrong type ({raw:?})"));
+                    row_failed = true;
+                }
+            }
+        }
+        if row_failed {
+            continue;
+        }
+        row.insert("id".to_string(), json!(id));
+        row.insert("name".to_string(), json!(name));
+        row.insert("class".to_string(), json!(class_name));
+        row.insert("decoratorClass".to_string(), json!(decorator_class));
+        // Keep key order stable: id/name/class first, then decorator values.
+        let mut ordered = Map::new();
+        for key in ["id", "name", "class", "decoratorClass"] {
+            if let Some(value) = row.remove(key) {
+                ordered.insert(key.to_string(), value);
+            }
+        }
+        for (key, value) in row {
+            ordered.insert(key, value);
+        }
+        data.push(Json::Object(ordered));
+    }
+
+    Ok(json!({
+        "biomes": data.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "data": data,
+    }))
+}
+
 pub fn export_chunk_generator_settings(jar: &Path) -> Result<Json, String> {
     let mut classes = Classes::open(jar)?;
     let specs = parse_property_specs(&mut classes)?;

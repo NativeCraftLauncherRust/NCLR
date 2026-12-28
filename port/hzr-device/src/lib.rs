@@ -74,6 +74,7 @@ pub struct LegacyAssembled {
     pub spawn_eggs: usize,
     pub biomes: usize,
     pub biome_generation: usize,
+    pub biome_decorators: usize,
     pub chunk_generator_settings: usize,
     pub biome_spawn_entries: usize,
     pub block_drops: usize,
@@ -267,6 +268,14 @@ fn assemble_legacy_1_12_2_inner(
     let biome_generation_bytes = serde_json::to_vec_pretty(&biome_generation)
         .map_err(|error| format!("serialize biome-generation.json: {error}"))?;
     write(&out.join("biome-generation.json"), &biome_generation_bytes)?;
+    let biome_decorators = hzr_export_legacy::export_biome_decorators(client_jar)?;
+    let biome_decorator_count = biome_decorators
+        .get("biomes")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("biome-decorators.json biomes missing")? as usize;
+    let biome_decorators_bytes = serde_json::to_vec_pretty(&biome_decorators)
+        .map_err(|error| format!("serialize biome-decorators.json: {error}"))?;
+    write(&out.join("biome-decorators.json"), &biome_decorators_bytes)?;
     let chunk_generator_settings = hzr_export_legacy::export_chunk_generator_settings(client_jar)?;
     let chunk_generator_field_count = chunk_generator_settings
         .get("fieldCount")
@@ -530,6 +539,14 @@ fn assemble_legacy_1_12_2_inner(
             }),
         );
         object.insert(
+            "biome_decorators".into(),
+            serde_json::json!({
+                "file": "biome-decorators.json",
+                "biomes": biome_decorator_count,
+                "failures": biome_decorators["failureCount"],
+            }),
+        );
+        object.insert(
             "chunk_generator_settings".into(),
             serde_json::json!({
                 "file": "chunk-generator-settings.json",
@@ -696,7 +713,7 @@ fn assemble_legacy_1_12_2_inner(
         object.insert(
             "note".into(),
             serde_json::Value::String(
-                "M2 slice 30: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists), the 62-biome spawn list table (798 entries across MONSTER, CREATURE, AMBIENT and WATER_CREATURE with entity class, entity name, weight and min/max group counts), and per-block default-state drop probes (254 blocks, 8 fixed seeds each, marking randomized drops and keeping the deterministic seed-0 drop plus oracle-verified item/metadata/quantity), the 12 vanilla creative inventory tabs (1726 stacks in exact Java display order with item ids, metadata, counts and variant NBT for potions, spawn eggs and enchanted books), the 30 vanilla enchantments (numeric id, registry name, type, rarity, min/max level, per-level min/max enchantability arrays, curse flag and applicable equipment slots), the 37 vanilla potion types (numeric id, registry name, instant flag and effect entries with effect name, duration, amplifier, ambient and particle flags), the 27 vanilla mob effects (numeric id, registry name, localized name, liquid color, bad-effect/beneficial/instant flags, status icon index, effectiveness and attribute modifier entries with base, level-1 and level-2 amounts), the 41 living-entity spawn placements (entity id, name, class and ON_GROUND/IN_WATER placement from the client registry), the 50 living-entity default attribute tables (attribute definitions with default/min/max values plus per-entity base/value entries constructed from the client entity classes with a fixed RNG seed), the 3 dimension types with provider flags and cloud/fog constants plus the 7 world types (generator versions and creation/versioned/amplified flags), the vanilla blockstate/model graph (407 normalized blockstate files with 2062 variant entries and 242 multipart rules, plus 1595 models with resolved parent inheritance, merged/resolved texture variables, elements, ambient occlusion, display transforms and item overrides), the vanilla brewing table (49 potion mixes, 2 container conversions and 3 potion-container ingredients), and the vanilla furnace fuel table (411 item registrations probed across metadata 0-15 with 1040 positive burn-time rows), the 12 SoundType instances (volume, pitch and break/step/place/hit/fall sound event names) and the sound type selected by each of the 254 blocks, the default width, height, eye height, step height and fire immunity of all 83 entity classes, the 62 biomes' surface and filler block states with biome and decorator classes plus snow/rain/humidity flags, the 79 default overworld ChunkGeneratorSettings scalars (terrain noise scales, feature toggles, sea level, biome/river sizes and ore vein size/count/height ranges), all oracle-verified against the player's official client.jar; entity behaviour, chunk population and runtime are not exported yet".into(),
+                "M2 slice 31: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists), the 62-biome spawn list table (798 entries across MONSTER, CREATURE, AMBIENT and WATER_CREATURE with entity class, entity name, weight and min/max group counts), and per-block default-state drop probes (254 blocks, 8 fixed seeds each, marking randomized drops and keeping the deterministic seed-0 drop plus oracle-verified item/metadata/quantity), the 12 vanilla creative inventory tabs (1726 stacks in exact Java display order with item ids, metadata, counts and variant NBT for potions, spawn eggs and enchanted books), the 30 vanilla enchantments (numeric id, registry name, type, rarity, min/max level, per-level min/max enchantability arrays, curse flag and applicable equipment slots), the 37 vanilla potion types (numeric id, registry name, instant flag and effect entries with effect name, duration, amplifier, ambient and particle flags), the 27 vanilla mob effects (numeric id, registry name, localized name, liquid color, bad-effect/beneficial/instant flags, status icon index, effectiveness and attribute modifier entries with base, level-1 and level-2 amounts), the 41 living-entity spawn placements (entity id, name, class and ON_GROUND/IN_WATER placement from the client registry), the 50 living-entity default attribute tables (attribute definitions with default/min/max values plus per-entity base/value entries constructed from the client entity classes with a fixed RNG seed), the 3 dimension types with provider flags and cloud/fog constants plus the 7 world types (generator versions and creation/versioned/amplified flags), the vanilla blockstate/model graph (407 normalized blockstate files with 2062 variant entries and 242 multipart rules, plus 1595 models with resolved parent inheritance, merged/resolved texture variables, elements, ambient occlusion, display transforms and item overrides), the vanilla brewing table (49 potion mixes, 2 container conversions and 3 potion-container ingredients), and the vanilla furnace fuel table (411 item registrations probed across metadata 0-15 with 1040 positive burn-time rows), the 12 SoundType instances (volume, pitch and break/step/place/hit/fall sound event names) and the sound type selected by each of the 254 blocks, the default width, height, eye height, step height and fire immunity of all 83 entity classes, the 62 biomes' surface and filler block states with biome and decorator classes plus snow/rain/humidity flags, the 79 default overworld ChunkGeneratorSettings scalars (terrain noise scales, feature toggles, sea level, biome/river sizes and ore vein size/count/height ranges), the configured per-biome BiomeDecorator counts for all 62 biomes (trees, extra tree chance, flowers, grass, dead bushes, mushrooms, reeds, cacti, gravel, sand, clay, waterlilies, big mushrooms and lakes), all oracle-verified against the player's official client.jar; entity behaviour, chunk population and runtime are not exported yet".into(),
             ),
         );
     }
@@ -719,6 +736,7 @@ fn assemble_legacy_1_12_2_inner(
         spawn_eggs: spawn_egg_count,
         biomes: biome_count,
         biome_generation: biome_generation_count,
+        biome_decorators: biome_decorator_count,
         chunk_generator_settings: chunk_generator_field_count,
         biome_spawn_entries: biome_spawn_count,
         block_drops: block_drop_blocks,
@@ -770,6 +788,7 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         "entity-registry.json",
         "biomes.json",
         "biome-generation.json",
+        "biome-decorators.json",
         "chunk-generator-settings.json",
         "biome-spawns.json",
         "block-drops.json",
@@ -1329,6 +1348,50 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         return Err(format!(
             "1.12.2 biome generation table is incomplete: biomes={generation_biomes:?}, failures={generation_failures:?}, rows={:?}, spots={generation_spots_ok}, shape={generation_shape_ok}",
             generation_rows.map(|rows| rows.len())
+        ));
+    }
+    let biome_decorators_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("biome-decorators.json"))?)
+            .map_err(|e| format!("biome-decorators.json: {e}"))?;
+    let decorator_biomes = biome_decorators_json.get("biomes").and_then(serde_json::Value::as_u64);
+    let decorator_failures = biome_decorators_json.get("failureCount").and_then(serde_json::Value::as_u64);
+    let decorator_rows = biome_decorators_json.get("data").and_then(serde_json::Value::as_array);
+    let decorator_row = |name: &str| {
+        decorator_rows.and_then(|rows| rows.iter().find(|row| row.get("name").and_then(serde_json::Value::as_str) == Some(name)))
+    };
+    let decorator_int = |name: &str, key: &str| {
+        decorator_row(name).and_then(|row| row.get(key)).and_then(serde_json::Value::as_i64)
+    };
+    let decorator_shape_ok = decorator_rows.map(|rows| rows.iter().all(|row| {
+        row.get("id").and_then(serde_json::Value::as_i64).is_some()
+            && row.get("name").and_then(serde_json::Value::as_str).is_some()
+            && row.get("class").and_then(serde_json::Value::as_str).is_some()
+            && row.get("decoratorClass").and_then(serde_json::Value::as_str).is_some()
+            && row.get("extraTreeChance").and_then(serde_json::Value::as_f64).is_some()
+            && row.get("generateLakes").and_then(serde_json::Value::as_bool).is_some()
+            && [
+                "waterlilyPerChunk", "treesPerChunk", "flowersPerChunk", "grassPerChunk",
+                "deadBushPerChunk", "mushroomsPerChunk", "reedsPerChunk", "cactiPerChunk",
+                "gravelPerChunk", "sandPerChunk", "clayPerChunk", "bigMushroomsPerChunk",
+            ].iter().all(|key| row.get(*key).and_then(serde_json::Value::as_i64).is_some())
+    })).unwrap_or(false);
+    let decorator_spots_ok = decorator_row("Ocean").and_then(|row| row.get("decoratorClass")).and_then(serde_json::Value::as_str) == Some("ank")
+        && decorator_int("Ocean", "flowersPerChunk") == Some(2)
+        && decorator_int("Plains", "grassPerChunk") == Some(10)
+        && decorator_int("Plains", "flowersPerChunk") == Some(4)
+        && decorator_row("Mesa").and_then(|row| row.get("decoratorClass")).and_then(serde_json::Value::as_str) == Some("anw$a")
+        && decorator_int("Mesa", "treesPerChunk") == Some(-999)
+        && decorator_int("Mesa", "deadBushPerChunk") == Some(20)
+        && decorator_int("Mesa", "cactiPerChunk") == Some(5);
+    if decorator_biomes != Some(62)
+        || decorator_failures != Some(0)
+        || decorator_rows.map(|rows| rows.len()) != Some(62)
+        || !decorator_shape_ok
+        || !decorator_spots_ok
+    {
+        return Err(format!(
+            "1.12.2 biome decorator table is incomplete: biomes={decorator_biomes:?}, failures={decorator_failures:?}, rows={:?}, shape={decorator_shape_ok}, spots={decorator_spots_ok}",
+            decorator_rows.map(|rows| rows.len())
         ));
     }
     let chunk_generator_json: serde_json::Value =
@@ -2750,6 +2813,7 @@ mod legacy_export_tests {
         assert_eq!(done.spawn_eggs, 43);
         assert_eq!(done.biomes, 62);
         assert_eq!(done.biome_generation, 62);
+        assert_eq!(done.biome_decorators, 62);
         assert_eq!(done.chunk_generator_settings, 79);
         assert_eq!(done.biome_spawn_entries, 798);
         assert_eq!(done.block_drops, 254);
@@ -2787,6 +2851,7 @@ mod legacy_export_tests {
         assert!(out.join("entity-registry.json").is_file());
         assert!(out.join("biomes.json").is_file());
         assert!(out.join("biome-generation.json").is_file());
+        assert!(out.join("biome-decorators.json").is_file());
         assert!(out.join("chunk-generator-settings.json").is_file());
         assert!(out.join("biome-spawns.json").is_file());
         assert!(out.join("block-drops.json").is_file());
