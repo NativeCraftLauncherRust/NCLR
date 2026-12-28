@@ -633,6 +633,29 @@ struct PropRef {
     field: String,
 }
 
+fn attach_registry_key(value: &Value, key: &Value, id: Option<i32>) {
+    if let Value::Object(object) = value {
+        let mut borrowed = object.borrow_mut();
+        let name = match key {
+            Value::Object(k) => k.borrow().fields.get("field").and_then(|value| match value { Value::Str(text) => Some(text.as_str()), _ => None }).map(str::to_string)
+                .or_else(|| {
+                    let kb = k.borrow();
+                    let d = match kb.fields.get("nf.a").or_else(|| kb.fields.get("a")) { Some(Value::Str(s)) => s.clone(), _ => "minecraft".into() };
+                    let p = match kb.fields.get("nf.b").or_else(|| kb.fields.get("b")) { Some(Value::Str(s)) => s.clone(), _ => String::new() };
+                    Some(format!("{d}:{p}"))
+                }),
+            Value::Str(s) => Some(s.clone()),
+            _ => None,
+        };
+        if let Some(name) = name {
+            borrowed.fields.insert("__registry_key".to_string(), Value::Str(name));
+        }
+        if let Some(id) = id {
+            borrowed.fields.insert("__registry_id".to_string(), Value::Int(id));
+        }
+    }
+}
+
 fn map_lookup_key(value: Option<&Value>) -> String {
     match value {
         Some(Value::Str(text)) => text.clone(),
@@ -918,7 +941,7 @@ impl Vm {
         if owner == "vb" && descriptor == "Luz;" {
             return Ok(self.placeholder("luz", &format!("mob_effect_{name}")));
         }
-        if matches!(owner, "aty" | "ahp" | "bda") {
+        if matches!(owner, "aty" | "bda") {
             return Ok(self.placeholder(owner, name));
         }
         if PROPERTY_DESCRIPTORS.contains(&descriptor) {
@@ -1121,6 +1144,18 @@ impl Vm {
             return self.call_state(state, name, descriptor, args).map(Some);
         }
         if let Value::Object(object) = target {
+            if object.borrow().class == "nf" && name == "<init>" && descriptor == "(Ljava/lang/String;)V" {
+                let raw = args.first().cloned().and_then(|value| value.as_string()).unwrap_or_default();
+                let (domain, path) = match raw.split_once(':') {
+                    Some((domain, path)) => (if domain.is_empty() { "minecraft" } else { domain }, path),
+                    None => ("minecraft", raw.as_str()),
+                };
+                let mut borrowed = object.borrow_mut();
+                borrowed.fields.insert("nf.a".to_string(), Value::Str(domain.to_string()));
+                borrowed.fields.insert("nf.b".to_string(), Value::Str(path.to_string()));
+                borrowed.fields.insert("field".to_string(), Value::Str(format!("{domain}:{path}")));
+                return Ok(Some(Value::Null));
+            }
             if object.borrow().class == "akp" && matches!(descriptor, "(Laow;Laip;F)V" | "(Lain;Laip;F)V" | "(Laip;Laip;F)V") {
                 self.capture_smelting(descriptor, &args)?;
                 return Ok(Some(Value::Null));
@@ -1205,6 +1240,14 @@ impl Vm {
                 }
                 ("size", "()I") => {
                     return Ok(Some(Value::Int(map.borrow().len() as i32)));
+                }
+                ("values", "()Ljava/util/Collection;") => {
+                    let values: Vec<Value> = map.borrow().values().cloned().collect();
+                    return Ok(Some(Value::Array(Rc::new(RefCell::new(values)))));
+                }
+                ("keySet", "()Ljava/util/Set;") => {
+                    let values: Vec<Value> = map.borrow().keys().map(|key| Value::Str(key.clone())).collect();
+                    return Ok(Some(Value::Array(Rc::new(RefCell::new(values)))));
                 }
                 _ => {}
             }
@@ -1298,6 +1341,15 @@ impl Vm {
         }
         if let Value::Object(object) = target {
             let class = object.borrow().class.clone();
+            if class == "nf" && name == "toString" && descriptor == "()Ljava/lang/String;" {
+                let borrowed = object.borrow();
+                if let Some(Value::Str(field)) = borrowed.fields.get("field") {
+                    return Ok(Some(Value::Str(field.clone())));
+                }
+                let domain = match borrowed.fields.get("nf.a").or_else(|| borrowed.fields.get("a")) { Some(Value::Str(s)) => s.clone(), _ => "minecraft".into() };
+                let path = match borrowed.fields.get("nf.b").or_else(|| borrowed.fields.get("b")) { Some(Value::Str(s)) => s.clone(), _ => String::new() };
+                return Ok(Some(Value::Str(format!("{domain}:{path}"))));
+            }
             if class == "com/google/gson/GsonBuilder" {
                 return Ok(Some(target.clone()));
             }
@@ -1306,6 +1358,107 @@ impl Vm {
                     "toJson" => Ok(Some(Value::Str("{}".to_string()))),
                     _ => Ok(Some(Value::Null)),
                 };
+            }
+            if matches!(class.as_str(), "fh" | "ey") {
+                let (keys, values, ids) = {
+                    let mut borrowed = object.borrow_mut();
+                    let keys = match borrowed.fields.get("keys") {
+                        Some(Value::Array(array)) => array.clone(),
+                        _ => { let a = Rc::new(RefCell::new(Vec::new())); borrowed.fields.insert("keys".into(), Value::Array(a.clone())); a }
+                    };
+                    let values = match borrowed.fields.get("values") {
+                        Some(Value::Array(array)) => array.clone(),
+                        _ => { let a = Rc::new(RefCell::new(Vec::new())); borrowed.fields.insert("values".into(), Value::Array(a.clone())); a }
+                    };
+                    let ids = match borrowed.fields.get("ids") {
+                        Some(Value::Array(array)) => array.clone(),
+                        _ => { let a = Rc::new(RefCell::new(Vec::new())); borrowed.fields.insert("ids".into(), Value::Array(a.clone())); a }
+                    };
+                    (keys, values, ids)
+                };
+                let find_value = |key: &Value| -> Option<Value> {
+                    let wanted = map_lookup_key(Some(key));
+                    let keys_ref = keys.borrow();
+                    let values_ref = values.borrow();
+                    for (index, stored) in keys_ref.iter().enumerate() {
+                        if map_lookup_key(Some(stored)) == wanted {
+                            return values_ref.get(index).cloned();
+                        }
+                    }
+                    None
+                };
+                match (name, descriptor) {
+                    ("a", "()V") => return Ok(Some(Value::Null)),
+                    ("a", "(ILjava/lang/Object;Ljava/lang/Object;)V") => {
+                        let id = args.first().and_then(Value::as_int).unwrap_or(0);
+                        let key = args.get(1).cloned().unwrap_or(Value::Null);
+                        let value = args.get(2).cloned().unwrap_or(Value::Null);
+                        attach_registry_key(&value, &key, Some(id));
+                        ids.borrow_mut().push(Value::Int(id));
+                        keys.borrow_mut().push(key);
+                        values.borrow_mut().push(value);
+                        return Ok(Some(Value::Null));
+                    }
+                    ("a", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;") => {
+                        let key = args.first().cloned().unwrap_or(Value::Null);
+                        let value = args.get(1).cloned().unwrap_or(Value::Null);
+                        let previous = find_value(&key).unwrap_or(Value::Null);
+                        let new_id = keys.borrow().len() as i32; attach_registry_key(&value, &key, Some(new_id)); ids.borrow_mut().push(Value::Int(new_id));
+                        keys.borrow_mut().push(key);
+                        values.borrow_mut().push(value);
+                        return Ok(Some(previous));
+                    }
+                    ("a", "(I)Ljava/lang/Object;") => {
+                        let wanted = args.first().and_then(Value::as_int).unwrap_or(-1);
+                        let ids_ref = ids.borrow();
+                        let values_ref = values.borrow();
+                        for (index, id) in ids_ref.iter().enumerate() {
+                            if id.as_int() == Some(wanted) {
+                                return Ok(Some(values_ref.get(index).cloned().unwrap_or(Value::Null)));
+                            }
+                        }
+                        return Ok(Some(Value::Null));
+                    }
+                    ("a", "(Ljava/lang/Object;)I") => {
+                        let key = args.first().cloned().unwrap_or(Value::Null);
+                        let wanted = map_lookup_key(Some(&key));
+                        let keys_ref = keys.borrow();
+                        let ids_ref = ids.borrow();
+                        for (index, stored) in keys_ref.iter().enumerate() {
+                            if map_lookup_key(Some(stored)) == wanted {
+                                return Ok(Some(ids_ref.get(index).cloned().unwrap_or(Value::Int(index as i32))));
+                            }
+                        }
+                        return Ok(Some(Value::Int(-1)));
+                    }
+                    ("b", "(Ljava/lang/Object;)Ljava/lang/Object;") | ("c", "(Ljava/lang/Object;)Ljava/lang/Object;") => {
+                        let key = args.first().cloned().unwrap_or(Value::Null);
+                        return Ok(Some(find_value(&key).unwrap_or(Value::Null)));
+                    }
+                    ("d", "(Ljava/lang/Object;)Z") => {
+                        let key = args.first().cloned().unwrap_or(Value::Null);
+                        return Ok(Some(Value::Bool(find_value(&key).is_some())));
+                    }
+                    ("b", "()Ljava/util/Map;") => {
+                        let mut map = BTreeMap::new();
+                        for (key, value) in keys.borrow().iter().zip(values.borrow().iter()) {
+                            map.insert(map_lookup_key(Some(key)), value.clone());
+                        }
+                        return Ok(Some(Value::Map(Rc::new(RefCell::new(map)))));
+                    }
+                    ("iterator", "()Ljava/util/Iterator;") => {
+                        let items: Vec<Value> = values.borrow().clone();
+                        let iterator = Value::Object(Rc::new(RefCell::new(Object {
+                            class: "fake/Iterator".to_string(),
+                            fields: BTreeMap::from([
+                                ("items".to_string(), Value::Array(Rc::new(RefCell::new(items)))),
+                                ("index".to_string(), Value::Int(0)),
+                            ]),
+                        })));
+                        return Ok(Some(iterator));
+                    }
+                    _ => return Err(format!("fh registry method not modelled: {name}{descriptor}")),
+                }
             }
             if matches!(class.as_str(), "java/util/IdentityHashMap" | "java/util/HashMap" | "java/util/LinkedHashMap" | "java/util/TreeMap") {
                 let map = {
@@ -2678,7 +2831,21 @@ impl Vm {
         if owner == "aip" {
             if let Value::Object(object) = &receiver {
                 let mut borrowed = object.borrow_mut();
-                let first = args.first().cloned().unwrap_or(Value::Null);
+                let raw_first = args.first().cloned().unwrap_or(Value::Null);
+                let first = if descriptor.starts_with("(Laow;") {
+                    let block_name = match &raw_first {
+                        Value::Object(target) => self.registered_blocks.iter()
+                            .find(|(_, _, candidate)| matches!(candidate, Value::Object(o) if Rc::ptr_eq(o, target)))
+                            .map(|(_, name, _)| name.clone()),
+                        _ => None,
+                    };
+                    block_name.and_then(|name| self.captured_items.iter()
+                        .find(|(_, item_name, _)| item_name == &name)
+                        .map(|(_, _, item)| item.clone()))
+                        .unwrap_or(Value::Null)
+                } else {
+                    raw_first
+                };
                 let (count, meta) = match descriptor {
                     "(Lain;I)V" | "(Laow;I)V" => (args.get(1).and_then(Value::as_int).unwrap_or(1), 0),
                     "(Lain;II)V" | "(Laow;II)V" => (
@@ -2781,6 +2948,56 @@ impl Vm {
         args: Vec<Value>,
         depth: usize,
     ) -> Result<Value, String> {
+        if owner == "java/util/Objects" && name == "requireNonNull"
+            && matches!(descriptor, "(Ljava/lang/Object;)Ljava/lang/Object;" | "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;")
+        {
+            return Ok(args.first().cloned().unwrap_or(Value::Null));
+        }
+        if owner == "aki" && name == "a" && descriptor == "(Laip;Lakg;)Laip;" {
+            let stack = args.first().cloned().unwrap_or(Value::Null);
+            let potion = args.get(1).cloned().unwrap_or(Value::Null);
+            if let Value::Object(object) = &stack {
+                let name = match &potion {
+                    Value::Object(p) => p.borrow().fields.get("__registry_key").and_then(|value| match value { Value::Str(text) => Some(text.as_str()), _ => None }).map(str::to_string),
+                    _ => None,
+                };
+                object.borrow_mut().fields.insert("aip.potion".to_string(), Value::Str(name.unwrap_or_else(|| "minecraft:empty".into())));
+            }
+            return Ok(stack);
+        }
+        if owner == "ahy" && name == "a" && descriptor == "(Laln;)Laip;" {
+            let data = args.first().cloned().unwrap_or(Value::Null);
+            let (enchantment, level) = match &data {
+                Value::Object(object) => {
+                    let borrowed = object.borrow();
+                    let ench = borrowed.fields.get("aln.b").or_else(|| borrowed.fields.get("b")).cloned().unwrap_or(Value::Null);
+                    let lvl = borrowed.fields.get("aln.c").or_else(|| borrowed.fields.get("c")).and_then(Value::as_int).unwrap_or(1);
+                    (ench, lvl)
+                }
+                _ => (Value::Null, 1),
+            };
+            let (enchantment_name, enchantment_id) = match &enchantment {
+                Value::Object(e) => {
+                    let borrowed = e.borrow();
+                    (borrowed.fields.get("__registry_key").and_then(|value| match value { Value::Str(text) => Some(text.clone()), _ => None }).unwrap_or_default(),
+                     borrowed.fields.get("__registry_id").and_then(Value::as_int).unwrap_or(0))
+                }
+                _ => (String::new(), 0),
+            };
+            let item = self.captured_items.iter().find(|(_, name, _)| name == "enchanted_book").map(|(_, _, item)| item.clone()).unwrap_or(Value::Null);
+            let stack = Value::Object(Rc::new(RefCell::new(Object {
+                class: "aip".to_string(),
+                fields: BTreeMap::from([
+                    ("aip.first".to_string(), item),
+                    ("aip.count".to_string(), Value::Int(1)),
+                    ("aip.meta".to_string(), Value::Int(0)),
+                    ("aip.enchantment".to_string(), Value::Str(enchantment_name)),
+                    ("aip.enchantment_id".to_string(), Value::Int(enchantment_id)),
+                    ("aip.level".to_string(), Value::Int(level)),
+                ]),
+            })));
+            return Ok(stack);
+        }
         if owner == "akp"
             && name == "a"
             && matches!(descriptor, "(Laow;Laip;F)V" | "(Lain;Laip;F)V" | "(Laip;Laip;F)V")
@@ -2820,7 +3037,51 @@ impl Vm {
             let entity_name = args.first().cloned().and_then(|value| value.as_string()).unwrap_or_default();
             let primary = args.get(1).and_then(Value::as_int).unwrap_or(-1);
             let secondary = args.get(2).and_then(Value::as_int).unwrap_or(-1);
-            self.captured_spawn_eggs.push((entity_name, primary, secondary));
+            self.captured_spawn_eggs.push((entity_name.clone(), primary, secondary));
+            let resource_id = if entity_name.contains(':') { entity_name.to_lowercase() } else { format!("minecraft:{}", entity_name.to_lowercase()) };
+            let key = Value::Object(Rc::new(RefCell::new(Object {
+                class: "nf".to_string(),
+                fields: BTreeMap::from([
+                    ("nf.a".to_string(), Value::Str("minecraft".into())),
+                    ("nf.b".to_string(), Value::Str(resource_id.split_once(':').map(|(_, p)| p).unwrap_or(&resource_id).to_string())),
+                    ("field".to_string(), Value::Str(resource_id.clone())),
+                ]),
+            })));
+            let egg = Value::Object(Rc::new(RefCell::new(Object {
+                class: "vi$a".to_string(),
+                fields: BTreeMap::from([
+                    ("vi$a.a".to_string(), key.clone()),
+                    ("vi$a.b".to_string(), Value::Int(primary)),
+                    ("vi$a.c".to_string(), Value::Int(secondary)),
+                ]),
+            })));
+            let map = match self.statics.get(&("vi".to_string(), "c".to_string())) {
+                Some(Value::Map(map)) => map.clone(),
+                _ => {
+                    let map = Rc::new(RefCell::new(BTreeMap::new()));
+                    self.statics.insert(("vi".to_string(), "c".to_string()), Value::Map(map.clone()));
+                    map
+                }
+            };
+            let seq = self.captured_spawn_eggs.len();
+            map.borrow_mut().insert(format!("{seq:08}:{}", map_lookup_key(Some(&key))), egg);
+            return Ok(Value::Null);
+        }
+        if owner == "ajv" && name == "a" && descriptor == "(Laip;Lnf;)V" {
+            let stack = args.first().cloned().unwrap_or(Value::Null);
+            let location = args.get(1).cloned().unwrap_or(Value::Null);
+            let name = match &location {
+                Value::Object(nf) => nf.borrow().fields.get("field").and_then(|value| match value { Value::Str(text) => Some(text.as_str()), _ => None }).map(str::to_string).or_else(|| {
+                    let b = nf.borrow();
+                    let d = match b.fields.get("nf.a").or_else(|| b.fields.get("a")) { Some(Value::Str(s)) => s.clone(), _ => "minecraft".into() };
+                    let p = match b.fields.get("nf.b").or_else(|| b.fields.get("b")) { Some(Value::Str(s)) => s.clone(), _ => String::new() };
+                    Some(format!("{d}:{p}"))
+                }),
+                _ => None,
+            };
+            if let Value::Object(object) = &stack {
+                object.borrow_mut().fields.insert("aip.entity".to_string(), Value::Str(name.unwrap_or_default()));
+            }
             return Ok(Value::Null);
         }
         if owner == "air" && name == "a" && descriptor == "(Ljava/lang/String;)Lain;" {
@@ -3063,6 +3324,48 @@ impl Vm {
         }
         if owner == "java/lang/System" && name == "identityHashCode" {
             return Ok(Value::Int(1));
+        }
+        if owner == "com/google/common/base/Predicates" && name == "notNull" && descriptor == "()Lcom/google/common/base/Predicate;" {
+            return Ok(Value::Object(Rc::new(RefCell::new(Object {
+                class: "fake/Predicate".to_string(),
+                fields: BTreeMap::from([("predicate".to_string(), Value::Str("notNull".to_string()))]),
+            }))));
+        }
+        if owner == "com/google/common/collect/Iterators" && name == "filter" && descriptor.starts_with("(Ljava/util/Iterator;Lcom/google/common/base/Predicate;)") {
+            if let Some(Value::Object(iterator)) = args.first() {
+                let borrowed = iterator.borrow();
+                if borrowed.class == "fake/Iterator" {
+                    let index = borrowed.fields.get("index").and_then(Value::as_int).unwrap_or(0).max(0) as usize;
+                    let mut items = match borrowed.fields.get("items") {
+                        Some(Value::Array(array)) => array.borrow().clone(),
+                        _ => Vec::new(),
+                    };
+                    if index <= items.len() { items = items[index..].to_vec(); }
+                    items.retain(|item| !matches!(item, Value::Null));
+                    return Ok(Value::Object(Rc::new(RefCell::new(Object {
+                        class: "fake/Iterator".to_string(),
+                        fields: BTreeMap::from([
+                            ("items".to_string(), Value::Array(Rc::new(RefCell::new(items)))),
+                            ("index".to_string(), Value::Int(0)),
+                        ]),
+                    }))));
+                }
+            }
+            return Ok(args.first().cloned().unwrap_or(Value::Null));
+        }
+        if owner == "com/google/common/collect/Iterators" && name == "forArray" && descriptor == "([Ljava/lang/Object;)Lcom/google/common/collect/UnmodifiableIterator;" {
+            let items = match args.first() {
+                Some(Value::Array(array)) => array.borrow().clone(),
+                Some(other) => vec![other.clone()],
+                None => Vec::new(),
+            };
+            return Ok(Value::Object(Rc::new(RefCell::new(Object {
+                class: "fake/Iterator".to_string(),
+                fields: BTreeMap::from([
+                    ("items".to_string(), Value::Array(Rc::new(RefCell::new(items)))),
+                    ("index".to_string(), Value::Int(0)),
+                ]),
+            }))));
         }
         if owner == "java/util/Arrays" && name == "asList" && descriptor == "([Ljava/lang/Object;)Ljava/util/List;" {
             let items = match args.first() {
@@ -3778,9 +4081,33 @@ impl Vm {
                 if let Some(Value::Str(name)) = borrowed.fields.get("field") {
                     return Ok(Some(Self::creative_tab_label(name)));
                 }
-                for key in ["ahp.b", "b", "ahp.a", "a"] {
+                for key in ["ahp.p", "p", "ahp.b", "b"] {
                     if let Some(Value::Str(name)) = borrowed.fields.get(key) {
-                        return Ok(Some(Self::creative_tab_label(name)));
+                        let label = match name.as_str() {
+                            "itemGroup.buildingBlocks" => "buildingBlocks",
+                            "itemGroup.decorations" => "decorations",
+                            "itemGroup.redstone" => "redstone",
+                            "itemGroup.transportation" => "transportation",
+                            "itemGroup.hotbar" => "hotbar",
+                            "itemGroup.search" => "search",
+                            "itemGroup.misc" => "misc",
+                            "itemGroup.food" => "food",
+                            "itemGroup.tools" => "tools",
+                            "itemGroup.combat" => "combat",
+                            "itemGroup.brewing" => "brewing",
+                            "itemGroup.inventory" => "inventory",
+                            other => Self::creative_tab_label(other).leak(),
+                        };
+                        return Ok(Some(label.to_string()));
+                    }
+                }
+                for key in ["ahp.a", "a"] {
+                    if let Some(Value::Int(index)) = borrowed.fields.get(key) {
+                        let field = match index {
+                            0 => "b", 1 => "c", 2 => "d", 3 => "e", 4 => "m", 5 => "g",
+                            6 => "f", 7 => "h", 8 => "i", 9 => "j", 10 => "k", 11 => "n", _ => "b",
+                        };
+                        return Ok(Some(Self::creative_tab_label(field)));
                     }
                 }
                 Ok(Some(format!("<{}>", borrowed.class)))
@@ -5650,6 +5977,110 @@ pub fn export_block_drops(jar: &Path) -> Result<Json, String> {
     }))
 }
 
+
+pub fn export_creative_tabs(jar: &Path) -> Result<Json, String> {
+    let registry = crate::registry::export_1_12_2(jar)?;
+    let valid_item_names: std::collections::BTreeSet<String> = registry.items.iter().map(|item| item.name.clone()).collect();
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    vm.ensure_initialized("vi")?;
+    vm.call_method("vi", None, "c", "()V", Vec::new(), 0)?;
+    vm.call_static("akg", "b", "()V", Vec::new(), 0)?;
+    vm.ensure_initialized("akj")?;
+    vm.call_static("alk", "g", "()V", Vec::new(), 0)?;
+    let tabs_value = vm.get_static("ahp", "a", "[Lahp;")?;
+    let tab_items = match tabs_value {
+        Value::Array(items) => items.borrow().clone(),
+        other => return Err(format!("CreativeTabs array is {other:?}")),
+    };
+    let item_id_by_name: BTreeMap<String, u16> = registry.items.iter().map(|item| (item.name.clone(), item.id)).collect();
+    let mut unique_items: BTreeMap<usize, (u16, String, Value)> = BTreeMap::new();
+    for (_, name, candidate) in &vm.captured_items {
+        if let (Some(id), Value::Object(object)) = (item_id_by_name.get(name), candidate) {
+            unique_items.entry(Rc::as_ptr(object) as usize).or_insert_with(|| (*id, name.clone(), candidate.clone()));
+        }
+    }
+    let mut ordered_items: Vec<(u16, String, Value)> = unique_items.into_values().collect();
+    ordered_items.sort_by_key(|(id, _, _)| *id);
+    let mut data = Vec::new();
+    let mut failures = Vec::new();
+    for (index, tab) in tab_items.into_iter().enumerate() {
+        if matches!(tab, Value::Null) {
+            continue;
+        }
+        let label = match vm.call_method("ahp", Some(tab.clone()), "c", "()Ljava/lang/String;", Vec::new(), 0) {
+            Ok(value) => value.as_string().unwrap_or_default(),
+            Err(error) => {
+                failures.push(format!("tab {index} label: {error}"));
+                continue;
+            }
+        };
+        let tab_name = vm.call_method("ahp", Some(tab.clone()), "f", "()Ljava/lang/String;", Vec::new(), 0)
+            .ok().and_then(|value| value.as_string()).unwrap_or_default();
+        let container = Value::Array(Rc::new(RefCell::new(Vec::new())));
+        if label != "itemGroup.hotbar" {
+            for (_, item_name, item_value) in &ordered_items {
+                let item_class = match item_value {
+                    Value::Object(object) => object.borrow().class.clone(),
+                    _ => "ain".to_string(),
+                };
+                if let Err(error) = vm.call_method(&item_class, Some(item_value.clone()), "a", "(Lahp;Lfi;)V", vec![tab.clone(), container.clone()], 0) {
+                    failures.push(format!("tab {index} {label} item {item_name}: {error}"));
+                }
+            }
+        }
+        let stack_values = match &container {
+            Value::Array(array) => array.borrow().clone(),
+            _ => Vec::new(),
+        };
+        let mut items = Vec::new();
+        for stack in stack_values {
+            let first = Vm::field_of(&stack, "first");
+            let (item_name, item_id) = item_identity_for(&vm, &first, &valid_item_names);
+            let metadata = Vm::field_i32(&stack, "meta");
+            let count = Vm::field_i32(&stack, "count").max(1);
+            if let Some(name) = item_name {
+                let mut nbt: Option<String> = None;
+                if let Some(potion) = Vm::field_of(&stack, "potion").as_string() {
+                    nbt = Some(format!("{{Potion:\"{potion}\"}}"));
+                } else if let Some(entity) = Vm::field_of(&stack, "entity").as_string() {
+                    nbt = Some(format!("{{EntityTag:{{id:\"{entity}\"}}}}"));
+                } else if let Some(enchantment) = Vm::field_of(&stack, "enchantment").as_string() {
+                    let level = Vm::field_i32(&stack, "level").max(1);
+                    let enchantment_id = Vm::field_i32(&stack, "enchantment_id");
+                    let _ = enchantment;
+                    nbt = Some(format!("{{StoredEnchantments:[{{lvl:{level}s,id:{enchantment_id}s}}]}}"));
+                }
+                items.push(json!({
+                    "item": name,
+                    "itemId": item_id,
+                    "metadata": metadata,
+                    "count": count,
+                    "nbt": nbt,
+                }));
+            }
+        }
+        data.push(json!({
+            "index": index,
+            "label": label,
+            "name": tab_name,
+            "special": if label == "itemGroup.hotbar" { json!("hotbar_throws_in_vanilla") } else { Json::Null },
+            "items": items,
+        }));
+    }
+    Ok(json!({
+        "tabs": data.len(),
+        "items": data.iter().map(|tab| tab["items"].as_array().map(Vec::len).unwrap_or(0)).sum::<usize>(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "data": data,
+    }))
+}
+
 #[cfg(test)]
 mod biome_tests {
     use super::*;
@@ -5767,6 +6198,87 @@ mod block_drop_tests {
                 assert_eq!(drops[0]["itemId"].as_i64(), Some(item_id), "block {id} item");
                 assert_eq!(drops[0]["metadata"].as_i64(), Some(damage), "block {id} metadata");
                 assert_eq!(drops[0]["quantity"].as_i64(), Some(quantity), "block {id} quantity");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod creative_tab_tests {
+    use super::*;
+
+    #[test]
+    fn creative_tabs_export_12_tabs_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_creative_tabs(Path::new(&jar_path)).expect("creative tabs");
+        assert_eq!(data["tabs"], 12);
+        assert_eq!(data["items"], 1726);
+        assert_eq!(data["failureCount"], 0, "creative tab failures: {}", data["failures"]);
+        let rows = data["data"].as_array().expect("creative tab rows");
+        let expected_counts = [197usize, 179, 39, 18, 0, 890, 128, 34, 35, 87, 119, 0];
+        assert_eq!(rows.len(), expected_counts.len());
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row["index"].as_u64(), Some(index as u64));
+            assert_eq!(row["items"].as_array().expect("tab items").len(), expected_counts[index], "tab {index} count");
+        }
+        assert_eq!(rows[0]["label"], "itemGroup.buildingBlocks");
+        assert_eq!(rows[0]["items"][0]["item"], "stone");
+        assert_eq!(rows[0]["items"][0]["metadata"], 0);
+        assert_eq!(rows[4]["special"], "hotbar_throws_in_vanilla");
+        assert_eq!(rows[10]["label"], "itemGroup.brewing");
+        assert_eq!(rows[10]["items"][0]["item"], "ghast_tear");
+        assert_eq!(rows[10]["items"][1]["item"], "potion");
+        assert_eq!(rows[10]["items"][1]["nbt"], "{Potion:\"minecraft:water\"}");
+        let search = rows[5]["items"].as_array().expect("search items");
+        assert!(search.iter().any(|item| item["item"] == "spawn_egg" && item["nbt"] == "{EntityTag:{id:\"minecraft:pig\"}}"));
+        assert!(search.iter().any(|item| item["item"] == "enchanted_book" && item["nbt"].as_str().map(|tag| tag.starts_with("{StoredEnchantments:")).unwrap_or(false)));
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_CREATIVE_TABS") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read creative tab oracle");
+        let mut oracle: Vec<(String, usize, Vec<(i64, i64, i64, Option<String>)>)> = Vec::new();
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("TAB ") {
+                let mut parts = rest.split_whitespace();
+                let index: usize = parts.next().expect("tab index").parse().expect("tab index");
+                let label = parts.next().expect("tab label").to_string();
+                let count: usize = parts.next().expect("tab count").parse().expect("tab count");
+                assert_eq!(index, oracle.len(), "oracle tab index");
+                oracle.push((label, count, Vec::new()));
+            } else if let Some(rest) = line.strip_prefix("ERR ") {
+                let mut parts = rest.split_whitespace();
+                let index: usize = parts.next().expect("err index").parse().expect("err index");
+                let label = parts.next().expect("err label").to_string();
+                assert_eq!(index, oracle.len(), "oracle err index");
+                oracle.push((label, 0, Vec::new()));
+            } else if let Some(rest) = line.strip_prefix("I ") {
+                let (left, tag) = match rest.split_once('\t') {
+                    Some((left, tag)) => (left, tag.trim()),
+                    None => (rest, ""),
+                };
+                let parts: Vec<&str> = left.split_whitespace().collect();
+                assert!(parts.len() >= 4, "bad oracle item line {line}");
+                let index: usize = parts[0].parse().expect("item tab");
+                assert_eq!(index + 1, oracle.len(), "oracle item tab order");
+                let nbt = if tag.is_empty() { None } else { Some(tag.to_string()) };
+                oracle[index].2.push((
+                    parts[1].parse().expect("item id"),
+                    parts[2].parse().expect("item meta"),
+                    parts[3].parse().expect("item count"),
+                    nbt,
+                ));
+            }
+        }
+        assert_eq!(oracle.len(), rows.len(), "oracle tab count");
+        for (index, (row, (label, count, expected))) in rows.iter().zip(oracle.iter()).enumerate() {
+            assert_eq!(row["index"].as_u64(), Some(index as u64));
+            assert_eq!(row["label"].as_str(), Some(label.as_str()), "tab {index} label");
+            let items = row["items"].as_array().expect("tab items");
+            assert_eq!(items.len(), *count, "tab {index} count");
+            assert_eq!(items.len(), expected.len(), "tab {index} oracle items");
+            for (slot, (got, (id, meta, item_count, nbt))) in items.iter().zip(expected.iter()).enumerate() {
+                assert_eq!(got["itemId"].as_i64(), Some(*id), "tab {index} slot {slot} itemId");
+                assert_eq!(got["metadata"].as_i64(), Some(*meta), "tab {index} slot {slot} metadata");
+                assert_eq!(got["count"].as_i64(), Some(*item_count), "tab {index} slot {slot} count");
+                assert_eq!(got["nbt"].as_str().map(str::to_string), *nbt, "tab {index} slot {slot} nbt");
             }
         }
     }

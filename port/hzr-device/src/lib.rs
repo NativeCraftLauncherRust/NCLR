@@ -72,6 +72,8 @@ pub struct LegacyAssembled {
     pub biome_spawn_entries: usize,
     pub block_drops: usize,
     pub block_drops_randomized: usize,
+    pub creative_tabs: usize,
+    pub creative_tab_items: usize,
     pub crafting_recipes: usize,
     pub smelting_recipes: usize,
     pub asset_entries: usize,
@@ -266,6 +268,18 @@ fn assemble_legacy_1_12_2_inner(
     let block_drop_bytes = serde_json::to_vec_pretty(&block_drops)
         .map_err(|error| format!("serialize block-drops.json: {error}"))?;
     write(&out.join("block-drops.json"), &block_drop_bytes)?;
+    let creative_tabs = hzr_export_legacy::export_creative_tabs(client_jar)?;
+    let creative_tab_count = creative_tabs
+        .get("tabs")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("creative-tabs.json tabs missing")? as usize;
+    let creative_tab_item_count = creative_tabs
+        .get("items")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("creative-tabs.json items missing")? as usize;
+    let creative_tab_bytes = serde_json::to_vec_pretty(&creative_tabs)
+        .map_err(|error| format!("serialize creative-tabs.json: {error}"))?;
+    write(&out.join("creative-tabs.json"), &creative_tab_bytes)?;
     let loot_tables = hzr_export_legacy::export_loot_tables(client_jar)?;
     let loot_count = loot_tables
         .get("tables")
@@ -375,6 +389,15 @@ fn assemble_legacy_1_12_2_inner(
             }),
         );
         object.insert(
+            "creative_tabs".into(),
+            serde_json::json!({
+                "file": "creative-tabs.json",
+                "tabs": creative_tab_count,
+                "items": creative_tab_item_count,
+                "failures": creative_tabs["failureCount"],
+            }),
+        );
+        object.insert(
             "biome_spawns".into(),
             serde_json::json!({
                 "file": "biome-spawns.json",
@@ -395,7 +418,7 @@ fn assemble_legacy_1_12_2_inner(
         object.insert(
             "note".into(),
             serde_json::Value::String(
-                "M2 slice 16: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists), the 62-biome spawn list table (798 entries across MONSTER, CREATURE, AMBIENT and WATER_CREATURE with entity class, entity name, weight and min/max group counts), and per-block default-state drop probes (254 blocks, 8 fixed seeds each, marking randomized drops and keeping the deterministic seed-0 drop plus oracle-verified item/metadata/quantity) from the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
+                "M2 slice 17: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists), the 62-biome spawn list table (798 entries across MONSTER, CREATURE, AMBIENT and WATER_CREATURE with entity class, entity name, weight and min/max group counts), and per-block default-state drop probes (254 blocks, 8 fixed seeds each, marking randomized drops and keeping the deterministic seed-0 drop plus oracle-verified item/metadata/quantity), and the 12 vanilla creative inventory tabs (1726 stacks in exact Java display order with item ids, metadata, counts and variant NBT for potions, spawn eggs and enchanted books), all oracle-verified against the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
             ),
         );
     }
@@ -416,6 +439,8 @@ fn assemble_legacy_1_12_2_inner(
         biome_spawn_entries: biome_spawn_count,
         block_drops: block_drop_blocks,
         block_drops_randomized,
+        creative_tabs: creative_tab_count,
+        creative_tab_items: creative_tab_item_count,
         crafting_recipes: crafting_count,
         smelting_recipes: smelting_count,
         asset_entries: asset_count,
@@ -446,6 +471,7 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         "biomes.json",
         "biome-spawns.json",
         "block-drops.json",
+        "creative-tabs.json",
         "recipes.json",
         "vanilla-assets.json",
         "lang-en_us.json",
@@ -915,6 +941,33 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         || plains_pig.and_then(|pig| pig.get("maxCount")).and_then(serde_json::Value::as_u64) != Some(4)
     {
         return Err(format!("1.12.2 biome spawn lists are incomplete: biomes={spawn_biomes:?}, entries={spawn_entries:?}, rows={:?}", spawn_rows.map(|rows| rows.len())));
+    }
+    let tabs_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("creative-tabs.json"))?)
+            .map_err(|e| format!("creative-tabs.json: {e}"))?;
+    let tab_count = tabs_json.get("tabs").and_then(serde_json::Value::as_u64);
+    let tab_item_total = tabs_json.get("items").and_then(serde_json::Value::as_u64);
+    let tab_failures = tabs_json.get("failureCount").and_then(serde_json::Value::as_u64);
+    let tab_rows = tabs_json.get("data").and_then(serde_json::Value::as_array);
+    let building_tab = tab_rows.and_then(|rows| rows.iter().find(|row| row.get("label") == Some(&serde_json::json!("itemGroup.buildingBlocks"))));
+    let search_tab = tab_rows.and_then(|rows| rows.iter().find(|row| row.get("label") == Some(&serde_json::json!("itemGroup.search"))));
+    let brewing_tab = tab_rows.and_then(|rows| rows.iter().find(|row| row.get("label") == Some(&serde_json::json!("itemGroup.brewing"))));
+    let building_items = building_tab.and_then(|tab| tab.get("items")).and_then(serde_json::Value::as_array);
+    let search_items = search_tab.and_then(|tab| tab.get("items")).and_then(serde_json::Value::as_array);
+    let brewing_items = brewing_tab.and_then(|tab| tab.get("items")).and_then(serde_json::Value::as_array);
+    if tab_count != Some(12)
+        || tab_item_total != Some(1726)
+        || tab_failures != Some(0)
+        || tab_rows.map(|rows| rows.len()) != Some(12)
+        || building_items.map(|items| items.len()) != Some(197)
+        || building_items.and_then(|items| items.first()).and_then(|item| item.get("item")).and_then(serde_json::Value::as_str) != Some("stone")
+        || !search_items.map(|items| items.iter().any(|item| item.get("item") == Some(&serde_json::json!("spawn_egg")) && item.get("nbt") == Some(&serde_json::json!("{EntityTag:{id:\"minecraft:pig\"}}")))).unwrap_or(false)
+        || !search_items.map(|items| items.iter().any(|item| item.get("item") == Some(&serde_json::json!("enchanted_book")) && item.get("nbt").and_then(serde_json::Value::as_str).map(|tag| tag.starts_with("{StoredEnchantments:")).unwrap_or(false))).unwrap_or(false)
+        || brewing_items.and_then(|items| items.get(1)).and_then(|item| item.get("item")).and_then(serde_json::Value::as_str) != Some("potion")
+        || brewing_items.and_then(|items| items.get(1)).and_then(|item| item.get("nbt")) != Some(&serde_json::json!("{Potion:\"minecraft:water\"}"))
+        || tab_rows.and_then(|rows| rows.get(4)).and_then(|tab| tab.get("special")).and_then(serde_json::Value::as_str) != Some("hotbar_throws_in_vanilla")
+    {
+        return Err(format!("1.12.2 creative tabs are incomplete: tabs={tab_count:?}, items={tab_item_total:?}, failures={tab_failures:?}, rows={:?}", tab_rows.map(|rows| rows.len())));
     }
     let loot_json: serde_json::Value =
         serde_json::from_slice(&read(&out.join("loot-tables.json"))?)
@@ -1958,6 +2011,8 @@ mod legacy_export_tests {
         assert_eq!(done.biomes, 62);
         assert_eq!(done.biome_spawn_entries, 798);
         assert_eq!(done.block_drops, 254);
+        assert_eq!(done.creative_tabs, 12);
+        assert_eq!(done.creative_tab_items, 1726);
         assert_eq!(done.crafting_recipes, 432);
         assert_eq!(done.smelting_recipes, 67);
         assert_eq!(done.asset_entries, 4204);
@@ -1975,6 +2030,7 @@ mod legacy_export_tests {
         assert!(out.join("biomes.json").is_file());
         assert!(out.join("biome-spawns.json").is_file());
         assert!(out.join("block-drops.json").is_file());
+        assert!(out.join("creative-tabs.json").is_file());
         assert!(out.join("recipes.json").is_file());
         assert!(out.join("vanilla-assets.json").is_file());
         assert!(out.join("lang-en_us.json").is_file());
