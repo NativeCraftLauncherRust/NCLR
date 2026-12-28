@@ -1,7 +1,7 @@
 """Rebuild the 26.4.1 three-way integration in a NEW disposable directory.
 
 Run with Python 3.11+, Git and the pinned upstream tar.gz. The integration
-index deliberately retains unresolved paths. This does not run a build.
+exits with status 2 if any unresolved paths remain. This does not run a build.
 """
 import argparse
 import hashlib
@@ -89,6 +89,10 @@ def stage(dest, archive):
     if result.returncode not in (0, 1):
         raise SystemExit("Git merge failed")
     fixed = (FIXES / "resolved.txt").read_text().splitlines()
+    # The new release moved the cursor and overlay into separate crates.
+    git("rm", "-f", "--", "crates/horizon-client-render/src/pad_cursor.rs",
+        "crates/horizon-client/src/perf_overlay.rs")
+    git("add", "-f", "--", *fixed)
     git("restore", "--source=upstream", "--staged", "--worktree", "--", *fixed)
     git("apply", "--index", "--whitespace=nowarn", str(FIXES / "resolved.patch"))
     # Keep NCLR's scene lifecycle and winit fork. prepare-horizon.sh will
