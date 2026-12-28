@@ -964,7 +964,7 @@ impl Vm {
         if owner == "vb" && descriptor == "Luz;" {
             return Ok(self.placeholder("luz", &format!("mob_effect_{name}")));
         }
-        if matches!(owner, "aty" | "bda") {
+        if owner == "bda" {
             return Ok(self.placeholder(owner, name));
         }
         if PROPERTY_DESCRIPTORS.contains(&descriptor) {
@@ -4988,6 +4988,141 @@ pub fn export_block_behaviour(jar: &Path, registry: &LegacyRegistry) -> Result<J
     }))
 }
 
+/// Export `SoundType` constants and the sound type selected by every block.
+///
+/// In 1.12.2 `Block.getSoundType()` returns one of the 12 static `SoundType`
+/// instances (`aty.a`..`aty.l`). Each instance carries a volume, a pitch and
+/// five `SoundEvent` references (break, step, place, hit, fall). The block
+/// behaviour export only recorded the returned class name, which is always
+/// `"aty"`; this table captures the actual instance data so the native
+/// runtime can play the same sounds as the Java client.
+pub fn export_block_sounds(jar: &Path, registry: &LegacyRegistry) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+
+    let sound_event_name = |sound: &Value, field: &str| -> Result<String, String> {
+        let event = Vm::field_of(sound, field);
+        if matches!(event, Value::Null) {
+            return Err(format!("SoundType.{field} missing"));
+        }
+        // `SoundEvents.register(String)` is stubbed in the VM as a SoundEvent
+        // carrying the registry key in a synthetic `field` slot. The real
+        // client uses the same key under the `minecraft` namespace.
+        if let Value::Object(object) = &event {
+            if let Some(Value::Str(key)) = object.borrow().fields.get("field") {
+                return Ok(if key.contains(':') {
+                    key.clone()
+                } else {
+                    format!("minecraft:{key}")
+                });
+            }
+        }
+        let name = Vm::field_of(&event, "b");
+        let key = map_lookup_key(Some(&name));
+        key.strip_prefix("res:")
+            .map(str::to_string)
+            .ok_or_else(|| format!("SoundEvent name is not a resource location: {key}"))
+    };
+    let sound_key = |break_sound: &str| -> Result<String, String> {
+        break_sound
+            .strip_prefix("minecraft:block.")
+            .and_then(|rest| rest.strip_suffix(".break"))
+            .map(str::to_string)
+            .ok_or_else(|| format!("unexpected SoundType break sound: {break_sound}"))
+    };
+
+    let mut sound_types = Map::new();
+    for field in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"] {
+        let sound = vm.get_static("aty", field, "Laty;")?;
+        let volume = Vm::field_f32(&sound, "m") as f64;
+        let pitch = Vm::field_f32(&sound, "n") as f64;
+        let break_sound = sound_event_name(&sound, "o")?;
+        let step_sound = sound_event_name(&sound, "p")?;
+        let place_sound = sound_event_name(&sound, "q")?;
+        let hit_sound = sound_event_name(&sound, "r")?;
+        let fall_sound = sound_event_name(&sound, "s")?;
+        let key = sound_key(&break_sound)?;
+        sound_types.insert(
+            key.clone(),
+            json!({
+                "staticField": field,
+                "volume": volume,
+                "pitch": pitch,
+                "breakSound": break_sound,
+                "stepSound": step_sound,
+                "placeSound": place_sound,
+                "hitSound": hit_sound,
+                "fallSound": fall_sound,
+            }),
+        );
+    }
+
+    let mut blocks_json = Vec::with_capacity(registry.blocks.len());
+    let mut failures = Vec::new();
+    for entry in &registry.blocks {
+        let Some(block) = vm
+            .registered_blocks
+            .iter()
+            .find(|(id, name, _)| *id == entry.id && name == &entry.name)
+            .map(|(_, _, block)| block.clone())
+        else {
+            failures.push(json!({"name": entry.name, "error": "missing from registration"}));
+            continue;
+        };
+        let class_name = match &block {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => {
+                failures.push(json!({"name": entry.name, "error": "not an object"}));
+                continue;
+            }
+        };
+        let sound = match vm.call_method(&class_name, Some(block), "v", "()Laty;", Vec::new(), 0) {
+            Ok(sound) => sound,
+            Err(error) => {
+                failures.push(json!({"name": entry.name, "error": format!("getSoundType: {error}")}));
+                continue;
+            }
+        };
+        let break_sound = match sound_event_name(&sound, "o") {
+            Ok(name) => name,
+            Err(error) => {
+                failures.push(json!({"name": entry.name, "error": error}));
+                continue;
+            }
+        };
+        let key = match sound_key(&break_sound) {
+            Ok(key) => key,
+            Err(error) => {
+                failures.push(json!({"name": entry.name, "error": error}));
+                continue;
+            }
+        };
+        if !sound_types.contains_key(&key) {
+            failures.push(json!({"name": entry.name, "error": format!("unknown sound type {key}")}));
+            continue;
+        }
+        blocks_json.push(json!({
+            "id": entry.id,
+            "name": entry.name,
+            "class": class_name,
+            "soundType": key,
+        }));
+    }
+
+    Ok(json!({
+        "count": blocks_json.len(),
+        "totalBlocks": registry.blocks.len(),
+        "soundTypeCount": sound_types.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "soundTypes": Json::Object(sound_types),
+        "data": blocks_json,
+    }))
+}
+
 pub fn export_tool_rules(jar: &Path, registry: &LegacyRegistry) -> Result<Json, String> {
     let mut classes = Classes::open(jar)?;
     let specs = parse_property_specs(&mut classes)?;
@@ -8092,6 +8227,87 @@ mod entity_attribute_tests {
         expected.sort();
         got.sort();
         assert_eq!(got, expected);
+    }
+}
+
+#[cfg(test)]
+mod block_sound_tests {
+    use super::*;
+
+    #[test]
+    fn block_sound_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let jar = Path::new(&jar_path);
+        let registry = crate::registry::export_1_12_2(jar).expect("registry");
+        let produced = export_block_sounds(jar, &registry).expect("block sounds");
+        assert_eq!(produced["failureCount"], 0, "failures: {}", produced["failures"]);
+        assert_eq!(produced["soundTypeCount"], 12);
+        assert_eq!(produced["count"], 254);
+        assert_eq!(produced["totalBlocks"], 254);
+        let types = produced["soundTypes"].as_object().expect("sound types");
+        assert_eq!(types.len(), 12);
+        let wood = &types["wood"];
+        assert_eq!(wood["staticField"], "a");
+        assert_eq!(wood["volume"], 1.0);
+        assert_eq!(wood["pitch"], 1.0);
+        assert_eq!(wood["breakSound"], "minecraft:block.wood.break");
+        assert_eq!(wood["stepSound"], "minecraft:block.wood.step");
+        assert_eq!(wood["placeSound"], "minecraft:block.wood.place");
+        assert_eq!(wood["hitSound"], "minecraft:block.wood.hit");
+        assert_eq!(wood["fallSound"], "minecraft:block.wood.fall");
+        let metal = &types["metal"];
+        assert_eq!(metal["staticField"], "e");
+        assert_eq!(metal["pitch"], 1.5);
+        let anvil = &types["anvil"];
+        assert_eq!(anvil["staticField"], "k");
+        assert_eq!(anvil["volume"], 0.30000001192092896);
+        let blocks = produced["data"].as_array().expect("blocks");
+        assert_eq!(blocks.len(), 254);
+        let block = |name: &str| blocks.iter().find(|row| row["name"] == name).unwrap_or_else(|| panic!("missing block {name}"));
+        assert_eq!(block("stone")["soundType"], "stone");
+        assert_eq!(block("grass")["soundType"], "grass");
+        assert_eq!(block("slime")["soundType"], "slime");
+        assert_eq!(block("anvil")["soundType"], "anvil");
+        assert_eq!(block("planks")["soundType"], "wood");
+        assert_eq!(block("log")["soundType"], "wood");
+        assert_eq!(block("gravel")["soundType"], "gravel");
+        assert_eq!(block("glass")["soundType"], "glass");
+        assert_eq!(block("wool")["soundType"], "cloth");
+        assert_eq!(block("sand")["soundType"], "sand");
+        assert_eq!(block("snow_layer")["soundType"], "snow");
+        assert_eq!(block("ladder")["soundType"], "ladder");
+
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_BLOCK_SOUNDS") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read block sounds oracle");
+        let expected: Vec<String> = text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect();
+        let mut got = Vec::new();
+        for key in ["wood", "gravel", "grass", "stone", "metal", "glass", "cloth", "sand", "snow", "ladder", "anvil", "slime"] {
+            let row = &types[key];
+            got.push(format!(
+                "OK|ST|{}|{}|{:.9}|{:.9}|{}|{}|{}|{}|{}",
+                key,
+                row["staticField"].as_str().unwrap(),
+                row["volume"].as_f64().unwrap(),
+                row["pitch"].as_f64().unwrap(),
+                row["breakSound"].as_str().unwrap(),
+                row["stepSound"].as_str().unwrap(),
+                row["placeSound"].as_str().unwrap(),
+                row["hitSound"].as_str().unwrap(),
+                row["fallSound"].as_str().unwrap(),
+            ));
+        }
+        for row in blocks {
+            got.push(format!(
+                "OK|BLOCK|{}|{}|{}",
+                row["id"],
+                row["name"].as_str().unwrap(),
+                row["soundType"].as_str().unwrap(),
+            ));
+        }
+        assert_eq!(got.len(), expected.len(), "oracle line count");
+        for (index, (left, right)) in got.iter().zip(expected.iter()).enumerate() {
+            assert_eq!(left, right, "block sound oracle mismatch at line {}", index + 1);
+        }
     }
 }
 
