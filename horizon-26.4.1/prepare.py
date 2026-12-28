@@ -87,56 +87,13 @@ if __name__=='__main__':
     args=ap.parse_args()
     n,h=args.nclr.resolve(),args.horizon.resolve()
     check(h,HORIZON)
-    patches=[(h,HERE/'horizon-26.4.1.patch')]
     if HERE.parent != n:
         check(n,NCLR)
-        patches.insert(0,(n,HERE/'launcher-dual.patch'))
-    else:
-        run(n,sys.executable,str(HERE/'check-launcher.py'))
-    for root,patch in patches:
-        run(root,'git','apply','--check',str(patch))
-    for root,patch in patches:
-        run(root,'git','apply','--whitespace=nowarn',str(patch))
-    run(h,'git','apply',str(HERE/'wasm-allocator.patch'))
-    install_port(n,h)
-    run(h,'git','apply',str(n/'patches/mobile-ui-bridge.patch'))
-    ios=h/'crates/horizon-ios/src/lib.rs'
-    ios.write_bytes(ios.read_bytes().replace(b'\r\n',b'\n'))
-    run(h,'git','apply','--whitespace=nowarn',str(HERE/'ios-runtime.patch'))
-    run(h,'git','apply',str(HERE/'version-pack.patch'))
-    shutil.copyfile(HERE/'mobile_mods.rs',h/'crates/horizon-ios/src/mobile_mods.rs')
-    # The copied bridge may have Windows line endings even with an LF checkout.
-    for name in ('mod','play','menus','items','recipes'):
-        path=h/'crates/horizon-protocol/src/adapter/pre_config'/f'{name}.rs'
-        path.write_bytes(path.read_bytes().replace(b'\r\n', b'\n'))
-    run(h,'git','apply',str(HERE/'runtime-v2.patch'))
-    run(h,'git','apply',str(HERE/'runtime-v3.patch'))
-    run(h,'git','apply',str(HERE/'runtime-v4.patch'))
-    run(h,'git','apply',str(HERE/'runtime-v5.patch'))
-    run(h,'git','apply',str(HERE/'runtime-v6.patch'))
-    run(h,'git','apply',str(HERE/'runtime-v7.patch'))
-    run(h,'git','apply',str(HERE/'runtime-v8.patch'))
-    run(h,'git','apply',str(HERE/'runtime-v9.patch'))
-    run(h,'git','apply',str(HERE/'runtime-v10.patch'))
-    run(h,'git','apply',str(HERE/'runtime-v11.patch'))
-    run(h,'git','apply',str(HERE/'saved-tick-aliases.patch'))
-    run(h,'git','apply',str(HERE/'nbt-transform.patch'))
-    run(h,'git','apply',str(HERE/'world-upgrade.patch'))
-    run(h,'git','apply',str(HERE/'wasm-protocol.patch'))
-    run(h,'git','apply',str(HERE/'food-runtime.patch'))
-    shutil.copyfile(HERE/'pack_logic.rs',h/'crates/horizon-mod-wasm/src/pack_logic.rs')
-    shutil.copyfile(HERE/'food_host.rs',h/'crates/horizon-mod-wasm/src/food_host.rs')
-    shutil.copyfile(HERE/'pack_device.rs',h/'crates/horizon-world/src/worldgen/pack_device.rs')
-    shutil.copyfile(HERE/'pack_programs.rs',h/'crates/horizon-world/src/worldgen/pack_programs.rs')
-    shutil.copyfile(HERE/'pack_runs.rs',h/'crates/horizon-protocol/src/adapter/pre_config/pack_runs.rs')
-    shutil.copyfile(HERE/'version_overlays.rs',h/'crates/horizon-world/src/worldgen/version_overlays.rs')
-    shutil.copyfile(HERE/'version_rules.rs',h/'crates/horizon-client/src/version_rules.rs')
-    shutil.copyfile(HERE/'shared-core/registry_snapshot.rs',h/'crates/horizon-client/src/registry_snapshot.rs')
-    shutil.copyfile(HERE/'shared-core/food_storage.rs',h/'crates/horizon-world/src/food_storage.rs')
-    shutil.copyfile(HERE/'pack_layouts.rs',h/'crates/horizon-protocol/src/adapter/pre_config/pack_layouts.rs')
-    run(n,sys.executable,str(HERE/"install-baselines.py"),str(h),"26.4.1")
-    run(h,"git","apply","--whitespace=nowarn",str(HERE/"horizon-2641-fixes.patch"))
+        raise SystemExit('prepare this NCLR branch, not the old launcher-dual tree')
+    # This branch carries one prepared patch: it already contains all NCLR
+    # layers on the pinned upstream and must not overlay stale copies again.
+    patch=HERE/'horizon-26.4.1.patch'
+    run(h,'git','apply','--check',str(patch))
+    run(h,'git','apply','--whitespace=nowarn',str(patch))
     verify(h)
-    run(n,sys.executable,str(HERE/"check-core-migration.py"),str(h))
-    for tool in ['check-media-abi.py','gen-frozen-imports.py']:
-        run(n,sys.executable,'scripts/'+tool,*(['--engine-root'] if tool.startswith('gen') else []),str(h))
+    run(h,'git','diff','--check')
