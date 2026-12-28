@@ -124,7 +124,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 Path::new(out),
             )?;
             println!(
-                "legacy 1.12.2 export: {} blocks, {} block states, {} behaviour states, {} block sound rows / {} sound types, {} materials / {} material blocks, {} tool rules, {} item properties, {} item semantics, {} entities, {} spawn eggs, {} biomes, {} biome generation rows, {} biome decorators, {} chunk generator settings, {} biome spawn entries, {} block drops ({} randomized probes), {} creative tabs / {} creative stacks, {} enchantments, {} potion types, {} mob effects, {} entity spawn placements, {} entity attributes, {} entity dimensions, {} dimensions / {} world types, {} brewing mixes / {} conversions / {} ingredients, {} furnace fuel values, {} block models / {} blockstate files, {} crafting recipes, {} smelting recipes, {} asset entries, {} lang entries, {} loot tables, {} block items, {} items; {} files, {} bytes ({} extracted, {} imported)",
+                "legacy 1.12.2 export: {} blocks, {} block states, {} behaviour states, {} block sound rows / {} sound types, {} materials / {} material blocks, {} tool rules, {} item properties, {} item semantics, {} entities, {} spawn eggs, {} biomes, {} biome generation rows, {} biome decorators, {} chunk generator settings, {} structure generators, {} biome spawn entries, {} block drops ({} randomized probes), {} creative tabs / {} creative stacks, {} enchantments, {} potion types, {} mob effects, {} entity spawn placements, {} entity attributes, {} entity dimensions, {} dimensions / {} world types, {} brewing mixes / {} conversions / {} ingredients, {} furnace fuel values, {} block models / {} blockstate files, {} crafting recipes, {} smelting recipes, {} asset entries, {} lang entries, {} loot tables, {} block items, {} items; {} files, {} bytes ({} extracted, {} imported)",
                 done.blocks,
                 done.block_states,
                 done.behaviour_states,
@@ -141,6 +141,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 done.biome_generation,
                 done.biome_decorators,
                 done.chunk_generator_settings,
+                done.structure_generators,
                 done.biome_spawn_entries,
                 done.block_drops,
                 done.block_drops_randomized,

@@ -6122,6 +6122,75 @@ mod biome_decorator_tests {
 }
 
 #[cfg(test)]
+mod structure_generation_tests {
+    use super::*;
+    #[test]
+    fn structure_generation_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_structure_generation(Path::new(&jar_path)).expect("structure generation");
+        assert_eq!(data["generators"], 7, "data: {}", data);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let rows = data["data"].as_array().expect("structure rows");
+        let row = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap_or_else(|| panic!("missing generator {name}"));
+        assert_eq!(row("stronghold")["class"], "bbs");
+        assert_eq!(row("stronghold")["distance"], 32.0);
+        assert_eq!(row("stronghold")["count"], 3);
+        assert_eq!(row("village")["distance"], 32);
+        assert_eq!(row("village")["separation"], 8);
+        assert!((row("mineshaft")["chance"].as_f64().unwrap() - 0.004).abs() < 1e-9);
+        assert_eq!(row("ocean_monument")["separation"], 5);
+        assert_eq!(row("woodland_mansion")["distance"], 80);
+        assert_eq!(row("woodland_mansion")["separation"], 20);
+        for row in rows {
+            assert_eq!(row["range"], 8, "{row}");
+        }
+        let names = |value: &Json| -> Vec<String> {
+            value.as_array().unwrap().iter().map(|item| item.as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(row("stronghold")["allowedBiomes"].as_array().unwrap().len(), 52);
+        assert!(names(&row("stronghold")["allowedBiomes"]).iter().any(|name| name == "Plains"));
+        assert_eq!(names(&row("village")["spawnBiomes"]), vec!["Plains", "Desert", "Savanna", "Taiga"]);
+        assert_eq!(row("scattered_feature")["spawnBiomes"].as_array().unwrap().len(), 7);
+        assert!(names(&row("scattered_feature")["spawnBiomes"]).iter().any(|name| name == "Ice Plains"));
+        assert_eq!(names(&row("ocean_monument")["spawnBiomes"]), vec!["Ocean", "Deep Ocean", "River", "FrozenOcean", "FrozenRiver"]);
+        assert_eq!(names(&row("ocean_monument")["deepOceanBiomes"]), vec!["Deep Ocean"]);
+
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_STRUCTURE_GENERATION") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read structure generation oracle");
+        let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines.len(), 7, "structure oracle line count");
+        for line in lines {
+            let parts: Vec<&str> = line.split('|').collect();
+            assert_eq!(parts[0], "OK");
+            assert_eq!(parts[1], "STRUCTURE");
+            let name = parts[2];
+            let got = row(name);
+            assert_eq!(got["class"].as_str(), Some(parts[3]), "{name} class");
+            for item in &parts[4..] {
+                let (key, want) = item.split_once('=').unwrap_or_else(|| panic!("bad field {item}"));
+                let value = &got[key];
+                match value {
+                    Json::Number(_) => {
+                        if let Some(got_int) = value.as_i64() {
+                            assert_eq!(got_int, want.parse::<i64>().unwrap(), "{name} {key}");
+                        } else {
+                            let want_value: f64 = want.parse().unwrap();
+                            let got_value = value.as_f64().unwrap();
+                            assert!((got_value - want_value).abs() < 1e-9, "{name} {key}: got {got_value}, want {want_value}");
+                        }
+                    }
+                    Json::Array(items) => {
+                        let got_names: Vec<&str> = items.iter().map(|item| item.as_str().unwrap()).collect();
+                        assert_eq!(got_names.join(","), want, "{name} {key}");
+                    }
+                    other => panic!("{name} {key}: unexpected JSON {other:?}"),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -8618,6 +8687,162 @@ pub fn export_biome_decorators(jar: &Path) -> Result<Json, String> {
         "failureCount": failures.len(),
         "failures": failures,
         "data": data,
+    }))
+}
+
+/// Export the overworld structure generator spacing/chance constants.
+///
+/// These values decide where villages, strongholds, mineshafts, scattered
+/// features, ocean monuments and woodland mansions can start. They come from
+/// each `MapGenStructure` subclass constructor / base field, not from guesses.
+pub fn export_structure_generation(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    vm.call_method("anh", None, "q", "()V", Vec::new(), 0)?;
+
+    struct Spec {
+        name: &'static str,
+        class: &'static str,
+        ctor: &'static str,
+        fields: &'static [(&'static str, &'static str, &'static str)],
+    }
+    let specs_list = [
+        Spec { name: "stronghold", class: "bbs", ctor: "()V", fields: &[
+            ("range", "e", "int"), ("distance", "h", "double"), ("count", "i", "int")] },
+        Spec { name: "village", class: "bca", ctor: "()V", fields: &[
+            ("range", "e", "int"), ("distance", "d", "int"), ("separation", "h", "int")] },
+        Spec { name: "mineshaft", class: "bbj", ctor: "()V", fields: &[
+            ("range", "e", "int"), ("chance", "a", "double")] },
+        Spec { name: "scattered_feature", class: "bbq", ctor: "()V", fields: &[
+            ("range", "e", "int"), ("distance", "d", "int"), ("separation", "h", "int")] },
+        Spec { name: "ocean_monument", class: "bbo", ctor: "()V", fields: &[
+            ("range", "e", "int"), ("distance", "d", "int"), ("separation", "h", "int")] },
+        Spec { name: "woodland_mansion", class: "bcc", ctor: "(Laze;)V", fields: &[
+            ("range", "e", "int"), ("distance", "b", "int"), ("separation", "d", "int")] },
+        Spec { name: "nether_bridge", class: "bbm", ctor: "()V", fields: &[
+            ("range", "e", "int")] },
+    ];
+
+    let mut generators = Vec::new();
+    let mut failures = Vec::new();
+    for spec in specs_list {
+        let instance = Value::Object(Rc::new(RefCell::new(Object {
+            class: spec.class.to_string(),
+            fields: BTreeMap::new(),
+        })));
+        let args = if spec.class == "bcc" {
+            // WoodlandMansion's constructor only stores the WorldServer field;
+            // a placeholder object is enough to run its 80/20 field setup.
+            vec![Value::Object(Rc::new(RefCell::new(Object {
+                class: "aze".to_string(),
+                fields: BTreeMap::new(),
+            })))]
+        } else {
+            Vec::new()
+        };
+        if let Err(error) = vm.construct(spec.class, spec.ctor, instance.clone(), args, 0) {
+            failures.push(format!("{}: constructor {} failed: {error}", spec.name, spec.class));
+            continue;
+        }
+        let mut row = Map::new();
+        row.insert("name".to_string(), json!(spec.name));
+        row.insert("class".to_string(), json!(spec.class));
+        let mut ok = true;
+        for &(label, field, kind) in spec.fields {
+            let raw = Vm::field_of(&instance, field);
+            let value = match kind {
+                "int" => match &raw {
+                    Value::Null => Some(Json::Number(serde_json::Number::from(0))),
+                    _ => raw.as_int().map(|number| Json::Number(serde_json::Number::from(number))),
+                },
+                "double" => match &raw {
+                    Value::Null => serde_json::Number::from_f64(0.0).map(Json::Number),
+                    Value::Double(number) => serde_json::Number::from_f64(*number).map(Json::Number),
+                    Value::Float(number) => serde_json::Number::from_f64(*number as f64).map(Json::Number),
+                    Value::Int(number) => serde_json::Number::from_f64(*number as f64).map(Json::Number),
+                    _ => None,
+                },
+                _ => None,
+            };
+            match value {
+                Some(value) => {
+                    row.insert(label.to_string(), value);
+                }
+                None => {
+                    failures.push(format!("{} ({}) .{label}: field {field} missing or wrong type ({raw:?})", spec.name, spec.class));
+                    ok = false;
+                }
+            }
+        }
+        if ok {
+            // Subclass-specific biome filters used by the structure locator.
+            let list_specs: &[(&str, &str, bool)] = match spec.name {
+                "stronghold" => &[("a", "allowedBiomes", false)],
+                "village" => &[("a", "spawnBiomes", true)],
+                "scattered_feature" => &[("a", "spawnBiomes", true)],
+                "ocean_monument" => &[("a", "spawnBiomes", true), ("b", "deepOceanBiomes", true)],
+                _ => &[],
+            };
+            for &(field, label, is_static) in list_specs {
+                let list = if is_static {
+                    vm.get_static(spec.class, field, "Ljava/util/List;")
+                } else {
+                    Ok(Vm::field_of(&instance, field))
+                };
+                let list = match list {
+                    Ok(value) => value,
+                    Err(error) => {
+                        failures.push(format!("{}.{label}: {error}", spec.name));
+                        ok = false;
+                        continue;
+                    }
+                };
+                let items = match &list {
+                    Value::Array(items) => items.borrow().clone(),
+                    Value::Null => Vec::new(),
+                    other => {
+                        failures.push(format!("{}.{label}: field {field} is not a list ({other:?})", spec.name));
+                        ok = false;
+                        continue;
+                    }
+                };
+                let mut names = Vec::new();
+                for item in items {
+                    let biome_class = match &item {
+                        Value::Object(object) => object.borrow().class.clone(),
+                        _ => {
+                            failures.push(format!("{}.{label}: list contains non-object biome", spec.name));
+                            ok = false;
+                            continue;
+                        }
+                    };
+                    match vm.call_method(&biome_class, Some(item), "l", "()Ljava/lang/String;", Vec::new(), 0)
+                        .and_then(|value| value.as_string().ok_or_else(|| "biome name is not a string".to_string()))
+                    {
+                        Ok(name) => names.push(name),
+                        Err(error) => {
+                            failures.push(format!("{}.{label}: biome name: {error}", spec.name));
+                            ok = false;
+                        }
+                    }
+                }
+                row.insert(label.to_string(), json!(names));
+            }
+        }
+        if ok {
+            generators.push(Json::Object(row));
+        }
+    }
+
+    Ok(json!({
+        "generators": generators.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "data": generators,
     }))
 }
 
