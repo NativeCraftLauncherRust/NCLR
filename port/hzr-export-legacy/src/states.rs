@@ -7831,6 +7831,169 @@ pub fn export_entity_attributes(jar: &Path) -> Result<Json, String> {
     }))
 }
 
+pub fn export_world_profile(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.ensure_initialized("ayn")?;
+    vm.ensure_initialized("amz")?;
+    let to_f64 = |value: &Value| -> Option<f64> {
+        match value {
+            Value::Double(number) => Some(*number),
+            Value::Float(number) => Some(*number as f64),
+            Value::Int(number) => Some(*number as f64),
+            Value::Long(number) => Some(*number as f64),
+            _ => None,
+        }
+    };
+    let mut failures = Vec::new();
+    let mut dimensions = Vec::new();
+    let flat_world_type = vm.get_static("amz", "c", "Lamz;")?;
+    let default_world_type = vm.get_static("amz", "b", "Lamz;")?;
+    let mut provider_profiles: BTreeMap<String, Json> = BTreeMap::new();
+    for (field, expected_ordinal) in [("a", 0usize), ("b", 1), ("c", 2)] {
+        let constant = match vm.get_static("ayn", field, "Layn;") {
+            Ok(value) => value,
+            Err(error) => {
+                failures.push(format!("DimensionType.{field}: {error}"));
+                continue;
+            }
+        };
+        let enum_name = match vm_enum_name(&mut vm, &constant) {
+            Ok(name) => name,
+            Err(error) => {
+                failures.push(format!("DimensionType.{field} name: {error}"));
+                continue;
+            }
+        };
+        let id = match Vm::declared_field(&constant, "ayn", "d").ok().and_then(|value| value.as_int()) {
+            Some(value) => value,
+            None => {
+                failures.push(format!("DimensionType.{field} id"));
+                continue;
+            }
+        };
+        let name = match Vm::declared_field(&constant, "ayn", "e").ok().and_then(|value| value.as_string()) {
+            Some(value) => value,
+            None => {
+                failures.push(format!("DimensionType.{field} name"));
+                continue;
+            }
+        };
+        let suffix = match Vm::declared_field(&constant, "ayn", "f").ok().and_then(|value| value.as_string()) {
+            Some(value) => value,
+            None => {
+                failures.push(format!("DimensionType.{field} suffix"));
+                continue;
+            }
+        };
+        let provider_class = match Vm::declared_field(&constant, "ayn", "g") {
+            Ok(Value::Class(name)) => name,
+            Ok(other) => {
+                failures.push(format!("DimensionType.{field} providerClass: {other:?}"));
+                continue;
+            }
+            Err(error) => {
+                failures.push(format!("DimensionType.{field} providerClass: {error}"));
+                continue;
+            }
+        };
+        if !provider_profiles.contains_key(&provider_class) {
+            let receiver = Value::Object(Rc::new(RefCell::new(Object {
+                class: provider_class.clone(),
+                fields: BTreeMap::new(),
+            })));
+            let profile = (|| -> Result<Json, String> {
+                vm.construct(&provider_class, "()V", receiver.clone(), Vec::new(), 0)?;
+                let is_surface = vm.call_method(&provider_class, Some(receiver.clone()), "d", "()Z", Vec::new(), 0)?.as_bool().unwrap_or(false);
+                let can_respawn = vm.call_method(&provider_class, Some(receiver.clone()), "e", "()Z", Vec::new(), 0)?.as_bool().unwrap_or(false);
+                let cloud_height = to_f64(&vm.call_method(&provider_class, Some(receiver.clone()), "f", "()F", Vec::new(), 0)?).ok_or("cloud height not numeric")?;
+                let sky_colored = vm.call_method(&provider_class, Some(receiver.clone()), "g", "()Z", Vec::new(), 0)?.as_bool().unwrap_or(false);
+                let set_terrain_type = |receiver: &Value, value: &Value| -> Result<(), String> {
+                    if let Value::Object(object) = receiver {
+                        object.borrow_mut().fields.insert("aym.h".to_string(), value.clone());
+                    }
+                    Ok(())
+                };
+                set_terrain_type(&receiver, &flat_world_type)?;
+                let flat_void_fog = to_f64(&vm.call_method(&provider_class, Some(receiver.clone()), "j", "()D", Vec::new(), 0)?).ok_or("flat void fog factor not numeric")?;
+                set_terrain_type(&receiver, &default_world_type)?;
+                let default_void_fog = to_f64(&vm.call_method(&provider_class, Some(receiver.clone()), "j", "()D", Vec::new(), 0)?).ok_or("default void fog factor not numeric")?;
+                if let Value::Object(object) = &receiver {
+                    object.borrow_mut().fields.remove("aym.h");
+                }
+                Ok(json!({
+                    "isSurfaceWorld": is_surface,
+                    "canRespawnHere": can_respawn,
+                    "isSkyColored": sky_colored,
+                    "cloudHeight": cloud_height,
+                    "flatVoidFogYFactor": flat_void_fog,
+                    "defaultVoidFogYFactor": default_void_fog,
+                }))
+            })();
+            match profile {
+                Ok(profile) => {
+                    provider_profiles.insert(provider_class.clone(), profile);
+                }
+                Err(error) => {
+                    failures.push(format!("provider {provider_class}: {error}"));
+                    continue;
+                }
+            }
+        }
+        dimensions.push(json!({
+            "ordinal": expected_ordinal,
+            "enum": enum_name,
+            "id": id,
+            "name": name,
+            "suffix": suffix,
+            "providerClass": provider_class,
+            "provider": provider_profiles.get(&provider_class).cloned().unwrap_or(Json::Null),
+        }));
+    }
+    let mut world_types = Vec::new();
+    for field in ["b", "c", "d", "e", "f", "g", "h"] {
+        let value = match vm.get_static("amz", field, "Lamz;") {
+            Ok(value) => value,
+            Err(error) => {
+                failures.push(format!("WorldType.{field}: {error}"));
+                continue;
+            }
+        };
+        let id = vm.call_method("amz", Some(value.clone()), "g", "()I", Vec::new(), 0).ok().and_then(|value| value.as_int());
+        let name = vm.call_method("amz", Some(value.clone()), "a", "()Ljava/lang/String;", Vec::new(), 0).ok().and_then(|value| value.as_string());
+        let generator_version = vm.call_method("amz", Some(value.clone()), "d", "()I", Vec::new(), 0).ok().and_then(|value| value.as_int());
+        let can_be_created = vm.call_method("amz", Some(value.clone()), "e", "()Z", Vec::new(), 0).ok().and_then(|value| value.as_bool());
+        let versioned = vm.call_method("amz", Some(value.clone()), "f", "()Z", Vec::new(), 0).ok().and_then(|value| value.as_bool());
+        let amplified = vm.call_method("amz", Some(value.clone()), "h", "()Z", Vec::new(), 0).ok().and_then(|value| value.as_bool());
+        match (id, name, generator_version, can_be_created, versioned, amplified) {
+            (Some(id), Some(name), Some(generator_version), Some(can_be_created), Some(versioned), Some(amplified)) => {
+                world_types.push(json!({
+                    "id": id,
+                    "name": name,
+                    "generatorVersion": generator_version,
+                    "canBeCreated": can_be_created,
+                    "versioned": versioned,
+                    "amplified": amplified,
+                }));
+            }
+            _ => failures.push(format!("WorldType.{field} fields incomplete")),
+        }
+    }
+    world_types.sort_by_key(|row| row["id"].as_i64().unwrap_or(0));
+    Ok(json!({
+        "worldDefaults": {
+            "seaLevel": 63,
+        },
+        "count": dimensions.len(),
+        "worldTypeCount": world_types.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "dimensions": dimensions,
+        "worldTypes": world_types,
+    }))
+}
+
 #[cfg(test)]
 mod entity_spawn_placement_tests {
     use super::*;
@@ -7928,6 +8091,83 @@ mod entity_attribute_tests {
             .collect();
         expected.sort();
         got.sort();
+        assert_eq!(got, expected);
+    }
+}
+
+#[cfg(test)]
+mod world_profile_tests {
+    use super::*;
+
+    #[test]
+    fn world_profile_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_world_profile(Path::new(&jar_path)).expect("world profile");
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        assert_eq!(data["worldDefaults"]["seaLevel"], 63);
+        let dimensions = data["dimensions"].as_array().expect("dimensions");
+        assert_eq!(dimensions.len(), 3);
+        let dimension = |name: &str| dimensions.iter().find(|row| row["name"] == name).unwrap_or_else(|| panic!("missing dimension {name}"));
+        assert_eq!(dimension("overworld")["id"], 0);
+        assert_eq!(dimension("overworld")["providerClass"], "ayp");
+        assert_eq!(dimension("overworld")["provider"]["isSurfaceWorld"], true);
+        assert_eq!(dimension("overworld")["provider"]["isSkyColored"], true);
+        assert_eq!(dimension("overworld")["provider"]["cloudHeight"], 128.0);
+        assert_eq!(dimension("the_nether")["id"], -1);
+        assert_eq!(dimension("the_nether")["providerClass"], "ayo");
+        assert_eq!(dimension("the_nether")["provider"]["isSurfaceWorld"], false);
+        assert_eq!(dimension("the_nether")["provider"]["canRespawnHere"], false);
+        assert_eq!(dimension("the_nether")["provider"]["isSkyColored"], true);
+        assert_eq!(dimension("the_nether")["provider"]["flatVoidFogYFactor"], 1.0);
+        assert_eq!(dimension("the_nether")["provider"]["defaultVoidFogYFactor"], 0.03125);
+        assert_eq!(dimension("the_end")["id"], 1);
+        assert_eq!(dimension("the_end")["providerClass"], "ays");
+        assert_eq!(dimension("the_end")["provider"]["cloudHeight"], 8.0);
+        assert_eq!(dimension("the_end")["provider"]["isSkyColored"], false);
+        let world_types = data["worldTypes"].as_array().expect("world types");
+        assert_eq!(world_types.len(), 7);
+        let world_type = |name: &str| world_types.iter().find(|row| row["name"] == name).unwrap_or_else(|| panic!("missing world type {name}"));
+        assert_eq!(world_type("default")["id"], 0);
+        assert_eq!(world_type("default")["generatorVersion"], 1);
+        assert_eq!(world_type("default")["versioned"], true);
+        assert_eq!(world_type("default")["amplified"], false);
+        assert_eq!(world_type("flat")["canBeCreated"], true);
+        assert_eq!(world_type("amplified")["amplified"], true);
+        assert_eq!(world_type("debug_all_block_states")["id"], 5);
+        assert_eq!(world_type("default_1_1")["id"], 8);
+        assert_eq!(world_type("default_1_1")["canBeCreated"], false);
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_WORLD_PROFILE") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read world profile oracle");
+        let expected: Vec<String> = text.lines().filter(|line| !line.is_empty()).map(str::to_string).collect();
+        let mut got = Vec::new();
+        for row in dimensions {
+            let p = &row["provider"];
+            got.push(format!(
+                "OK|DIM|{}|{}|{}|{}|{}|{}|{}|{}|{:.5}|{:.5}|{:.5}",
+                row["enum"].as_str().unwrap(),
+                row["id"],
+                row["name"].as_str().unwrap(),
+                row["suffix"].as_str().unwrap(),
+                row["providerClass"].as_str().unwrap(),
+                p["isSurfaceWorld"].as_bool().unwrap(),
+                p["canRespawnHere"].as_bool().unwrap(),
+                p["isSkyColored"].as_bool().unwrap(),
+                p["cloudHeight"].as_f64().unwrap(),
+                p["flatVoidFogYFactor"].as_f64().unwrap(),
+                p["defaultVoidFogYFactor"].as_f64().unwrap(),
+            ));
+        }
+        for row in world_types {
+            got.push(format!(
+                "OK|WT|{}|{}|{}|{}|{}|{}",
+                row["id"],
+                row["name"].as_str().unwrap(),
+                row["generatorVersion"],
+                row["canBeCreated"].as_bool().unwrap(),
+                row["versioned"].as_bool().unwrap(),
+                row["amplified"].as_bool().unwrap(),
+            ));
+        }
         assert_eq!(got, expected);
     }
 }
