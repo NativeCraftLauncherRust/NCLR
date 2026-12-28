@@ -748,7 +748,7 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
     ];
     let asset_rows = assets_json.get("data").and_then(serde_json::Value::as_array);
     if asset_counts != [Some(1595), Some(407), Some(82), Some(488), Some(113), Some(1432), Some(87)]
-        || asset_rows.map(|rows| rows.len()) != Some(1595 + 407 + 82 + 488 + 113)
+        || asset_rows.map(|rows| rows.len()) != Some(1595 + 407 + 82 + 488 + 113 + 1432 + 87)
     {
         return Err(format!(
             "1.12.2 vanilla asset catalog is incomplete: counts={asset_counts:?}, rows={:?}",
@@ -758,7 +758,7 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
     for row in asset_rows.unwrap_or(&Vec::new()) {
         let kind = row.get("kind").and_then(serde_json::Value::as_str).unwrap_or("");
         let path = row.get("path").and_then(serde_json::Value::as_str).unwrap_or("");
-        if !matches!(kind, "models" | "blockstates" | "loot_tables" | "advancements" | "structures")
+        if !matches!(kind, "models" | "blockstates" | "loot_tables" | "advancements" | "structures" | "textures" | "shaders")
             || path.is_empty()
             || row.get("bytes").and_then(serde_json::Value::as_u64).unwrap_or(0) == 0
         {
@@ -1806,7 +1806,7 @@ mod legacy_export_tests {
         assert_eq!(done.spawn_eggs, 43);
         assert_eq!(done.crafting_recipes, 432);
         assert_eq!(done.smelting_recipes, 67);
-        assert_eq!(done.asset_entries, 2685);
+        assert_eq!(done.asset_entries, 4204);
         assert_eq!(done.lang_entries, 3303);
         assert_eq!(done.block_items, 202);
         assert_eq!(done.items, 411);
@@ -1978,7 +1978,7 @@ mod legacy_export_tests {
         assert_eq!(assets["lootTables"], 82);
         assert_eq!(assets["advancements"], 488);
         assert_eq!(assets["structures"], 113);
-        assert_eq!(assets["data"].as_array().unwrap().len(), 2685);
+        assert_eq!(assets["data"].as_array().unwrap().len(), 4204);
         let lang: serde_json::Value = serde_json::from_slice(&read(&out.join("lang-en_us.json")).expect("read lang")).expect("parse lang");
         assert_eq!(lang["entries"], 3303);
         assert_eq!(lang["data"]["item.diamond.name"], "Diamond");

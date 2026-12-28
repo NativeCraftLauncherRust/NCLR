@@ -39,7 +39,16 @@ pub fn export_asset_catalog(jar: &Path) -> Result<Json, String> {
             _ => continue,
         };
         if kind == "textures" || kind == "shaders" {
+            let size = entry.size();
+            if size == 0 {
+                return Err(format!("{entry_name}: empty {kind} resource"));
+            }
             *counts.entry(kind.to_string()).or_default() += 1;
+            rows.push(json!({
+                "kind": kind,
+                "path": rest,
+                "bytes": size,
+            }));
             continue;
         }
         let mut bytes = Vec::new();

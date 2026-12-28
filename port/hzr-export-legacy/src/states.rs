@@ -4821,11 +4821,13 @@ mod tests {
         assert_eq!(produced["textures"], 1432);
         assert_eq!(produced["shaders"], 87);
         let rows = produced["data"].as_array().expect("asset rows");
-        assert_eq!(rows.len(), 1595 + 407 + 82 + 488 + 113);
+        assert_eq!(rows.len(), 1595 + 407 + 82 + 488 + 113 + 1432 + 87);
         assert!(rows.iter().any(|row| row["kind"] == "blockstates" && row["path"] == "blockstates/stonebrick.json"));
         assert!(rows.iter().any(|row| row["kind"] == "models" && row["path"] == "models/block/stone.json"));
         assert!(rows.iter().any(|row| row["kind"] == "advancements" && row["path"] == "advancements/story/root.json"));
         assert!(rows.iter().any(|row| row["kind"] == "structures" && row["path"] == "structures/endcity/base_floor.nbt"));
+        assert!(rows.iter().any(|row| row["kind"] == "textures" && row["path"] == "textures/blocks/stone.png"));
+        assert!(rows.iter().any(|row| row["kind"] == "shaders" && row["path"] == "shaders/program/notch.fsh"));
     }
 
     #[test]
