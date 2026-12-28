@@ -6267,6 +6267,117 @@ mod biome_feature_selection_tests {
 }
 
 #[cfg(test)]
+mod biome_generator_template_tests {
+    use super::*;
+    #[test]
+    fn biome_generator_templates_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_biome_generator_templates(Path::new(&jar_path)).expect("biome generator templates");
+        assert_eq!(data["sampleSeeds"], 64);
+        assert_eq!(data["templates"], 22, "data: {}", data);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let rows = data["data"].as_array().expect("template rows");
+        assert_eq!(rows.len(), 22);
+        let names = |row: &Json| -> Vec<String> {
+            row["biomes"].as_array().unwrap().iter().map(|item| item.as_str().unwrap().to_string()).collect()
+        };
+        let field_state = |row: &Json, key: &str| -> Option<(String, i64)> {
+            row["fields"].as_array().and_then(|fields| fields.iter().find(|field| {
+                format!("{}.{}:{}", field["owner"].as_str().unwrap(), field["name"].as_str().unwrap(), field["type"].as_str().unwrap()) == key
+            })).map(|field| (field["block"].as_str().unwrap().to_string(), field["meta"].as_i64().unwrap()))
+        };
+        let field_int = |row: &Json, key: &str| -> Option<i64> {
+            row["fields"].as_array().and_then(|fields| fields.iter().find(|field| {
+                format!("{}.{}:{}", field["owner"].as_str().unwrap(), field["name"].as_str().unwrap(), field["type"].as_str().unwrap()) == key
+            })).and_then(|field| field["value"].as_i64())
+        };
+        let field_bool = |row: &Json, key: &str| -> Option<bool> {
+            row["fields"].as_array().and_then(|fields| fields.iter().find(|field| {
+                format!("{}.{}:{}", field["owner"].as_str().unwrap(), field["name"].as_str().unwrap(), field["type"].as_str().unwrap()) == key
+            })).and_then(|field| field["value"].as_bool())
+        };
+        let grass = rows.iter().find(|row| row["kind"] == "grass" && field_state(row, "baw.a:state") == Some(("tallgrass".into(), 2))).expect("tallgrass fern template");
+        assert!(names(grass).iter().any(|name| name == "Taiga"));
+        assert!(!names(grass).iter().any(|name| name == "Plains"));
+        let swamp = rows.iter().find(|row| row["class"] == "bav").expect("swamp tree template");
+        assert_eq!(field_state(swamp, "bav.a:state"), Some(("log".into(), 0)));
+        assert_eq!(field_state(swamp, "bav.b:state"), Some(("leaves".into(), 0)));
+        assert_eq!(names(swamp), vec!["Swampland", "Swampland M"]);
+        let jungle_big = rows.iter().find(|row| row["class"] == "bax"
+            && field_int(row, "bax.c:int") == Some(10)
+            && field_bool(row, "bax.d:boolean") == Some(true)).expect("jungle big oak template");
+        assert_eq!(field_state(jungle_big, "bax.e:state"), Some(("log".into(), 3)));
+        assert_eq!(field_state(jungle_big, "bax.f:state"), Some(("leaves".into(), 3)));
+        assert!(names(jungle_big).iter().any(|name| name == "Jungle"));
+        let huge_spruce = rows.iter().find(|row| row["class"] == "bah"
+            && field_bool(row, "bah.h:boolean") == Some(true)).expect("huge spruce template");
+        assert_eq!(field_state(huge_spruce, "bah.e:state"), Some(("log".into(), 1)));
+        assert_eq!(field_state(huge_spruce, "bah.g:state"), Some(("dirt".into(), 2)));
+        assert!(names(huge_spruce).iter().any(|name| name == "Mega Spruce Taiga"));
+        let big_tree = rows.iter().find(|row| row["class"] == "azh").expect("big tree template");
+        let height = big_tree["fields"].as_array().unwrap().iter().find(|field| {
+            field["owner"] == "azh" && field["name"] == "h"
+        }).and_then(|field| field["value"].as_i64());
+        assert_eq!(height, Some(12));
+
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_BIOME_GENERATOR_TEMPLATES") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read biome generator template oracle");
+        let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines.len(), 22, "template oracle line count");
+        let mut matched = std::collections::HashSet::new();
+        for line in lines {
+            let parts: Vec<&str> = line.split('|').collect();
+            assert_eq!(parts.len(), 6, "bad template oracle {line}");
+            assert_eq!(parts[0], "OK");
+            assert_eq!(parts[1], "TEMPLATE");
+            let kind = parts[2];
+            let class = parts[3];
+            let fields_spec = parts[4];
+            let biomes_spec = parts[5].strip_prefix("biomes=").expect("biomes=");
+            let expected_fields: Vec<&str> = fields_spec.split(';').collect();
+            let found = rows.iter().find(|row| {
+                if row["kind"].as_str() != Some(kind) || row["class"].as_str() != Some(class) {
+                    return false;
+                }
+                if names(row).join(",") != biomes_spec {
+                    return false;
+                }
+                let fields = row["fields"].as_array().unwrap();
+                if fields.len() != expected_fields.len() {
+                    return false;
+                }
+                expected_fields.iter().all(|spec| {
+                    let (key, value) = spec.split_once('=').unwrap();
+                    let (key, type_name) = key.split_once(':').unwrap();
+                    let (owner, name) = key.split_once('.').unwrap();
+                    let field = match fields.iter().find(|field| {
+                        field["owner"].as_str() == Some(owner)
+                            && field["name"].as_str() == Some(name)
+                            && field["type"].as_str() == Some(type_name)
+                    }) {
+                        Some(field) => field,
+                        None => return false,
+                    };
+                    match type_name {
+                        "state" => format!("{}:{}", field["block"].as_str().unwrap(), field["meta"].as_i64().unwrap()) == value,
+                        "boolean" => field["value"].as_bool().map(|v| v.to_string()).as_deref() == Some(value),
+                        "int" | "long" => field["value"].as_i64().map(|v| v.to_string()).as_deref() == Some(value),
+                        "float" | "double" => {
+                            let want: f64 = value.parse().unwrap();
+                            let got = field["value"].as_f64().unwrap();
+                            (got - want).abs() < 1e-6
+                        }
+                        other => panic!("unexpected field type {other}"),
+                    }
+                })
+            }).unwrap_or_else(|| panic!("no exported template matched oracle line: {}", &line[..line.len().min(140)]));
+            assert!(matched.insert(found["id"].as_u64().unwrap()), "duplicate template match");
+        }
+        assert_eq!(matched.len(), 22);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -8657,6 +8768,213 @@ pub fn export_entity_dimensions(jar: &Path) -> Result<Json, String> {
 /// It also exports the ten `BlockFlower.EnumFlowerType` identities (color,
 /// block name and metadata). The observed sets tell a native decorator which
 /// tree/grass generator classes and flower types each biome can select.
+/// Export the distinct configured tree/grass generator templates observed by
+/// probing every biome's `getRandomWorldGenForTrees` / `getRandomWorldGenForGrass`
+/// over 64 deterministic Random seeds.
+///
+/// Each template records the generator class, its configured block-state and
+/// scalar fields (including static final block states) and the biomes where it
+/// was observed. This turns the class names from feature selection into usable
+/// species/height parameters for native chunk population.
+pub fn export_biome_generator_templates(jar: &Path) -> Result<Json, String> {
+    use hzr_bytecode::classfile::Member;
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    vm.call_method("anh", None, "q", "()V", Vec::new(), 0)?;
+
+    const SAMPLE_SEEDS: u32 = 64;
+    let random = |seed: u32| -> Value {
+        Value::Object(Rc::new(RefCell::new(Object {
+            class: "java/util/Random".to_string(),
+            fields: BTreeMap::from([(
+                "random.seed".to_string(),
+                Value::Long(((seed as u64) ^ 0x5DEECE66D) as i64),
+            )]),
+        })))
+    };
+    let mut state_identity = |vm: &mut Vm, state: &Value| -> Result<(String, i32), String> {
+        let state_obj = match state {
+            Value::State(state_obj) => state_obj,
+            other => return Err(format!("expected block state, got {other:?}")),
+        };
+        let block_value = state_obj
+            .block_object
+            .clone()
+            .ok_or_else(|| format!("block state has no block object ({})", state_obj.block))?;
+        let block_name = vm
+            .registered_blocks
+            .iter()
+            .find_map(|(_, candidate_name, candidate)| match (candidate, &block_value) {
+                (Value::Object(left), Value::Object(right)) if Rc::ptr_eq(left, right) => Some(candidate_name.clone()),
+                _ => None,
+            })
+            .ok_or_else(|| "block state block is not registered".to_string())?;
+        let block_class = match &block_value {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => return Err("block state block is not an object".to_string()),
+        };
+        let meta = vm
+            .call_method(&block_class, Some(block_value), "e", "(Lawt;)I", vec![state.clone()], 0)
+            .map_err(|error| format!("state meta: {error}"))?
+            .as_int()
+            .ok_or_else(|| "state meta did not return int".to_string())?;
+        Ok((block_name, meta))
+    };
+
+    fn collect_fields(
+        vm: &mut Vm,
+        class_name: &str,
+        instance: &Value,
+        state_identity: &mut dyn FnMut(&mut Vm, &Value) -> Result<(String, i32), String>,
+    ) -> Result<Vec<Json>, String> {
+        let mut result = Vec::new();
+        let mut current = class_name.to_string();
+        let mut seen = HashSet::new();
+        while !current.is_empty() && current != "java/lang/Object" && seen.insert(current.clone()) {
+            let class = vm.classes.load(&current).map_err(|error| format!("load {current}: {error}"))?;
+            let fields: Vec<Member> = class.fields.clone();
+            for field in fields {
+                let type_name = match field.descriptor.as_str() {
+                    "I" => "int",
+                    "F" => "float",
+                    "D" => "double",
+                    "Z" => "boolean",
+                    "J" => "long",
+                    "Lawt;" => "state",
+                    _ => continue,
+                };
+                let is_static = field.access & 0x0008 != 0;
+                let raw = if is_static {
+                    vm.get_static(&current, &field.name, &field.descriptor)
+                        .map_err(|error| format!("{current}.{}: {error}", field.name))?
+                } else {
+                    match instance {
+                        Value::Object(object) => object
+                            .borrow()
+                            .fields
+                            .get(&format!("{current}.{}", field.name))
+                            .cloned()
+                            .unwrap_or(Value::Null),
+                        _ => Value::Null,
+                    }
+                };
+                let mut entry = Map::new();
+                entry.insert("owner".to_string(), json!(current));
+                entry.insert("name".to_string(), json!(field.name));
+                entry.insert("type".to_string(), json!(type_name));
+                if type_name == "state" {
+                    let (block, meta) = state_identity(vm, &raw)
+                        .map_err(|error| format!("{current}.{}: {error}", field.name))?;
+                    entry.insert("block".to_string(), json!(block));
+                    entry.insert("meta".to_string(), json!(meta));
+                } else {
+                    let value = match type_name {
+                        "int" => match &raw { Value::Null => json!(0), _ => raw.as_int().map(|v| json!(v)).ok_or_else(|| format!("{current}.{} is not int: {raw:?}", field.name))? },
+                        "long" => match &raw { Value::Null => json!(0), _ => raw.as_int().map(|v| json!(v)).ok_or_else(|| format!("{current}.{} is not long: {raw:?}", field.name))? },
+                        "boolean" => match &raw { Value::Null => json!(false), _ => raw.as_bool().map(|v| json!(v)).ok_or_else(|| format!("{current}.{} is not bool: {raw:?}", field.name))? },
+                        "float" | "double" => match &raw {
+                            Value::Null => json!(0.0),
+                            Value::Float(v) => serde_json::Number::from_f64(*v as f64).map(|n| Json::Number(n)).unwrap(),
+                            Value::Double(v) => serde_json::Number::from_f64(*v).map(|n| Json::Number(n)).unwrap(),
+                            Value::Int(v) => serde_json::Number::from_f64(*v as f64).map(|n| Json::Number(n)).unwrap(),
+                            other => return Err(format!("{current}.{} is not float: {other:?}", field.name)),
+                        },
+                        _ => unreachable!(),
+                    };
+                    entry.insert("value".to_string(), value);
+                }
+                result.push(Json::Object(entry));
+            }
+            current = class.super_name.clone();
+        }
+        Ok(result)
+    }
+
+    let mut templates: BTreeMap<String, (String, String, Vec<Json>, std::collections::BTreeSet<String>)> = BTreeMap::new();
+    let mut failures = Vec::new();
+    for id in 0..256i32 {
+        let biome = match vm.call_method("anh", None, "a", "(I)Lanh;", vec![Value::Int(id)], 0) {
+            Ok(Value::Null) => continue,
+            Ok(value) => value,
+            Err(error) => return Err(format!("Biome.getBiome({id}): {error}")),
+        };
+        if !matches!(biome, Value::Object(_)) {
+            continue;
+        }
+        let class_name = match &biome {
+            Value::Object(object) => object.borrow().class.clone(),
+            _ => continue,
+        };
+        let name = vm
+            .call_method(&class_name, Some(biome.clone()), "l", "()Ljava/lang/String;", Vec::new(), 0)?
+            .as_string()
+            .ok_or_else(|| format!("biome {id} name is not string"))?;
+        for seed in 0..SAMPLE_SEEDS {
+            for (kind, method, descriptor) in [
+                ("tree", "a", "(Ljava/util/Random;)Lazg;"),
+                ("grass", "b", "(Ljava/util/Random;)Lazu;"),
+            ] {
+                let value = match vm.call_method(&class_name, Some(biome.clone()), method, descriptor, vec![random(seed)], 0) {
+                    Ok(Value::Null) => continue,
+                    Ok(value) => value,
+                    Err(error) => {
+                        failures.push(format!("{name} {kind} seed {seed}: {error}"));
+                        continue;
+                    }
+                };
+                let generator_class = match &value {
+                    Value::Object(object) => object.borrow().class.clone(),
+                    _ => {
+                        failures.push(format!("{name} {kind} seed {seed}: generator is not object"));
+                        continue;
+                    }
+                };
+                let fields = match collect_fields(&mut vm, &generator_class, &value, &mut state_identity) {
+                    Ok(fields) => fields,
+                    Err(error) => {
+                        failures.push(format!("{name} {kind} {generator_class}: {error}"));
+                        continue;
+                    }
+                };
+                let fields_json = Json::Array(fields.clone()).to_string();
+                let key = format!("{kind}|{generator_class}|{fields_json}");
+                templates
+                    .entry(key)
+                    .or_insert_with(|| (kind.to_string(), generator_class.clone(), fields, std::collections::BTreeSet::new()))
+                    .3
+                    .insert(name.clone());
+            }
+        }
+    }
+
+    let mut ordered: Vec<(String, String, Vec<Json>, std::collections::BTreeSet<String>)> = templates.into_values().collect();
+    ordered.sort_by(|left, right| {
+        left.0.cmp(&right.0).then(left.1.cmp(&right.1)).then(Json::Array(left.2.clone()).to_string().cmp(&Json::Array(right.2.clone()).to_string()))
+    });
+    let mut data = Vec::new();
+    for (index, (kind, class_name, fields, biomes)) in ordered.into_iter().enumerate() {
+        data.push(json!({
+            "id": index + 1,
+            "kind": kind,
+            "class": class_name,
+            "fields": fields,
+            "biomes": biomes.into_iter().collect::<Vec<_>>(),
+        }));
+    }
+
+    Ok(json!({
+        "sampleSeeds": SAMPLE_SEEDS,
+        "templates": data.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "data": data,
+    }))
+}
+
 pub fn export_biome_feature_selection(jar: &Path) -> Result<Json, String> {
     let mut classes = Classes::open(jar)?;
     let specs = parse_property_specs(&mut classes)?;
