@@ -6948,3 +6948,247 @@ mod fuel_tests {
         }
     }
 }
+pub fn export_mob_effects(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    vm.call_static("uz", "k", "()V", Vec::new(), 0)?;
+    let registry = vm.get_static("uz", "b", "Lfh;")?;
+    let rows = vm_registry_values(&mut vm, &registry)?;
+    let attribute_fields = [
+        ("a", "minecraft:generic.maxHealth"),
+        ("b", "minecraft:generic.followRange"),
+        ("c", "minecraft:generic.knockbackResistance"),
+        ("d", "minecraft:generic.movementSpeed"),
+        ("e", "minecraft:generic.flyingSpeed"),
+        ("f", "minecraft:generic.attackDamage"),
+        ("g", "minecraft:generic.attackSpeed"),
+        ("h", "minecraft:generic.armor"),
+        ("i", "minecraft:generic.armorToughness"),
+        ("j", "minecraft:generic.luck"),
+    ];
+    let mut attribute_names: HashMap<String, String> = HashMap::new();
+    let mut attribute_failures = Vec::new();
+    for (field, name) in attribute_fields {
+        match vm.get_static("adh", field, "Lwc;") {
+            Ok(attribute) => {
+                attribute_names.insert(map_lookup_key(Some(&attribute)), name.to_string());
+            }
+            Err(error) => attribute_failures.push(format!("adh.{field}: {error}")),
+        }
+    }
+    let to_f64 = |value: &Value| -> Option<f64> {
+        match value {
+            Value::Double(number) => Some(*number),
+            Value::Float(number) => Some(*number as f64),
+            Value::Int(number) => Some(*number as f64),
+            Value::Long(number) => Some(*number as f64),
+            _ => None,
+        }
+    };
+    let mut data = Vec::new();
+    let mut failures = Vec::new();
+    for row in rows {
+        let id = Vm::field_of(&row, "__registry_id").as_int().unwrap_or(-1);
+        let name = Vm::field_of(&row, "__registry_key").as_string().unwrap_or_default();
+        let bad_effect = Vm::declared_field(&row, "uz", "c").ok().and_then(|value| value.as_bool()).unwrap_or(false);
+        let liquid_color = match Vm::declared_field(&row, "uz", "d").and_then(|value| value.as_int().ok_or_else(|| "liquid color not int".to_string())) {
+            Ok(value) => value,
+            Err(error) => { failures.push(format!("effect {id} liquidColor: {error}")); continue; }
+        };
+        let localized_name = match Vm::declared_field(&row, "uz", "e").and_then(|value| value.as_string().ok_or_else(|| "name not string".to_string())) {
+            Ok(value) => value,
+            Err(error) => { failures.push(format!("effect {id} name: {error}")); continue; }
+        };
+        let status_icon = match Vm::declared_field(&row, "uz", "f").and_then(|value| value.as_int().ok_or_else(|| "status icon not int".to_string())) {
+            Ok(value) => value,
+            Err(error) => { failures.push(format!("effect {id} statusIcon: {error}")); continue; }
+        };
+        let effectiveness = match Vm::declared_field(&row, "uz", "g").ok().and_then(|value| to_f64(&value)) {
+            Some(value) => value,
+            None => { failures.push(format!("effect {id} effectiveness missing")); continue; }
+        };
+        let beneficial = Vm::declared_field(&row, "uz", "h").ok().and_then(|value| value.as_bool()).unwrap_or(false);
+        let instant = match vm.call_method("uz", Some(row.clone()), "b", "()Z", Vec::new(), 0) {
+            Ok(value) => value.as_bool().unwrap_or(false),
+            Err(error) => { failures.push(format!("effect {id} instant: {error}")); continue; }
+        };
+        let mut modifiers = Vec::new();
+        let mut modifiers_failed = false;
+        if let Ok(Value::Map(map)) = Vm::declared_field(&row, "uz", "a") {
+            for (key, modifier) in map.borrow().iter() {
+                let attribute = match attribute_names.get(key) {
+                    Some(attribute) => attribute.clone(),
+                    None => { failures.push(format!("effect {id} unknown attribute key {key}")); modifiers_failed = true; break; }
+                };
+                let amount = match Vm::declared_field(modifier, "we", "a").ok().and_then(|value| to_f64(&value)) {
+                    Some(value) => value,
+                    None => { failures.push(format!("effect {id} modifier amount")); modifiers_failed = true; break; }
+                };
+                let operation = match Vm::declared_field(modifier, "we", "b").and_then(|value| value.as_int().ok_or_else(|| "operation not int".to_string())) {
+                    Ok(value) => value,
+                    Err(error) => { failures.push(format!("effect {id} modifier operation: {error}")); modifiers_failed = true; break; }
+                };
+                let modifier_name = match Vm::declared_field(modifier, "we", "c").and_then(|value| value.as_string().ok_or_else(|| "modifier name not string".to_string())) {
+                    Ok(value) => value,
+                    Err(error) => { failures.push(format!("effect {id} modifier name: {error}")); modifiers_failed = true; break; }
+                };
+                let uuid = match Vm::declared_field(modifier, "we", "d").ok().and_then(|value| Vm::declared_field(&value, "java/util/UUID", "value").ok()).and_then(|value| value.as_string()) {
+                    Some(value) => value.to_ascii_lowercase(),
+                    None => { failures.push(format!("effect {id} modifier uuid")); modifiers_failed = true; break; }
+                };
+                let serialize = Vm::declared_field(modifier, "we", "e").ok().and_then(|value| value.as_bool()).unwrap_or(true);
+                let mut effective_amount = |amplifier: i32| -> Result<f64, String> {
+                    let value = vm.call_method(
+                        "uz",
+                        Some(row.clone()),
+                        "a",
+                        "(ILwe;)D",
+                        vec![Value::Int(amplifier), modifier.clone()],
+                        0,
+                    )?;
+                    to_f64(&value).ok_or_else(|| format!("amount for amplifier {amplifier} not numeric: {value:?}"))
+                };
+                let (effective_level1, effective_level2) = match (effective_amount(0), effective_amount(1)) {
+                    (Ok(level1), Ok(level2)) => (level1, level2),
+                    (level1, level2) => { failures.push(format!("effect {id} effective amount: {level1:?} {level2:?}")); modifiers_failed = true; break; }
+                };
+                modifiers.push(json!({
+                    "attribute": attribute,
+                    "uuid": uuid,
+                    "name": modifier_name,
+                    "baseAmount": amount,
+                    "operation": operation,
+                    "serialize": serialize,
+                    "effectiveAmountLevel1": effective_level1,
+                    "effectiveAmountLevel2": effective_level2,
+                }));
+            }
+        } else {
+            failures.push(format!("effect {id} attribute map missing")); continue;
+        }
+        if modifiers_failed { continue; }
+        modifiers.sort_by(|left, right| {
+            (left["attribute"].as_str(), left["uuid"].as_str()).cmp(&(right["attribute"].as_str(), right["uuid"].as_str()))
+        });
+        data.push(json!({
+            "id": id,
+            "name": name,
+            "localizedName": localized_name,
+            "liquidColor": liquid_color,
+            "isBadEffect": bad_effect,
+            "beneficial": beneficial,
+            "instant": instant,
+            "statusIconIndex": status_icon,
+            "effectiveness": effectiveness,
+            "attributeModifiers": modifiers,
+        }));
+    }
+    data.sort_by_key(|row| row["id"].as_i64().unwrap_or(0));
+    Ok(json!({
+        "count": data.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "attributeFailures": attribute_failures,
+        "data": data,
+    }))
+}
+
+#[cfg(test)]
+mod mob_effect_tests {
+    use super::*;
+
+    #[test]
+    fn mob_effects_export_27_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_mob_effects(Path::new(&jar_path)).expect("mob effects");
+        assert_eq!(data["attributeFailures"].as_array().map(|items| items.len()), Some(0));
+        assert_eq!(data["count"], 27, "failures: {}", data["failures"]);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let rows = data["data"].as_array().expect("effect rows");
+        let speed = &rows[0];
+        assert_eq!(speed["id"], 1);
+        assert_eq!(speed["name"], "minecraft:speed");
+        assert_eq!(speed["localizedName"], "effect.moveSpeed");
+        assert_eq!(speed["liquidColor"], 8171462);
+        assert_eq!(speed["isBadEffect"], false);
+        assert_eq!(speed["beneficial"], true);
+        assert_eq!(speed["instant"], false);
+        assert_eq!(speed["statusIconIndex"], 0);
+        assert_eq!(speed["effectiveness"], 1.0);
+        assert_eq!(speed["attributeModifiers"][0]["attribute"], "minecraft:generic.movementSpeed");
+        assert_eq!(speed["attributeModifiers"][0]["operation"], 2);
+        assert_eq!(speed["attributeModifiers"][0]["uuid"], "91aeaa56-376b-4498-935b-2f7f68070635");
+        let sleep = rows.iter().find(|row| row["name"] == "minecraft:slowness").expect("slowness");
+        assert_eq!(sleep["isBadEffect"], true);
+        assert_eq!(sleep["beneficial"], false);
+        assert_eq!(sleep["effectiveness"], 0.5);
+        let heal = rows.iter().find(|row| row["name"] == "minecraft:instant_health").expect("heal");
+        assert_eq!(heal["instant"], true);
+        assert_eq!(heal["beneficial"], true);
+        assert_eq!(heal["statusIconIndex"], -1);
+        let hunger = rows.iter().find(|row| row["name"] == "minecraft:hunger").expect("hunger");
+        assert_eq!(hunger["effectiveness"], 0.5);
+        let luck = rows.iter().find(|row| row["name"] == "minecraft:luck").expect("luck");
+        assert_eq!(luck["attributeModifiers"][0]["attribute"], "minecraft:generic.luck");
+        assert_eq!(luck["attributeModifiers"][0]["effectiveAmountLevel1"], 1.0);
+        let strength = rows.iter().find(|row| row["name"] == "minecraft:strength").expect("strength");
+        assert_eq!(strength["attributeModifiers"][0]["attribute"], "minecraft:generic.attackDamage");
+        assert_eq!(strength["attributeModifiers"][0]["baseAmount"], 0.0);
+        assert_eq!(strength["attributeModifiers"][0]["effectiveAmountLevel1"], 3.0);
+        assert_eq!(strength["attributeModifiers"][0]["effectiveAmountLevel2"], 6.0);
+        let weakness = rows.iter().find(|row| row["name"] == "minecraft:weakness").expect("weakness");
+        assert_eq!(weakness["attributeModifiers"][0]["baseAmount"], 0.0);
+        assert_eq!(weakness["attributeModifiers"][0]["effectiveAmountLevel1"], -4.0);
+        assert_eq!(weakness["attributeModifiers"][0]["effectiveAmountLevel2"], -8.0);
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_MOB_EFFECTS") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read mob effect oracle");
+        let expected: Vec<String> = text
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_string)
+            .collect();
+        let mut got: Vec<String> = rows
+            .iter()
+            .map(|row| {
+                let modifiers: Vec<String> = row["attributeModifiers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|modifier| format!(
+                        "{}:{}:{}:{}:{}:{:.8}:{:.8}:{:.8}",
+                        modifier["attribute"].as_str().unwrap(),
+                        modifier["uuid"].as_str().unwrap(),
+                        modifier["name"].as_str().unwrap(),
+                        modifier["operation"],
+                        modifier["serialize"],
+                        modifier["baseAmount"].as_f64().unwrap(),
+                        modifier["effectiveAmountLevel1"].as_f64().unwrap(),
+                        modifier["effectiveAmountLevel2"].as_f64().unwrap(),
+                    ))
+                    .collect();
+                format!(
+                    "{}|{}|{}|{}|{}|{}|{}|{}|{:.8}|{}",
+                    row["id"],
+                    row["name"].as_str().unwrap(),
+                    row["localizedName"].as_str().unwrap(),
+                    row["liquidColor"],
+                    row["isBadEffect"],
+                    row["beneficial"],
+                    row["instant"],
+                    row["statusIconIndex"],
+                    row["effectiveness"].as_f64().unwrap(),
+                    modifiers.join(","),
+                )
+            })
+            .collect();
+        got.sort_by_key(|line| line.split('|').next().unwrap().parse::<i64>().unwrap_or(0));
+        assert_eq!(got.len(), expected.len(), "mob effect rows");
+        for (index, (left, right)) in got.iter().zip(expected.iter()).enumerate() {
+            assert_eq!(left, right, "mob effect row {index}");
+        }
+    }
+}
