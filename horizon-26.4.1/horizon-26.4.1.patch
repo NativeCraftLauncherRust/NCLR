@@ -27891,6 +27891,489 @@ index 4ef19c9d..e898e774 100644
  
  /// The pinned toolchain's version line, its compiler and its sysroot's linker, installing it
  /// first if needed.
+diff --git a/crates/horizon-assets/src/item_bake.rs b/crates/horizon-assets/src/item_bake.rs
+index 03ddec2c..e7568591 100644
+--- a/crates/horizon-assets/src/item_bake.rs
++++ b/crates/horizon-assets/src/item_bake.rs
+@@ -3,7 +3,7 @@
+ //! and render properties a `CuboidItemModelWrapper` keeps.
+ use crate::{
+     bake::{ModelQuad, bake_block_model, bake_flat_face},
+-    item_model::DisplayContext,
++    item_model::{DisplayContext, DisplayKey},
+     json::Result,
+     math::{Mat4, quaternion_xyz},
+     model::{Direction, DisplayTransform, GuiLight, ItemTransform, Material, TextureSlot},
+@@ -63,6 +63,8 @@ pub struct BakedItemModel {
+     pub particle: Material,
+     /// By [`crate::model::DISPLAY_CONTEXTS`]; `None` is `NO_TRANSFORM`.
+     pub transforms: [Option<ItemTransform>; 9],
++    /// The transforms authored under an identifier a mod owns; absent ones draw as `none` does.
++    pub custom_transforms: BTreeMap<String, ItemTransform>,
+ }
+ 
+ fn context_index(context: DisplayContext) -> Option<usize> {
+@@ -81,12 +83,17 @@ fn context_index(context: DisplayContext) -> Option<usize> {
+ }
+ impl BakedItemModel {
+     /// `ItemTransforms.getTransform`.
+-    pub fn transform(&self, context: DisplayContext) -> Option<&ItemTransform> {
+-        context_index(context).and_then(|i| self.transforms[i].as_ref())
++    pub fn transform(&self, context: &DisplayKey) -> Option<&ItemTransform> {
++        match context {
++            DisplayKey::Vanilla(context) => {
++                context_index(*context).and_then(|i| self.transforms[i].as_ref())
++            }
++            DisplayKey::Custom(name) => self.custom_transforms.get(name),
++        }
+     }
+     /// `LayerRenderState.applyTransform`: the display transform followed by
+     /// the item model's own local transformation.
+-    pub fn layer_matrix(&self, context: DisplayContext, local: &Mat4) -> Mat4 {
++    pub fn layer_matrix(&self, context: &DisplayKey, local: &Mat4) -> Mat4 {
+         item_transform_matrix(self.transform(context), context.left_hand()).mul(local)
+     }
+ }
+@@ -248,11 +255,18 @@ fn bake_layers(
+         DisplayTransform::Explicit(Some(t)) => Some(t.clone()),
+         _ => None,
+     });
++    let custom_transforms = model
++        .display
++        .custom
++        .iter()
++        .filter_map(|(name, transform)| Some((name.clone(), transform.clone()?)))
++        .collect();
+     Ok(BakedItemModel {
+         quads,
+         uses_block_light: model.gui_light == GuiLight::Side,
+         particle,
+         transforms,
++        custom_transforms,
+     })
+ }
+ #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+@@ -987,4 +1001,43 @@ mod tests {
+             [[0, 0], [0, 16], [16, 16], [16, 0]],
+         );
+     }
++
++    #[test]
++    fn a_mod_context_draws_in_its_own_transform() {
++        let library = ModelLibrary::with_item_generator(BTreeMap::from([
++            (
++                "item/generated".to_owned(),
++                CuboidModel::from_json(
++                    r#"{"parent":"builtin/generated","display":{"example:jarred":{"translation":[0,4,0],"rotation":[0,180,0]}}}"#,
++                )
++                .unwrap(),
++            ),
++            (
++                "item/trophy".to_owned(),
++                CuboidModel::from_json(r#"{"parent":"item/generated","textures":{"layer0":"item/stick"}}"#)
++                    .unwrap(),
++            ),
++        ]))
++        .unwrap();
++        let baked = bake_item_model(&library, &Sprites, "item/trophy").unwrap();
++        let jarred = DisplayKey::Custom("example:jarred".to_owned());
++        assert_eq!(
++            baked.transform(&jarred).unwrap().translation,
++            [0.0, 0.25, 0.0]
++        );
++        // The same model in the GUI has no authored transform at all.
++        assert!(baked.transform(&DisplayContext::Gui.into()).is_none());
++        // A context the model does not name draws as `none` does, the half-block offset alone.
++        assert_eq!(
++            baked.layer_matrix(
++                &DisplayKey::Custom("example:unknown".to_owned()),
++                &Mat4::IDENTITY
++            ),
++            baked.layer_matrix(&DisplayContext::None.into(), &Mat4::IDENTITY)
++        );
++        assert_ne!(
++            baked.layer_matrix(&jarred, &Mat4::IDENTITY),
++            baked.layer_matrix(&DisplayContext::None.into(), &Mat4::IDENTITY)
++        );
++    }
+ }
+diff --git a/crates/horizon-assets/src/item_model.rs b/crates/horizon-assets/src/item_model.rs
+index e0f8c152..6b172dd9 100644
+--- a/crates/horizon-assets/src/item_model.rs
++++ b/crates/horizon-assets/src/item_model.rs
+@@ -220,6 +220,58 @@ impl DisplayContext {
+     }
+ }
+ 
++/// A context a model is drawn in: one of vanilla's ten, or an identifier a data pack names.
++///
++/// NeoForge makes `ItemDisplayContext` extensible (`IExtensibleEnum`), so a mod adds contexts of
++/// its own — Twilight Forest's `twilightforest:jarred` is the item inside one of its masonry jars.
++/// Horizon reads those contexts as data: any identifier a model or an item definition names is a
++/// context, its transforms are the ones authored under that key, and drawing with it is
++/// [`crate::item_bake::BakedItemModel::layer_matrix`]'s job. Only the contexts a model names have
++/// transforms; any other id draws as `none` does.
++#[derive(Clone, Debug, PartialEq, Eq, Hash)]
++pub enum DisplayKey {
++    Vanilla(DisplayContext),
++    /// A context a data pack names, in its canonical `namespace:path` form.
++    Custom(String),
++}
++impl DisplayKey {
++    /// Vanilla's name, or an identifier a mod owns. `None` is a name the engine cannot read: an
++    /// identifier in `minecraft`'s namespace (which vanilla's enum would not hold) or no
++    /// identifier at all.
++    pub fn parse(name: &str) -> Option<Self> {
++        if let Some(context) = DisplayContext::by_name(name) {
++            return Some(Self::Vanilla(context));
++        }
++        mod_properties::is_mod_id(name).then(|| Self::Custom(name.to_owned()))
++    }
++    /// `getSerializedName`.
++    pub fn name(&self) -> &str {
++        match self {
++            Self::Vanilla(context) => context.name(),
++            Self::Custom(name) => name,
++        }
++    }
++    /// The vanilla context this is, `None` for a mod's.
++    pub fn vanilla(&self) -> Option<DisplayContext> {
++        match self {
++            Self::Vanilla(context) => Some(*context),
++            Self::Custom(_) => None,
++        }
++    }
++    pub fn is(&self, context: DisplayContext) -> bool {
++        self.vanilla() == Some(context)
++    }
++    /// `ItemDisplayContext.leftHand`; a mod's context is never a left hand.
++    pub fn left_hand(&self) -> bool {
++        self.vanilla().is_some_and(DisplayContext::left_hand)
++    }
++}
++impl From<DisplayContext> for DisplayKey {
++    fn from(context: DisplayContext) -> Self {
++        Self::Vanilla(context)
++    }
++}
++
+ // ---------------------------------------------------------------------------
+ // Decoding helpers (DataFixerUpper `JsonOps` semantics)
+ // ---------------------------------------------------------------------------
+@@ -892,7 +944,7 @@ impl SelectProperty {
+             }
+             Self::DisplayContext => {
+                 let s = string(v)?;
+-                DisplayContext::by_name(&s).ok_or_else(|| err("invalid display context"))?;
++                DisplayKey::parse(&s).ok_or_else(|| err("invalid display context"))?;
+                 Value::String(s)
+             }
+             Self::Component(component) => {
+@@ -1174,7 +1226,7 @@ fn nearest_centre(
+ /// Everything about the surroundings that is not in the stack.
+ #[derive(Clone, Debug)]
+ pub struct Context<'a> {
+-    pub display: DisplayContext,
++    pub display: DisplayKey,
+     pub owner: Option<&'a OwnerState>,
+     pub level: Option<&'a LevelState>,
+     pub seed: i32,
+@@ -1913,7 +1965,7 @@ impl Resolve<'_> {
+             }
+             ConditionProperty::Carried => owner.is_some_and(|o| o.is_local_player && o.is_carried),
+             ConditionProperty::ExtendedView => {
+-                self.ctx.display == DisplayContext::Gui && self.env.has_shift_down()
++                self.ctx.display.is(DisplayContext::Gui) && self.env.has_shift_down()
+             }
+             ConditionProperty::KeybindDown(key) => self.env.is_keybind_down(key),
+             ConditionProperty::ViewEntity => owner.is_some_and(|o| o.is_view_entity),
+diff --git a/crates/horizon-assets/src/item_model/fluid_container_tests.rs b/crates/horizon-assets/src/item_model/fluid_container_tests.rs
+index 2b5c3798..d0a993b5 100644
+--- a/crates/horizon-assets/src/item_model/fluid_container_tests.rs
++++ b/crates/horizon-assets/src/item_model/fluid_container_tests.rs
+@@ -41,7 +41,7 @@ fn layers(definition: &str, env: &dyn ItemEnv) -> Vec<Layer> {
+         serde_json::json!({"minecraft:item_model": "mod:flask"}),
+     );
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,
+diff --git a/crates/horizon-assets/src/item_model/foreign_tests.rs b/crates/horizon-assets/src/item_model/foreign_tests.rs
+index c0602a97..ebca91f4 100644
+--- a/crates/horizon-assets/src/item_model/foreign_tests.rs
++++ b/crates/horizon-assets/src/item_model/foreign_tests.rs
+@@ -50,7 +50,7 @@ fn condition_property_defaults_to_false_at_draw_time() {
+         serde_json::json!({"minecraft:item_model": "mod:tool"}),
+     );
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,
+diff --git a/crates/horizon-assets/src/item_model/tests.rs b/crates/horizon-assets/src/item_model/tests.rs
+index c21f8afc..3d60c434 100644
+--- a/crates/horizon-assets/src/item_model/tests.rs
++++ b/crates/horizon-assets/src/item_model/tests.rs
+@@ -44,7 +44,7 @@ fn custom_condition_is_evaluated_per_stack_at_branch_selection() {
+         serde_json::json!({"minecraft:item_model": "example:tool"}),
+     );
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,
+@@ -180,7 +180,7 @@ fn registered_range_property_thresholds_on_the_mods_number_per_stack() {
+         "fallback":{"type":"minecraft:model","model":"rangetest:item/empty"}
+     }}"#;
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,
+@@ -252,7 +252,7 @@ fn registered_tint_source_colours_each_stack_from_its_entry() {
+         .definitions
+         .insert("tinttest:grey".into(), ClientItem::from_json(json).unwrap());
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,
+@@ -312,7 +312,7 @@ fn registered_select_property_picks_the_case_the_mod_answers_per_stack() {
+         "fallback":{"type":"minecraft:model","model":"selecttest:item/idle"}
+     }}"#;
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,
+@@ -398,7 +398,7 @@ fn registered_node_draws_the_models_the_mod_answers_per_stack() {
+             models: &mut Vec<String>,
+         ) {
+             assert_eq!(kind, "nodetest:charge");
+-            if ctx.display == DisplayContext::Ground {
++            if ctx.display.is(DisplayContext::Ground) {
+                 models.push("full".to_owned());
+                 return;
+             }
+@@ -435,7 +435,7 @@ fn registered_node_draws_the_models_the_mod_answers_per_stack() {
+         .definitions
+         .insert("nodetest:cell".into(), definition);
+     let context = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayContext::Gui.into(),
+         owner: None,
+         level: None,
+         seed: 0,
+@@ -467,7 +467,7 @@ fn registered_node_draws_the_models_the_mod_answers_per_stack() {
+     assert!(drawn(3, &Env).is_empty(), "a name the node lacks");
+     // The surroundings reach the mod: on the ground the same stack draws `full`.
+     let ground = Context {
+-        display: DisplayContext::Ground,
++        display: DisplayContext::Ground.into(),
+         ..context.clone()
+     };
+     let mut stack = StackView::new("nodetest:cell", 1);
+@@ -893,3 +893,70 @@ fn canonical_identifier_fast_path_matches_identifier_codec() {
+         }
+     }
+ }
++
++#[test]
++fn a_mod_display_context_selects_its_own_case() {
++    let definition = ClientItem::from_json(
++        r#"{"model":{
++        "type":"minecraft:select", "property":"minecraft:display_context",
++        "cases":[
++            {"when":"gui","model":{"type":"minecraft:model","model":"example:item/gui"}},
++            {"when":"example:jarred","model":{"type":"minecraft:model","model":"example:item/jarred"}}
++        ],
++        "fallback":{"type":"minecraft:model","model":"example:item/fallback"}
++    }}"#,
++    )
++    .unwrap();
++    let mut models = ItemModels::default();
++    models
++        .definitions
++        .insert("example:trophy".into(), definition);
++    Arc::make_mut(&mut models.prototypes).insert(
++        "example:trophy".into(),
++        BTreeMap::from([(
++            "minecraft:item_model".into(),
++            Value::String("example:trophy".into()),
++        )]),
++    );
++    let stack = StackView::new("example:trophy", 1);
++    let at = |display: DisplayKey| {
++        let context = Context {
++            display,
++            owner: None,
++            level: None,
++            seed: 0,
++        };
++        let resolved = models.resolve(&stack, &context, &NoEnv);
++        assert_eq!(resolved.layers.len(), 1);
++        let LayerContent::Model { model } = &resolved.layers[0].content else {
++            panic!("expected model leaf, got {:?}", resolved.layers[0].content)
++        };
++        model.clone()
++    };
++    assert_eq!(at(DisplayContext::Gui.into()), "example:item/gui");
++    assert_eq!(
++        at(DisplayKey::parse("example:jarred").unwrap()),
++        "example:item/jarred"
++    );
++    // A context no case names falls back, as vanilla leaves it.
++    assert_eq!(at(DisplayContext::Ground.into()), "example:item/fallback");
++}
++
++#[test]
++fn a_display_context_is_a_mod_id_or_a_vanilla_name() {
++    assert_eq!(
++        DisplayKey::parse("gui"),
++        Some(DisplayKey::Vanilla(DisplayContext::Gui))
++    );
++    assert_eq!(
++        DisplayKey::parse("example:jarred"),
++        Some(DisplayKey::Custom("example:jarred".to_owned()))
++    );
++    // `minecraft`'s namespace is vanilla's own: it may not hold a context the enum lacks.
++    assert_eq!(DisplayKey::parse("minecraft:jarred"), None);
++    assert_eq!(DisplayKey::parse("Jarred"), None);
++    let key = DisplayKey::Custom("example:jarred".to_owned());
++    assert_eq!(key.name(), "example:jarred");
++    assert!(!key.left_hand());
++    assert!(DisplayKey::Vanilla(DisplayContext::FirstPersonLeftHand).left_hand());
++}
+diff --git a/crates/horizon-assets/src/model.rs b/crates/horizon-assets/src/model.rs
+index 6f56b1f9..44a395c4 100644
+--- a/crates/horizon-assets/src/model.rs
++++ b/crates/horizon-assets/src/model.rs
+@@ -3,6 +3,7 @@
+ //! Absent geometry differs from an explicit empty element list. Explicit null
+ //! elements, faces and display transforms are retained as the native decoder
+ //! does; render preparation must diagnose these before baking.
++use crate::item_model::DisplayKey;
+ use crate::json::*;
+ use serde_json::value::RawValue;
+ use std::{collections::BTreeMap, sync::Arc};
+@@ -224,6 +225,10 @@ pub const DISPLAY_CONTEXTS: [&str; 9] = [
+ #[derive(Clone, Debug, PartialEq)]
+ pub struct ItemTransforms {
+     pub contexts: [DisplayTransform; 9],
++    /// The transforms authored under an identifier a mod owns — `twilightforest:jarred` and the
++    /// like. A key present overrides its parent's, and `None` is an authored `null`: no transform,
++    /// as the vanilla contexts read an explicit `null`.
++    pub custom: BTreeMap<String, Option<ItemTransform>>,
+ }
+ 
+ /// NeoForge's root model `transform`, as an affine map of model-space positions
+@@ -683,7 +688,20 @@ impl ItemTransforms {
+                 contexts[left] = contexts[right].clone();
+             }
+         }
+-        Ok(Self { contexts })
++        // `ItemDisplayContext.CODEC` is extensible (NeoForge's `IExtensibleEnum`): a key any mod
++        // owns is a context of its own, and a key in `minecraft`'s namespace that vanilla's enum
++        // does not hold is still an error, as it would be in vanilla.
++        let mut custom = BTreeMap::new();
++        for (key, value) in obj.iter() {
++            if DISPLAY_CONTEXTS.contains(&key.as_str()) {
++                continue;
++            }
++            if DisplayKey::parse(key).is_none() {
++                return Err(error("invalid display context"));
++            }
++            custom.insert(key.clone(), nullable(value, ItemTransform::decode)?);
++        }
++        Ok(Self { contexts, custom })
+     }
+ }
+ const IDENTITY_QUATERNION: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+diff --git a/crates/horizon-assets/src/resolve.rs b/crates/horizon-assets/src/resolve.rs
+index 2a97ccf3..84a00a06 100644
+--- a/crates/horizon-assets/src/resolve.rs
++++ b/crates/horizon-assets/src/resolve.rs
+@@ -397,6 +397,19 @@ impl ModelLibrary {
+             .zip(&names)
+             .find(|(m, name)| m.elements.is_some() || *name == GENERATED_MODEL)
+             .is_some_and(|(_, name)| name == GENERATED_MODEL);
++        // A mod's context inherits down the chain as the vanilla ones do: the nearest model that
++        // names the key decides it, `null` included.
++        let mut custom: BTreeMap<String, Option<ItemTransform>> = BTreeMap::new();
++        for model in chain.iter() {
++            let Some(display) = model.display.as_ref() else {
++                continue;
++            };
++            for (name, transform) in &display.custom {
++                custom
++                    .entry(name.clone())
++                    .or_insert_with(|| transform.clone());
++            }
++        }
+         let display = ItemTransforms {
+             contexts: std::array::from_fn(|index| {
+                 chain
+@@ -407,6 +420,7 @@ impl ModelLibrary {
+                     .cloned()
+                     .unwrap_or(DisplayTransform::Inherit)
+             }),
++            custom,
+         };
+         // Resolve aliases only after applying every child override. A reference
+         // inherited from a parent binds to the child's final slot definition.
+@@ -685,6 +699,7 @@ pub fn missing_model() -> CuboidModel {
+         })]),
+         display: Some(ItemTransforms {
+             contexts: std::array::from_fn(|_| DisplayTransform::Inherit),
++            custom: BTreeMap::new(),
+         }),
+         render_type: None,
+         textures: BTreeMap::from([
+@@ -1176,4 +1191,37 @@ mod tests {
+             (Some(-1), Some(15), None)
+         );
+     }
++
++    #[test]
++    fn a_mod_display_context_inherits_down_the_chain() {
++        let library = library(&[
++            (
++                "item/base",
++                r#"{"display":{"example:jarred":{"translation":[0,4,0]}}}"#,
++            ),
++            ("item/inherits", r#"{"parent":"item/base"}"#),
++            (
++                "item/clears",
++                r#"{"parent":"item/base","display":{"example:jarred":null}}"#,
++            ),
++        ]);
++        let jarred = "example:jarred";
++        let inherits = library
++            .resolve_with_textures("item/inherits", &BTreeMap::new())
++            .unwrap();
++        assert_eq!(
++            inherits.display.custom.get(jarred),
++            Some(&Some(ItemTransform {
++                rotation: [0.0; 3],
++                translation: [0.0, 0.25, 0.0],
++                scale: [1.0; 3],
++            }))
++        );
++        // A child's `null` decides the context: no transform, as an authored `null` does for
++        // vanilla's own contexts.
++        let clears = library
++            .resolve_with_textures("item/clears", &BTreeMap::new())
++            .unwrap();
++        assert_eq!(clears.display.custom.get(jarred), Some(&None));
++    }
+ }
 diff --git a/crates/horizon-client-core/src/block_entity_nbt.rs b/crates/horizon-client-core/src/block_entity_nbt.rs
 index 759555cb..c741faec 100644
 --- a/crates/horizon-client-core/src/block_entity_nbt.rs
@@ -42197,7 +42680,7 @@ index 31a75eab..91d34fa8 100644
          wgpu::PresentMode::Mailbox | wgpu::PresentMode::Immediate if direct_scanout => 6,
          _ => 2,
 diff --git a/crates/horizon-client-render/src/gfx/pack_post.rs b/crates/horizon-client-render/src/gfx/pack_post.rs
-index cde94fa6..bc8c96ea 100644
+index cde94fa6..9ccbbf1f 100644
 --- a/crates/horizon-client-render/src/gfx/pack_post.rs
 +++ b/crates/horizon-client-render/src/gfx/pack_post.rs
 @@ -554,6 +554,7 @@ struct Pass {
@@ -42420,15 +42903,7 @@ index cde94fa6..bc8c96ea 100644
          }
      }
  
-@@ -6781,6 +6787,7 @@ impl PackPost {
-         hasher.finish()
-     }
- 
-+    #[cfg(test)]
-     /// Runs the pack over the world drawn into `world` (colour) and `world_depth`, then draws
-     /// the result onto `screen`. `false` where video memory had no room for what the frame
-     /// draws into (`targets.rs`): nothing reached `screen`, and the frame is given up.
-@@ -6807,6 +6814,7 @@ impl PackPost {
+@@ -6807,6 +6813,7 @@ impl PackPost {
              (frame, inputs),
              (size, window),
              (pages, terrain),
@@ -42436,7 +42911,7 @@ index cde94fa6..bc8c96ea 100644
              ModFrame::default(),
          )
      }
-@@ -6821,6 +6829,7 @@ impl PackPost {
+@@ -6821,6 +6828,7 @@ impl PackPost {
          scene: (&super::Frame, &PackInputs),
          extents: ([u32; 2], [u32; 2]),
          geometry: (&[TerrainPage], &mut TerrainDraw<'_>),
@@ -42444,7 +42919,7 @@ index cde94fa6..bc8c96ea 100644
          mods: ModFrame<'_>,
      ) -> bool {
          let (device, queue, encoder) = gpu;
-@@ -6853,6 +6862,9 @@ impl PackPost {
+@@ -6853,6 +6861,9 @@ impl PackPost {
              self.water_mask_dirty = false;
          }
          let final_view = self.final_target.as_ref().map(|t| t.view.clone());
@@ -42454,7 +42929,7 @@ index cde94fa6..bc8c96ea 100644
          if let Some((layout, ids, rects)) = &self.block_ids {
              // A page that grew has a new buffer.
              self.page_groups
-@@ -7110,9 +7122,8 @@ impl PackPost {
+@@ -7110,9 +7121,8 @@ impl PackPost {
          self.mips_valid = 0;
          // Initialize storage-backed shadow buffers before setup/begin can access them.
          // A cache hit keeps both the contents and the main/alt mapping from the last draw.
@@ -42466,7 +42941,7 @@ index cde94fa6..bc8c96ea 100644
              shadow.begin_frame(encoder);
          }
          let mut passes = std::mem::take(&mut self.passes);
-@@ -7162,7 +7173,7 @@ impl PackPost {
+@@ -7162,7 +7172,7 @@ impl PackPost {
              }
              let early = matches!(pass.group, Group::Setup | Group::Begin);
              if !early && !shadow_drawn {
@@ -42475,7 +42950,7 @@ index cde94fa6..bc8c96ea 100644
                  shadow_drawn = true;
              }
              if !terrain_drawn && !early && pass.group != Group::Prepare {
-@@ -7289,7 +7300,7 @@ impl PackPost {
+@@ -7289,7 +7299,7 @@ impl PackPost {
          self.passes = passes;
          self.setup_pending = false;
          if !shadow_drawn {
@@ -42484,7 +42959,7 @@ index cde94fa6..bc8c96ea 100644
          }
          if !terrain_drawn {
              self.draw_opaque(
-@@ -7319,46 +7330,24 @@ impl PackPost {
+@@ -7319,46 +7329,24 @@ impl PackPost {
          };
          // Without `final`, colortex0 holds floats (`new` refuses an integer one).
          if !shown {
@@ -42540,7 +43015,7 @@ index cde94fa6..bc8c96ea 100644
              let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                  label: Some("Shader pack final"),
                  color_attachments: &[attach(screen, overwrite)],
-@@ -7366,13 +7355,42 @@ impl PackPost {
+@@ -7366,13 +7354,42 @@ impl PackPost {
                  ..Default::default()
              });
              rp.set_pipeline(&self.upscale.0);
@@ -59902,6 +60377,19 @@ index 10982b05..c9ab06b6 100644
          let mut hint = 0;
          for id in ids {
              let Some(i) = (if self.item_frames.get(hint).is_some_and(|f| f.id == id) {
+diff --git a/crates/horizon-client/src/game/entities/lightning/tests.rs b/crates/horizon-client/src/game/entities/lightning/tests.rs
+index 8a77a723..783ff788 100644
+--- a/crates/horizon-client/src/game/entities/lightning/tests.rs
++++ b/crates/horizon-client/src/game/entities/lightning/tests.rs
+@@ -589,6 +589,8 @@ fn a_baby_pig_hit_by_lightning_becomes_a_baby_zombified_piglin() {
+             food: Default::default(),
+             tempt: Default::default(),
+             passenger_attachments: Vec::new(),
++            equipment: Vec::new(),
++            drop_chances: Vec::new(),
+         });
+         let mut pig = Mob::new(1, kind, Vec3::ZERO, 45.0);
+         if baby {
 diff --git a/crates/horizon-client/src/game/entities/melee.rs b/crates/horizon-client/src/game/entities/melee.rs
 index c08bb7d9..9d0ffdf0 100644
 --- a/crates/horizon-client/src/game/entities/melee.rs
@@ -60158,6 +60646,74 @@ index 8ca195f3..747782c8 100644
          let _ = player.clamp_health_to_max();
          self.apply_enchantment_attributes();
      }
+diff --git a/crates/horizon-client/src/game/host/draw.rs b/crates/horizon-client/src/game/host/draw.rs
+index a55a8472..87b799c0 100644
+--- a/crates/horizon-client/src/game/host/draw.rs
++++ b/crates/horizon-client/src/game/host/draw.rs
+@@ -583,6 +583,22 @@ impl BlockEntityDrawContext for GameBlockEntityDrawContext<'_, '_> {
+         let Ok(display) = display.try_into_engine(self.game.items()) else {
+             return false;
+         };
++        self.game
++            .native_draw_item(&mut *self.surface, &stack, display.into(), owner_yaw, seed)
++    }
++    fn item_with_context(
++        &mut self,
++        stack: &ItemStack,
++        context: &str,
++        owner_yaw: Option<f32>,
++        seed: i32,
++    ) -> bool {
++        let Ok(stack) = crate::game::api_values::stack_value(stack) else {
++            return false;
++        };
++        let Some(display) = horizon_assets::item_model::DisplayKey::parse(context) else {
++            return false;
++        };
+         self.game
+             .native_draw_item(&mut *self.surface, &stack, display, owner_yaw, seed)
+     }
+@@ -603,7 +619,7 @@ impl BlockEntityDrawContext for GameBlockEntityDrawContext<'_, '_> {
+         self.game.native_draw_item_tinted(
+             &mut *self.surface,
+             &stack,
+-            display,
++            display.into(),
+             owner_yaw,
+             seed,
+             argb,
+@@ -675,6 +691,10 @@ impl BlockEntityDrawContext for GameBlockEntityDrawContext<'_, '_> {
+         self.game
+             .native_draw_fluid_box(&mut *self.surface, stack, bounds, options)
+     }
++    fn draw_local_player_arm(&mut self, side: ArmSide, transform: PartTransform) -> bool {
++        self.game
++            .native_draw_local_player_arm(&mut *self.surface, side, transform)
++    }
+ }
+ /// [`CameraDrawContext`] on the game's `crate::screen_effects::CameraQuads`.
+ pub(crate) struct GameCameraDrawContext<'a, 'g> {
+@@ -747,6 +767,20 @@ impl WorldDrawContext for GameWorldDrawContext<'_, '_> {
+     fn pipeline_screen(&mut self, pipeline: RenderPipelineRef) -> Result<(), PipelineDrawError> {
+         self.game
+             .native_world_draw_pipeline_screen(&mut *self.surface, pipeline)
++
++    }
++    fn pipeline_quad_instances(
++        &mut self,
++        pipeline: RenderPipelineRef,
++        template: &PipelineQuad,
++        instances: &[PipelineInstance],
++    ) -> Result<(), PipelineDrawError> {
++        self.game.native_world_draw_pipeline_quad_instances(
++            &mut *self.surface,
++            pipeline,
++            template,
++            instances,
++        )
+     }
+     fn write_pipeline_buffer(
+         &mut self,
 diff --git a/crates/horizon-client/src/game/host/media.rs b/crates/horizon-client/src/game/host/media.rs
 new file mode 100644
 index 00000000..98176861
@@ -61874,6 +62430,103 @@ index a8351de9..8877e1ee 100644
      }
  }
  
+diff --git a/crates/horizon-client/src/game/interface/item_draw.rs b/crates/horizon-client/src/game/interface/item_draw.rs
+index 4ccc16cc..7cd41b7a 100644
+--- a/crates/horizon-client/src/game/interface/item_draw.rs
++++ b/crates/horizon-client/src/game/interface/item_draw.rs
+@@ -7,8 +7,8 @@ use super::api_values::TryIntoApi;
+ use super::{Dim, Game, entity_culling::EntityCullDecision};
+ use crate::game::crossbow::DEFAULT_CROSSBOW_CHARGE_TICKS;
+ use horizon_assets::item_model::{
+-    Components, ComponentsView, DisplayContext, FluidAppearance, GlobalPos, ItemEnv, LevelState,
+-    OwnerState, StackView,
++    Components, ComponentsView, DisplayContext, DisplayKey, FluidAppearance, GlobalPos, ItemEnv,
++    LevelState, OwnerState, StackView,
+ };
+ use horizon_client::gfx::native_entity::EntityKind;
+ use horizon_client::{
+@@ -554,7 +554,7 @@ impl Game<'_> {
+     pub(super) fn resolve_item(
+         &self,
+         stack: &ItemStack,
+-        display: DisplayContext,
++        display: impl Into<DisplayKey>,
+         owner: Option<&OwnerState>,
+         seed: i32,
+     ) -> ItemRenderState {
+@@ -578,13 +578,17 @@ impl Game<'_> {
+     pub(super) fn resolve_item_in_hand(
+         &self,
+         stack: &ItemStack,
+-        display: DisplayContext,
++        display: impl Into<DisplayKey>,
+         owner: Option<&OwnerState>,
+         seed: i32,
+         hand: CitHand,
+     ) -> ItemRenderState {
++        let display = display.into();
+         let renderer = &self.pack.item_renderer;
+-        if let Some(cached) = renderer.resolve_static_stack(stack, display) {
++        if let Some(cached) = display
++            .vanilla()
++            .and_then(|vanilla| renderer.resolve_static_stack(stack, vanilla))
++        {
+             let mut state = cached.state.clone();
+             let hdr_on = self.renderer.as_ref().is_some_and(|r| r.hdr_on());
+             let (hdr_tier, hdr_light) = self.item_hdr(&stack.item, hdr_on);
+@@ -599,12 +603,13 @@ impl Game<'_> {
+     pub(super) fn resolve_item_uncached_into(
+         &self,
+         stack: &ItemStack,
+-        display: DisplayContext,
++        display: impl Into<DisplayKey>,
+         owner: Option<&OwnerState>,
+         seed: i32,
+         hand: CitHand,
+         layers: Vec<item_render::LayerRender>,
+     ) -> ItemRenderState {
++        let display = display.into();
+         let renderer = &self.pack.item_renderer;
+         let (rule, glint) = renderer.cit.as_ref().map_or((None, None), |cit| {
+             let item_max = self
+@@ -624,7 +629,7 @@ impl Game<'_> {
+         let mut state = self.with_item_level(|level| {
+             renderer.resolve_with_rule_into(
+                 &stack_view,
+-                display,
++                display.clone(),
+                 owner,
+                 Some(level),
+                 seed,
+@@ -637,7 +642,7 @@ impl Game<'_> {
+             // The pack's enchantment rules replace vanilla's glint unless one keeps it, so far
+             // only in the GUI, where their own layers draw: held, dropped and framed items keep
+             // vanilla's until theirs do. The pack's `useGlint=false` removes it everywhere.
+-            let gui = display == DisplayContext::Gui;
++            let gui = display.is(DisplayContext::Gui);
+             let pack_keeps = renderer
+                 .cit
+                 .as_ref()
+diff --git a/crates/horizon-client/src/game/interface/item_draw/tests.rs b/crates/horizon-client/src/game/interface/item_draw/tests.rs
+index 9de62dd8..e08048b8 100644
+--- a/crates/horizon-client/src/game/interface/item_draw/tests.rs
++++ b/crates/horizon-client/src/game/interface/item_draw/tests.rs
+@@ -356,13 +356,13 @@ fn a_mods_item_model_type_answers_with_the_draws_context() {
+         ..LevelState::default()
+     };
+     let in_screen = Context {
+-        display: DisplayContext::Gui,
++        display: DisplayKey::from(DisplayContext::Gui),
+         owner: None,
+         level: None,
+         seed: 7,
+     };
+     let on_ground = Context {
+-        display: DisplayContext::Ground,
++        display: DisplayKey::from(DisplayContext::Ground),
+         owner: Some(&owner),
+         level: Some(&level),
+         seed: 42,
 diff --git a/crates/horizon-client/src/game/interface/loading_mark.rs b/crates/horizon-client/src/game/interface/loading_mark.rs
 index 6c897e19..8e1b06d9 100644
 --- a/crates/horizon-client/src/game/interface/loading_mark.rs
@@ -62123,6 +62776,19 @@ index 56c33243..3f2b8d38 100644
          let stack = self.slot_view(*slot)?;
          (stack.count > 1).then(|| (*slot, stack.count, stack.count.div_ceil(2)))
      }
+diff --git a/crates/horizon-client/src/game/interface/names/tests.rs b/crates/horizon-client/src/game/interface/names/tests.rs
+index 89184d7c..36c311cd 100644
+--- a/crates/horizon-client/src/game/interface/names/tests.rs
++++ b/crates/horizon-client/src/game/interface/names/tests.rs
+@@ -317,6 +317,8 @@ fn player_mob() -> Mob {
+         food: Default::default(),
+         tempt: Default::default(),
+         passenger_attachments: Vec::new(),
++        equipment: Vec::new(),
++        drop_chances: Vec::new(),
+     };
+     Mob::new(0, Arc::new(kind), Vec3::ZERO, 0.0)
+ }
 diff --git a/crates/horizon-client/src/game/interface/options.rs b/crates/horizon-client/src/game/interface/options.rs
 index 5cafc2fe..7ae61423 100644
 --- a/crates/horizon-client/src/game/interface/options.rs
@@ -67137,9 +67803,18 @@ index 00000000..8e36dde1
 +    true
 +}
 diff --git a/crates/horizon-client/src/game/modding/native_block_entity_draw.rs b/crates/horizon-client/src/game/modding/native_block_entity_draw.rs
-index 82f99c78..16e1c58f 100644
+index 82f99c78..7f4ad123 100644
 --- a/crates/horizon-client/src/game/modding/native_block_entity_draw.rs
 +++ b/crates/horizon-client/src/game/modding/native_block_entity_draw.rs
+@@ -9,7 +9,7 @@ use super::{Dim, Game};
+ use glam::{DVec3, Mat3, Mat4, Quat, Vec3};
+ use horizon_assets::{
+     bake::{bake_flat_face, default_uv},
+-    item_model::DisplayContext,
++    item_model::{DisplayContext, DisplayKey},
+     model::{Direction, Material},
+ };
+ use horizon_client::{
 @@ -26,7 +26,7 @@ use horizon_client::{
  use horizon_world::registry::BlockStateId;
  #[cfg(test)]
@@ -67257,6 +67932,24 @@ index 82f99c78..16e1c58f 100644
      /// Entity model layer `layer` baked into its `ModelPart` tree, each part
      /// at its pose, as `EntityModelSet.bakeLayer` bakes it: one a native mod
      /// registered (`native_register_layer_definitions`), or vanilla's, by the name
+@@ -2061,7 +2130,7 @@ impl Game<'_> {
+         &self,
+         draw: &mut BlockEntityDraw,
+         stack: &ItemStack,
+-        display: DisplayContext,
++        display: DisplayKey,
+         owner_yaw: Option<f32>,
+         seed: i32,
+     ) -> bool {
+@@ -2089,7 +2158,7 @@ impl Game<'_> {
+         &self,
+         draw: &mut BlockEntityDraw,
+         stack: &ItemStack,
+-        display: DisplayContext,
++        display: DisplayKey,
+         owner_yaw: Option<f32>,
+         seed: i32,
+         argb: u32,
 @@ -2225,6 +2294,7 @@ mod tests {
              unlit: false,
              model_frame: None,
@@ -67905,8 +68598,21 @@ index eafe2704..802e6bed 100644
          })
          .collect()
  }
+diff --git a/crates/horizon-client/src/game/modding/native_entity_layers.rs b/crates/horizon-client/src/game/modding/native_entity_layers.rs
+index 4a58e386..0b0f9f26 100644
+--- a/crates/horizon-client/src/game/modding/native_entity_layers.rs
++++ b/crates/horizon-client/src/game/modding/native_entity_layers.rs
+@@ -826,6 +826,8 @@ mod tests {
+             attribute_bounds: Default::default(),
+             sound_overrides: Default::default(),
+             passenger_attachments: Vec::new(),
++            equipment: Vec::new(),
++            drop_chances: Vec::new(),
+         })
+     }
+ 
 diff --git a/crates/horizon-client/src/game/modding/native_entity_refs.rs b/crates/horizon-client/src/game/modding/native_entity_refs.rs
-index dd79455e..2110e3fc 100644
+index dd79455e..aef969f5 100644
 --- a/crates/horizon-client/src/game/modding/native_entity_refs.rs
 +++ b/crates/horizon-client/src/game/modding/native_entity_refs.rs
 @@ -533,10 +533,13 @@ impl Game<'_> {
@@ -67996,6 +68702,15 @@ index dd79455e..2110e3fc 100644
      /// The entity's yaw and pitch in degrees (`Entity.getYRot`, `getXRot`); 0
      /// for the kinds that don't turn. API 373.
      pub(super) fn entity_rotation(&self, entity: EntityRef) -> Option<[f32; 2]> {
+@@ -1608,7 +1666,7 @@ mod ray_tests {
+ }
+ 
+ #[cfg(test)]
+-pub(super) mod tests {
++pub(crate) mod tests {
+     use horizon_client::{
+         chunk::Chunk,
+         lan::{Joined, NetConfig, PlayerSender, guest::Guest},
 @@ -6656,6 +6714,99 @@ pub(super) mod tests {
              assert_eq!(overworld.entity_by_uuid(game, uuid), None);
          });
@@ -72797,7 +73512,7 @@ index 1644ad80..d5c01eb5 100644
      /// book does (`ServerboundPlaceRecipePacket`): the inventory's grid or a
      /// crafting table's. `all` places as many as the items allow, as with
 diff --git a/crates/horizon-client/src/game/native_hooks/base_tests/screen_open_tests.rs b/crates/horizon-client/src/game/native_hooks/base_tests/screen_open_tests.rs
-index e07eaf3c..abf7207c 100644
+index e07eaf3c..8155cd4d 100644
 --- a/crates/horizon-client/src/game/native_hooks/base_tests/screen_open_tests.rs
 +++ b/crates/horizon-client/src/game/native_hooks/base_tests/screen_open_tests.rs
 @@ -796,6 +796,7 @@ fn observed(id: &'static str, overlay: bool) -> Option<ObservedScreen> {
@@ -72808,22 +73523,38 @@ index e07eaf3c..abf7207c 100644
      })
  }
  
-@@ -1855,6 +1856,7 @@ fn title_and_pause_init_post_list_and_remove_own_controls() {
+@@ -1854,6 +1855,7 @@ fn title_and_pause_init_post_list_and_remove_own_controls() {
+             rect: [0.0, 0.0, w, h],
              slots: 0,
              mouse: [0.0, 0.0],
-             partial_tick: 0.0,
 +            menu_window: 0,
+             partial_tick: 0.0,
          });
          seen.lock().unwrap().clear();
-         game.run_screen_init_post(&title_view);
-@@ -1986,6 +1988,7 @@ fn title_and_pause_init_post_list_and_remove_own_controls() {
+@@ -1985,6 +1987,7 @@ fn title_and_pause_init_post_list_and_remove_own_controls() {
+             rect: [0.0, 0.0, 640.0, 480.0],
              slots: 0,
              mouse: [0.0, 0.0],
-             partial_tick: 0.0,
 +            menu_window: 0,
+             partial_tick: 0.0,
          });
          seen.lock().unwrap().clear();
-         game.run_screen_init_post(&pause_view);
+@@ -2094,6 +2097,7 @@ fn screen_widgets_route_clicks_to_their_owner() {
+                 rect: [0.0, 0.0, 640.0, 480.0],
+                 slots: 0,
+                 mouse: [x, y],
++                menu_window: 0,
+                 partial_tick: 0.0,
+             })
+         };
+@@ -2127,6 +2131,7 @@ fn screen_widgets_route_clicks_to_their_owner() {
+             rect: [0.0, 0.0, 640.0, 480.0],
+             slots: 0,
+             mouse: [20.0, 15.0],
++            menu_window: 0,
+             partial_tick: 0.0,
+         });
+         assert!(!game.click_screen_widget(&other, 0));
 diff --git a/crates/horizon-client/src/game/native_hooks/camera_pose.rs b/crates/horizon-client/src/game/native_hooks/camera_pose.rs
 index 3c617866..abfc2859 100644
 --- a/crates/horizon-client/src/game/native_hooks/camera_pose.rs
@@ -72959,6 +73690,26 @@ index 00000000..af4fd11b
 +        self.fire_crafting_result(call);
 +    }
 +}
+diff --git a/crates/horizon-client/src/game/native_hooks/entity_inside.rs b/crates/horizon-client/src/game/native_hooks/entity_inside.rs
+index 6002ed14..2d8f64fd 100644
+--- a/crates/horizon-client/src/game/native_hooks/entity_inside.rs
++++ b/crates/horizon-client/src/game/native_hooks/entity_inside.rs
+@@ -1005,6 +1005,7 @@ mod sweep_tests {
+                         w: &game.mob_world_base(&[]),
+                         targets: &[],
+                         border: None,
++                        multipart: &[],
+                     });
+                     if post_reset {
+                         // The explicit reset used by an entity-tick Post hook.
+@@ -1038,6 +1039,7 @@ mod sweep_tests {
+                         w: &game.mob_world_base(&[]),
+                         targets: &[],
+                         border: None,
++                        multipart: &[],
+                     })
+                     .0
+                 );
 diff --git a/crates/horizon-client/src/game/native_hooks/mob_projectile_launch.rs b/crates/horizon-client/src/game/native_hooks/mob_projectile_launch.rs
 new file mode 100644
 index 00000000..a15181d5
@@ -74508,8 +75259,21 @@ index f0493031..cb4b7bc6 100644
              crafting_remainder: Some(self),
              player: self
                  .lan_acting_uuid
+diff --git a/crates/horizon-client/src/game/network/lan_mobs/tests.rs b/crates/horizon-client/src/game/network/lan_mobs/tests.rs
+index af430385..e2c7bcaa 100644
+--- a/crates/horizon-client/src/game/network/lan_mobs/tests.rs
++++ b/crates/horizon-client/src/game/network/lan_mobs/tests.rs
+@@ -291,6 +291,8 @@ fn make_mob(species: Species, id: &str) -> Mob {
+         food: std::sync::Arc::default(),
+         tempt: std::sync::Arc::default(),
+         passenger_attachments: Vec::new(),
++        equipment: Vec::new(),
++        drop_chances: Vec::new(),
+     });
+     Mob::new(1, kind, MOB, 0.0)
+ }
 diff --git a/crates/horizon-client/src/game/network/lan_trading.rs b/crates/horizon-client/src/game/network/lan_trading.rs
-index c7eccbdb..25a7b259 100644
+index c7eccbdb..cc9d686f 100644
 --- a/crates/horizon-client/src/game/network/lan_trading.rs
 +++ b/crates/horizon-client/src/game/network/lan_trading.rs
 @@ -21,7 +21,7 @@ pub(super) struct GuestMerchant {
@@ -74578,6 +75342,25 @@ index c7eccbdb..25a7b259 100644
      }
      /// Refresh open guest prices after reputation changes or a restock.
      pub(super) fn lan_merchant_reputation(&mut self, id: u32) {
+@@ -953,4 +987,4 @@ impl Game<'_> {
+ 
+ #[cfg(test)]
+ #[path = "lan_trading/tests.rs"]
+-mod tests;
++pub(crate) mod tests;
+diff --git a/crates/horizon-client/src/game/network/lan_trading/tests.rs b/crates/horizon-client/src/game/network/lan_trading/tests.rs
+index 6d7ebeef..f58a1d86 100644
+--- a/crates/horizon-client/src/game/network/lan_trading/tests.rs
++++ b/crates/horizon-client/src/game/network/lan_trading/tests.rs
+@@ -16,7 +16,7 @@ use std::sync::{
+ 
+ /// A hub with one guest (conn 12) trading with a farmer villager (mob 40)
+ /// at `level`; the guest's channel comes back with the villager.
+-fn open_trade(
++pub(crate) fn open_trade(
+     game: &mut Game<'_>,
+     level: i32,
+ ) -> (
 diff --git a/crates/horizon-client/src/game/network/lan_vehicles.rs b/crates/horizon-client/src/game/network/lan_vehicles.rs
 index 939588e6..0c27539f 100644
 --- a/crates/horizon-client/src/game/network/lan_vehicles.rs
@@ -77088,6 +77871,19 @@ index f2f98cdd..1dd3ac53 100644
              let stare_sound =
                  super::villager_client::receive(m, values, &r.builtin, r.entity_id, &professions);
              apply_registry_data(m, values, &r.registries, self.world.game_time);
+diff --git a/crates/horizon-client/src/game/network/remote_mob_data/tests.rs b/crates/horizon-client/src/game/network/remote_mob_data/tests.rs
+index 9f5a7278..bed15486 100644
+--- a/crates/horizon-client/src/game/network/remote_mob_data/tests.rs
++++ b/crates/horizon-client/src/game/network/remote_mob_data/tests.rs
+@@ -92,6 +92,8 @@ pub(super) fn fixture_mob(kind: &str) -> Mob {
+         food: Arc::default(),
+         tempt: Arc::default(),
+         passenger_attachments: Vec::new(),
++        equipment: Vec::new(),
++        drop_chances: Vec::new(),
+     });
+     Mob::new(1, kind, horizon_core::geometry::Vec3::ZERO, 0.0)
+ }
 diff --git a/crates/horizon-client/src/game/network/remote_projectiles.rs b/crates/horizon-client/src/game/network/remote_projectiles.rs
 index 20ff5038..3fd84195 100644
 --- a/crates/horizon-client/src/game/network/remote_projectiles.rs
@@ -82264,6 +83060,287 @@ index 00000000..ad14f144
 +        let _ = std::fs::remove_dir_all(directory);
 +    }
 +}
+diff --git a/crates/horizon-client/src/item_render.rs b/crates/horizon-client/src/item_render.rs
+index 2da13cd6..b1dd4692 100644
+--- a/crates/horizon-client/src/item_render.rs
++++ b/crates/horizon-client/src/item_render.rs
+@@ -33,7 +33,7 @@ use horizon_assets::{
+     animation::AnimationMetadata,
+     item_bake::{BakedItemModel, SpriteLookup, SpriteMask, bake_item_model, bake_sprite_layer},
+     item_model::{
+-        ClientItem, Context, DisplayContext, FoilType, ItemEnv, ItemModelNode, ItemModels,
++        ClientItem, Context, DisplayContext, DisplayKey, FoilType, ItemEnv, ItemModelNode, ItemModels,
+         LayerContent, LevelState, OwnerState, PreparedParts, SpecialModel, SpecialPartKind,
+         StackView, StaticComponentMask,
+     },
+@@ -237,7 +237,7 @@ pub struct LayerRender {
+ /// `ItemStackRenderState`.
+ #[derive(Clone, Debug)]
+ pub struct ItemRenderState {
+-    pub display: DisplayContext,
++    pub display: DisplayKey,
+     pub layers: Vec<LayerRender>,
+     pub oversized_in_gui: bool,
+     pub animated: bool,
+@@ -310,7 +310,7 @@ impl ItemRenderState {
+             let mut nested;
+             match &layer.geometry {
+                 LayerGeometry::Quads(baked) => {
+-                    submit_quads(renderer, baked, layer, self.display, m, sprites, sink);
++                    submit_quads(renderer, baked, layer, &self.display, m, sprites, sink);
+                 }
+                 LayerGeometry::Special { model, argument } => special::submit(
+                     renderer,
+@@ -698,7 +698,7 @@ fn submit_quads(
+     renderer: &ItemRenderer,
+     baked: &BakedItemModel,
+     layer: &LayerRender,
+-    display: DisplayContext,
++    display: &DisplayKey,
+     m: Mat4,
+     sprites: &HashMap<String, Rect>,
+     sink: &mut dyn ItemSink,
+@@ -708,8 +708,7 @@ fn submit_quads(
+         FoilType::Standard => Foil::Standard,
+         FoilType::Special => Foil::Special,
+     };
+-    let gui_core =
+-        display == DisplayContext::Gui && foil == Foil::None && renderer.core_gui_enabled();
++    let gui_core = display.is(DisplayContext::Gui) && foil == Foil::None && renderer.core_gui_enabled();
+     let core_atlas = gui_core.then(|| {
+         renderer
+             .core_gui_atlas
+@@ -722,7 +721,7 @@ fn submit_quads(
+     let mut last: Option<(&str, bool)> = None;
+     let mut last_rect: Option<(&str, Option<Rect>)> = None;
+     // A glint in the GUI follows the quad's sprite in the glint atlas: looked up once a sprite too.
+-    let gui_glint = display == DisplayContext::Gui && foil == Foil::Standard;
++    let gui_glint = display.is(DisplayContext::Gui) && foil == Foil::Standard;
+     let atlas = gui_glint.then(|| {
+         renderer
+             .glint_atlas
+@@ -1339,6 +1338,7 @@ impl ItemRenderer {
+         item: &str,
+         display: DisplayContext,
+     ) -> Option<Arc<CachedStaticItem>> {
++        let display_key = DisplayKey::from(display);
+         let resolved = self.models.resolve_static(item)?;
+         let mut layers = Vec::with_capacity(resolved.layers.len());
+         for layer in resolved.layers {
+@@ -1346,7 +1346,7 @@ impl ItemRenderer {
+                 unreachable!("resolve_static only emits Model layers");
+             };
+             let entry = self.bake_entry(&model);
+-            let matrix = glam_matrix(&entry.model.layer_matrix(display, &layer.transform));
++            let matrix = glam_matrix(&entry.model.layer_matrix(&display_key, &layer.transform));
+             let uses_block_light = entry.model.uses_block_light;
+             let particle = sprite_name(&entry.model.particle.sprite).to_owned();
+             layers.push(LayerRender {
+@@ -1361,7 +1361,7 @@ impl ItemRenderer {
+             });
+         }
+         let state = ItemRenderState {
+-            display,
++            display: display_key,
+             layers,
+             oversized_in_gui: resolved.oversized_in_gui,
+             animated: false,
+@@ -1480,6 +1480,7 @@ impl ItemRenderer {
+                         force_translucent: false,
+                     },
+                     transforms: Default::default(),
++                    custom_transforms: Default::default(),
+                 })
+             });
+         let entry = BakedEntry {
+@@ -1564,6 +1565,7 @@ impl ItemRenderer {
+                                 force_translucent: false,
+                             },
+                             transforms: Default::default(),
++                            custom_transforms: Default::default(),
+                         };
+                         PreparedPart {
+                             content: PreparedPartContent::Model {
+@@ -1614,7 +1616,7 @@ impl ItemRenderer {
+             .iter()
+             .any(|p| matches!(p.content, PreparedPartContent::Stack { .. }));
+         let _self_active = (has_stack && NESTED_STACKS.with(|s| s.active.borrow().is_empty()))
+-            .then(|| ActiveStackGuard::push(current_stack.clone(), ctx.display));
++            .then(|| ActiveStackGuard::push(current_stack.clone(), ctx.display.clone()));
+         let mut refused = false;
+         for part in &prepared.parts {
+             // Under `applyTransform`'s half-block offset, so a part's pose is about the model's
+@@ -1626,7 +1628,7 @@ impl ItemRenderer {
+                     ctx.display.left_hand(),
+                 )
+                 .mul(&local),
+-                None => base.layer_matrix(ctx.display, &local),
++                None => base.layer_matrix(&ctx.display, &local),
+             };
+             match &part.content {
+                 PreparedPartContent::Model {
+@@ -1664,7 +1666,7 @@ impl ItemRenderer {
+                 } => {
+                     let is_cycle = NESTED_STACKS.with(|s| {
+                         s.active.borrow().iter().any(|(stack, display)| {
+-                            display == inner_display && stack == inner_stack
++                            display.is(*inner_display) && stack == inner_stack
+                         })
+                     });
+                     if is_cycle {
+@@ -1683,7 +1685,7 @@ impl ItemRenderer {
+                         break;
+                     }
+                     NESTED_STACKS.with(|s| s.expanded.set(s.expanded.get() + 1));
+-                    let _inner_active = ActiveStackGuard::push(inner_stack.clone(), *inner_display);
++                    let _inner_active = ActiveStackGuard::push(inner_stack.clone(), (*inner_display).into());
+                     let (inner_state, ok) = self.resolve_inner(
+                         inner_stack,
+                         *inner_display,
+@@ -1719,7 +1721,7 @@ impl ItemRenderer {
+                     tints: Vec::new(),
+                     nested: false,
+                     foil,
+-                    matrix: glam_matrix(&base.layer_matrix(ctx.display, &transform)),
++                    matrix: glam_matrix(&base.layer_matrix(&ctx.display, &transform)),
+                     uses_block_light: base.uses_block_light,
+                     particle: sprite_name(&base.particle.sprite).to_owned(),
+                     extents: entry.extents,
+@@ -1733,7 +1735,7 @@ impl ItemRenderer {
+     pub fn resolve(
+         &self,
+         stack: &StackView,
+-        display: DisplayContext,
++        display: impl Into<DisplayKey>,
+         owner: Option<&OwnerState>,
+         level: Option<&LevelState>,
+         seed: i32,
+@@ -1747,7 +1749,7 @@ impl ItemRenderer {
+     pub fn resolve_with_rule(
+         &self,
+         stack: &StackView,
+-        display: DisplayContext,
++        display: impl Into<DisplayKey>,
+         owner: Option<&OwnerState>,
+         level: Option<&LevelState>,
+         seed: i32,
+@@ -1760,7 +1762,7 @@ impl ItemRenderer {
+     pub fn resolve_with_rule_into(
+         &self,
+         stack: &StackView,
+-        display: DisplayContext,
++        display: impl Into<DisplayKey>,
+         owner: Option<&OwnerState>,
+         level: Option<&LevelState>,
+         seed: i32,
+@@ -1774,7 +1776,7 @@ impl ItemRenderer {
+     fn resolve_inner(
+         &self,
+         stack: &StackView,
+-        display: DisplayContext,
++        display: impl Into<DisplayKey>,
+         owner: Option<&OwnerState>,
+         level: Option<&LevelState>,
+         seed: i32,
+@@ -1784,8 +1786,9 @@ impl ItemRenderer {
+     ) -> (ItemRenderState, bool) {
+         let _depth = ResolveDepthGuard::enter();
+         layers.clear();
++        let display: DisplayKey = display.into();
+         let ctx = Context {
+-            display,
++            display: display.clone(),
+             owner,
+             level,
+             seed,
+@@ -1873,24 +1876,21 @@ impl ItemRenderer {
+                 tints: layer.tints,
+                 nested: false,
+                 foil: layer.foil,
+-                matrix: glam_matrix(&baked.layer_matrix(display, &layer.transform)),
++                matrix: glam_matrix(&baked.layer_matrix(&display, &layer.transform)),
+                 uses_block_light: baked.uses_block_light,
+                 particle: sprite_name(&baked.particle.sprite).to_owned(),
+                 extents,
+             });
+         }
+-        (
+-            ItemRenderState {
+-                display,
+-                layers,
+-                oversized_in_gui: resolved.oversized_in_gui,
+-                animated,
+-                cit_glint: None,
+-                hdr_tier: 0,
+-                hdr_light: 0,
+-            },
+-            ok,
+-        )
++        (ItemRenderState {
++            display: display.clone(),
++            layers,
++            oversized_in_gui: resolved.oversized_in_gui,
++            animated,
++            cit_glint: None,
++            hdr_tier: 0,
++            hdr_light: 0,
++        }, ok)
+     }
+     /// `GrassColor.get` over the loaded colormap.
+     pub fn grass_color(&self, temperature: f64, downfall: f64) -> i32 {
+@@ -1971,7 +1971,7 @@ struct NestedStackState {
+     expanded: std::cell::Cell<usize>,
+     /// The quads renderers made themselves, over every nested stack.
+     own_quads: std::cell::Cell<usize>,
+-    active: std::cell::RefCell<Vec<(StackView, DisplayContext)>>,
++    active: std::cell::RefCell<Vec<(StackView, DisplayKey)>>,
+ }
+ thread_local! {
+     static NESTED_STACKS: NestedStackState = const {
+@@ -2004,7 +2004,7 @@ impl Drop for ResolveDepthGuard {
+ }
+ struct ActiveStackGuard;
+ impl ActiveStackGuard {
+-    fn push(stack: StackView, display: DisplayContext) -> Self {
++    fn push(stack: StackView, display: DisplayKey) -> Self {
+         NESTED_STACKS.with(|s| s.active.borrow_mut().push((stack, display)));
+         Self
+     }
+@@ -2739,7 +2739,7 @@ mod tests {
+     #[test]
+     fn posed_item_bounds_include_each_cluster_transform() {
+         let state = ItemRenderState {
+-            display: DisplayContext::Ground,
++            display: DisplayContext::Ground.into(),
+             layers: vec![LayerRender {
+                 nested: false,
+                 geometry: LayerGeometry::Special {
+@@ -3015,7 +3015,16 @@ mod tests {
+                     view.patch["minecraft:enchantment_glint_override"],
+                     Some(Value::Bool(flag))
+                 );
+-                let resolved = models.resolve(&view, &GUI_CONTEXT, &NoEnv);
++                let resolved = models.resolve(
++                    &view,
++                    &Context {
++                        display: DisplayContext::Gui.into(),
++                        owner: None,
++                        level: None,
++                        seed: 0,
++                    },
++                    &NoEnv,
++                );
+                 assert_eq!(resolved.layers.len(), 1);
+                 assert_eq!(
+                     resolved.layers[0].foil,
+@@ -4112,6 +4121,7 @@ mod tests {
+     fn public_api_layer_render_particle_and_stored_item_fields_preserved() {
+         use crate::mobs::skin::{ItemRun, StoredItem};
+         let baked = Arc::new(BakedItemModel {
++            custom_transforms: Default::default(),
+             quads: Vec::new(),
+             uses_block_light: false,
+             particle: horizon_assets::model::Material {
 diff --git a/crates/horizon-client/src/item_render/glint_tests.rs b/crates/horizon-client/src/item_render/glint_tests.rs
 index c31fc6c5..f2bb5f2e 100644
 --- a/crates/horizon-client/src/item_render/glint_tests.rs
@@ -86097,7 +87174,7 @@ index 00000000..58a1ae98
 +#[cfg(test)]
 +mod loopback;
 diff --git a/crates/horizon-client/src/net.rs b/crates/horizon-client/src/net.rs
-index 46bec5f9..2e34c188 100644
+index 46bec5f9..2971f8ff 100644
 --- a/crates/horizon-client/src/net.rs
 +++ b/crates/horizon-client/src/net.rs
 @@ -9,7 +9,9 @@
@@ -86138,21 +87215,132 @@ index 46bec5f9..2e34c188 100644
 +    /// NCLR explicit protocol preference; upstream negotiates compatible legacy servers automatically.
 +    pub fn connect_protocol(
 +        address: &str, name: &str, auth: Option<Arc<AuthSession>>, info: cfg::ClientInformation,
-+        lang: Arc<Language>, resources: Arc<ItemData>, _protocol: Option<i32>,
++        lang: Arc<Language>, resources: Arc<ItemData>, protocol: Option<i32>,
 +    ) -> Self {
-+        Self::connect(address, name, auth, info, lang, resources)
++        Self::start(address, name, auth, info, lang, None, None, resources, false, protocol)
 +    }
 +    /// Transferred connection with NCLR preference (upstream negotiates the wire release).
 +    pub fn connect_transferred_protocol(
 +        address: &str, name: &str, auth: Option<Arc<AuthSession>>, info: cfg::ClientInformation,
-+        lang: Arc<Language>, cookies: Cookies, resources: Arc<ItemData>, _protocol: Option<i32>,
++        lang: Arc<Language>, cookies: Cookies, resources: Arc<ItemData>, protocol: Option<i32>,
 +    ) -> Self {
-+        Self::connect_transferred(address, name, auth, info, lang, cookies, resources)
++        Self::start(address, name, auth, info, lang, None, Some(cookies), resources, false, protocol)
 +    }
      pub fn connect(
          address: &str,
          name: &str,
-@@ -7470,3 +7500,14 @@ mod tests {
+@@ -403,7 +433,7 @@ impl Session {
+         resources: Arc<ItemData>,
+     ) -> Self {
+         Self::start(
+-            address, name, auth, info, lang, None, None, resources, false,
++            address, name, auth, info, lang, None, None, resources, false, None,
+         )
+     }
+     /// `ClientHandshakePacketListenerImpl.handleHello`: LAN entries can continue
+@@ -417,7 +447,7 @@ impl Session {
+         lang: Arc<Language>,
+         resources: Arc<ItemData>,
+     ) -> Self {
+-        Self::start(address, name, auth, info, lang, None, None, resources, true)
++        Self::start(address, name, auth, info, lang, None, None, resources, true, None)
+     }
+     /// `ConnectScreen.startConnecting` for a `transfer`: the cookies the
+     /// server stored carry to the new connection (`TransferState`).
+@@ -430,17 +460,7 @@ impl Session {
+         cookies: Cookies,
+         resources: Arc<ItemData>,
+     ) -> Self {
+-        Self::start(
+-            address,
+-            name,
+-            auth,
+-            info,
+-            lang,
+-            None,
+-            Some(cookies),
+-            resources,
+-            false,
+-        )
++        Self::start(address, name, auth, info, lang, None, Some(cookies), resources, false, None)
+     }
+     /// Join an integrated server through memory (`Connection.connectToLocalServer`). The
+     /// hello still names the signed-in account (`Minecraft.handleClientLogin`'s
+@@ -464,6 +484,7 @@ impl Session {
+             None,
+             resources,
+             false,
++            None,
+         )
+     }
+     /// A lightweight session for studio replay playback without background network IO.
+@@ -501,6 +522,7 @@ impl Session {
+         cookies: Option<Cookies>,
+         resources: Arc<ItemData>,
+         lan: bool,
++        protocol: Option<i32>,
+     ) -> Self {
+         let (send, events) = event_channel();
+         let payload_events = send.clone();
+@@ -616,6 +638,7 @@ impl Session {
+                     &thread_payloads,
+                     &thread_reached,
+                     &thread_cancelled,
++                    protocol,
+                 )
+             });
+             // A disconnect or transfer right after a MAIN payload still runs its handler.
+@@ -1531,6 +1554,7 @@ fn login_once(
+     // when it was a guess ([`server_version::changed`]).
+     asked: Option<Option<horizon_protocol::adapter::ServerVersion>>,
+     guess: &mut Option<Option<horizon_protocol::adapter::ServerVersion>>,
++    protocol: Option<i32>,
+ ) -> Result<LoginAttempt, Reason> {
+     let fresh_socket = local.is_none();
+     let mut query_suffix = String::new();
+@@ -1574,14 +1598,14 @@ fn login_once(
+         if let Some(account) = auth {
+             crate::auth::warm_session();
+             // Once: a login made again joins with the key it is shown.
+-            if !lan && asked.is_none() && *rate_limit_waits == 0 {
++            if !lan && asked.is_none() && *rate_limit_waits == 0 && protocol.is_none() {
+                 early_join = server_version::take_key(address)
+                     .and_then(|key| early_join::EarlyJoin::start(key, account));
+             }
+         }
+         let lookup = (!address.starts_with(FRIEND)).then(|| {
+             asked.map_or_else(
+-                || server_version::Lookup::start(address, !lan),
++                || server_version::Lookup::start(address, !lan, protocol),
+                 server_version::Lookup::Settled,
+             )
+         });
+@@ -1899,6 +1923,7 @@ fn run(
+     payloads: &Arc<crate::raw_payloads::Transport>,
+     reached: &AtomicU8,
+     cancelled: &AtomicBool,
++    protocol: Option<i32>,
+ ) -> Result<Reason, Reason> {
+     // A 429 from the session service ends the login, not the connection:
+     // wait it out on the connecting screen (cancellable there), then start
+@@ -1910,7 +1935,7 @@ fn run(
+     crate::chunk_ref_net::connect(address);
+     let mut asked = None;
+     // The login a launch into this server began while the game loaded is the first attempt.
+-    let mut early = (local.is_none() && !transferred && !lan)
++    let mut early = (local.is_none() && !transferred && !lan && protocol.is_none())
+         .then(|| early_login::take(address, auth))
+         .flatten()
+         .and_then(|early| early.wait(send, shared_counters, reached, cancelled));
+@@ -1939,6 +1964,7 @@ fn run(
+                 &mut rate_limit_waits,
+                 asked,
+                 &mut guess,
++                protocol,
+             )
+         };
+         // A server updated since it was pinged refuses the version it used to speak.
+@@ -7470,3 +7496,14 @@ mod tests {
          assert!(server_reader.recv().is_err(), "unexpected second reply");
      }
  }
@@ -86167,6 +87355,18 @@ index 46bec5f9..2e34c188 100644
 +    let (protocol, game) = crate::hunger::baseline_rules::game_identity();
 +    hzr_p2p::Version { wire: 1, protocol, game: game.to_owned(), required }
 +}
+diff --git a/crates/horizon-client/src/net/early_login.rs b/crates/horizon-client/src/net/early_login.rs
+index 7ced16c3..21670108 100644
+--- a/crates/horizon-client/src/net/early_login.rs
++++ b/crates/horizon-client/src/net/early_login.rs
+@@ -155,6 +155,7 @@ impl EarlyLogin {
+                     &mut 0,
+                     None,
+                     &mut guess,
++                    None,
+                 );
+                 drop(_step);
+                 shared.finish((result, guess), held_for);
 diff --git a/crates/horizon-client/src/net/known_packs.rs b/crates/horizon-client/src/net/known_packs.rs
 index 0b009ccf..7ef401cf 100644
 --- a/crates/horizon-client/src/net/known_packs.rs
@@ -86345,6 +87545,54 @@ index 00000000..47b68ae2
 +    Alias(String),
 +    Limit(String),
 +}
+diff --git a/crates/horizon-client/src/net/server_version.rs b/crates/horizon-client/src/net/server_version.rs
+index 79398f1a..3ba33c80 100644
+--- a/crates/horizon-client/src/net/server_version.rs
++++ b/crates/horizon-client/src/net/server_version.rs
+@@ -268,7 +268,15 @@ pub(super) enum Lookup {
+ 
+ impl Lookup {
+     /// Start finding `address`'s release; call before connecting the login socket.
+-    pub(super) fn start(address: &str, keep_on_disk: bool) -> Self {
++    pub(super) fn start(address: &str, keep_on_disk: bool, protocol: Option<i32>) -> Self {
++        // NCLR stores the player's explicit protocol choice per server. It
++        // takes precedence over the automatic ping and over the global pin.
++        if let Some(protocol) = protocol {
++            return match pinned_older_server(Some(&protocol.to_string())) {
++                Some(version) => Self::Settled(version),
++                None => Self::Settled(None),
++            };
++        }
+         // Behind a proxy (Velocity) the ping reports the client's own protocol: the user can pin
+         // the server's.
+         let pin = std::env::var("HORIZON_SERVER_PROTOCOL").ok();
+@@ -389,7 +397,7 @@ mod tests {
+ 
+         std::fs::write(&file, b"\xff\xfe not a release\n777").unwrap();
+         keep_releases_in(&home);
+-        assert!(matches!(Lookup::start(&address, true), Lookup::Pinging(_)));
++        assert!(matches!(Lookup::start(&address, true, None), Lookup::Pinging(_)));
+ 
+         let status = serde_json::json!({"version": {"protocol": 777, "name": "26.3"}});
+         remember(&address, &status, true);
+@@ -398,7 +406,7 @@ mod tests {
+         // The next launch.
+         SEEN.lock().unwrap().remove(&address);
+         keep_releases_in(&home);
+-        let lookup = Lookup::start(&address, true);
++        let lookup = Lookup::start(&address, true, None);
+         assert_eq!(lookup.finish(), (Some(ServerVersion::V26_3), true));
+         // The same release again keeps the key, for one early join.
+         remember(&address, &status, true);
+@@ -412,7 +420,7 @@ mod tests {
+         remember(&address, &status, true);
+         SEEN.lock().unwrap().remove(&address);
+         // A LAN game's join reads and keeps nothing.
+-        assert!(matches!(Lookup::start(&address, false), Lookup::Pinging(_)));
++        assert!(matches!(Lookup::start(&address, false, None), Lookup::Pinging(_)));
+ 
+         *ON_DISK.lock().unwrap() = None;
+         let _ = std::fs::remove_dir_all(home);
 diff --git a/crates/horizon-client/src/no_resources.rs b/crates/horizon-client/src/no_resources.rs
 index 8ce8eb97..a96017a1 100644
 --- a/crates/horizon-client/src/no_resources.rs
@@ -89499,6 +90747,42 @@ index cd92929a..db385e81 100644
  ];
  
  /// The mark as 8×8 RGBA texels, rows from the top.
+diff --git a/crates/horizon-gameplay/src/api_values/item_model_context.rs b/crates/horizon-gameplay/src/api_values/item_model_context.rs
+index fbf1794b..04bb6ae6 100644
+--- a/crates/horizon-gameplay/src/api_values/item_model_context.rs
++++ b/crates/horizon-gameplay/src/api_values/item_model_context.rs
+@@ -2,7 +2,7 @@
+ //! mod: where the item is drawn, its owner and its level, as `ItemModel.update` reads them.
+ use super::TryIntoApi;
+ use horizon_assets::item_model::{
+-    DisplayContext, GlobalPos as EngineGlobalPos, LevelState, OwnerState,
++    DisplayContext, DisplayKey, GlobalPos as EngineGlobalPos, LevelState, OwnerState,
+ };
+ use mod_api::{
+     BlockPos, GlobalPos, Identifier, ItemDisplayContext, ItemModelLevel, ItemModelOwner,
+@@ -27,6 +27,22 @@ impl TryIntoApi for DisplayContext {
+     }
+ }
+ 
++/// A context a mod's node type reads back. `ItemDisplayContext` is ABI-fixed to vanilla's ten, so
++/// a mod's own id reads back as `none`; the node's `config` still carries what the definition
++/// named if it needs the id itself.
++impl TryIntoApi for DisplayKey {
++    type Api = ItemDisplayContext;
++    type Error = std::convert::Infallible;
++    fn try_into_api(&self) -> Result<ItemDisplayContext, Self::Error> {
++        Ok(match self {
++            DisplayKey::Vanilla(context) => {
++                context.try_into_api().unwrap_or(ItemDisplayContext::None)
++            }
++            DisplayKey::Custom(_) => ItemDisplayContext::None,
++        })
++    }
++}
++
+ /// A position in a dimension; `None` for a dimension key that isn't an identifier.
+ fn global_pos(pos: &EngineGlobalPos) -> Option<GlobalPos> {
+     let [x, y, z] = pos.pos;
 diff --git a/crates/horizon-gameplay/src/api_values/stack_count.rs b/crates/horizon-gameplay/src/api_values/stack_count.rs
 index 807ade26..94f3d3c8 100644
 --- a/crates/horizon-gameplay/src/api_values/stack_count.rs
@@ -154818,10 +156102,10 @@ index 00000000..3ae04a6c
 +}
 diff --git a/crates/horizon-world/src/worldgen/version_overlays.rs b/crates/horizon-world/src/worldgen/version_overlays.rs
 new file mode 100644
-index 00000000..2abf560d
+index 00000000..ec666328
 --- /dev/null
 +++ b/crates/horizon-world/src/worldgen/version_overlays.rs
-@@ -0,0 +1,517 @@
+@@ -0,0 +1,530 @@
 +use std::{collections::BTreeMap, sync::OnceLock};
 +pub type Bundles = BTreeMap<String, BTreeMap<String, String>>;
 +use serde_json::{Value, json};
@@ -155218,13 +156502,20 @@ index 00000000..2abf560d
 +        .set((data, algorithms))
 +        .map_err(|_| "world generation profile already active".to_string())
 +}
++/// Only a session whose data version produced this profile may receive its
++/// terrain substitutions.  In particular, a 26.3 (5023) world never inherits
++/// the 26.4.1 noise/density graph while both versions share one engine.
++fn applies_to_session(session_data_version: i32) -> bool {
++    session_data_version == crate::WORLD_DATA_VERSION
++}
++
 +pub(super) fn apply(name: &str, bundle: &mut BTreeMap<String, String>) {
 +    // The installed profile was generated from the current 26.4.1 data.  An
 +    // older session uses its own registry and worldgen bundles: replacing its
 +    // noise/density graphs with the newer profile generates 26.4.1 terrain in
 +    // a 26.3 world.  Upstream's worldgen reads save_session::version() itself
 +    // for the 26.3 aquifer/fluid paths, so leave its bundles intact there.
-+    if crate::save_session::version() != crate::WORLD_DATA_VERSION {
++    if !applies_to_session(crate::save_session::version()) {
 +        return;
 +    }
 +    let Some((b, a)) = ACTIVE.get() else { return };
@@ -155243,6 +156534,12 @@ index 00000000..2abf560d
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
++    #[test]
++    fn terrain_overlays_never_cross_data_versions() {
++        assert!(applies_to_session(crate::WORLD_DATA_VERSION));
++        assert!(!applies_to_session(5023));
++        assert!(!applies_to_session(0));
++    }
 +    #[test]
 +    fn kernel_and_warp() {
 +        assert!(
