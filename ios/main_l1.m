@@ -73,7 +73,6 @@ extern void NCLRAssemblyProgress(int, int);
 extern int32_t nclr_glass_frame(const uint8_t *, size_t);
 extern int32_t nclr_present_mod_panel(const uint8_t *, size_t, const uint8_t *, size_t);
 typedef int (*NCLRBindHost)(__typeof__(&NCLRAssemblyProgress), __typeof__(&nclr_glass_frame), __typeof__(&nclr_present_mod_panel));
-static NSString *const NCLRNextEngineKey = @"NCLRNextEngine";
 #ifndef NCLR_SINGLE_CORE
 #define NCLR_SINGLE_CORE 0
 #endif
@@ -90,7 +89,7 @@ static NSString *NCLREngineBinary(void) {
 static BOOL NCLRChoosingAtLaunch;
 static BOOL NCLRDidBindLauncher;
 static BOOL NCLRShouldChooseAtLaunch(void) {
-    return !NCLRDidBindLauncher && [NSFileManager.defaultManager fileExistsAtPath:NCLREngineBinary()];
+    return NO;
 }
 static void *NCLRLoadFramework(void) {
     static dispatch_once_t once;
@@ -180,7 +179,7 @@ static void *NCLRLoadFramework(void) {
             }
         }
         if (!engine) {
-            NSLog(@"NCLR: Horizon 26.4 unavailable, using bundled 26.3");
+            NSLog(@"NCLR: 26.4.1 engine unavailable");
         }
 #else
         if (!engine) NSLog(@"NCLR: incompatible static host");
@@ -188,36 +187,8 @@ static void *NCLRLoadFramework(void) {
     });
     return engine;
 }
-// A parked engine still owns its Winit loop, Rust allocations and callbacks.
-static _Atomic(void *) NCLRSelectedFramework;
-static void *NCLRScopeFramework(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
-        if ([[prefs stringForKey:NCLRNextEngineKey] isEqual:@"26.4.1"]) {
-            void *engine = NCLRLoadFramework();
-            atomic_store(&NCLRSelectedFramework, engine);
-            if (!engine) [prefs removeObjectForKey:NCLRNextEngineKey];
-        }
-    });
-    return atomic_load(&NCLRSelectedFramework);
-}
+static void *NCLRScopeFramework(void) { return NCLRLoadFramework(); }
 static NSString *NCLRHomeForEngine(void *engine);
-static BOOL NCLRSelectFramework(NSString *game) {
-    if (![game isEqual:@"26.4.1"] && ![game isEqual:@"26.3"]) return NO;
-    (void)NCLRScopeFramework();
-    void *target = NULL;
-    if ([game isEqual:@"26.4.1"] && !(target = NCLRLoadFramework())) return NO;
-    // A parked engine resumes without calling run_engine again.
-    NSString *home = NCLRHomeForEngine(target);
-    NSFileManager *files = NSFileManager.defaultManager;
-    if (![[files attributesOfItemAtPath:home error:nil][NSFileType] isEqual:NSFileTypeDirectory] ||
-        ![files changeCurrentDirectoryPath:home]) return NO;
-    unsetenv("HORIZON_HOME");
-    atomic_store(&NCLRSelectedFramework, target);
-    [NSUserDefaults.standardUserDefaults setObject:game forKey:NCLRNextEngineKey];
-    return YES;
-}
 // The scope owns storage and preferences. Only execution follows the shared host.
 static void *NCLRAvailableSharedHost(void) {
     static dispatch_once_t once;
@@ -275,12 +246,11 @@ void *NCLREngineSymbol(const char *name, void *base) {
     void *engine = NCLRActiveFramework();
     return engine ? dlsym(engine,name) : base;
 }
-#define NCLRSlot (NCLRScopeFramework() != NULL)
+#define NCLRSlot 1
 static NSString *NCLRVersionKey(NSString *key) {
     return NCLRSlot ? [@"NCLR-26.4.1." stringByAppendingString:key] : key;
 }
-#define NCLRLinkedGame (NCLRScopeFramework() ? @"26.4.1" : @"26.3")
-#define NCLROtherGame (NCLRScopeFramework() ? @"26.3" : @"26.4.1")
+#define NCLRLinkedGame @"26.4.1"
 
 #define nclr_direct_install ((__typeof__(&nclr_direct_install))NCLREngineSymbol("nclr_direct_install", (void *)&nclr_direct_install))
 #define nclr_direct_background ((__typeof__(&nclr_direct_background))NCLREngineSymbol("nclr_direct_background", (void *)&nclr_direct_background))
@@ -1252,7 +1222,7 @@ static BOOL NCLRAuthCanRenewAccount(NSString *accountKey) {
     NCLRVersion *version = [[NCLRVersion alloc] init];
     version.identifier = NCLRString(dictionary[@"identifier"]) ?: @"";
     version.name = NCLRString(dictionary[@"name"]) ?: version.identifier;
-    version.gameVersion = NCLRString(dictionary[@"gameVersion"]) ?: @"26.3";
+    version.gameVersion = NCLRString(dictionary[@"gameVersion"]) ?: @"26.4.1";
     version.loader = NCLRString(dictionary[@"loader"]) ?: @"Native";
     version.installed = [dictionary[@"installed"] boolValue];
     version.runtimeHash = dictionary[@"runtimeHash"] ? (NCLRString(dictionary[@"runtimeHash"]) ?: @"invalid") : @"";
@@ -5432,11 +5402,11 @@ static CGFloat NCLRKeyWidthForPosition(NSDictionary *position, NSString *key) {
 #pragma mark - Store
 
 static NSString *const kNCLRJavaNativeServerID = @"nclr.java-native-server";
-static NSString *const kNCLRJava26 = @"nclr.java-native-server.26.3";
+static NSString *const kNCLRJava26 = @"nclr.java-native-server.26.4.1";
 static NSString *const kNCLRJava1211 = @"nclr.java-native-server.1.21.1";
 
 static NSString *NCLRLegacyJavaProfileForIdentifier(NSString *identifier) {
-    if ([identifier isEqualToString:kNCLRJava26]) return @"26.3";
+    if ([identifier isEqualToString:kNCLRJava26]) return @"26.4.1";
     if ([identifier isEqualToString:kNCLRJava1211]) return @"1.21.1";
     return nil;
 }
@@ -6223,7 +6193,7 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
     NSDictionary *switches = NCLRReadModSwitches(NCLRModSwitchesPath());
     NSMutableArray *folders = [NSMutableArray arrayWithObject:normal];
     if (profile) [folders addObject:NCLRModListDirectory()];
-    BOOL original = [profile isEqualToString:@"26.3"];
+    BOOL original = [profile isEqualToString:@"26.4.1"];
     if (original) [folders addObject:[[self instanceDirectory] stringByAppendingPathComponent:@"mods-java"]];
     for (NSString *folder in folders) {
         BOOL ordinary = [folder isEqualToString:normal];
@@ -7377,7 +7347,8 @@ static NSDictionary<NSString *, UIColor *> *NCLRLauncherPageColors(void) {
 // Mojang's URL and content digest. Never use a download as a framework path.
 static BOOL NCLRValidProfile(NSData *data, NSString *version) {
     if (!data.length || data.length > 4096) return NO;
-    NSString *expected = [version isEqual:@"26.3"] ? @"e40ca94eb0d16d2bc2aaf7ea8220b68eebc84ef87aa7255dbff8b7a371b9168f" : @"dfb6e1c7563c7027114e2879f15bc6e5663a380b1724b2f1f7f2e0ff74ed0b0e";
+    if (![version isEqual:NCLRLinkedGame]) return NO;
+    NSString *expected = @"dfb6e1c7563c7027114e2879f15bc6e5663a380b1724b2f1f7f2e0ff74ed0b0e";
     unsigned char bytes[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(data.bytes, (CC_LONG)data.length, bytes);
     NSMutableString *actual = [NSMutableString string];
@@ -7388,7 +7359,7 @@ static BOOL NCLRResourcesMatch(NSString *root, NSString *version) {
     NSData *bytes = [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@"horizon-resources.json"]];
     if (!bytes.length || bytes.length > 65536) return NO;
     id doc = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
-    NSNumber *expected = [version isEqual:@"26.3"] ? @5023 : [version isEqual:@"26.4.1"] ? @5141 : nil;
+    NSNumber *expected = [version isEqual:NCLRLinkedGame] ? @5141 : nil;
     if (!expected || ![doc isKindOfClass:NSDictionary.class]) return NO;
 #if NCLR_SINGLE_CORE
     if (![doc[@"schema"] isEqual:@7] || ![doc[@"nclr_table_schema"] isEqual:@2]) return NO;
@@ -7400,34 +7371,15 @@ static BOOL NCLRResourcesMatch(NSString *root, NSString *version) {
     id damage = [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil];
     if (![damage isKindOfClass:NSDictionary.class] || ![damage[@"data_version"] isEqual:expected]) return NO;
 #endif
+    NSData *report = [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@"registries.json"] options:NSDataReadingMappedIfSafe error:nil];
+    id tables = report.length ? [NSJSONSerialization JSONObjectWithData:report options:0 error:nil] : nil;
+    id types = [tables isKindOfClass:NSDictionary.class] ? tables[@"minecraft:block_entity_type"] : nil;
+    id entries = [types isKindOfClass:NSDictionary.class] ? types[@"entries"] : nil;
+    if (![entries isKindOfClass:NSDictionary.class] || !entries[@"minecraft:chest"] || !entries[@"minecraft:furnace"]) return NO;
     return [doc[@"minecraft"] isEqual:version] && [doc[@"data_version"] isEqual:expected];
 }
 static NSString *NCLRProfileKey(NSString *version) {
     return [@"NCLR.Profile." stringByAppendingString:version];
-}
-static void NCLRFetchProfile(UIViewController *owner, NSString *game) {
-    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://nclauncher.top/download/engines/%@.json",game]];
-    __weak UIViewController *weakOwner = owner;
-    NSURLRequest *req = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15];
-    [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *res, NSError *error) {
-        BOOL valid = !error && [res isKindOfClass:NSHTTPURLResponse.class] &&
-            ((NSHTTPURLResponse *)res).statusCode==200 && [res.URL isEqual:url] && NCLRValidProfile(data,game);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            UIViewController *host = weakOwner;
-            if (!host.viewIfLoaded.window || host.presentedViewController) return;
-            UIAlertController *notice = [UIAlertController alertControllerWithTitle:valid ? @"已校验官网版本配置" : @"官网版本配置不可用"
-                message:valid ? @"确认后完全退出并重新打开应用，首次启动游戏会准备资源。" : @"下载失败或校验不通过。仍可用内置引擎从 Mojang 获取清单。"
-                preferredStyle:UIAlertControllerStyleAlert];
-            [notice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-            [notice addAction:[UIAlertAction actionWithTitle:@"下次启动切换" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
-                NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
-                if (valid) [prefs setObject:data forKey:NCLRProfileKey(game)];
-                else [prefs removeObjectForKey:NCLRProfileKey(game)];
-                [prefs setObject:game forKey:NCLRNextEngineKey];
-            }]];
-            [host presentViewController:notice animated:YES completion:nil];
-        });
-    }] resume];
 }
 
 #if !NCLR_SINGLE_CORE
@@ -7473,51 +7425,6 @@ static uint32_t NCLRPackABIForSelection(BOOL javaNativeServer) {
 #endif
 }
 
-static BOOL NCLRHasEngine(NSString *game) {
-    return [game isEqual:@"26.3"] || ([game isEqual:@"26.4.1"] &&
-        [NSFileManager.defaultManager fileExistsAtPath:NCLREngineBinary()]);
-}
-
-static BOOL NCLRPendingEngine(NSString *game) {
-    return [game isEqual:NCLROtherGame] &&
-        [[NSUserDefaults.standardUserDefaults stringForKey:NCLRNextEngineKey] isEqual:game];
-}
-
-static BOOL NCLRCanSwitchSession(void);
-static void NCLRSwitchSession(UIWindow *window, NSString *game);
-static void NCLRChooseEngine(UIViewController *owner, NSString *game) {
-    BOOL present = [game isEqual:NCLROtherGame] && NCLRHasEngine(game);
-    NSString *message = present ? @"返回启动器后可以直接切换。存档、模组和游戏设置按版本隔离。首次启动需要下载资源。"
-        : @"当前安装包未包含此引擎。请先安装包含双引擎的签名版本。";
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Horizon %@",game]
-        message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    if (NCLRPendingEngine(game)) {
-        [alert addAction:[UIAlertAction actionWithTitle:@"撤销下次启动切换" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:NCLRNextEngineKey];
-        }]];
-    }
-    if (present) {
-        if (NCLRCanSwitchSession()) {
-            UIWindow *window = owner.view.window;
-            [alert addAction:[UIAlertAction actionWithTitle:@"立即切换" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-                dispatch_async(dispatch_get_main_queue(), ^{ NCLRSwitchSession(window, game); });
-            }]];
-        }
-        [alert addAction:[UIAlertAction actionWithTitle:@"下载官网版本配置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            NCLRFetchProfile(owner, game);
-        }]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"下次启动切换" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            [NSUserDefaults.standardUserDefaults setObject:game forKey:NCLRNextEngineKey];
-        }]];
-    } else {
-        [alert addAction:[UIAlertAction actionWithTitle:@"官网查看版本" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://nclauncher.top/download/"] options:@{} completionHandler:nil];
-        }]];
-    }
-    [owner presentViewController:alert animated:YES completion:nil];
-}
-
 static NSArray<NSDictionary *> *NCLRLauncherVersionRows(BOOL home) {
     NCLRStore *store = NCLRStore.shared;
     NSMutableArray *rows = [NSMutableArray arrayWithCapacity:store.versions.count];
@@ -7540,10 +7447,6 @@ static NSArray<NSDictionary *> *NCLRLauncherVersionRows(BOOL home) {
                           @"icon": icon ?: [NSNull null], @"canEdit": @(!version.javaProfile),
                           @"canDelete": @(!version.javaProfile && store.versions.count > 1)}];
     }];
-    BOOL ready = NCLRHasEngine(NCLROtherGame);
-    [rows addObject:@{@"id": @"engine:other", @"title": [@"Horizon " stringByAppendingString:NCLROtherGame],
-        @"detail": NCLRPendingEngine(NCLROtherGame) ? @"下次启动生效 · 点按可撤销" : ready ? @"切换版本 · 独立存档和模组" : @"此安装包尚未内置",
-        @"index": @(store.versions.count), @"current": @NO, @"badge": ready ? @"切换" : @"官网"}];
     return rows;
 }
 
@@ -7947,11 +7850,6 @@ static NSString *NCLRRunningIDs[2];
 
 #define NCLRActiveGame NCLRGameSessions[NCLRSlot]
 static BOOL NCLRPendingEngineLaunch;
-static BOOL NCLRCanSwitchSession(void) {
-    NCLRDisplayCadence *current = NCLRActiveGame;
-    return !NCLRPendingEngineLaunch && !atomic_load(&NCLRGameRunning) && !NCLRResourcePreparer.shared.preparing &&
-        (!current || (current.display.paused && current.game.hidden && horizon_ios_launcher_parked()));
-}
 
 static void NCLRStartGameGyro(UIWindowScene *scene) {
     NCLRInputPreferences *input = NCLRInputPreferences.shared;
@@ -8240,13 +8138,13 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
             : (nclr_pack_uses_version_runner(packName)
                 ? (RunPack)NCLREngineSymbol("nclr_run_version_pack_v1", NULL) : NULL);
         if (verified && loading.runtimeContract.length) {
-            int32_t wire = loading.runtimeProtocol ? loading.runtimeProtocol : (sessionSlot ? 779 : 777);
+            int32_t wire = loading.runtimeProtocol ? loading.runtimeProtocol : (779);
             result = verified(resources.UTF8String, game.UTF8String,
                               loading.runtimePath.fileSystemRepresentation, wire,
                               loading.runtimeContract.UTF8String);
         } else if (selected) {
             result = selected(resources.UTF8String, game.UTF8String,
-                              loading.runtimePath.fileSystemRepresentation, sessionSlot ? 779 : 777);
+                              loading.runtimePath.fileSystemRepresentation, 779);
         } else {
             result = run ? run(resources.UTF8String, game.UTF8String, loading.runtimePath.fileSystemRepresentation) : 4;
         }
@@ -8458,7 +8356,6 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         } else if ([action isEqual:@"select"] && !NCLRResourcePreparer.shared.preparing) {
             NSUInteger index = [values[@"index"] unsignedIntegerValue];
             NCLRStore *library = NCLRStore.shared;
-            if (index == library.versions.count) { NCLRChooseEngine(home, NCLROtherGame); return; }
             if (index >= library.versions.count || library.selected == library.versions[index]) return;
             [library selectVersion:library.versions[index]];
             if (home.onDataChanged) home.onDataChanged();
@@ -8617,7 +8514,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     NSString *resources = [NCLRDocuments() stringByAppendingPathComponent:[NSString stringWithFormat:@"horizon-client/%@", NCLRLinkedGame]];
     NSFileManager *files = NSFileManager.defaultManager;
 #if NCLR_SINGLE_CORE
-    NCLRLog(@"resource selection: scope=%@ protocol=%d instance=%@ path=%@ verified=%d", NCLRLinkedGame, NCLRSlot ? 779 : 777, NCLRStore.shared.selected.gameVersion, resources.lastPathComponent, NCLRResourcesMatch(resources, NCLRLinkedGame));
+    NCLRLog(@"resource selection: scope=%@ protocol=%d instance=%@ path=%@ verified=%d", NCLRLinkedGame, 779, NCLRStore.shared.selected.gameVersion, resources.lastPathComponent, NCLRResourcesMatch(resources, NCLRLinkedGame));
     if (!NCLRResourcesMatch(resources, NCLRLinkedGame)) {
 #else
     if (NCLRSharedHost() && !NCLRResourcesMatch(resources, NCLRLinkedGame)) {
@@ -8687,7 +8584,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
             runtimeProtocol = [contract[@"protocol"] intValue];
         }
         if (!packABI || !runtimePath.length || !runtimeContract.length ||
-            runtimeProtocol != (NCLRSlot ? 779 : 777)) {
+            runtimeProtocol != (779)) {
             BOOL restored = [NCLRStore.shared rollbackPack];
             [self refreshCounts];
             [self showLaunchError:restored ? @"版本包校验失败，已选回原实例。" : @"版本包缺失、损坏或与当前核心不兼容。请重新下载对应版本包。"];
@@ -9293,7 +9190,6 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 
 - (void)selectVersionAtIndex:(NSInteger)index {
     if (NCLRResourcePreparer.shared.preparing) return;
-    if (index == (NSInteger)NCLRStore.shared.versions.count) { NCLRChooseEngine(self, NCLROtherGame); return; }
     if (index < 0 || index >= (NSInteger)NCLRStore.shared.versions.count) {
         return;
     }
@@ -13211,7 +13107,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     // Take a single scope snapshot before queueing any work. A switch during a
     // download must not redirect metadata, the client JAR or publication.
     void *scope = NCLRScopeFramework();
-    NSString *preparedGame = scope ? @"26.4.1" : @"26.3";
+    NSString *preparedGame = NCLRLinkedGame;
     NSString *preparedHome = NCLRHomeForEngine(scope);
     // The message must be released by the exact same binary that allocated it.
     void *engine = scope ?: NCLRSharedHost();
@@ -14507,67 +14403,7 @@ static void NCLRWarmUpNetwork(void) {
         return;
     }
     UIWindowScene *windowScene = (UIWindowScene *)scene;
-    if (!NCLRChoosingAtLaunch) {
-        [self startLauncher:windowScene options:connectionOptions];
-        return;
-    }
-    self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
-    UIViewController *picker = [UIViewController new];
-    picker.view.backgroundColor = UIColor.systemBackgroundColor;
-    self.window.rootViewController = picker;
-    UIStackView *stack = [UIStackView new];
-    stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 14;
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [picker.view addSubview:stack];
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.centerXAnchor constraintEqualToAnchor:picker.view.safeAreaLayoutGuide.centerXAnchor],
-        [stack.centerYAnchor constraintEqualToAnchor:picker.view.safeAreaLayoutGuide.centerYAnchor],
-        [stack.widthAnchor constraintLessThanOrEqualToAnchor:picker.view.safeAreaLayoutGuide.widthAnchor constant:-24],
-    ]];
-    UILabel *title = [UILabel new];
-    title.text = @"选择游戏版本";
-    title.textAlignment = NSTextAlignmentCenter;
-    title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle2];
-    [stack addArrangedSubview:title];
-    NSString *preferred = [NSUserDefaults.standardUserDefaults stringForKey:NCLRNextEngineKey];
-    __weak typeof(self) weakSelf = self;
-    for (NSString *game in @[@"26.3", @"26.4.1"]) {
-        BOOL selected = [game isEqual:preferred ?: (NCLR_SINGLE_CORE ? @"26.4.1" : @"26.3")];
-        UIButtonConfiguration *config = selected ? UIButtonConfiguration.filledButtonConfiguration : UIButtonConfiguration.tintedButtonConfiguration;
-        config.title = [@"Minecraft " stringByAppendingString:game];
-        config.buttonSize = UIButtonConfigurationSizeLarge;
-        config.image = [UIImage systemImageNamed:selected ? @"checkmark.circle.fill" : @"play.circle"];
-        config.imagePadding = 10;
-        UIAction *choose = [UIAction actionWithHandler:^(UIAction *action) {
-            typeof(self) owner = weakSelf;
-            if (!owner || !NCLRChoosingAtLaunch || !owner.window.windowScene) return;
-#if NCLR_SINGLE_CORE
-            if (!NCLRSelectFramework(game)) {
-                UIAlertController *error = [UIAlertController alertControllerWithTitle:@"无法切换版本" message:@"请检查引擎与版本目录，未启动其他版本。" preferredStyle:UIAlertControllerStyleAlert];
-                [error addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-                [owner.window.rootViewController presentViewController:error animated:YES completion:nil];
-                return;
-            }
-#endif
-            NCLRChoosingAtLaunch = NO;
-            [NSUserDefaults.standardUserDefaults setObject:game forKey:NCLRNextEngineKey];
-            NCLRBindLauncher();
-            [owner startLauncher:owner.window.windowScene options:connectionOptions];
-            if (owner.pendingCommunityURL) {
-                [owner openCommunityURL:owner.pendingCommunityURL];
-                owner.pendingCommunityURL = nil;
-            }
-            if (![game isEqual:NCLRLinkedGame]) {
-                UIAlertController *notice = [UIAlertController alertControllerWithTitle:@"已回退至 26.3"
-                    message:@"26.4.1 引擎未通过加载检查，已使用原有版本。" preferredStyle:UIAlertControllerStyleAlert];
-                [notice addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
-                [owner.window.rootViewController presentViewController:notice animated:YES completion:nil];
-            }
-        }];
-        [stack addArrangedSubview:[UIButton buttonWithConfiguration:config primaryAction:choose]];
-    }
-    [self.window makeKeyAndVisible];
+    [self startLauncher:windowScene options:connectionOptions];
 }
 
 - (void)startLauncher:(UIWindowScene *)windowScene options:(UISceneConnectionOptions *)connectionOptions {
@@ -15317,30 +15153,6 @@ static void NCLRFilePickerHook(uint64_t request, const char *destination, const 
     NCLRRecoverGameAudio(@"a media-services reset");
 }
 @end
-
-static void NCLRSwitchSession(UIWindow *window, NSString *game) {
-    if (!window || window.hidden || window.windowScene.activationState != UISceneActivationStateForegroundActive ||
-        ![game isEqual:NCLROtherGame] || !NCLRCanSwitchSession()) return;
-    NCLRDisplayCadence *other = NCLRGameSessions[!NCLRSlot];
-    if (other && (!other.display.paused || !other.game.hidden || other.launcher != window)) return;
-    if (![NCLRStore.shared captureSharedSettings] || !NCLRSelectFramework(game)) {
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"引擎不可用"
-            message:@"加载检查失败，保留当前游戏版本。" preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
-        [window.rootViewController presentViewController:alert animated:YES completion:nil];
-        return;
-    }
-    strlcpy(NCLRCrashLogPath, NCLRStartupLogPath().fileSystemRepresentation, sizeof NCLRCrashLogPath);
-    horizon_ios_set_text_input_hooks(NCLRTextInputBeginHook, NCLRTextInputEndHook);
-    horizon_ios_set_file_picker_hook(NCLRFilePickerHook);
-    [NCLRStore.shared syncActiveInstanceHome];
-    [NCLRInputPreferences.shared updateMouseMirrors];
-    [NCLRStore.shared reloadMods];
-    window.rootViewController = [NCLRRootController new];
-    [window makeKeyAndVisible];
-    [NCLRHardwareInput.shared start];
-    NCLRLog(@"Selected Horizon %@ from launcher", game);
-}
 
 static void NCLRBindLauncher(void) {
     if (NCLRDidBindLauncher) return;

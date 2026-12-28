@@ -42,7 +42,7 @@ static inline bool nclr_pack_uses_baseline_runner(const char *name) {
 
 static inline bool nclr_single_launch_allowed(const char *name, bool bound, int slot, int32_t wire) {
     return bound && nclr_pack_uses_baseline_runner(name) &&
-        ((slot == 0 && wire == 777) || (slot == 1 && wire == 779));
+        slot == 1 && wire == 779;
 }
 
 static inline bool nclr_pack_uses_version_runner(const char *name) {
@@ -70,8 +70,6 @@ static inline bool nclr_catalog_matches(uint32_t host, int32_t wire) {
     if (abi < 12) return false;
     switch (host >> 30) {
         case 0: return wire == 779;
-        case 1: return abi >= 19 && wire == 777;
-        case 2: return wire == 777;
         default: return false;
     }
 }

@@ -1,8 +1,6 @@
 name: NCLR 26.4.1 Single Core IPA
 
 on:
-  push:
-    branches: [codex/minecraft-26.4]
   workflow_dispatch:
 
 permissions:

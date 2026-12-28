@@ -1321,6 +1321,39 @@ pub fn base_registries(jar_path: &Path) -> Result<(Value, base::Coverage), Strin
     base::registries(jar_path)
 }
 
+// Read the concrete static initializer even if the registry bootstrap is a
+// lambda returning a default, or its helper is not a direct Registry.register.
+const BLOCK_ENTITIES: &str = "minecraft:block_entity_type";
+
+fn valid_block_entities(ids: &[String]) -> bool {
+    let names: BTreeSet<_> = ids.iter().map(|id| id.strip_prefix("minecraft:").unwrap_or(id)).collect();
+    names.len() == ids.len() && names.contains("chest") && names.contains("furnace")
+}
+
+fn block_entities(jar: &Jar) -> Option<Vec<String>> {
+    for path in jar.class_names().into_iter().filter(|p| p.ends_with("/BlockEntityType") || p.ends_with("/BlockEntityTypes")) {
+        let Ok(class) = jar.class(&path) else { continue };
+        for method in class.methods.iter().filter(|m| m.name == "<clinit>" || m.name == "bootstrap") {
+            let ids = collect_bootstrap_ids(jar, &class, method);
+            if valid_block_entities(&ids) { return Some(ids); }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+#[test]
+fn block_entity_wire_order_and_duplicates() {
+    let mut ids = vec!["minecraft:furnace".to_owned(), "chest".to_owned()];
+    assert!(valid_block_entities(&ids));
+    let entries = value_entries(&ids);
+    assert_eq!(entries["minecraft:furnace"]["protocol_id"], 0);
+    assert_eq!(entries["minecraft:chest"]["protocol_id"], 1);
+    ids.push("minecraft:chest".to_owned());
+    assert!(!valid_block_entities(&ids));
+    assert!(!valid_block_entities(&[]));
+}
+
 /// The full `registries.json` this jar and this module can build.
 pub fn registries(jar_path: &Path) -> Result<(Value, base::Coverage), String> {
     let jar = Jar::open(jar_path)?;
@@ -1334,13 +1367,22 @@ pub fn registries(jar_path: &Path) -> Result<(Value, base::Coverage), String> {
     let incoming_rpc = incoming_rpc_ids(&jar);
     let outgoing_rpc = outgoing_rpc_ids(&jar);
     let helpers = helper_events(&jar);
-    let order = registry_order(&jar);
+    let mut order = registry_order(&jar);
+    for info in &mut order {
+        if info.builtin_field == "BLOCK_ENTITY_TYPE" || info.registry_field == "BLOCK_ENTITY_TYPE" || info.key == "block_entity_type" {
+            info.key = BLOCK_ENTITIES.to_string();
+        }
+    }
 
     for (protocol_id, info) in order.iter().enumerate() {
         if !ADDED_REGISTRIES.contains(&info.key.as_str()) {
             continue;
         }
         let ids: Vec<String> = match info.key.as_str() {
+            BLOCK_ENTITIES => block_entities(&jar)
+                .or_else(|| helpers.get(&info.builtin_field).filter(|v| valid_block_entities(v)).cloned())
+                .or_else(|| helpers.get(&info.registry_field).filter(|v| valid_block_entities(v)).cloned())
+                .ok_or("could not extract block entity registrations from client.jar")?,
             "minecraft:stat_type" => stats.get("STAT_TYPE").cloned().unwrap_or_default(),
             "minecraft:custom_stat" => stats.get("CUSTOM_STAT").cloned().unwrap_or_default(),
             "minecraft:worldgen/structure_piece" => structure.clone(),
@@ -1400,6 +1442,9 @@ pub fn registries(jar_path: &Path) -> Result<(Value, base::Coverage), String> {
         coverage.registries.push(info.key.clone());
     }
 
+    if !object.contains_key(BLOCK_ENTITIES) {
+        return Err("BuiltInRegistries has no block entity type registry".into());
+    }
     // Refresh produced/missing/absent lists after the additions.
     coverage.registries.sort();
     coverage.registries.dedup();

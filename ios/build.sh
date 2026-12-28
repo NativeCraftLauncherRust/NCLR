@@ -282,11 +282,11 @@ fi
 
 # The engine app looks for a prepared resource tree in its bundle. It stays
 # empty in the development package: Mojang assets are never bundled.
-mkdir -p "$APP/horizon-client/26.3"
+mkdir -p "$APP/horizon-client/26.4.1"
 
 if [ -n "${RESOURCE_DIR:-}" ]; then
     test -f "$RESOURCE_DIR/horizon-resources.json"
-    cp -R "$RESOURCE_DIR/"* "$APP/horizon-client/26.3/"
+    cp -R "$RESOURCE_DIR/"* "$APP/horizon-client/26.4.1/"
 fi
 
 # Compile the native Icon Composer app icon before signing.

@@ -8,7 +8,6 @@ pub fn resource_identity(jar: &Path) -> Result<(&'static str, i32), String> {
     if bytes.len() > 65536 { return Err("oversized version.json".into()); }
     let doc: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     match (doc["id"].as_str(), doc["world_version"].as_i64(), doc["protocol_version"].as_i64()) {
-        (Some("26.3"), Some(5023), Some(777)) => Ok(("26.3", 5023)),
         (Some("26.4.1"), Some(5141), Some(779)) => Ok(("26.4.1", 5141)),
         _ => Err("unsupported or inconsistent game resource version".into()),
     }
@@ -29,7 +28,7 @@ fn resource_identity_matches_client_jar() {
         std::fs::remove_file(&path).unwrap();
         result
     };
-    for (name, data, wire) in [("26.3", 5023, 777), ("26.4.1", 5141, 779)] {
+    for (name, data, wire) in [("26.4.1", 5141, 779)] {
         let doc = |d, w| serde_json::json!({
             "id": name, "world_version": d, "protocol_version": w,
         }).to_string();
