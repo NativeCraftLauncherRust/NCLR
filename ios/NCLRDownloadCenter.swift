@@ -368,7 +368,7 @@ private final class NCLRCommunityProvider: NCLRResourceProvider {
             items: values.compactMap { NCLRResourceParsing.communityResource($0, kind: .mods) },
             hasMore: (body["hasMore"] as? Bool) ?? false,
             filters: filters,
-            gameVersions: ["26.3"]
+            gameVersions: ["26.4.1"]
         )
     }
 
@@ -1577,7 +1577,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
     @Published private(set) var kind: NCLRResourceKind = .mods
     @Published private(set) var items: [NCLRResource] = []
     @Published private(set) var filters: [NCLRResourceFilter] = []
-    @Published private(set) var gameVersions: [String] = ["26.3"]
+    @Published private(set) var gameVersions: [String] = ["26.4.1"]
     @Published private(set) var isLoading = false
     @Published private(set) var hasMore = true
     @Published private(set) var errorMessage: String?
@@ -1599,7 +1599,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
     var sort: NCLRResourceSort = .downloads
     var gameHome = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path ?? ""
     var resourceHome: String?
-    var gameVersion = "26.3"
+    var gameVersion = "26.4.1"
 
     private let community = NCLRCommunityProvider()
     private let modrinth = NCLRModrinthProvider()
@@ -1632,7 +1632,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
                    route: [String: Any]?) {
         self.gameHome = gameHome
         self.resourceHome = resourceHome
-        self.gameVersion = gameVersion.isEmpty ? "26.3" : gameVersion
+        self.gameVersion = gameVersion.isEmpty ? "26.4.1" : gameVersion
         if let initialKind = NCLRResourceKind(rawValue: initialCategory) {
             kind = initialKind
         }

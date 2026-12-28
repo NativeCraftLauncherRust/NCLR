@@ -233,7 +233,7 @@ fn finish(report: &Report) -> Result<(), String> {
 fn signin(args: &[String]) -> Result<ExitCode, String> {
     let mut client_id = None;
     let mut then_fetch = false;
-    let mut version = "26.3".to_string();
+    let mut version = "26.4.1".to_string();
     let mut out = PathBuf::from("mc");
     let mut store = PathBuf::from("assets");
     let mut iter = args.iter();

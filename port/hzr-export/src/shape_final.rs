@@ -156,7 +156,7 @@ pub const SUPPORT: &str = "worldgen/blocks/cached-support.nbt";
 /// The `full_block` key of `structure-blocks.json`, written as its own fragment
 /// (the rest of that file is `structure.rs`'s table).
 pub const FULL_BLOCK: &str = "structure-blocks.full_block.json";
-pub const DATA_VERSION: i32 = 5023;
+pub const DATA_VERSION: i32 = 5141;
 pub const SUPPORT_KIND: &str = "block_support";
 
 const BLOCKS_CLASS: &str = "net/minecraft/world/level/block/Blocks";

@@ -227,7 +227,7 @@ private struct InstanceEditor: View {
     init(model: LauncherPageModel) {
         self.model = model
         _name = State(initialValue: model.text("name"))
-        _profile = State(initialValue: model.text("profile").isEmpty ? "native26.3" : model.text("profile"))
+        _profile = State(initialValue: model.text("profile").isEmpty ? "native26.4.1" : model.text("profile"))
         _sharedResources = State(initialValue: model.flag("useSharedResources"))
         _sharedKeymap = State(initialValue: model.flag("useSharedKeymap"))
         _sharedGameSettings = State(initialValue: model.flag("useSharedGameSettings"))
@@ -271,7 +271,7 @@ private struct InstanceEditor: View {
 
                 Section("版本") {
                     Picker("运行版本", selection: $profile) {
-                        Text("Native26.3").tag("native26.3")
+                        Text("Native26.4.1").tag("native26.4.1")
                         Text("Fabric26.3").tag("fabric26.3")
                         Text("Fabric1.21.1").tag("fabric1.21.1")
                     }
@@ -1804,7 +1804,7 @@ private struct LauncherPage: View {
                 inputHeader("更多版本联机", icon: "network") {
                     control("moreServerVersions", intrinsic: true)
                 }
-                text("Native26.3 可自动识别或手动指定服务器协议。关闭后使用 26.3 并保留每个服务器的设置。Fabric 实例始终使用所选版本的协议。", 12, .regular, "body")
+                text("Native26.4.1 可自动识别或手动指定服务器协议。关闭后使用 26.4.1 并保留每个服务器的设置。Fabric 实例始终使用所选版本的协议。", 12, .regular, "body")
             }
             settingsCard(spacing: 7) {
                 settingValue("WASM 模组内存", "wasmValue")

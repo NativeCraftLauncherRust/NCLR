@@ -1011,7 +1011,7 @@ static BOOL NCLRAuthCanRenewAccount(NSString *accountKey) {
     NCLRVersion *version = [[NCLRVersion alloc] init];
     version.identifier = NCLRString(dictionary[@"identifier"]) ?: @"";
     version.name = NCLRString(dictionary[@"name"]) ?: version.identifier;
-    version.gameVersion = NCLRString(dictionary[@"gameVersion"]) ?: @"26.3";
+    version.gameVersion = NCLRString(dictionary[@"gameVersion"]) ?: @"26.4.1";
     version.loader = NCLRString(dictionary[@"loader"]) ?: @"Native";
     version.installed = [dictionary[@"installed"] boolValue];
     NSString *storageID = NCLRString(dictionary[@"storageID"]);
@@ -4240,7 +4240,7 @@ static BOOL NCLRUpdateModSwitches(NSSet<NSString *> *identifiers, NSNumber *enab
 @end
 
 static NSString *NCLRReportError(NSString *path, NSString *home, NSString *profile) {
-    NSString *resources = [NCLRDocuments() stringByAppendingPathComponent:@"horizon-client/26.3"];
+    NSString *resources = [NCLRDocuments() stringByAppendingPathComponent:@"horizon-client/26.4.1"];
     char *failure = horizon_ios_validate_fabric_report(home.fileSystemRepresentation, profile.UTF8String,
         path.fileSystemRepresentation, resources.fileSystemRepresentation);
     if (!failure) return nil;
@@ -5271,7 +5271,7 @@ static BOOL NCLRRealDirectory(NSString *path) {
 }
 
 - (NSString *)instanceDirectory {
-    NSString *path = [self.versionsDirectory stringByAppendingPathComponent:self.selected.identifier ?: @"Native26.3"];
+    NSString *path = [self.versionsDirectory stringByAppendingPathComponent:self.selected.identifier ?: @"Native26.4.1"];
     NCLRCreateDirectory(path);
     return path;
 }
@@ -5325,20 +5325,25 @@ static BOOL NCLRRealDirectory(NSString *path) {
             saved.gameVersion = profile;
             saved.loader = @"Fabric";
         } else if (oldCatalog && [old isEqual:@"26.3"]) {
-            saved.name = @"Native26.3";
+            saved.name = @"Native26.4.1";
             saved.loader = @"Native";
-            saved.gameVersion = @"26.3";
+            saved.gameVersion = @"26.4.1";
         }
         if (oldCatalog) {
             BOOL fabric = [saved.loader.lowercaseString hasPrefix:@"fabric"];
             saved.loader = fabric ? @"Fabric" : @"Native";
-            if (!fabric || ![saved.gameVersion isEqual:@"1.21.1"]) saved.gameVersion = @"26.3";
+            if (!fabric) saved.gameVersion = @"26.4.1";
+            else if (![saved.gameVersion isEqual:@"1.21.1"]) saved.gameVersion = @"26.3";
             saved.installed = YES;
             saved.identifier = [self safeInstanceIdentifier:NCLRValidInstanceFolder(saved.name) ? saved.name : old];
             NSString *prior = [previous stringByAppendingPathComponent:old];
             if (NCLRRealDirectory(previous) && NCLRRealDirectory(prior)) {
                 [files copyItemAtPath:prior toPath:[self.versionsDirectory stringByAppendingPathComponent:saved.identifier] error:nil];
             }
+        }
+        if (!saved.javaProfile && [saved.gameVersion isEqual:@"26.3"]) {
+            saved.gameVersion = @"26.4.1";
+            if ([saved.name isEqual:@"Native26.3"]) saved.name = @"Native26.4.1";
         }
         NSString *path = [self.versionsDirectory stringByAppendingPathComponent:saved.identifier];
         if ([files destinationOfSymbolicLinkAtPath:path error:nil] ||
@@ -5365,11 +5370,11 @@ static BOOL NCLRRealDirectory(NSString *path) {
 - (void)installBuiltInVersions {
     NCLRVersion *native = nil;
     for (NCLRVersion *item in self.versions) {
-        if ([item.name isEqual:@"Native26.3"] && !item.javaProfile) { native = item; break; }
+        if ([item.name isEqual:@"Native26.4.1"] && !item.javaProfile) { native = item; break; }
     }
     if (!native) {
-        native = [NCLRVersion fromDictionary:@{@"identifier":[self safeInstanceIdentifier:@"Native26.3"],
-            @"name":@"Native26.3", @"gameVersion":@"26.3", @"loader":@"Native", @"installed":@YES}];
+        native = [NCLRVersion fromDictionary:@{@"identifier":[self safeInstanceIdentifier:@"Native26.4.1"],
+            @"name":@"Native26.4.1", @"gameVersion":@"26.4.1", @"loader":@"Native", @"installed":@YES}];
         [self.versions insertObject:native atIndex:0];
     }
     if (!self.selectedVersion.length) self.selectedVersion = native.identifier;
@@ -5719,14 +5724,14 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
 - (BOOL)updateVersion:(NCLRVersion *)version name:(NSString *)name profile:(NSString *)profile
      sharedResources:(BOOL)sharedResources sharedKeymap:(BOOL)sharedKeymap sharedGameSettings:(BOOL)sharedGameSettings icon:(UIImage *)icon {
     if (!version || !NCLRValidInstanceFolder(name) ||
-        ![@[@"native26.3", @"fabric26.3", @"fabric1.21.1"] containsObject:profile]) return NO;
+        ![@[@"native26.4.1", @"fabric26.3", @"fabric1.21.1"] containsObject:profile]) return NO;
     BOOL editing = [self.versions containsObject:version];
     NCLRVersion *draft = [NCLRVersion new];
     draft.identifier = [name isEqual:version.name] ? version.identifier : [self safeInstanceIdentifier:name];
     if (!draft.identifier) return NO;
     draft.storageID = version.storageID;
     draft.name = draft.identifier;
-    draft.gameVersion = [profile isEqual:@"fabric1.21.1"] ? @"1.21.1" : @"26.3";
+    draft.gameVersion = [profile isEqual:@"fabric1.21.1"] ? @"1.21.1" : ([profile isEqual:@"fabric26.3"] ? @"26.3" : @"26.4.1");
     draft.loader = [profile hasPrefix:@"fabric"] ? @"Fabric" : @"Native";
     draft.installed = YES;
     draft.useSharedResources = sharedResources;
@@ -5792,7 +5797,7 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
 - (void)migrateLegacyMods {
     NSFileManager *files = NSFileManager.defaultManager;
     NCLRVersion *native = nil;
-    for (NCLRVersion *v in self.versions) if (!v.javaProfile && [v.name isEqual:@"Native26.3"]) { native = v; break; }
+    for (NCLRVersion *v in self.versions) if (!v.javaProfile && [v.name isEqual:@"Native26.4.1"]) { native = v; break; }
     if (!native || ![self prepareDirectoryForVersion:native]) return;
     NSString *root = NCLRDocuments();
     NSString *home = [self.versionsDirectory stringByAppendingPathComponent:native.identifier];
@@ -7154,7 +7159,7 @@ static NSArray<NSDictionary *> *NCLRLauncherVersionRows(BOOL home) {
     [store.versions enumerateObjectsUsingBlock:^(NCLRVersion *version, NSUInteger index, BOOL *stop) {
         BOOL current = [version.identifier isEqualToString:store.selectedVersion];
         NSString *detail = version.javaProfile
-            ? [NSString stringWithFormat:@"Fabric%@ · 仅多人游戏", version.gameVersion] : @"Native26.3";
+            ? [NSString stringWithFormat:@"Fabric%@ · 仅多人游戏", version.gameVersion] : @"Native26.4.1";
         if (!home) detail = [detail stringByAppendingFormat:@"\n%@ · %@ · %@",
             version.useSharedResources ? @"共享资源" : @"独立资源",
             version.useSharedKeymap ? @"共享按键" : @"独立按键",
@@ -7960,9 +7965,9 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     self.sceneView.isAccessibilityElement = NO;
     [self.view addSubview:self.sceneView];
     [self hostPage:@"home" values:@{
-        @"title": selected.name ?: @"Native26.3",
+        @"title": selected.name ?: @"Native26.4.1",
         @"subtitle": store.javaNativeServer ? [NSString stringWithFormat:@"Fabric%@ · 仅多人游戏", selected.gameVersion]
-            : @"Native26.3 · 单人及多人游戏",
+            : @"Native26.4.1 · 单人及多人游戏",
         @"playerView": stage,
         @"appearancePreview": @(self.appearancePreview),
         @"versionCount": [NSString stringWithFormat:@"%lu", (unsigned long)store.versions.count],
@@ -8124,7 +8129,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         return;
     }
 
-    NSString *resources = [NCLRDocuments() stringByAppendingPathComponent:@"horizon-client/26.3"];
+    NSString *resources = [NCLRDocuments() stringByAppendingPathComponent:@"horizon-client/26.4.1"];
     NSFileManager *files = NSFileManager.defaultManager;
     NSArray<NSString *> *required = @[@"horizon-resources.json", @"assets/minecraft/sounds.json", @"assets/minecraft/sounds"];
     for (NSString *relative in required) {
@@ -8381,7 +8386,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         @"editing": @(version != nil),
         @"name": version.name ?: @"",
         @"profile": version.javaProfile.length ? [NSString stringWithFormat:@"fabric%@", version.javaProfile]
-                                                : @"native26.3",
+                                                : @"native26.4.1",
         @"useSharedResources": @(version ? version.useSharedResources : YES),
         @"useSharedKeymap": @(version ? version.useSharedKeymap : YES),
         @"useSharedGameSettings": @(version.useSharedGameSettings),
@@ -8427,7 +8432,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 - (void)saveInstance:(NSDictionary *)values editing:(NCLRVersion *)editing {
     if (editing && ![self canModifyInstance:editing]) return;
     NSString *name = NCLRString(values[@"name"]);
-    NSString *profile = NCLRString(values[@"profile"]) ?: @"native26.3";
+    NSString *profile = NCLRString(values[@"profile"]) ?: @"native26.4.1";
     BOOL sharedResources = [values[@"useSharedResources"] boolValue];
     BOOL sharedKeymap = [values[@"useSharedKeymap"] boolValue];
     BOOL sharedGameSettings = [values[@"useSharedGameSettings"] boolValue];
@@ -12382,7 +12387,7 @@ static BOOL NCLRValidResourceMetadata(id metadata) {
 
 static NSDictionary *NCLRParseResourceVersion(NSData *data) {
     id version = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    if (![version isKindOfClass:NSDictionary.class] || ![NCLRString(version[@"id"]) isEqualToString:@"26.3"]) return nil;
+    if (![version isKindOfClass:NSDictionary.class] || ![NCLRString(version[@"id"]) isEqualToString:@"26.4.1"]) return nil;
     id downloads = version[@"downloads"];
     if (![downloads isKindOfClass:NSDictionary.class] || !NCLRValidResourceMetadata(downloads[@"client"]) ||
         !NCLRValidResourceMetadata(version[@"assetIndex"])) return nil;
@@ -12417,7 +12422,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
 
 - (NSDictionary *)resourceVersionInCache:(NSString *)cache
                                   report:(NCLRResourceReport)report error:(NSString **)error {
-    NSString *path = [cache stringByAppendingPathComponent:@"version-26.3.plist"];
+    NSString *path = [cache stringByAppendingPathComponent:@"version-26.4.1.plist"];
     NSDictionary *record = [NSDictionary dictionaryWithContentsOfFile:path];
     NSData *bytes = [record[@"bytes"] isKindOfClass:NSData.class] ? record[@"bytes"] : nil;
     NSString *sha1 = NCLRString(record[@"sha1"]);
@@ -12435,11 +12440,11 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     id manifest = manifestData ? [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:nil] : nil;
     id versions = [manifest isKindOfClass:NSDictionary.class] ? manifest[@"versions"] : nil;
     for (id entry in [versions isKindOfClass:NSArray.class] ? versions : @[]) {
-        if (![entry isKindOfClass:NSDictionary.class] || ![NCLRString(entry[@"id"]) isEqualToString:@"26.3"]) continue;
+        if (![entry isKindOfClass:NSDictionary.class] || ![NCLRString(entry[@"id"]) isEqualToString:@"26.4.1"]) continue;
         NSString *expected = NCLRString(entry[@"sha1"]);
         NSString *address = NCLRString(entry[@"url"]);
         if (!NCLRIsResourceSHA1(expected) || !address.length) break;
-        report(@"读取 26.3 版本信息…", 0.02);
+        report(@"读取 26.4.1 版本信息…", 0.02);
         NSData *versionData = [self.downloader fetchResource:[NSURL URLWithString:address] toPath:nil
                         sha1:expected size:nil preferMirror:NO usedMirror:NULL progress:nil error:&problem];
         NSDictionary *version = NCLRParseResourceVersion(versionData);
@@ -12451,11 +12456,11 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     }
 
     if (cached && !self.cancelRequested) {
-        NCLRLog(@"resource metadata: reused validated 26.3 cache (%@)", problem.localizedDescription ?: @"invalid version data");
+        NCLRLog(@"resource metadata: reused validated 26.4.1 cache (%@)", problem.localizedDescription ?: @"invalid version data");
         report(@"暂时无法刷新版本信息，使用已校验的缓存…", 0.02);
         return cached;
     }
-    if (error) *error = problem.localizedDescription ?: @"Mojang 版本清单或 26.3 版本信息无效";
+    if (error) *error = problem.localizedDescription ?: @"Mojang 版本清单或 26.4.1 版本信息无效";
     return nil;
 }
 
@@ -12549,7 +12554,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
         NSString *jarPath = [cache stringByAppendingPathComponent:@"client.jar"];
         NSString *indexPath = [cache stringByAppendingPathComponent:@"index.json"];
         NSString *objects = [cache stringByAppendingPathComponent:@"objects"];
-        NSString *out = [NCLRDocuments() stringByAppendingPathComponent:@"horizon-client/26.3"];
+        NSString *out = [NCLRDocuments() stringByAppendingPathComponent:@"horizon-client/26.4.1"];
         NCLRCreateDirectory(cache);
         NCLRCreateDirectory(objects);
         NSString *error = nil;
@@ -13300,7 +13305,7 @@ static CIContext *NCLRTransitionCIContext(void) {
             break;
         }
         case NCLRDownloadPage: {
-            NSString *gameVersion = NCLRStore.shared.selected.gameVersion ?: @"26.3";
+            NSString *gameVersion = NCLRStore.shared.selected.gameVersion ?: @"26.4.1";
             NCLRDownloadCenterController *download = [[NCLRDownloadCenterController alloc]
                 initWithGameHome:NCLRStore.shared.instanceDirectory
                       resourceHome:NCLRStore.shared.resourceHome

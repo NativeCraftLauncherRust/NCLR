@@ -85,7 +85,7 @@ static NSString *DocumentsPath(void) {
     _gameDir = DocumentsPath();
     [manager createDirectoryAtPath:_gameDir withIntermediateDirectories:YES attributes:nil error:nil];
 
-    _resources = [_gameDir stringByAppendingPathComponent:@"horizon-client/26.3"];
+    _resources = [_gameDir stringByAppendingPathComponent:@"horizon-client/26.4.1"];
     [manager createDirectoryAtPath:_resources
         withIntermediateDirectories:YES
                          attributes:nil
@@ -201,7 +201,7 @@ static NSString *Describe(FirstRun *run) {
 
     if (![manager fileExistsAtPath:run.clientJar] ||
         ![manager fileExistsAtPath:run.assetIndex]) {
-        const char *first = horizon_ios_fetch("26.3", run.jarDir.UTF8String,
+        const char *first = horizon_ios_fetch("26.4.1", run.jarDir.UTF8String,
                                               run.assetsDir.UTF8String);
         if (first != NULL) {
             NSString *firstText = NCLRConsumeString(first);

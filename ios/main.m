@@ -62,7 +62,7 @@ static NSString *NCLRGameDirectory(void) {
 }
 
 static NSString *NCLRResourcesDirectory(void) {
-    return [NCLRGameDirectory() stringByAppendingPathComponent:@"horizon-client/26.3"];
+    return [NCLRGameDirectory() stringByAppendingPathComponent:@"horizon-client/26.4.1"];
 }
 
 static NSString *NCLRKeychainRead(void) {
@@ -317,14 +317,14 @@ static UIColor *NCLRColor(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     resourceEyebrow.attributedText = [[NSAttributedString alloc] initWithString:resourceEyebrow.text attributes:@{
         NSKernAttributeName : @1.6
     }];
-    self.resourceStatus = [self label:@"正在检查 26.3…" size:19.0 weight:UIFontWeightSemibold color:NCLRColor(0.92, 0.96, 1.0, 1.0)];
+    self.resourceStatus = [self label:@"正在检查 26.4.1…" size:19.0 weight:UIFontWeightSemibold color:NCLRColor(0.92, 0.96, 1.0, 1.0)];
     UILabel *resourceDetail = [self label:@"下载只走 Mojang 官方端点；装配在设备上完成，不把原始 jar/assets 打进 IPA。" size:11.0 weight:UIFontWeightRegular color:NCLRColor(0.55, 0.64, 0.73, 1.0)];
     self.progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
     self.progress.translatesAutoresizingMaskIntoConstraints = NO;
     self.progress.progressTintColor = NCLRColor(0.55, 1.0, 0.78, 1.0);
     self.progress.trackTintColor = [UIColor colorWithWhite:1.0 alpha:0.10];
     self.progress.progress = 0.0;
-    self.prepareButton = [self button:@"下载并准备 26.3" action:@selector(prepareTapped) primary:NO];
+    self.prepareButton = [self button:@"下载并准备 26.4.1" action:@selector(prepareTapped) primary:NO];
     [resourceStack addArrangedSubview:resourceEyebrow];
     [resourceStack addArrangedSubview:self.resourceStatus];
     [resourceStack addArrangedSubview:resourceDetail];
@@ -377,8 +377,8 @@ static UIColor *NCLRColor(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     [self.loginButton setTitle:(loggedIn ? @"切换 / 重新登录" : @"使用 Microsoft 登录") forState:UIControlStateNormal];
     self.loginButton.enabled = !self.busy;
 
-    self.resourceStatus.text = self.resourcesReady ? @"26.3 已准备" : @"26.3 未准备";
-    [self.prepareButton setTitle:(self.resourcesReady ? @"重新检查 / 重新准备" : @"下载并准备 26.3") forState:UIControlStateNormal];
+    self.resourceStatus.text = self.resourcesReady ? @"26.4.1 已准备" : @"26.4.1 未准备";
+    [self.prepareButton setTitle:(self.resourcesReady ? @"重新检查 / 重新准备" : @"下载并准备 26.4.1") forState:UIControlStateNormal];
     self.prepareButton.enabled = !self.busy && loggedIn;
     self.playButton.enabled = self.resourcesReady && !self.busy;
     self.playButton.alpha = self.playButton.enabled ? 1.0 : 0.45;
@@ -414,7 +414,7 @@ static UIColor *NCLRColor(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
         NSString *message = NCLRStringConsume(failure);
         dispatch_async(dispatch_get_main_queue(), ^{
             self.resourcesReady = (message == nil);
-            self.resourceStatus.text = self.resourcesReady ? @"26.3 已准备" : @"26.3 未准备";
+            self.resourceStatus.text = self.resourcesReady ? @"26.4.1 已准备" : @"26.4.1 未准备";
             self.logLabel.text = self.resourcesReady ? @"资源检查通过。" : (message ?: @"资源未准备。");
             [self refreshInterface];
         });
@@ -654,7 +654,7 @@ static UIColor *NCLRColor(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     if (lines.count > 1 && [lines[0] isEqualToString:@"token"]) {
         self.mcToken = lines[1];
         NCLRKeychainWrite(self.mcToken);
-        self.logLabel.text = @"已登录。接下来可以下载并准备 26.3。";
+        self.logLabel.text = @"已登录。接下来可以下载并准备 26.4.1。";
         [self refreshInterface];
         return;
     }
@@ -675,7 +675,7 @@ static UIColor *NCLRColor(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
         [self showAlert:@"缺少首跑包" message:@"这个 IPA 没有 ship.hzr3，无法在设备上装配资源。"];
         return;
     }
-    [self setBusy:YES log:@"正在从 Mojang 官方端点下载 26.3…"];
+    [self setBusy:YES log:@"正在从 Mojang 官方端点下载 26.4.1…"];
     self.progress.progress = 0.05;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         setenv("HORIZON_ACCESS_TOKEN", self.mcToken.UTF8String, 1);
@@ -689,7 +689,7 @@ static UIColor *NCLRColor(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
 
         NSString *concurrency = [NSString stringWithFormat:@"%ld", (long)NCLRResourceDownloadConcurrency()];
         setenv("NCLR_RESOURCE_DOWNLOAD_CONCURRENCY", concurrency.UTF8String, 1);
-        const char *fetchFailure = horizon_ios_fetch("26.3", jarDir.UTF8String, assetsDir.UTF8String);
+        const char *fetchFailure = horizon_ios_fetch("26.4.1", jarDir.UTF8String, assetsDir.UTF8String);
         NSString *fetchMessage = NCLRStringConsume(fetchFailure);
         if (fetchMessage != nil) {
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -720,7 +720,7 @@ static UIColor *NCLRColor(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
             } else {
                 self.progress.progress = 1.0;
                 self.resourcesReady = YES;
-                [self setBusy:NO log:@"26.3 已准备。点击「开始游戏」。"];
+                [self setBusy:NO log:@"26.4.1 已准备。点击「开始游戏」。"];
             }
         });
     });
@@ -734,7 +734,7 @@ static UIColor *NCLRColor(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
 
 - (void)playTapped {
     if (!self.resourcesReady) {
-        [self showAlert:@"还没有准备资源" message:@"先下载并准备 26.3。"];
+        [self showAlert:@"还没有准备资源" message:@"先下载并准备 26.4.1。"];
         return;
     }
     if (self.mcToken.length == 0) {

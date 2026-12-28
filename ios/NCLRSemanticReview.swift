@@ -22,7 +22,7 @@ private struct FabricBridge {
             fields["client_jar"] = documents.appendingPathComponent(".nclr-cache/client.jar").path
         }
         if op == "inspect", let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
-            fields["resources"] = documents.appendingPathComponent("horizon-client/26.3", isDirectory: true).path
+            fields["resources"] = documents.appendingPathComponent("horizon-client/26.4.1", isDirectory: true).path
         }
         let json = try JSONSerialization.data(withJSONObject: fields, options: [.withoutEscapingSlashes])
         let command = String(decoding: json, as: UTF8.self)

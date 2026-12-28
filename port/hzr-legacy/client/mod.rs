@@ -154,7 +154,7 @@ fn auto() -> String {
 fn label(p: Option<i32>) -> String {
     match p {
         None => auto(),
-        Some(NATIVE) => get_or("nclr.protocol.native", "Native 26.3"),
+        Some(NATIVE) => get_or("nclr.protocol.native", "Native 26.4.1"),
         Some(p) => version(p),
     }
 }
@@ -163,7 +163,7 @@ pub(crate) fn button(p: Option<i32>) -> String {
         return format!("Fabric · {}", profile.version());
     }
     if !crate::net::older_servers_enabled() {
-        return get_or("nclr.protocol.off", "More versions off · 26.3");
+        return get_or("nclr.protocol.off", "More versions off · 26.4.1");
     }
     format!(
         "{} · {}",
@@ -257,13 +257,13 @@ mod tests {
     use super::*;
     #[test]
     fn force_off_and_manual_are_probe_free() {
-        assert_eq!(choose(false, Some(4), || panic!()), Ok(777));
-        assert_eq!(choose(false, None, || panic!()), Ok(777));
+        assert_eq!(choose(false, Some(4), || panic!()), Ok(NATIVE));
+        assert_eq!(choose(false, None, || panic!()), Ok(NATIVE));
         assert_eq!(choose(true, Some(777), || panic!()), Ok(777));
         assert_eq!(choose(true, Some(4), || panic!()), Ok(4));
         assert!(choose(true, Some(6), || panic!()).is_err());
         for unknown in [None, Some(-1), Some(9999)] {
-            assert_eq!(choose(true, None, || unknown), Ok(777));
+            assert_eq!(choose(true, None, || unknown), Ok(NATIVE));
         }
     }
     #[test]
@@ -296,7 +296,7 @@ mod tests {
         for (i, &v) in choices.iter().enumerate() {
             let page = page_of(v);
             assert_eq!(pick(page, FIRST + (i % PAGE) as u8), Some(v));
-            assert_eq!(choose(true, None, || v), Ok(v.unwrap_or(777)));
+            assert_eq!(choose(true, None, || v), Ok(v.unwrap_or(NATIVE)));
         }
         assert_eq!(pick(pages(), FIRST), None);
     }

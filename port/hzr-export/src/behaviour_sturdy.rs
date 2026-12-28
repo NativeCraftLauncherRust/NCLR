@@ -93,7 +93,7 @@ use shape_final::states;
 
 /// The table this module reproduces.
 pub const BEHAVIOUR_TABLE: &str = "block-behaviours.json";
-pub const DATA_VERSION: i32 = 5023;
+pub const DATA_VERSION: i32 = 5141;
 
 /// `SupportType.values()` order in the exporter.
 pub const SUPPORTS: [&str; 3] = ["FULL", "CENTER", "RIGID"];

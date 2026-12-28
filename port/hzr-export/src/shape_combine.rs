@@ -49,7 +49,7 @@ pub const COLLISION: &str = "cached-collision.nbt";
 pub const OCCLUSION: &str = "occlusion.nbt";
 pub const SUPPORT: &str = "worldgen/blocks/cached-support.nbt";
 pub const TABLES: [&str; 3] = [COLLISION, OCCLUSION, SUPPORT];
-pub const DATA_VERSION: i32 = 5023;
+pub const DATA_VERSION: i32 = 5141;
 
 // ---------------------------------------------------------------------------
 // Exact shape model for the VM (`voxelshape`'s semantics, plus rotation)
@@ -982,7 +982,7 @@ pub fn table_of(shapes: &[Option<geometry::Shape>], kind: Option<&str>) -> geome
 }
 
 fn shape_combine_version() -> i32 {
-    5023
+    DATA_VERSION
 }
 
 /// Write the three NBT tables below `out`.

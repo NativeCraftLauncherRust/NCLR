@@ -1826,7 +1826,7 @@ pub fn write_states(jar_path: &Path, out: impl AsRef<Path>) -> Result<MobStates,
 
 /// The states table this module reproduces.
 pub const BEHAVIOUR_TABLE: &str = "block-behaviours.json";
-pub const BEHAVIOUR_DATA_VERSION: i32 = 5023;
+pub const BEHAVIOUR_DATA_VERSION: i32 = 5141;
 
 /// One `states` row, in the exporter's column order.
 #[derive(Debug, Clone, PartialEq)]

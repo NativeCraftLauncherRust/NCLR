@@ -89,7 +89,7 @@ sources = [
     root / "ios/NCLRAuthSession.m", root / "ios/NCLRAuthSession.h",
     root / "scripts/ios-swift-support.sh", root / "ios/build.sh",
     root / "ios/NCLRTouchpad.m", root / "ios/NCLRTouchpad.h",
-    root / "scripts/prepare-horizon.sh", root / "patches/nclr-engine-2da1c007.patch",
+    root / "scripts/prepare-horizon.sh", root / "patches/nclr-engine-10b09609.patch",
     root / "patches/nclr-ios-launch-diagnostics.patch",
     root / "patches/nclr-mob-navigation-mode.patch",
     root / "patches/nclr-ios-terrain-memory.patch",

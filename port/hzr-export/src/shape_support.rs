@@ -76,7 +76,7 @@ use shape_families::{State, VoxelShape};
 
 /// What `ship.hzr3` calls the file this module produces.
 pub const SUPPORT: &str = "worldgen/blocks/cached-support.nbt";
-pub const DATA_VERSION: i32 = 5023;
+pub const DATA_VERSION: i32 = 5141;
 
 // ---------------------------------------------------------------------------
 // Small box helpers (same conventions as `shape_families`)

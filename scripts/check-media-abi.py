@@ -91,9 +91,10 @@ def check(engine):
     for label, actual, expected in checks:
         if actual != expected:
             raise SystemExit(f"NCLR media compatibility mismatch in {label}")
-    if len(contract["imports"]) >= 2115:
-        if digest(contract["imports"][:2115]) != "c1ab99625e2a6721a992b44f10e769525d059f50abee85368652b0c0b16ce59e":
-            raise SystemExit("NCLR import IDs changed in the published 26.3 prefix")
+    if len(contract["imports"]) < 2115:
+        raise SystemExit("The published ABI 1 prefix is incomplete")
+    if digest(contract["imports"][:2115]) != "c1ab99625e2a6721a992b44f10e769525d059f50abee85368652b0c0b16ce59e":
+        raise SystemExit("NCLR import IDs changed in the published 26.3 prefix")
     print(f"ABI 1: legacy profile, {len(contract['imports'])} imports and {len(contract['exports'])} callbacks checked")
 
 

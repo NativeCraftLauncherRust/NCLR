@@ -192,7 +192,7 @@ if nclr_uses_swift_sidebar "$MAIN_SOURCE"; then
                           '-[NCLRSettingsController sharedGameSettingsChanged:]'; do
                 grep -Fq -- "$symbol" "$OUT/launcher-symbols.txt"
             done
-            for key in '.nclr-instance-id' 'useSharedKeymap' 'useSharedResources' 'useSharedGameSettings' 'sharedGameSettingsChanged:' 'fabric1.21.1' 'fabric26.3' 'native26.3'; do
+            for key in '.nclr-instance-id' 'useSharedKeymap' 'useSharedResources' 'useSharedGameSettings' 'sharedGameSettingsChanged:' 'fabric1.21.1' 'fabric26.3' 'native26.4.1'; do
                 grep -Fq -- "$key" "$OUT/launcher-strings.txt"
             done
         fi
@@ -229,11 +229,11 @@ fi
 
 # The engine app looks for a prepared resource tree in its bundle. It stays
 # empty in the development package: Mojang assets are never bundled.
-mkdir -p "$APP/horizon-client/26.3"
+mkdir -p "$APP/horizon-client/26.4.1"
 
 if [ -n "${RESOURCE_DIR:-}" ]; then
     test -f "$RESOURCE_DIR/horizon-resources.json"
-    cp -R "$RESOURCE_DIR/"* "$APP/horizon-client/26.3/"
+    cp -R "$RESOURCE_DIR/"* "$APP/horizon-client/26.4.1/"
 fi
 
 # Compile the native Icon Composer app icon before signing.

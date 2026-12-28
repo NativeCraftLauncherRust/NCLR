@@ -64,7 +64,7 @@ pub const OCCLUSION: &str = "occlusion.nbt";
 pub const SUPPORT: &str = "worldgen/blocks/cached-support.nbt";
 pub const TABLES: [&str; 3] = [COLLISION, OCCLUSION, SUPPORT];
 
-pub const DATA_VERSION: i32 = 5023;
+pub const DATA_VERSION: i32 = 5141;
 pub const SUPPORT_KIND: &str = "block_support";
 
 // ---------------------------------------------------------------------------

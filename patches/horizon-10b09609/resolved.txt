@@ -60,6 +60,7 @@ crates/horizon-client/src/game/entities/boats/mod.rs
 crates/horizon-client/src/game/entities/fireworks.rs
 crates/horizon-client/src/game/entities/frames.rs
 crates/horizon-client/src/game/entities/lightning.rs
+crates/horizon-client/src/game/entities/melee.rs
 crates/horizon-client/src/game/entities/minecarts.rs
 crates/horizon-client/src/game/entities/orb_draw.rs
 crates/horizon-client/src/game/entities/paintings.rs
@@ -106,10 +107,12 @@ crates/horizon-client/src/game/modding/native_item_container.rs
 crates/horizon-client/src/game/modding/native_level_refs.rs
 crates/horizon-client/src/game/modding/native_menus.rs
 crates/horizon-client/src/game/modding/native_recipes.rs
+crates/horizon-client/src/game/modding/native_stand_draw.rs
 crates/horizon-client/src/game/native_hooks/client_input_options.rs
 crates/horizon-client/src/game/native_hooks/mod.rs
 crates/horizon-client/src/game/native_hooks/render_hand.rs
 crates/horizon-client/src/game/native_hooks/shared.rs
+crates/horizon-client/src/game/native_hooks/shared/book_screen/open.rs
 crates/horizon-client/src/game/network/lan/mod.rs
 crates/horizon-client/src/game/network/lan_actions/packets.rs
 crates/horizon-client/src/game/network/lan_actions/respawn.rs

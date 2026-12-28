@@ -10,9 +10,9 @@ set -euxo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HORIZON_DIR="${HORIZON_DIR:-$ROOT/../horizon}"
-PIN="2da1c007d805b4090fc10812762944a3d1a59667"
+PIN="10b0960909d236186e68ff31d83268c9d09231e5"
 
-ARCHIVE_PARTS="$ROOT/vendor/horizon-2da1c007.tar.gz"
+ARCHIVE_PARTS="$ROOT/vendor/horizon-10b09609.tar.gz"
 fresh=false
 if [ ! -d "$HORIZON_DIR/crates/horizon-core" ]; then
     fresh=true
@@ -69,7 +69,7 @@ for crate in members:
     manifest.write_text("\n".join(kept).rstrip() + "\n")
 
 workspace = root / "Cargo.toml"
-text = workspace.read_text()
+text = workspace.read_text().replace('    "ios/rust/horizon-ios",\n', '')
 for crate in members:
     marker = f'"crates/{crate}"'
     if marker not in text:
@@ -95,109 +95,7 @@ PY
 # paths and the generated workspace manifest.
 # Keep this in lockstep with the reverse order in test-wasm-std.py.
 overlays=(
-    nclr-engine-2da1c007
-    java-multiversion
-    nclr-ios-launch-diagnostics
-    nclr-mob-navigation-mode
-    fabric-items
-    polymer-tabs
-    fabric-registry
-    java-mod-storage
-    fabric-block-states
-    fabric-screens
-    fabric-mod-protocol
-    fabric-runtime-content
-    nclr-ios-terrain-memory
-    nclr-custom-mob-controls
-    nclr-placement-input
-    nclr-block-tags
-    nclr-startup-recovery
-    nclr-legacy-waterlogging
-    nclr-menu-pointer
-    nclr-chat-keyboard
-    nclr-mobile-guest-stack
-    nclr-switcher-cycle
-    nclr-wasm-call-budget
-    nclr-ios-main-stack
-    java-native-profiles
-    fabric-passive-namespaces
-    fabric-state-layouts
-    nclr-virtual-cursor
-    nclr-direct-touch-cursor
-    nclr-keybinds-touch-preview
-    nclr-animated-cursor
-    nclr-keybinds-preview-render
-    nclr-terrain-visibility
-    nclr-terrain-guards
-    nclr-entity-passenger-api
-    nclr-framegen-performance
-    nclr-ios-graphics-preferences
-    nclr-ios-render-resume
-    nclr-game-loading
-    nclr-branding
-    nclr-advancement-toasts
-    nclr-clicked-commands
-    nclr-book-prompt
-    nclr-menu-progress
-    nclr-world-compat
-    nclr-chat-safe-area
-    nclr-remote-mesh
-    nclr-launcher-return
-    nclr-mob-break-and-placement
-    nclr-recipe-viewer
-    nclr-entity-skins
-    nclr-ysm-animation
-    nclr-engine-performance
-    nclr-resolution-recovery
-    nclr-touch-coordinates
-    nclr-joystick-safe-zone
-    nclr-ysm-effects
-    nclr-ysm-language
-    nclr-open-models
-    nclr-model-picker
-    nclr-model-preview
-    nclr-ios-active-pacing
-    nclr-frame-delivery
-    nclr-reglass
-    nclr-shader-clarity
-    nclr-shader-stability
-    nclr-shader-motion
-    nclr-shader-steady
-    nclr-shader-detail
-    nclr-shader-angle
-    nclr-shader-flow
-    nclr-engine-restart
-    nclr-structure-bounds-api
-    nclr-client-seed-api
-    nclr-spawn-chunk-range-api
-    nclr-mod-ui
-    nclr-native-ui-hooks
-    fabric-semantic
-    fabric-form-input
-    fabric-block-behavior
-    fabric-content
-    nclr-mobile-performance
-    nclr-frame-work
-    nclr-relief
-    nclr-smooth
-    nclr-play
-    nclr-metal-render
-    nclr-render-reuse
-    fabric-verified-catalog
-    nclr-tweakeroo-render-apis
-    nclr-tweakeroo-tick-chat-apis
-    nclr-tweakeroo-creative-flat-apis
-    nclr-stack-size-past-99-api
-    nclr-mod-parity
-    nclr-abi1-observers
-    fabric-state-26-3
-    fabric-placement-models
-    fabric-surface-use
-    nclr-portal-lan-api
-    nclr-lan-login-mode-pin
-    nclr-legacy-linux-std
-    nclr-mod-content-extensions
-    nclr-sift-mod-api
+    nclr-engine-10b09609
 )
 patches=()
 for overlay in "${overlays[@]}"; do

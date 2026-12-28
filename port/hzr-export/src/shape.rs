@@ -65,7 +65,7 @@ pub const MOVEMENT: &str = "movement-properties.nbt";
 pub const TABLES: [&str; 2] = [TABLE, MOVEMENT];
 
 /// Two bytes of bitmask, so a `byte` writes back as the same byte.
-pub const DATA_VERSION: i32 = 5023;
+pub const DATA_VERSION: i32 = 5141;
 
 /// The shape tables this module documents but does not build.
 pub const BLOCKED_TABLES: [(&str, &str); 3] = [

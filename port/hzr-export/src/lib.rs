@@ -166,7 +166,7 @@ pub fn export_metadata(jar: &str, out: [&str; 4]) -> Result<(), String> {
     for (prefix, path) in prefixes.into_iter().zip(out) {
         write_documents(&docs, prefix, path)?;
     }
-    write_catalog(&docs, out[3])
+    write_catalog(&docs, out[3], resource_manifest(Path::new(jar))?["data_version"].clone())
 }
 
 pub fn export_tags(jar: &str, out: &str, kind: &str) -> Result<(), String> {
@@ -179,10 +179,10 @@ pub fn export_damage_types(jar: &str, out: &str) -> Result<(), String> {
 }
 
 pub fn export_damage_catalog(jar: &str, out: &str) -> Result<(), String> {
-    write_catalog(&documents(jar, &[DAMAGE])?, out)
+    write_catalog(&documents(jar, &[DAMAGE])?, out, resource_manifest(Path::new(jar))?["data_version"].clone())
 }
 
-fn write_catalog(docs: &Documents, out: &str) -> Result<(), String> {
+fn write_catalog(docs: &Documents, out: &str, data_version: Value) -> Result<(), String> {
     let mut types = Vec::new();
     for (name, id, value) in entries(docs, DAMAGE) {
         let object = value
@@ -230,7 +230,7 @@ fn write_catalog(docs: &Documents, out: &str) -> Result<(), String> {
         array.push(Value::Object(row));
     }
     let mut root = Map::new();
-    root.insert("data_version".into(), Value::Number(5023.into()));
+    root.insert("data_version".into(), data_version);
     root.insert("types".into(), Value::Array(array));
     let path = Path::new(out);
     if let Some(parent) = path.parent() {
@@ -267,7 +267,7 @@ pub fn export_prepare_stamp(out: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    fs::write(path, "{\r\n  \"output_version\": 4\r\n}\r\n").map_err(|e| format!("{out}: {e}"))
+    fs::write(path, "{\r\n  \"output_version\": 6\r\n}\r\n").map_err(|e| format!("{out}: {e}"))
 }
 
 /// Commands handled by the library itself (no table module needed).
@@ -303,6 +303,7 @@ mod metadata_tests {
                 "data/minecraft/damage_type/d.json",
                 r#"{"message_id":"burn"}"#,
             ),
+            ("version.json", r#"{"id":"26.4.1","world_version":5141}"#),
             ("assets/unused.json", "invalid"),
         ] {
             zip.start_file(path, zip::write::SimpleFileOptions::default())
@@ -317,6 +318,7 @@ mod metadata_tests {
         assert!(docs[0]["minecraft:a/b"].is_string());
         assert!(docs[1]["minecraft:c"].is_string());
         assert!(docs[2]["minecraft:d"].is_string());
+        assert_eq!(docs[3]["data_version"], 5141);
         assert_eq!(docs[3]["types"][0]["message_id"], "burn");
         fs::remove_dir_all(root).unwrap();
     }

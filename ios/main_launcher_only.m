@@ -291,9 +291,9 @@ static void NCLRKeychainWrite(NSString *value) {
     }
     if (self.versions.count == 0) {
         NCLRVersion *version = [[NCLRVersion alloc] init];
-        version.identifier = @"26.3";
-        version.name = @"Minecraft 26.3";
-        version.gameVersion = @"26.3";
+        version.identifier = @"26.4.1";
+        version.name = @"Minecraft 26.4.1";
+        version.gameVersion = @"26.4.1";
         version.loader = @"Vanilla";
         version.installed = NO;
         [self.versions addObject:version];
@@ -346,7 +346,7 @@ static void NCLRKeychainWrite(NSString *value) {
     NCLRVersion *version = [[NCLRVersion alloc] init];
     version.identifier = identifier;
     version.name = name.length > 0 ? name : [NSString stringWithFormat:@"Minecraft %@", game];
-    version.gameVersion = game.length > 0 ? game : @"26.3";
+    version.gameVersion = game.length > 0 ? game : @"26.4.1";
     version.loader = loader.length > 0 ? loader : @"Vanilla";
     version.installed = NO;
     [self.versions addObject:version];
@@ -870,11 +870,11 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
     hero.backgroundColor = NCLRColor(0.06, 0.13, 0.12, 1.0);
     hero.layer.borderColor = NCLRColor(0.55, 1.0, 0.78, 0.22).CGColor;
     UILabel *heroEyebrow = [self eyebrow:@"SELECTED PROFILE"];
-    NSString *heroTitleText = selected.name ?: @"Minecraft 26.3";
+    NSString *heroTitleText = selected.name ?: @"Minecraft 26.4.1";
     UILabel *heroTitle = [self label:heroTitleText
                                 size:28.0 weight:UIFontWeightBold
                                color:NCLRColor(0.93, 0.96, 1.0, 1.0)];
-    NSString *gameText = selected.gameVersion ?: @"26.3";
+    NSString *gameText = selected.gameVersion ?: @"26.4.1";
     NSString *loaderText = selected.loader ?: @"Vanilla";
     NSString *stateText = selected.installed ? @"已安装" : @"配置文件";
     UILabel *heroDetail = [self label:[NSString stringWithFormat:@"%@ · %@ · %@",
@@ -1048,8 +1048,8 @@ typedef void (^NCLRAuthCompletion)(NSString *token, NSString *name, NSString *er
         field.placeholder = @"名称，例如 Fabric 26.3";
     }];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.placeholder = @"游戏版本，例如 26.3";
-        field.text = @"26.3";
+        field.placeholder = @"游戏版本，例如 26.4.1";
+        field.text = @"26.4.1";
     }];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.placeholder = @"加载器：Vanilla / Fabric / Forge / NeoForge";

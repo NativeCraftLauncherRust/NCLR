@@ -20,8 +20,7 @@ FIXES = ROOT / "patches" / ("horizon-" + PIN[:8])
 
 
 def sources():
-    script = (ROOT / "scripts/prepare-horizon.sh").read_text(encoding="utf-8")
-    names = script.split("overlays=(", 1)[1].split(")", 1)[0].split()
+    names = (FIXES / "legacy-overlays.txt").read_text().splitlines()
     files = set()
     patches = []
     for name in names:

@@ -401,7 +401,7 @@ fn finish(
         &out.join("horizon-resources.json"),
         &serde_json::to_vec(&manifest).map_err(|e| e.to_string())?,
     )?;
-    let prepare = serde_json::json!({ "output_version": 4 });
+    let prepare = serde_json::json!({ "output_version": 6 });
     done.bytes += write(
         &out.join("horizon-prepare.json"),
         &serde_json::to_vec(&prepare).map_err(|e| e.to_string())?,

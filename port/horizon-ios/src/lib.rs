@@ -887,15 +887,37 @@ fn run_engine(resources: *const c_char, game_dir: *const c_char) -> i32 {
     );
     horizon_client::entry::start(
         horizon_mod_package::runtime::Runtime::default(),
-        |_, launch| {
-            // Content and behaviour are one mod: load the wasm group before the
-            // game selects content, so a refused behaviour also hides its
-            // models and items (`code_startup_refused`).
-            let (mut wasm, packages) =
-                horizon_mod_wasm::load_installed(launch, &horizon_client::logging::player_dir());
-            // The launcher's Mods page reads this after the run; a refused
-            // behaviour also disables that mod's content (`startup_refused`).
-            let _ = WASM_REFUSAL_REPORT.set(launch.context.game_dir.join("nclr-wasm-refusals.txt"));
+        |native, launch| {
+            // A failed member stops its shared group. Rebuild the group without
+            // that member and its dependants before publishing dispatch entries.
+            let mut failed = Vec::new();
+            let settings = horizon_mod_package::mod_list::ModList::load(&launch.context.game_dir);
+            let (wasm, packages) = loop {
+                let (wasm, packages) = horizon_mod_wasm::load_installed(
+                    launch, &horizon_client::logging::player_dir(), &[], &[], &failed,
+                );
+                let selected: Vec<_> =
+                    horizon_mod_package::selection::content_packages_with_snapshot(
+                        &launch.context.game_dir,
+                        &settings.enabled,
+                        &launch.context.dev_mods,
+                        Some(&packages),
+                    )
+                    .filter(|source| !wasm.refused.iter().any(|(id, _)| *id == source.package.manifest.id))
+                    .collect();
+                let order: Vec<_> = wasm.manifests().map(|m| m.id.as_str()).collect();
+                let inventory = horizon_client::entry::package_inventory(native, &selected, &order);
+                match wasm.initialize(&inventory) {
+                    Ok(()) => break (wasm, packages),
+                    Err(refused) => failed.extend(refused),
+                }
+            };
+            horizon_client::save::level_mods::set_loaded(Some(
+                wasm.manifests().map(|m| horizon_client::save::level_mods::ModRecord {
+                    id: m.id.clone(), version: m.version.clone(),
+                }).collect(),
+            ));
+            horizon_client::save::level_mods::leave_out(wasm.refused.iter().map(|(id, _)| id.clone()));
             let report: String = wasm
                 .refused
                 .iter()
@@ -905,23 +927,10 @@ fn run_engine(resources: *const c_char, game_dir: *const c_char) -> i32 {
                 launch.context.game_dir.join("nclr-wasm-refusals.txt"),
                 report,
             );
-            let mods = std::mem::take(&mut wasm.mods);
-            mod_api::__private::install(mods.into());
-            (packages, wasm)
+            mod_api::__private::install(wasm.publish().into());
+            (packages, ())
         },
         horizon_client::entry::CodeRuntime {
-            initialize: |inventory| {
-                horizon_mod_wasm::initialize(inventory);
-                if let Some(path) = WASM_REFUSAL_REPORT.get() {
-                    let report: String = horizon_mod_wasm::refused()
-                        .iter()
-                        .map(|(id, why)| format!("{id}\t{why}\n"))
-                        .collect();
-                    if let Err(error) = std::fs::write(path, report) {
-                        eprintln!("write wasm initialization refusals: {error}");
-                    }
-                }
-            },
             refusal: |id| horizon_mod_wasm::refusal(id).map(|reason| reason.to_string()),
             startup_refused: |id| {
                 horizon_mod_wasm::refused()
@@ -937,7 +946,7 @@ fn run_engine(resources: *const c_char, game_dir: *const c_char) -> i32 {
     );
     0
 }
-static WASM_REFUSAL_REPORT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
 
 /// The resource tables a prepared folder cannot boot without (`route3/AUDIT.md`).
 ///
