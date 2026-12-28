@@ -22,6 +22,55 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
+/// Read the identity from the actual input, including on the device-only path.
+/// Never mark a cached 26.3 jar as a freshly prepared 26.4.1 installation.
+pub fn resource_manifest(path: &Path) -> Result<Value, String> {
+    let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut jar = zip::ZipArchive::new(file).map_err(|e| format!("client jar: {e}"))?;
+    let entry = jar.by_name("version.json").map_err(|e| format!("version.json: {e}"))?;
+    if entry.size() > 65536 {
+        return Err("version.json exceeds 64 KiB".into());
+    }
+    let version: Value = serde_json::from_reader(entry.take(65537))
+        .map_err(|e| format!("version.json: {e}"))?;
+    manifest_for_version(&version)
+}
+
+fn manifest_for_version(version: &Value) -> Result<Value, String> {
+    let id = version["id"].as_str().unwrap_or_default();
+    let data = version["world_version"].as_i64();
+    match (id, data) {
+        ("26.3", Some(5023)) | ("26.4.1", Some(5141)) => Ok(serde_json::json!({
+            "schema": 7, "minecraft": id, "data_version": data,
+        })),
+        _ => Err(format!("unsupported client version {id:?}, world_version {data:?}")),
+    }
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::*;
+
+    #[test]
+    fn keeps_release_and_data_version_together() {
+        for (id, data) in [("26.3", 5023), ("26.4.1", 5141)] {
+            let input = serde_json::json!({"id": id, "world_version": data});
+            let manifest = manifest_for_version(&input).unwrap();
+            assert_eq!(manifest["minecraft"], id);
+            assert_eq!(manifest["data_version"], data);
+            assert_eq!(manifest["schema"], 7);
+        }
+        for input in [
+            serde_json::json!({"id": "26.4.1", "world_version": 5023}),
+            serde_json::json!({"id": "26.3", "world_version": 5141}),
+            serde_json::json!({"id": "26.4.1"}),
+            Value::Null,
+        ] {
+            assert!(manifest_for_version(&input).is_err());
+        }
+    }
+}
+
 /// Pretty JSON exactly as the old binary wrote it.
 pub fn pretty(value: &Value) -> String {
     serde_json::to_string_pretty(value).expect("JSON is serializable")

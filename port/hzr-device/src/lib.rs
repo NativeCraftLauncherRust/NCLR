@@ -396,11 +396,7 @@ fn finish(
     // The launcher's resource manifest. The engine only reads `schema` and
     // `minecraft`; the hashes in the old Java bundle are not needed after the
     // tables are derived on device.
-    let manifest = serde_json::json!({
-        "schema": 7,
-        "minecraft": "26.3",
-        "data_version": 5023,
-    });
+    let manifest = hzr_export::resource_manifest(client_jar)?;
     done.bytes += write(
         &out.join("horizon-resources.json"),
         &serde_json::to_vec(&manifest).map_err(|e| e.to_string())?,

@@ -101,8 +101,10 @@ fn main() {
             if let Some(parent) = std::path::Path::new(out).parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            std::fs::write(out, "{\n  \"schema\": 7,\n  \"minecraft\": \"26.3\",\n  \"data_version\": 5023\n}\n")
-                .map_err(|error| format!("{out}: {error}"))
+            hzr_export::resource_manifest(std::path::Path::new(&args[1])).and_then(|manifest| {
+                std::fs::write(out, format!("{manifest:#}\n"))
+                    .map_err(|error| format!("{out}: {error}"))
+            })
         };
         match result {
             Ok(()) => return,
