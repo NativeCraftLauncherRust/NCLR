@@ -70,6 +70,7 @@ pub struct LegacyAssembled {
     pub spawn_eggs: usize,
     pub crafting_recipes: usize,
     pub smelting_recipes: usize,
+    pub asset_entries: usize,
     pub block_items: usize,
     pub items: usize,
     pub extracted_files: usize,
@@ -218,6 +219,15 @@ fn assemble_legacy_1_12_2_inner(
     let recipe_bytes = serde_json::to_vec_pretty(&recipes)
         .map_err(|error| format!("serialize recipes.json: {error}"))?;
     write(&out.join("recipes.json"), &recipe_bytes)?;
+    let asset_catalog = hzr_export_legacy::export_asset_catalog(client_jar)?;
+    let asset_count = asset_catalog
+        .get("data")
+        .and_then(serde_json::Value::as_array)
+        .map(|rows| rows.len())
+        .ok_or("vanilla-assets.json data missing")?;
+    let asset_bytes = serde_json::to_vec_pretty(&asset_catalog)
+        .map_err(|error| format!("serialize vanilla-assets.json: {error}"))?;
+    write(&out.join("vanilla-assets.json"), &asset_bytes)?;
     let mut meta: serde_json::Value = serde_json::from_slice(&read(&out.join("legacy-export.json"))?)
         .map_err(|error| format!("legacy-export.json: {error}"))?;
     if let Some(object) = meta.as_object_mut() {
@@ -281,9 +291,22 @@ fn assemble_legacy_1_12_2_inner(
             }),
         );
         object.insert(
+            "vanilla_assets".into(),
+            serde_json::json!({
+                "file": "vanilla-assets.json",
+                "models": asset_catalog["models"],
+                "blockstates": asset_catalog["blockstates"],
+                "loot_tables": asset_catalog["lootTables"],
+                "advancements": asset_catalog["advancements"],
+                "structures": asset_catalog["structures"],
+                "textures": asset_catalog["textures"],
+                "shaders": asset_catalog["shaders"],
+            }),
+        );
+        object.insert(
             "note".into(),
             serde_json::Value::String(
-                "M2 slice 9: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), and recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience) from the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
+                "M2 slice 10: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), and the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders) from the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
             ),
         );
     }
@@ -302,6 +325,7 @@ fn assemble_legacy_1_12_2_inner(
         spawn_eggs: spawn_egg_count,
         crafting_recipes: crafting_count,
         smelting_recipes: smelting_count,
+        asset_entries: asset_count,
         block_items: registry.block_item_count(),
         items: registry.items.len(),
         extracted_files: extracted.files,
@@ -325,6 +349,7 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         "item-semantics.json",
         "entity-registry.json",
         "recipes.json",
+        "vanilla-assets.json",
         "legacy-export.json",
     ] {
         if !out.join(name).is_file() {
@@ -692,6 +717,37 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
             && recipe.get("experience").and_then(serde_json::Value::as_f64).is_some();
         if !valid {
             return Err("recipes.json: invalid smelting recipe row".into());
+        }
+    }
+    let assets_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("vanilla-assets.json"))?)
+            .map_err(|e| format!("vanilla-assets.json: {e}"))?;
+    let asset_counts = [
+        assets_json.get("models").and_then(serde_json::Value::as_u64),
+        assets_json.get("blockstates").and_then(serde_json::Value::as_u64),
+        assets_json.get("lootTables").and_then(serde_json::Value::as_u64),
+        assets_json.get("advancements").and_then(serde_json::Value::as_u64),
+        assets_json.get("structures").and_then(serde_json::Value::as_u64),
+        assets_json.get("textures").and_then(serde_json::Value::as_u64),
+        assets_json.get("shaders").and_then(serde_json::Value::as_u64),
+    ];
+    let asset_rows = assets_json.get("data").and_then(serde_json::Value::as_array);
+    if asset_counts != [Some(1595), Some(407), Some(82), Some(488), Some(113), Some(1432), Some(87)]
+        || asset_rows.map(|rows| rows.len()) != Some(1595 + 407 + 82 + 488 + 113)
+    {
+        return Err(format!(
+            "1.12.2 vanilla asset catalog is incomplete: counts={asset_counts:?}, rows={:?}",
+            asset_rows.map(|rows| rows.len())
+        ));
+    }
+    for row in asset_rows.unwrap_or(&Vec::new()) {
+        let kind = row.get("kind").and_then(serde_json::Value::as_str).unwrap_or("");
+        let path = row.get("path").and_then(serde_json::Value::as_str).unwrap_or("");
+        if !matches!(kind, "models" | "blockstates" | "loot_tables" | "advancements" | "structures")
+            || path.is_empty()
+            || row.get("bytes").and_then(serde_json::Value::as_u64).unwrap_or(0) == 0
+        {
+            return Err("vanilla-assets.json: invalid asset catalog row".into());
         }
     }
     let item_props: serde_json::Value =
@@ -1723,6 +1779,7 @@ mod legacy_export_tests {
         assert_eq!(done.spawn_eggs, 43);
         assert_eq!(done.crafting_recipes, 432);
         assert_eq!(done.smelting_recipes, 67);
+        assert_eq!(done.asset_entries, 2685);
         assert_eq!(done.block_items, 202);
         assert_eq!(done.items, 411);
         assert!(out.join("registries.json").is_file());
@@ -1733,6 +1790,7 @@ mod legacy_export_tests {
         assert!(out.join("item-semantics.json").is_file());
         assert!(out.join("entity-registry.json").is_file());
         assert!(out.join("recipes.json").is_file());
+        assert!(out.join("vanilla-assets.json").is_file());
         assert!(out.join("legacy-export.json").is_file());
         let states_json: serde_json::Value = serde_json::from_slice(
             &read(&out.join("block-states.json")).expect("read block states"),
@@ -1882,6 +1940,16 @@ mod legacy_export_tests {
         let iron = recipes["smeltingData"].as_array().unwrap().iter()
             .find(|row| row["input"]["item"] == "iron_ore").expect("iron ore smelting");
         assert_eq!(iron["output"]["item"], "iron_ingot");
+        let assets: serde_json::Value = serde_json::from_slice(
+            &read(&out.join("vanilla-assets.json")).expect("read vanilla assets"),
+        )
+        .expect("parse vanilla assets");
+        assert_eq!(assets["models"], 1595);
+        assert_eq!(assets["blockstates"], 407);
+        assert_eq!(assets["lootTables"], 82);
+        assert_eq!(assets["advancements"], 488);
+        assert_eq!(assets["structures"], 113);
+        assert_eq!(assets["data"].as_array().unwrap().len(), 2685);
         assert!(out.join("assets").join("minecraft").join("blockstates").is_dir());
         assert!(!out.join("worldgen").exists(), "1.12.2 has no 26.3 worldgen view");
         verify_legacy_1_12_2(&out).expect("legacy export verifies");

@@ -4809,6 +4809,26 @@ mod tests {
     }
 
     #[test]
+    fn asset_catalog_exports_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let jar = Path::new(&jar_path);
+        let produced = crate::export_asset_catalog(jar).expect("asset catalog");
+        assert_eq!(produced["models"], 1595);
+        assert_eq!(produced["blockstates"], 407);
+        assert_eq!(produced["lootTables"], 82);
+        assert_eq!(produced["advancements"], 488);
+        assert_eq!(produced["structures"], 113);
+        assert_eq!(produced["textures"], 1432);
+        assert_eq!(produced["shaders"], 87);
+        let rows = produced["data"].as_array().expect("asset rows");
+        assert_eq!(rows.len(), 1595 + 407 + 82 + 488 + 113);
+        assert!(rows.iter().any(|row| row["kind"] == "blockstates" && row["path"] == "blockstates/stonebrick.json"));
+        assert!(rows.iter().any(|row| row["kind"] == "models" && row["path"] == "models/block/stone.json"));
+        assert!(rows.iter().any(|row| row["kind"] == "advancements" && row["path"] == "advancements/story/root.json"));
+        assert!(rows.iter().any(|row| row["kind"] == "structures" && row["path"] == "structures/endcity/base_floor.nbt"));
+    }
+
+    #[test]
     fn item_semantics_export_when_available() {
         let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
         let jar = Path::new(&jar_path);
