@@ -12,6 +12,8 @@ const HOLDER: &str = "net/minecraft/core/Holder";
 const HOLDER_REF: &str = "net/minecraft/core/Holder$Reference";
 const CODEC: &str = "com/mojang/serialization/Codec";
 const MAP_CODEC: &str = "com/mojang/serialization/MapCodec";
+const PRIMITIVE_CODEC: &str = "com/mojang/serialization/codecs/PrimitiveCodec";
+const DATA_RESULT: &str = "com/mojang/serialization/DataResult";
 const STREAM_CODEC: &str = "net/minecraft/network/codec/StreamCodec";
 const OPTIONAL: &str = "java/util/Optional";
 const LIST: &str = "java/util/List";
@@ -37,6 +39,17 @@ const ENTITY_RENDERERS: &str = "net/minecraft/client/renderer/entity/EntityRende
 const ENTITY_RENDERER_REGISTRY: &str = "net/fabricmc/fabric/api/client/rendering/v1/EntityRendererRegistry";
 const BLOCK_ENTITY_RENDERER_REGISTRY: &str = "net/fabricmc/fabric/api/client/rendering/v1/BlockEntityRendererRegistry";
 const FLAMMABLE: &str = "net/fabricmc/fabric/api/registry/FlammableBlockRegistry";
+const FLAMMABLE_ENTRY: &str = "net/fabricmc/fabric/api/registry/FlammableBlockRegistry$Entry";
+const RESOURCE: &str = "net/minecraft/server/packs/resources/Resource";
+const RESOURCE_METADATA: &str = "net/minecraft/server/packs/resources/ResourceMetadata";
+const RESOURCE_METADATA_BUILDER: &str = "net/minecraft/server/packs/resources/ResourceMetadata$Builder";
+const RESOURCE_MANAGER: &str = "net/minecraft/server/packs/resources/ResourceManager";
+const RESOURCE_MANAGER_EMPTY: &str = "net/minecraft/server/packs/resources/ResourceManager$Empty";
+const RESOURCE_PROVIDER: &str = "net/minecraft/server/packs/resources/ResourceProvider";
+const RESOURCE_FACTORY: &str = "net/minecraft/server/packs/resources/ResourceFactory";
+const RESOURCE_PACK: &str = "net/minecraft/server/packs/PackResources";
+const METADATA_SECTION_TYPE: &str = "net/minecraft/server/packs/metadata/MetadataSectionType";
+const PACK_METADATA_SECTION: &str = "net/minecraft/server/packs/metadata/pack/PackMetadataSection";
 const TRANSFORMER: &str = "net/fabricmc/fabric/api/item/v1/BlockTransformerHelper";
 const FABRIC_BE_TYPE: &str = "net/fabricmc/fabric/api/object/builder/v1/block/entity/FabricBlockEntityType";
 const FABRIC_ATTRIBUTES: &str = "net/fabricmc/fabric/api/object/builder/v1/entity/FabricDefaultAttributeRegistry";
@@ -113,6 +126,784 @@ fn optional(vm: &mut Vm, value: Option<Value>) -> Result<Value> {
     }
     Ok(opt)
 }
+fn resource_stream(vm: &mut Vm, bytes: &[u8]) -> Result<Value> {
+    let stream = vm.alloc("java/io/ByteArrayInputStream")?;
+    vm.obj_mut(stream)?.bytes = bytes.to_vec();
+    vm.set(stream, "#pos", I(0))?;
+    Ok(stream)
+}
+fn resource_object(vm: &mut Vm, id: &str, bytes: &[u8]) -> Result<Value> {
+    let resource = vm.alloc(RESOURCE)?;
+    let ident = vm.intern(ID, id)?;
+    vm.set(resource, "#id", ident)?;
+    let pack = vm.string("nclr")?;
+    vm.set(resource, "#packId", pack)?;
+    vm.obj_mut(resource)?.bytes = bytes.to_vec();
+    Ok(resource)
+}
+fn resource_pack_type(vm: &Vm, o: Value, a: &[Value]) -> String {
+    if let Some(first) = a.first() {
+        if vm.kind(*first).ok() == Some("net/minecraft/server/packs/PackType") {
+            return vm.text(*first).unwrap_or("CLIENT_RESOURCES").to_owned();
+        }
+    }
+    if let Some(pack) = vm.obj(o).ok().and_then(|x| x.get("#packType")) {
+        if pack != Null {
+            if let Ok(text) = vm.text(pack) {
+                return text.to_owned();
+            }
+        }
+    }
+    "CLIENT_RESOURCES".into()
+}
+fn resource_id_arg(vm: &Vm, a: &[Value]) -> Result<String> {
+    let value = if a.len() >= 2
+        && vm.kind(a[0]).ok() == Some("net/minecraft/server/packs/PackType")
+    {
+        a[1]
+    } else {
+        *a.first().ok_or_else(|| Error::new("missing resource id"))?
+    };
+    Ok(vm.text(value)?.to_owned())
+}
+fn resource_path(pack_type: &str, id: &str) -> String {
+    let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
+    let root = if pack_type.contains("SERVER") || pack_type.contains("DATA") {
+        "data"
+    } else {
+        "assets"
+    };
+    format!("{root}/{ns}/{path}")
+}
+fn resource_type_suffix(vm: &Vm, value: Value) -> String {
+    if value == Null {
+        return String::new();
+    }
+    if let Ok(obj) = vm.obj(value) {
+        for key in ["#suffix", "#name"] {
+            if let Some(inner) = obj.get(key) {
+                if let Ok(text) = vm.text(inner) {
+                    let mapped = match text.to_ascii_uppercase().as_str() {
+                        "JSON" => ".json",
+                        "PNG" => ".png",
+                        "TEXT" | "TXT" => ".txt",
+                        "ALL" | "ANY" => "",
+                        _ => text,
+                    };
+                    if mapped.starts_with('.') || mapped.is_empty() {
+                        return mapped.to_owned();
+                    }
+                }
+            }
+        }
+    }
+    let text = vm.text(value).unwrap_or("");
+    match text.to_ascii_uppercase().as_str() {
+        "JSON" => ".json".into(),
+        "PNG" => ".png".into(),
+        "TEXT" | "TXT" => ".txt".into(),
+        "ALL" | "ANY" => String::new(),
+        _ if text.starts_with('.') => text.to_owned(),
+        _ => String::new(),
+    }
+}
+fn resource_list_stream(
+    h: &Host,
+    vm: &mut Vm,
+    pack_type: &str,
+    namespace: &str,
+    path: &str,
+    type_arg: Option<Value>,
+) -> Result<Value> {
+    let root = if pack_type.contains("SERVER") || pack_type.contains("DATA") {
+        "data"
+    } else {
+        "assets"
+    };
+    let prefix = if path.is_empty() {
+        format!("{root}/{namespace}/")
+    } else {
+        format!("{root}/{namespace}/{path}/")
+    };
+    let suffix = type_arg.map(|v| resource_type_suffix(vm, v)).unwrap_or_default();
+    let mut ids = Vec::new();
+    for key in h.resources.keys() {
+        let Some(rel) = key.strip_prefix(&prefix) else { continue };
+        let rel = if suffix.is_empty() {
+            rel
+        } else if let Some(stripped) = rel.strip_suffix(&suffix) {
+            stripped
+        } else {
+            continue;
+        };
+        if rel.is_empty() {
+            continue;
+        }
+        let id_path = if path.is_empty() {
+            rel.to_owned()
+        } else {
+            format!("{path}/{rel}")
+        };
+        let id = format!("{namespace}:{id_path}");
+        ids.push(vm.intern(ID, &id)?);
+        if ids.len() >= 4096 {
+            break;
+        }
+    }
+    vm.sequence("java/util/stream/Stream", &ids)
+}
+fn resource_bytes_for(h: &Host, id: &str) -> Option<Vec<u8>> {
+    let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
+    for root in ["assets", "data"] {
+        let key = format!("{root}/{ns}/{path}");
+        if let Some(bytes) = h.resources.get(&key) {
+            return Some(bytes.clone());
+        }
+    }
+    None
+}
+fn resource_metadata_empty(vm: &mut Vm) -> Result<Value> {
+    let metadata = vm.intern(RESOURCE_METADATA, "EMPTY")?;
+    if vm.obj(metadata)?.get("#empty").is_none() {
+        vm.set(metadata, "#empty", I(1))?;
+    }
+    Ok(metadata)
+}
+fn json_to_java(vm: &mut Vm, value: &serde_json::Value) -> Result<Value> {
+    Ok(match value {
+        serde_json::Value::Null => Null,
+        serde_json::Value::Bool(flag) => {
+            let v = vm.alloc("java/lang/Boolean")?;
+            vm.set(v, "#value", I(*flag as i32))?;
+            v
+        }
+        serde_json::Value::Number(number) => {
+            if let Some(value) = number.as_i64() {
+                if i32::try_from(value).is_ok() {
+                    let v = vm.alloc("java/lang/Integer")?;
+                    vm.set(v, "#value", I(value as i32))?;
+                    v
+                } else {
+                    let v = vm.alloc("java/lang/Long")?;
+                    vm.set(v, "#value", J(value))?;
+                    v
+                }
+            } else {
+                let v = vm.alloc("java/lang/Double")?;
+                vm.set(v, "#value", D(number.as_f64().unwrap_or(0.0)))?;
+                v
+            }
+        }
+        serde_json::Value::String(text) => vm.string(text)?,
+        serde_json::Value::Array(items) => {
+            let mut values = Vec::with_capacity(items.len());
+            for item in items {
+                values.push(json_to_java(vm, item)?);
+            }
+            vm.sequence("java/util/ArrayList", &values)?
+        }
+        serde_json::Value::Object(map) => {
+            let mut values = Vec::with_capacity(map.len() * 2);
+            for (key, item) in map {
+                values.push(vm.string(key)?);
+                values.push(json_to_java(vm, item)?);
+            }
+            vm.sequence("java/util/LinkedHashMap", &values)?
+        }
+    })
+}
+
+fn boxed_json_value(vm: &mut Vm, class: &str, raw: Value) -> Result<Value> {
+    let v = vm.alloc(class)?;
+    vm.set(v, "#value", raw)?;
+    Ok(v)
+}
+
+fn optional_json_value(vm: &mut Vm, value: Option<Value>) -> Result<Value> {
+    let v = vm.alloc(OPTIONAL)?;
+    if let Some(value) = value {
+        vm.set(v, "#some", value)?;
+    }
+    Ok(v)
+}
+
+fn decode_primitive_json(vm: &mut Vm, name: &str, json: &serde_json::Value) -> Result<Value> {
+    match name {
+        "BOOL" => {
+            let value = json.as_bool().ok_or("expected boolean")?;
+            boxed_json_value(vm, "java/lang/Boolean", I(value as i32))
+        }
+        "BYTE" => {
+            let value = json.as_i64().ok_or("expected byte")?;
+            if !(i8::MIN as i64..=i8::MAX as i64).contains(&value) {
+                return Err("byte range".into());
+            }
+            boxed_json_value(vm, "java/lang/Byte", I(value as i32))
+        }
+        "SHORT" => {
+            let value = json.as_i64().ok_or("expected short")?;
+            if !(i16::MIN as i64..=i16::MAX as i64).contains(&value) {
+                return Err("short range".into());
+            }
+            boxed_json_value(vm, "java/lang/Short", I(value as i32))
+        }
+        "INT" => {
+            let value = json.as_i64().ok_or("expected int")?;
+            if !(i32::MIN as i64..=i32::MAX as i64).contains(&value) {
+                return Err("int range".into());
+            }
+            boxed_json_value(vm, "java/lang/Integer", I(value as i32))
+        }
+        "LONG" => {
+            let value = json.as_i64().ok_or("expected long")?;
+            boxed_json_value(vm, "java/lang/Long", J(value))
+        }
+        "FLOAT" => {
+            let value = json.as_f64().ok_or("expected float")?;
+            boxed_json_value(vm, "java/lang/Float", F(value as f32))
+        }
+        "DOUBLE" => {
+            let value = json.as_f64().ok_or("expected double")?;
+            boxed_json_value(vm, "java/lang/Double", D(value))
+        }
+        "STRING" => {
+            let value = json.as_str().ok_or("expected string")?;
+            vm.string(value)
+        }
+        "BYTE_BUFFER" => {
+            let items = json.as_array().ok_or("expected byte array")?;
+            let mut values = Vec::with_capacity(items.len());
+            for item in items {
+                values.push(I(item.as_i64().ok_or("expected byte")? as i32));
+            }
+            vm.sequence("[B", &values)
+        }
+        "INT_STREAM" | "LONG_STREAM" => {
+            let items = json.as_array().ok_or("expected number array")?;
+            let mut values = Vec::with_capacity(items.len());
+            for item in items {
+                values.push(if name == "INT_STREAM" {
+                    I(item.as_i64().ok_or("expected int")? as i32)
+                } else {
+                    J(item.as_i64().ok_or("expected long")?)
+                });
+            }
+            vm.sequence(
+                if name == "INT_STREAM" {
+                    "java/util/stream/IntStream"
+                } else {
+                    "java/util/stream/LongStream"
+                },
+                &values,
+            )
+        }
+        _ => Err("unsupported primitive codec".into()),
+    }
+}
+
+fn unwrap_data_result(vm: &Vm, value: Value) -> Result<Value> {
+    if vm.kind(value).ok() == Some(DATA_RESULT) {
+        if vm.obj(value)?.get("#error").is_some() {
+            return Err("data result error".into());
+        }
+        return vm
+            .obj(value)?
+            .get("#value")
+            .ok_or_else(|| "empty data result".into());
+    }
+    Ok(value)
+}
+
+fn decode_record_codec(
+    h: &mut Host,
+    vm: &mut Vm,
+    elements: &[Value],
+    json: &serde_json::Value,
+) -> Result<Value> {
+    if elements.is_empty() {
+        return Err("record codec has no constructor".into());
+    }
+    let constructor = *elements.last().unwrap();
+    let mut values = Vec::with_capacity(elements.len() - 1);
+    for field in &elements[..elements.len() - 1] {
+        let value = decode_metadata_codec(h, vm, *field, json)?
+            .ok_or("unsupported record field codec")?;
+        values.push(value);
+    }
+    vm.apply(h, constructor, &values)
+}
+
+fn decode_metadata_codec(
+    h: &mut Host,
+    vm: &mut Vm,
+    codec: Value,
+    json: &serde_json::Value,
+) -> Result<Option<Value>> {
+    if codec == Null {
+        return Ok(None);
+    }
+    let kind = vm.kind(codec)?.to_owned();
+    if kind == PRIMITIVE_CODEC {
+        let name = vm.text(codec)?.to_owned();
+        return Ok(Some(decode_primitive_json(vm, &name, json)?));
+    }
+    if kind != CODEC && kind != MAP_CODEC {
+        return Ok(None);
+    }
+    let obj = vm.obj(codec)?;
+    let text = obj.text.clone();
+    let elements = obj.elements.clone();
+    let parent = obj.get("#parent");
+    if text == "record" {
+        return Ok(Some(decode_record_codec(h, vm, &elements, json)?));
+    }
+    if text == "create" || text == "mapCodec" {
+        let function = *elements.first().ok_or("record codec builder missing function")?;
+        let instance = vm.alloc("com/mojang/serialization/codecs/RecordCodecBuilder$Instance")?;
+        let result = vm.apply(h, function, &[instance])?;
+        return decode_metadata_codec(h, vm, result, json);
+    }
+    if text == "fieldOf" {
+        let name = vm.text(*elements.first().ok_or("fieldOf missing name")?)?.to_owned();
+        let parent = parent.ok_or("fieldOf missing parent codec")?;
+        let field = json
+            .as_object()
+            .and_then(|object| object.get(&name))
+            .ok_or("missing codec field")?;
+        return decode_metadata_codec(h, vm, parent, field);
+    }
+    if text == "optionalFieldOf" {
+        let name = vm.text(*elements.first().ok_or("optionalFieldOf missing name")?)?.to_owned();
+        let parent = parent.ok_or("optionalFieldOf missing parent codec")?;
+        let field = json.as_object().and_then(|object| object.get(&name));
+        if let Some(field) = field {
+            let Some(value) = decode_metadata_codec(h, vm, parent, field)? else {
+                return Ok(None);
+            };
+            if elements.len() == 1 {
+                return Ok(Some(optional_json_value(vm, Some(value))?));
+            }
+            return Ok(Some(value));
+        }
+        if elements.len() == 1 {
+            return Ok(Some(optional_json_value(vm, None)?));
+        }
+        if elements.len() == 2 {
+            return Ok(Some(elements[1]));
+        }
+        if elements.len() == 4 {
+            return Ok(Some(elements[2]));
+        }
+        return Err("optionalFieldOf missing default".into());
+    }
+    if text == "listOf" || text == "list" {
+        let inner = if let Some(inner) = elements.first() {
+            *inner
+        } else {
+            parent.ok_or("list codec missing inner codec")?
+        };
+        let items = json.as_array().ok_or("expected list")?;
+        let mut values = Vec::with_capacity(items.len());
+        for item in items {
+            let Some(value) = decode_metadata_codec(h, vm, inner, item)? else {
+                return Ok(None);
+            };
+            values.push(value);
+        }
+        return Ok(Some(vm.sequence("java/util/ArrayList", &values)?));
+    }
+    if text == "codec" {
+        let parent = parent.ok_or("codec() missing parent")?;
+        return decode_metadata_codec(h, vm, parent, json);
+    }
+    if matches!(
+        text.as_str(),
+        "xmap" | "map" | "comapFlatMap" | "flatXmap" | "flatComapMap" | "flatMap"
+    ) {
+        let parent = parent.ok_or("mapped codec missing parent")?;
+        let function = *elements.first().ok_or("mapped codec missing function")?;
+        let Some(decoded) = decode_metadata_codec(h, vm, parent, json)? else {
+            return Ok(None);
+        };
+        let transformed = vm.apply(h, function, &[decoded])?;
+        return Ok(Some(unwrap_data_result(vm, transformed)?));
+    }
+    if text == "unit" {
+        let value = *elements.first().ok_or("unit codec missing value")?;
+        if vm
+            .obj(value)
+            .ok()
+            .and_then(|obj| obj.lambda.clone())
+            .is_some_and(|lambda| lambda.instantiated.starts_with("()"))
+        {
+            return Ok(Some(vm.apply(h, value, &[])?));
+        }
+        return Ok(Some(value));
+    }
+    if matches!(text.as_str(), "intRange" | "floatRange" | "doubleRange") {
+        let min = elements.first().copied().ok_or("range codec missing min")?;
+        let max = elements.get(1).copied().ok_or("range codec missing max")?;
+        let value = json.as_f64().ok_or("expected range number")?;
+        let (low, high) = match (min, max) {
+            (I(low), I(high)) => (low as f64, high as f64),
+            (F(low), F(high)) => (low as f64, high as f64),
+            (D(low), D(high)) => (low, high),
+            _ => return Err("invalid range bounds".into()),
+        };
+        if value < low || value > high {
+            return Err("range value out of bounds".into());
+        }
+        return Ok(Some(match text.as_str() {
+            "intRange" => boxed_json_value(vm, "java/lang/Integer", I(value as i32))?,
+            "floatRange" => boxed_json_value(vm, "java/lang/Float", F(value as f32))?,
+            _ => boxed_json_value(vm, "java/lang/Double", D(value))?,
+        }));
+    }
+    if text == "pair" || text == "either" {
+        let left = *elements.first().ok_or("pair codec missing left")?;
+        let right = *elements.get(1).ok_or("pair codec missing right")?;
+        if text == "either" {
+            if let Ok(Some(value)) = decode_metadata_codec(h, vm, left, json) {
+                let either = vm.alloc("com/mojang/datafixers/util/Either")?;
+                vm.set(either, "#left", value)?;
+                return Ok(Some(either));
+            }
+            let Some(value) = decode_metadata_codec(h, vm, right, json)? else {
+                return Ok(None);
+            };
+            let either = vm.alloc("com/mojang/datafixers/util/Either")?;
+            vm.set(either, "#right", value)?;
+            return Ok(Some(either));
+        }
+        let items = json.as_array().ok_or("expected pair array")?;
+        if items.len() != 2 {
+            return Err("pair length".into());
+        }
+        let left_value = decode_metadata_codec(h, vm, left, &items[0])?
+            .ok_or("unsupported pair left codec")?;
+        let right_value = decode_metadata_codec(h, vm, right, &items[1])?
+            .ok_or("unsupported pair right codec")?;
+        let pair = vm.alloc("com/mojang/datafixers/util/Pair")?;
+        vm.set(pair, "#first", left_value)?;
+        vm.set(pair, "#second", right_value)?;
+        return Ok(Some(pair));
+    }
+    if text == "mapPair" || text == "mapEither" {
+        let left = *elements.first().ok_or("mapPair missing left")?;
+        let right = *elements.get(1).ok_or("mapPair missing right")?;
+        if text == "mapEither" {
+            if let Ok(Some(value)) = decode_metadata_codec(h, vm, left, json) {
+                let either = vm.alloc("com/mojang/datafixers/util/Either")?;
+                vm.set(either, "#left", value)?;
+                return Ok(Some(either));
+            }
+            let Some(value) = decode_metadata_codec(h, vm, right, json)? else {
+                return Ok(None);
+            };
+            let either = vm.alloc("com/mojang/datafixers/util/Either")?;
+            vm.set(either, "#right", value)?;
+            return Ok(Some(either));
+        }
+        let left_value = decode_metadata_codec(h, vm, left, json)?
+            .ok_or("unsupported mapPair left codec")?;
+        let right_value = decode_metadata_codec(h, vm, right, json)?
+            .ok_or("unsupported mapPair right codec")?;
+        let pair = vm.alloc("com/mojang/datafixers/util/Pair")?;
+        vm.set(pair, "#first", left_value)?;
+        vm.set(pair, "#second", right_value)?;
+        return Ok(Some(pair));
+    }
+    if !text.is_empty() {
+        if text == "net/minecraft/resources/Identifier.CODEC" {
+            let value = json.as_str().ok_or("expected identifier string")?;
+            return Ok(Some(vm.intern(ID, value)?));
+        }
+        if text == "net/minecraft/network/chat/ComponentSerialization.CODEC" {
+            let value = match json {
+                serde_json::Value::String(value) => value.clone(),
+                _ => json
+                    .get("text")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_owned(),
+            };
+            return Ok(Some(vm.named("net/minecraft/network/chat/MutableComponent", &value)?));
+        }
+        return Ok(None);
+    }
+    if elements.is_empty() {
+        if let Some(parent) = parent {
+            return decode_metadata_codec(h, vm, parent, json);
+        }
+    }
+    Ok(None)
+}
+
+fn metadata_section_for_type(
+    h: &mut Host,
+    vm: &mut Vm,
+    section_type: Value,
+    name: &str,
+    json: &serde_json::Value,
+) -> Result<Option<Value>> {
+    if let Some(codec) = vm.obj(section_type).ok().and_then(|obj| obj.get("#codec")) {
+        if codec != Null {
+            match decode_metadata_codec(h, vm, codec, json) {
+                Ok(Some(value)) => return Ok(Some(value)),
+                Ok(None) => {}
+                Err(_) => return Ok(None),
+            }
+        }
+    }
+    Ok(Some(metadata_section_value(vm, name, json)?))
+}
+
+fn metadata_section_value(vm: &mut Vm, name: &str, value: &serde_json::Value) -> Result<Value> {
+    if name == "pack" && value.is_object() {
+        pack_metadata_section(vm, value)
+    } else {
+        json_to_java(vm, value)
+    }
+}
+
+fn pack_metadata_section(vm: &mut Vm, value: &serde_json::Value) -> Result<Value> {
+    let section = vm.alloc(PACK_METADATA_SECTION)?;
+    let description = value
+        .get("description")
+        .map(|value| match value {
+            serde_json::Value::String(text) => text.clone(),
+            serde_json::Value::Object(map) => map
+                .get("text")
+                .and_then(|text| text.as_str())
+                .map(str::to_owned)
+                .unwrap_or_else(|| value.to_string()),
+            other => other.to_string(),
+        })
+        .unwrap_or_default();
+    let description = vm.named("net/minecraft/network/chat/MutableComponent", &description)?;
+    vm.set(section, "#description", description)?;
+    let format = value
+        .get("pack_format")
+        .and_then(|value| value.as_i64())
+        .unwrap_or(0) as i32;
+    vm.set(section, "#packFormat", I(format))?;
+    let supported = vm.alloc("java/util/Optional")?;
+    if let Some(range) = value.get("supported_formats") {
+        let (min, max) = if let Some(range) = range.as_object() {
+            (
+                range.get("min_inclusive").and_then(|v| v.as_i64()),
+                range.get("max_inclusive").and_then(|v| v.as_i64()),
+            )
+        } else if let Some(format) = range.as_i64() {
+            (Some(format), Some(format))
+        } else {
+            (None, None)
+        };
+        if let (Some(min), Some(max)) = (min, max) {
+            let inclusive = vm.alloc("net/minecraft/util/InclusiveRange")?;
+            vm.set(inclusive, "#minInclusive", I(min as i32))?;
+            vm.set(inclusive, "#maxInclusive", I(max as i32))?;
+            vm.set(supported, "#some", inclusive)?;
+        }
+    }
+    vm.set(section, "#supportedFormats", supported)?;
+    Ok(section)
+}
+fn metadata_section_name(vm: &Vm, section_type: Value) -> String {
+    if let Ok(obj) = vm.obj(section_type) {
+        if let Some(name) = obj.get("#name") {
+            if let Ok(text) = vm.text(name) {
+                return text.to_owned();
+            }
+        }
+    }
+    vm.text(section_type).unwrap_or("").to_owned()
+}
+fn metadata_copy_sections(vm: &mut Vm, source: Value, sections: Value) -> Result<Value> {
+    let mut copied = Vec::new();
+    if sections != Null {
+        let kind = vm.kind(sections).unwrap_or("").to_owned();
+        let items = if kind.starts_with('[') || kind == "java/util/List" || kind == "java/util/Collection" {
+            vm.obj(sections)?.elements.clone()
+        } else {
+            vec![sections]
+        };
+        for item in items {
+            let name = metadata_section_name(vm, item);
+            if name.is_empty() {
+                continue;
+            }
+            if let Some(value) = vm.obj(source)?.get(&format!("#section/{name}")) {
+                let raw = vm.obj(source)?.get(&format!("#raw/{name}"));
+                copied.push((name, value, raw));
+            }
+        }
+    }
+    if copied.is_empty() {
+        return resource_metadata_empty(vm);
+    }
+    let metadata = vm.alloc(RESOURCE_METADATA)?;
+    for (name, value, raw) in copied {
+        vm.set(metadata, &format!("#section/{name}"), value)?;
+        if let Some(raw) = raw {
+            vm.set(metadata, &format!("#raw/{name}"), raw)?;
+        }
+    }
+    Ok(metadata)
+}
+fn resource_pack_object(vm: &mut Vm, id: &str) -> Result<Value> {
+    let pack = vm.intern(RESOURCE_PACK, id)?;
+    if vm.obj(pack)?.get("#id").is_none() {
+        let value = vm.string(id)?;
+        vm.set(pack, "#id", value)?;
+    }
+    Ok(pack)
+}
+fn read_stream_bytes(vm: &mut Vm, h: &mut dyn Bindings, stream: Value) -> Result<Vec<u8>> {
+    if stream == Null {
+        return Ok(Vec::new());
+    }
+    let bytes = vm.call(
+        h,
+        stream,
+        &Method::new("java/io/InputStream", "readAllBytes", "()[B"),
+        &[],
+    )?;
+    let mut out = Vec::new();
+    for value in &vm.obj(bytes)?.elements {
+        out.push(value.int()? as u8);
+    }
+    Ok(out)
+}
+fn resource_manager_entries(h: &Host, starting_path: &str) -> Vec<(String, Vec<u8>)> {
+    let prefix = if starting_path.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", starting_path.trim_end_matches('/'))
+    };
+    let mut out = Vec::new();
+    for (key, bytes) in &h.resources {
+        let Some((root, rest)) = key.split_once('/') else { continue };
+        if root != "assets" && root != "data" {
+            continue;
+        }
+        let Some((ns, tail)) = rest.split_once('/') else { continue };
+        if ns.is_empty() || tail.is_empty() {
+            continue;
+        }
+        if !prefix.is_empty() && !tail.starts_with(&prefix) {
+            continue;
+        }
+        out.push((format!("{ns}:{tail}"), bytes.clone()));
+        if out.len() >= 4096 {
+            break;
+        }
+    }
+    out
+}
+fn resource_manager_namespaces(h: &Host) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for key in h.resources.keys() {
+        let Some((root, rest)) = key.split_once('/') else { continue };
+        if root != "assets" && root != "data" {
+            continue;
+        }
+        let Some((ns, _)) = rest.split_once('/') else { continue };
+        if !ns.is_empty() {
+            out.insert(ns.to_owned());
+        }
+    }
+    out
+}
+fn resource_manager_find(
+    h: &mut Host,
+    vm: &mut Vm,
+    starting_path: &str,
+    predicate: Value,
+    stacks: bool,
+) -> Result<Value> {
+    let mut entries: BTreeMap<String, Vec<Vec<u8>>> = BTreeMap::new();
+    for (id, bytes) in resource_manager_entries(h, starting_path) {
+        if predicate != Null {
+            let ident = vm.intern(ID, &id)?;
+            let kind = vm.kind(predicate)?.to_owned();
+            let result = vm.call(
+                h,
+                predicate,
+                &Method::new(&kind, "test", "(Ljava/lang/Object;)Z"),
+                &[ident],
+            )?;
+            if !result.boolean()? {
+                continue;
+            }
+        }
+        entries.entry(id).or_default().push(bytes);
+    }
+    let mut pairs = Vec::new();
+    for (id, list) in entries {
+        let ident = vm.intern(ID, &id)?;
+        if stacks {
+            let mut resources = Vec::new();
+            for bytes in list {
+                resources.push(resource_object(vm, &id, &bytes)?);
+            }
+            let resources = vm.sequence("java/util/List", &resources)?;
+            pairs.push(ident);
+            pairs.push(resources);
+        } else {
+            let bytes = list.into_iter().next().unwrap_or_default();
+            let resource = resource_object(vm, &id, &bytes)?;
+            pairs.push(ident);
+            pairs.push(resource);
+        }
+    }
+    vm.sequence("java/util/HashMap", &pairs)
+}
+fn flammable_key(vm: &Vm, value: Value) -> Result<String> {
+    if vm.kind(value).ok() == Some(TAG_KEY) {
+        let id = vm
+            .obj(value)?
+            .get("#id")
+            .and_then(|v| vm.text(v).ok())
+            .map(str::to_owned)
+            .unwrap_or_else(|| vm.text(value).unwrap_or("").to_owned());
+        return Ok(format!("#tag:{id}"));
+    }
+    if let Ok(obj) = vm.obj(value) {
+        if let Some(id) = obj.get("#id") {
+            if let Ok(text) = vm.text(id) {
+                return Ok(text.to_owned());
+            }
+        }
+    }
+    Ok(vm.text(value).unwrap_or("").to_owned())
+}
+fn flammable_lookup(vm: &Vm, o: Value, target: Value) -> Result<Option<(i32, i32)>> {
+    let key = flammable_key(vm, target)?;
+    let burn_key = format!("#burn/{key}");
+    let spread_key = format!("#spread/{key}");
+    if let Some(burn) = vm.obj(o)?.get(&burn_key) {
+        let burn = burn.int().unwrap_or(0);
+        let spread = vm.obj(o)?.get(&spread_key).and_then(|v| v.int().ok()).unwrap_or(0);
+        return Ok(Some((burn, spread)));
+    }
+    let tags = vm.obj(target).ok().and_then(|x| x.get("#tags"));
+    if let Some(tags) = tags {
+        let fields = vm.obj(o)?.fields.clone();
+        for (field, burn) in fields {
+            let Some(tag_id) = field.strip_prefix("#burn/#tag:") else { continue };
+            if tag_set_contains(vm, tags, tag_id) {
+                let spread = vm
+                    .obj(o)?
+                    .get(&format!("#spread/#tag:{tag_id}"))
+                    .and_then(|v| v.int().ok())
+                    .unwrap_or(0);
+                return Ok(Some((burn.int().unwrap_or(0), spread)));
+            }
+        }
+    }
+    Ok(None)
+}
 fn holder(vm: &mut Vm, value: Value) -> Result<Value> {
     let h = vm.alloc(HOLDER_REF)?;
     vm.set(h, "#value", value)?;
@@ -145,6 +936,77 @@ fn stack(vm: &mut Vm, item: Value, count: i32) -> Result<Value> {
         }
     }
     Ok(s)
+}
+fn item_id(vm: &Vm, item: Value) -> String {
+    let item = item_of(vm, item).unwrap_or(item);
+    if let Ok(obj) = vm.obj(item) {
+        if let Some(ident) = obj.get("#id") {
+            if let Ok(s) = vm.text(ident) {
+                return s.to_owned();
+            }
+        }
+    }
+    vm.text(item).map(str::to_owned).unwrap_or_default()
+}
+fn item_prop(vm: &Vm, item: Value, key: &str) -> Option<Value> {
+    let item = item_of(vm, item).ok()?;
+    let props = vm.obj(item).ok()?.get("#props")?;
+    vm.obj(props).ok()?.get(key)
+}
+fn item_description_id(vm: &Vm, item: Value) -> String {
+    let id = item_id(vm, item);
+    let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id.as_str()));
+    format!("item.{ns}.{}", path.replace('/', "."))
+}
+fn stack_item(vm: &Vm, o: Value) -> Value {
+    vm.obj(o).ok().and_then(|x| x.get("#item")).unwrap_or(Null)
+}
+fn stack_damage(vm: &Vm, o: Value) -> i32 {
+    vm.obj(o).ok().and_then(|x| x.get("#damage")).and_then(|v| v.int().ok()).unwrap_or(0)
+}
+fn stack_max_damage(vm: &Vm, o: Value) -> i32 {
+    item_prop(vm, stack_item(vm, o), "#maxDamage").and_then(|v| v.int().ok()).unwrap_or(0)
+}
+fn stack_max_stack(vm: &Vm, o: Value) -> i32 {
+    item_prop(vm, stack_item(vm, o), "#max").and_then(|v| v.int().ok()).unwrap_or(64)
+}
+fn tag_matches(vm: &Vm, v: Value, tag_id: &str) -> bool {
+    if let Ok(s) = vm.text(v) {
+        if s == tag_id {
+            return true;
+        }
+    }
+    if let Ok(o) = vm.obj(v) {
+        for key in ["#id", "#location"] {
+            if let Some(inner) = o.get(key) {
+                if let Ok(s) = vm.text(inner) {
+                    if s == tag_id {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+fn tag_set_contains(vm: &Vm, tags: Value, tag_id: &str) -> bool {
+    let Ok(o) = vm.obj(tags) else { return false };
+    if o.class.contains("Map") {
+        for pair in o.elements.chunks(2) {
+            if let Some(k) = pair.first() {
+                if tag_matches(vm, *k, tag_id) {
+                    return true;
+                }
+            }
+        }
+    } else {
+        for e in &o.elements {
+            if tag_matches(vm, *e, tag_id) {
+                return true;
+            }
+        }
+    }
+    false
 }
 fn copy_stack(vm: &mut Vm, o: Value, count: Option<i32>) -> Result<Value> {
     let out = vm.alloc(STACK)?;
@@ -293,6 +1155,43 @@ fn direction_delta(vm: &Vm, dir: Value) -> Result<(i32, i32, i32)> {
 }
 pub(super) fn field(vm: &mut Vm, m: &Method) -> Result<Option<Value>> {
     let v = match (m.owner.as_str(), m.name.as_str()) {
+        (RESOURCE_METADATA, "EMPTY" | "EMPTY_SUPPLIER") => resource_metadata_empty(vm)?,
+        (RESOURCE_PROVIDER, "EMPTY" | "MISSING") => {
+            let v = vm.intern(RESOURCE_PROVIDER, "EMPTY")?;
+            if vm.obj(v)?.get("#empty").is_none() {
+                vm.set(v, "#empty", I(1))?;
+            }
+            v
+        }
+        (RESOURCE_FACTORY, "MISSING") => {
+            let v = vm.intern(RESOURCE_FACTORY, "MISSING")?;
+            if vm.obj(v)?.get("#empty").is_none() {
+                vm.set(v, "#empty", I(1))?;
+            }
+            v
+        }
+        (RESOURCE_MANAGER_EMPTY, _) => vm.intern(RESOURCE_MANAGER_EMPTY, m.name.as_str())?,
+        (METADATA_SECTION_TYPE, _) => {
+            let v = vm.intern(METADATA_SECTION_TYPE, m.name.as_str())?;
+            if vm.obj(v)?.get("#name").is_none() {
+                let name = vm.string(&m.name.to_ascii_lowercase())?;
+                vm.set(v, "#name", name)?;
+            }
+            v
+        }
+        (PACK_METADATA_SECTION, "TYPE") => {
+            let v = vm.intern(METADATA_SECTION_TYPE, "PACK")?;
+            if vm.obj(v)?.get("#name").is_none() {
+                let name = vm.string("pack")?;
+                vm.set(v, "#name", name)?;
+            }
+            if vm.obj(v)?.get("#codec").is_none() {
+                let codec = vm.intern(CODEC, "PACK_METADATA_SECTION")?;
+                vm.set(v, "#codec", codec)?;
+            }
+            v
+        }
+        (PACK_METADATA_SECTION, "CODEC") => vm.intern(CODEC, "PACK_METADATA_SECTION")?,
         ("net/minecraft/server/packs/repository/PackSource", _) => {
             vm.intern("net/minecraft/server/packs/repository/PackSource", m.name.as_str())?
         }
@@ -537,17 +1436,363 @@ pub(super) fn binding(
             vm.alloc("net/minecraft/gizmos/GizmoStyle")?
         }
         ("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "get", [pack_type]) => {
-            let loader = vm.intern("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "client")?;
+            let loader = vm.alloc("net/fabricmc/fabric/api/resource/v1/ResourceLoader")?;
             vm.set(loader, "#packType", *pack_type)?;
             loader
         }
-        ("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "registerReloadListener", _) => Void,
-        ("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "getResource" | "getResourceOrThrow" | "getResourceAsStream", _) => Null,
-        ("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "getResourceStack" | "getAllResources", _) => vm.sequence("java/util/List", &[])?,
-        ("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "listResources", _) => vm.sequence("java/util/stream/Stream", &[])?,
+        ("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "registerReloadListener" | "addListenerOrdering" | "addReloaderOrdering", _) => Void,
+        ("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "getResource", a) => {
+            let pack_type = resource_pack_type(vm, o, a);
+            let id = resource_id_arg(vm, a)?;
+            let path = resource_path(&pack_type, &id);
+            let found = h.resources.get(&path).cloned();
+            let resource = match found {
+                Some(bytes) => Some(resource_object(vm, &id, &bytes)?),
+                None => None,
+            };
+            optional(vm, resource)?
+        }
+        ("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "getResourceOrThrow", a) => {
+            let pack_type = resource_pack_type(vm, o, a);
+            let id = resource_id_arg(vm, a)?;
+            let path = resource_path(&pack_type, &id);
+            let Some(bytes) = h.resources.get(&path).cloned() else {
+                return Err(vm.exception("java/io/FileNotFoundException"));
+            };
+            resource_object(vm, &id, &bytes)?
+        }
+        ("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "getResourceAsStream", a) => {
+            let pack_type = resource_pack_type(vm, o, a);
+            let id = resource_id_arg(vm, a)?;
+            let path = resource_path(&pack_type, &id);
+            match h.resources.get(&path).cloned() {
+                Some(bytes) => resource_stream(vm, &bytes)?,
+                None => Null,
+            }
+        }
+        ("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "getResourceStack" | "getAllResources", a) => {
+            let pack_type = resource_pack_type(vm, o, a);
+            let id = resource_id_arg(vm, a)?;
+            let path = resource_path(&pack_type, &id);
+            let mut resources = Vec::new();
+            if let Some(bytes) = h.resources.get(&path).cloned() {
+                resources.push(resource_object(vm, &id, &bytes)?);
+            }
+            vm.sequence("java/util/List", &resources)?
+        }
+        ("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "listResources", a) => {
+            let (pack_type, namespace, path, type_arg) = if a.len() >= 4
+                && vm.kind(a[0]).ok() == Some("net/minecraft/server/packs/PackType")
+            {
+                (text(vm, a[0])?, text(vm, a[1])?, text(vm, a[2])?, Some(a[3]))
+            } else if a.len() >= 3 {
+                (resource_pack_type(vm, o, a), text(vm, a[0])?, text(vm, a[1])?, Some(a[2]))
+            } else if a.len() >= 2 {
+                (resource_pack_type(vm, o, a), text(vm, a[0])?, text(vm, a[1])?, None)
+            } else {
+                (resource_pack_type(vm, o, a), String::new(), String::new(), None)
+            };
+            resource_list_stream(h, vm, &pack_type, &namespace, &path, type_arg)?
+        }
         ("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "getModContainer", _) => vm.alloc("java/util/Optional")?,
         ("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "getModId", []) => vm.string("")?,
         ("net/fabricmc/fabric/api/resource/v1/ResourceLoader", "getPackType", []) => at(vm, o, "#packType")?,
+        (RESOURCE, "open" | "getInputStream", []) => {
+            let bytes = vm.obj(o)?.bytes.clone();
+            resource_stream(vm, &bytes)?
+        }
+        (RESOURCE, "openAsReader" | "getReader", []) => {
+            let bytes = vm.obj(o)?.bytes.clone();
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            let reader = vm.alloc("java/io/BufferedReader")?;
+            let content = vm.string(&text)?;
+            vm.set(reader, "#content", content)?;
+            vm.set(reader, "#pos", I(0))?;
+            reader
+        }
+        (RESOURCE, "getLocation" | "getResourceLocation", []) => at(vm, o, "#id")?,
+        (RESOURCE, "getPackId" | "sourcePackId", []) => at(vm, o, "#packId")?,
+        (RESOURCE, "metadata" | "getMetadata", []) => {
+            if let Some(metadata) = vm.obj(o)?.get("#metadata") {
+                if metadata != Null {
+                    metadata
+                } else {
+                    resource_metadata_empty(vm)?
+                }
+            } else {
+                resource_metadata_empty(vm)?
+            }
+        }
+        (RESOURCE, "getPack" | "source", []) => {
+            let pack_id = vm.obj(o)?.get("#packId").and_then(|v| vm.text(v).ok()).map(str::to_owned).unwrap_or_else(|| "nclr".into());
+            resource_pack_object(vm, &pack_id)?
+        }
+        (RESOURCE, "getKnownPackInfo" | "knownPackInfo", []) => optional(vm, None)?,
+        (RESOURCE, "close", []) => Void,
+        (RESOURCE_PACK, "getId" | "getName", []) => {
+            if let Some(id) = vm.obj(o)?.get("#id") {
+                id
+            } else {
+                vm.string("nclr")?
+            }
+        }
+        (RESOURCE_PACK, "getMetadataSection", a) => {
+            let section_type = a.first().copied().unwrap_or(Null);
+            let name = if section_type == Null {
+                String::new()
+            } else {
+                metadata_section_name(vm, section_type)
+            };
+            let section = h.resources.get("pack.mcmeta").and_then(|bytes| {
+                serde_json::from_slice::<serde_json::Value>(bytes)
+                    .ok()
+                    .and_then(|json| json.get(&name).cloned())
+            });
+            let value = match section {
+                Some(value) => {
+                    metadata_section_for_type(h, vm, section_type, &name, &value)?
+                }
+                None => None,
+            };
+            optional(vm, value)?
+        }
+        (RESOURCE_PACK, "listResources", a) => {
+            let (pack_type, namespace, path, type_arg) = if a.len() >= 4 {
+                (
+                    text(vm, a[0])?,
+                    text(vm, a[1])?,
+                    text(vm, a[2])?,
+                    Some(a[3]),
+                )
+            } else if a.len() == 3 {
+                (
+                    resource_pack_type(vm, o, a),
+                    text(vm, a[0])?,
+                    text(vm, a[1])?,
+                    Some(a[2]),
+                )
+            } else if a.len() == 2 {
+                (
+                    resource_pack_type(vm, o, a),
+                    text(vm, a[0])?,
+                    text(vm, a[1])?,
+                    None,
+                )
+            } else {
+                (resource_pack_type(vm, o, a), String::new(), String::new(), None)
+            };
+            resource_list_stream(h, vm, &pack_type, &namespace, &path, type_arg)?
+        }
+        (RESOURCE_PACK, "getResource", a) => {
+            let (pack_type, id) = if a.len() >= 2 {
+                (text(vm, a[0])?, text(vm, a[1])?)
+            } else if a.len() == 1 {
+                (resource_pack_type(vm, o, a), text(vm, a[0])?)
+            } else {
+                (resource_pack_type(vm, o, a), String::new())
+            };
+            let path = resource_path(&pack_type, &id);
+            let resource = match h.resources.get(&path).cloned() {
+                Some(bytes) => Some(resource_object(vm, &id, &bytes)?),
+                None => None,
+            };
+            optional(vm, resource)?
+        }
+        (RESOURCE_PACK, "getNamespaces", []) => {
+            let names = resource_manager_namespaces(h);
+            let mut values = Vec::new();
+            for name in names {
+                values.push(vm.string(&name)?);
+            }
+            vm.sequence("java/util/HashSet", &values)?
+        }
+        (RESOURCE_PACK, "close", []) => Void,
+        (RESOURCE_METADATA, "fromJsonStream" | "create" | "fromInputStream", [stream]) => {
+            let bytes = read_stream_bytes(vm, h, *stream)?;
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            let metadata = vm.alloc(RESOURCE_METADATA)?;
+            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
+                if let Some(obj) = json.as_object() {
+                    for (key, value) in obj {
+                        let stored = metadata_section_value(vm, key, value)?;
+                        vm.set(metadata, &format!("#section/{key}"), stored)?;
+                        let raw = vm.string(&value.to_string())?;
+                        vm.set(metadata, &format!("#raw/{key}"), raw)?;
+                    }
+                }
+            }
+            metadata
+        }
+        (RESOURCE_METADATA, "getSection" | "decode" | "readSection", [section_type]) => {
+            let name = metadata_section_name(vm, *section_type);
+            let raw = vm.obj(o)?.get(&format!("#raw/{name}"));
+            if let Some(raw) = raw.filter(|value| *value != Null) {
+                let text = vm.text(raw)?.to_owned();
+                if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
+                    let value = metadata_section_for_type(h, vm, *section_type, &name, &json)?;
+                    optional(vm, value)?
+                } else {
+                    optional(vm, None)?
+                }
+            } else {
+                let value = vm.obj(o)?.get(&format!("#section/{name}"));
+                optional(vm, value)?
+            }
+        }
+        (RESOURCE_METADATA, "copySections" | "copy", [sections]) => {
+            metadata_copy_sections(vm, o, *sections)?
+        }
+        (RESOURCE_METADATA_BUILDER, "<init>", _) => Void,
+        (RESOURCE_METADATA_BUILDER, "put", [section_type, value]) => {
+            let name = metadata_section_name(vm, *section_type);
+            vm.set(o, &format!("#section/{name}"), *value)?;
+            o
+        }
+        (RESOURCE_METADATA_BUILDER, "build", []) => {
+            let fields = vm.obj(o)?.fields.clone();
+            let mut count = 0;
+            let metadata = vm.alloc(RESOURCE_METADATA)?;
+            for (key, value) in fields {
+                if key.starts_with("#section/") {
+                    vm.set(metadata, &key, value)?;
+                    count += 1;
+                }
+            }
+            if count == 0 {
+                resource_metadata_empty(vm)?
+            } else {
+                metadata
+            }
+        }
+        (PACK_METADATA_SECTION, "<init>", [description, I(format), supported]) => {
+            vm.set(o, "#description", *description)?;
+            vm.set(o, "#packFormat", I(*format))?;
+            vm.set(o, "#supportedFormats", *supported)?;
+            Void
+        }
+        (PACK_METADATA_SECTION, "description", []) => at(vm, o, "#description")?,
+        (PACK_METADATA_SECTION, "packFormat", []) => at(vm, o, "#packFormat")?,
+        (PACK_METADATA_SECTION, "supportedFormats", []) => {
+            if let Some(supported) = vm.obj(o)?.get("#supportedFormats") {
+                supported
+            } else {
+                vm.alloc("java/util/Optional")?
+            }
+        }
+        (METADATA_SECTION_TYPE, "<init>", [name, codec]) => {
+            vm.set(o, "#name", *name)?;
+            vm.set(o, "#codec", *codec)?;
+            Void
+        }
+        (METADATA_SECTION_TYPE, "name" | "getName", []) => {
+            if let Some(name) = vm.obj(o)?.get("#name") {
+                name
+            } else {
+                vm.string(&text(vm, o)?)?
+            }
+        }
+        (METADATA_SECTION_TYPE, "codec" | "getCodec", []) => {
+            if let Some(codec) = vm.obj(o)?.get("#codec") {
+                codec
+            } else {
+                vm.intern(CODEC, "METADATA_SECTION")?
+            }
+        }
+        (RESOURCE_MANAGER | RESOURCE_PROVIDER | RESOURCE_FACTORY, "fromMap", [map]) => {
+            let provider = vm.alloc(c)?;
+            vm.set(provider, "#map", *map)?;
+            provider
+        }
+        (RESOURCE_MANAGER_EMPTY, "getResource", [_]) => optional(vm, None)?,
+        (RESOURCE_MANAGER_EMPTY, "getResourceOrThrow" | "open" | "openAsReader", [_]) => {
+            return Err(vm.exception("java/io/FileNotFoundException"));
+        }
+        (RESOURCE_MANAGER_EMPTY, "getAllNamespaces" | "getNamespaces", []) => {
+            vm.sequence("java/util/HashSet", &[])?
+        }
+        (RESOURCE_MANAGER_EMPTY, "getAllResources" | "getResourceStack", [_]) => {
+            vm.sequence("java/util/List", &[])?
+        }
+        (RESOURCE_MANAGER_EMPTY, "findResources" | "listResources" | "findAllResources" | "listResourceStacks", [_, _]) => {
+            vm.sequence("java/util/HashMap", &[])?
+        }
+        (RESOURCE_MANAGER_EMPTY, "streamResourcePacks", []) => {
+            vm.sequence("java/util/stream/Stream", &[])?
+        }
+        (RESOURCE_MANAGER | RESOURCE_PROVIDER | RESOURCE_FACTORY, "getResource", [id]) => {
+            if vm.obj(o)?.get("#empty").is_some() {
+                return Ok(Some(optional(vm, None)?));
+            }
+            let id = text(vm, *id)?;
+            let resource = match resource_bytes_for(h, &id) {
+                Some(bytes) => Some(resource_object(vm, &id, &bytes)?),
+                None => None,
+            };
+            optional(vm, resource)?
+        }
+        (RESOURCE_MANAGER | RESOURCE_PROVIDER | RESOURCE_FACTORY, "getResourceOrThrow", [id]) => {
+            if vm.obj(o)?.get("#empty").is_some() {
+                return Err(vm.exception("java/io/FileNotFoundException"));
+            }
+            let id = text(vm, *id)?;
+            let Some(bytes) = resource_bytes_for(h, &id) else {
+                return Err(vm.exception("java/io/FileNotFoundException"));
+            };
+            resource_object(vm, &id, &bytes)?
+        }
+        (RESOURCE_MANAGER | RESOURCE_PROVIDER | RESOURCE_FACTORY, "open", [id]) => {
+            if vm.obj(o)?.get("#empty").is_some() {
+                return Err(vm.exception("java/io/FileNotFoundException"));
+            }
+            let id = text(vm, *id)?;
+            let Some(bytes) = resource_bytes_for(h, &id) else {
+                return Err(vm.exception("java/io/FileNotFoundException"));
+            };
+            resource_stream(vm, &bytes)?
+        }
+        (RESOURCE_MANAGER | RESOURCE_PROVIDER | RESOURCE_FACTORY, "openAsReader", [id]) => {
+            if vm.obj(o)?.get("#empty").is_some() {
+                return Err(vm.exception("java/io/FileNotFoundException"));
+            }
+            let id = text(vm, *id)?;
+            let Some(bytes) = resource_bytes_for(h, &id) else {
+                return Err(vm.exception("java/io/FileNotFoundException"));
+            };
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            let reader = vm.alloc("java/io/BufferedReader")?;
+            let content = vm.string(&text)?;
+            vm.set(reader, "#content", content)?;
+            vm.set(reader, "#pos", I(0))?;
+            reader
+        }
+        (RESOURCE_MANAGER, "getAllNamespaces" | "getNamespaces", []) => {
+            let names = resource_manager_namespaces(h);
+            let mut values = Vec::new();
+            for name in names {
+                values.push(vm.string(&name)?);
+            }
+            vm.sequence("java/util/HashSet", &values)?
+        }
+        (RESOURCE_MANAGER, "getAllResources" | "getResourceStack", [id]) => {
+            let id = text(vm, *id)?;
+            let mut resources = Vec::new();
+            if let Some(bytes) = resource_bytes_for(h, &id) {
+                resources.push(resource_object(vm, &id, &bytes)?);
+            }
+            vm.sequence("java/util/List", &resources)?
+        }
+        (RESOURCE_MANAGER, "findResources" | "listResources", [starting_path, predicate]) => {
+            let starting_path = text(vm, *starting_path)?;
+            resource_manager_find(h, vm, &starting_path, *predicate, false)?
+        }
+        (RESOURCE_MANAGER, "findAllResources" | "listResourceStacks", [starting_path, predicate]) => {
+            let starting_path = text(vm, *starting_path)?;
+            resource_manager_find(h, vm, &starting_path, *predicate, true)?
+        }
+        (RESOURCE_MANAGER, "streamResourcePacks", []) => {
+            let pack = resource_pack_object(vm, "nclr")?;
+            vm.sequence("java/util/stream/Stream", &[pack])?
+        }
         (STAT_FORMATTER, "format", [I(v)]) => vm.string(&v.to_string())?,
         (STAT_TYPE, "get", _) => vm.alloc("net/minecraft/stats/Stat")?,
         ("net/minecraft/stats/Stat", "format", [I(v)]) => vm.string(&v.to_string())?,
@@ -1005,7 +2250,7 @@ pub(super) fn binding(
         (SPAWN_PLACEMENT_TYPE, "adjustSpawnPosition", [_, pos]) => *pos,
         (HEIGHTMAP_TYPES, "getSerializationKey" | "getSerializedName", []) => vm.string(&text(vm, o)?)?,
         (HEIGHTMAP_TYPES, "sendToClient" | "keepAfterWorldgen", []) => I(1),
-        (HEIGHTMAP_TYPES, "isOpaque", []) => Null,
+        (HEIGHTMAP_TYPES, "isOpaque", []) => I(0),
         (HEIGHTMAP_TYPES, "values", []) => enum_values(vm, HEIGHTMAP_TYPES, &["WORLD_SURFACE_WG", "WORLD_SURFACE", "OCEAN_FLOOR_WG", "OCEAN_FLOOR", "MOTION_BLOCKING", "MOTION_BLOCKING_NO_LEAVES"])?,
         (HEIGHTMAP_TYPES, "valueOf", [name]) => {
             let __t6 = text(vm, *name)?;
@@ -1069,10 +2314,33 @@ pub(super) fn binding(
         (ENTITY_RENDERERS | ENTITY_RENDERER_REGISTRY, "register", _) => Void,
         (BLOCK_ENTITY_RENDERER_REGISTRY, "register", _) => Void,
         (FLAMMABLE, "getDefaultInstance", []) => vm.intern(FLAMMABLE, "default")?,
-        (FLAMMABLE, "getInstance", [_]) => vm.intern(FLAMMABLE, "instance")?,
-        (FLAMMABLE, "add" | "remove", _) => Void,
-        (FLAMMABLE, "get", _) => Null,
-        (FLAMMABLE, "contains", _) => I(0),
+        (FLAMMABLE, "getInstance", [_]) => vm.intern(FLAMMABLE, "default")?,
+        (FLAMMABLE, "add", [target, I(burn), I(spread), ..]) => {
+            let key = flammable_key(vm, *target)?;
+            vm.set(o, &format!("#burn/{key}"), I(*burn))?;
+            vm.set(o, &format!("#spread/{key}"), I(*spread))?;
+            Void
+        }
+        (FLAMMABLE, "remove", [target]) => {
+            let key = flammable_key(vm, *target)?;
+            vm.obj_mut(o)?.fields.remove(&format!("#burn/{key}"));
+            vm.obj_mut(o)?.fields.remove(&format!("#spread/{key}"));
+            Void
+        }
+        (FLAMMABLE, "get", [target]) => match flammable_lookup(vm, o, *target)? {
+            Some((burn, spread)) => {
+                let entry = vm.alloc(FLAMMABLE_ENTRY)?;
+                vm.set(entry, "#burn", I(burn))?;
+                vm.set(entry, "#spread", I(spread))?;
+                entry
+            }
+            None => Null,
+        },
+        (FLAMMABLE, "contains", [target]) => {
+            I(flammable_lookup(vm, o, *target)?.is_some() as i32)
+        }
+        (FLAMMABLE_ENTRY, "getBurnChance", []) => at(vm, o, "#burn")?,
+        (FLAMMABLE_ENTRY, "getSpreadChance", []) => at(vm, o, "#spread")?,
         (TRANSFORMER, "registerStripping", _) => Void,
         (FABRIC_BE_TYPE, "addValidBlock", [block]) => {
             let blocks = if let Some(list) = vm.obj(o)?.get("#blocks") {
@@ -1573,30 +2841,80 @@ pub(super) fn binding(
             vm.set(o, "#count", I(cur.saturating_sub(*n)))?;
             Void
         }
-        (STACK, "getMaxStackSize", []) => I(64),
+        (STACK, "getMaxStackSize", []) => I(stack_max_stack(vm, o)),
         (STACK, "is", [holder]) if vm.kind(*holder)? == HOLDER || vm.kind(*holder)? == HOLDER_REF => {
-            let item = vm.obj(o)?.get("#item").unwrap_or(Null);
+            let item = stack_item(vm, o);
             I((item == item_of(vm, *holder)?) as i32)
         }
-        (STACK, "is", [tag]) if vm.kind(*tag)? == TAG_KEY => I(0),
-        (STACK, "is", [item]) => {
-            let cur = vm.obj(o)?.get("#item").unwrap_or(Null);
-            I((cur == *item) as i32)
+        (STACK, "is", [tag]) if vm.kind(*tag)? == TAG_KEY => {
+            let item = stack_item(vm, o);
+            let item_id = item_id(vm, item);
+            let tag_id = vm.obj(*tag)?.get("#id").and_then(|v| vm.text(v).ok()).map(str::to_owned).unwrap_or_default();
+            let mut found = h.item_tags.get(&tag_id).is_some_and(|set| set.contains(&item_id));
+            if !found {
+                if let Some(tags) = vm.obj(item)?.get("#tags") {
+                    found = tag_set_contains(vm, tags, &tag_id);
+                }
+            }
+            I(found as i32)
         }
-        (STACK, "getHoverName", []) => vm.named("net/minecraft/network/chat/MutableComponent", "")?,
-        (STACK, "getDescriptionId", []) => vm.string("item.minecraft.air")?,
-        (STACK, "getRarity", []) => vm.intern(RARITY, "COMMON")?,
-        (STACK, "isEnchanted", []) => I(0),
-        (STACK, "getEnchantments", []) => vm.alloc("net/minecraft/world/item/enchantment/ItemEnchantments")?,
-        (STACK, "getDamageValue", []) => I(0),
-        (STACK, "isDamaged", []) => I(0),
-        (STACK, "getMaxDamage", []) => I(0),
-        (STACK, "hurtAndBreak", _) => Void,
+        (STACK, "is", [item]) => {
+            let cur = stack_item(vm, o);
+            I((cur == item_of(vm, *item)?) as i32)
+        }
+        (STACK, "getHoverName", []) => {
+            let item = stack_item(vm, o);
+            vm.named("net/minecraft/network/chat/MutableComponent", &item_description_id(vm, item))?
+        }
+        (STACK, "getDescriptionId", []) => {
+            let item = stack_item(vm, o);
+            vm.string(&item_description_id(vm, item))?
+        }
+        (STACK, "getRarity", []) => {
+            let item = stack_item(vm, o);
+            item_prop(vm, item, "#rarity").unwrap_or(vm.intern(RARITY, "COMMON")?)
+        }
+        (STACK, "isEnchanted", []) => {
+            let enchanted = vm.obj(o)?.get("#enchantments").is_some_and(|v| v != Null)
+                || vm.obj(o)?.get("#component/enchantments").is_some_and(|v| v != Null);
+            I(enchanted as i32)
+        }
+        (STACK, "getEnchantments", []) => {
+            if let Some(e) = vm.obj(o)?.get("#enchantments") {
+                if e != Null {
+                    e
+                } else {
+                    vm.alloc("net/minecraft/world/item/enchantment/ItemEnchantments")?
+                }
+            } else {
+                vm.alloc("net/minecraft/world/item/enchantment/ItemEnchantments")?
+            }
+        }
+        (STACK, "getDamageValue", []) => I(stack_damage(vm, o)),
+        (STACK, "isDamaged", []) => I((stack_damage(vm, o) > 0) as i32),
+        (STACK, "getMaxDamage", []) => I(stack_max_damage(vm, o)),
+        (STACK, "hurtAndBreak", [I(amount), ..]) => {
+            let max = stack_max_damage(vm, o);
+            if max > 0 {
+                let next = stack_damage(vm, o).saturating_add(*amount);
+                if next >= max {
+                    vm.set(o, "#damage", I(max))?;
+                    vm.set(o, "#count", I(0))?;
+                } else {
+                    vm.set(o, "#damage", I(next))?;
+                }
+            }
+            Void
+        }
         (STACK, "getPrototype", []) => vm.alloc("net/minecraft/core/component/DataComponentMap")?,
-        (STACK, "hasNonDefault", []) => I(0),
+        (STACK, "hasNonDefault", []) => {
+            let non_default = stack_damage(vm, o) > 0
+                || vm.obj(o)?.fields.keys().any(|k| k.starts_with("#component/"));
+            I(non_default as i32)
+        }
         (STACK, "isItemEnabled", []) => I(1),
-        (STACK, "isStackable", []) => I(1),
-        (STACK, "isDamageableItem", []) => I(0),
+        (STACK, "isStackable", []) => I((stack_max_stack(vm, o) > 1) as i32),
+        (STACK, "isDamageableItem", []) => I((stack_max_damage(vm, o) > 0) as i32),
         (STACK, "getTooltipImage", []) => optional(vm, None)?,
         (STACK, "split", [I(n)]) => {
             let cur = vm.obj(o)?.get("#count").unwrap_or(I(0)).int()?;
@@ -1623,26 +2941,61 @@ pub(super) fn binding(
             I((ia == ib) as i32)
         }
         (ITEM, "asItem", []) => o,
-        (ITEM, "getName", []) => vm.named("net/minecraft/network/chat/MutableComponent", "")?,
-        (ITEM, "getDescriptionId", []) => vm.string("item.minecraft.air")?,
+        (ITEM, "getName", []) => {
+            let desc = item_description_id(vm, o);
+            vm.named("net/minecraft/network/chat/MutableComponent", &desc)?
+        }
+        (ITEM, "getDescriptionId", []) => {
+            let desc = item_description_id(vm, o);
+            vm.string(&desc)?
+        }
         (ITEM, "getDefaultAttributeModifiers", []) => vm.intern(ITEM_ATTRIBUTE_MODIFIERS, "EMPTY")?,
-        (ITEM, "getMaxStackSize", []) => I(64),
-        (ITEM, "getMaxDamage", []) => I(0),
-        (ITEM, "getCraftingRemainder", []) => Null,
-        (ITEM, "getUseDuration", _) => I(0),
-        (ITEM, "getUseAnimation", _) => vm.intern(ITEM_USE_ANIMATION, "NONE")?,
+        (ITEM, "getMaxStackSize", []) => I(item_prop(vm, o, "#max").and_then(|v| v.int().ok()).unwrap_or(64)),
+        (ITEM, "getMaxDamage", []) => I(item_prop(vm, o, "#maxDamage").and_then(|v| v.int().ok()).unwrap_or(0)),
+        (ITEM, "getCraftingRemainder", []) => item_prop(vm, o, "#craftingRemainder").unwrap_or(Null),
+        (ITEM, "getUseDuration", _) => I(item_prop(vm, o, "#useDuration").and_then(|v| v.int().ok()).unwrap_or(0)),
+        (ITEM, "getUseAnimation", _) => item_prop(vm, o, "#useAnimation").unwrap_or(vm.intern(ITEM_USE_ANIMATION, "NONE")?),
         (ITEM, "use" | "useOn" | "interactLivingEntity", _) => vm.intern(INTERACTION_RESULT, "PASS")?,
         (ITEM, "finishUsingItem", [stack, ..]) => *stack,
         (ITEM, "inventoryTick" | "appendHoverText" | "releaseUsing" | "onUseTick" | "hurtEnemy" | "postHurtEnemy" | "mineBlock", _) => Void,
-        (ITEM, "isFoil" | "isEnchantable" | "isValidRepairItem" | "canBeDepleted" | "isBarVisible" | "hasCraftingRemainingItem", _) => I(0),
-        (ITEM, "getEnchantmentValue", []) => I(0),
-        (ITEM, "getBarWidth" | "getBarColor", []) => I(0),
-        (ITEM, "getRarity", []) => vm.intern(RARITY, "COMMON")?,
-        (ITEM, "getItemStackLimit", []) => I(64),
-        (ITEM, "getCraftingRemainingItem", []) => Null,
-        (ITEM, "getDrinkingSound", []) => vm.intern(SOUND_EVENT, "minecraft:entity.generic.drink")?,
-        (ITEM, "getEatingSound", []) => vm.intern(SOUND_EVENT, "minecraft:entity.generic.eat")?,
-        (ITEM, "getSound", []) => vm.intern(SOUND_EVENT, "minecraft:entity.item.pickup")?,
+        (ITEM, "isFoil", _) => I(item_prop(vm, o, "#foil").and_then(|v| v.int().ok()).unwrap_or(0)),
+        (ITEM, "isEnchantable", _) => I((item_prop(vm, o, "#enchantmentValue").and_then(|v| v.int().ok()).unwrap_or(0) > 0) as i32),
+        (ITEM, "isValidRepairItem", [_, repair]) => {
+            let repair_item = stack_item(vm, *repair);
+            let ok = match item_prop(vm, o, "#repairable") {
+                Some(v) if v != Null => {
+                    if vm.kind(v)? == TAG_KEY {
+                        let tag_id = vm.obj(v)?.get("#id").and_then(|x| vm.text(x).ok()).map(str::to_owned).unwrap_or_default();
+                        let rid = item_id(vm, repair_item);
+                        h.item_tags.get(&tag_id).is_some_and(|set| set.contains(&rid))
+                            || vm.obj(repair_item)?.get("#tags").is_some_and(|tags| tag_set_contains(vm, tags, &tag_id))
+                    } else {
+                        v == repair_item || v == item_of(vm, *repair)?
+                    }
+                }
+                _ => false,
+            };
+            I(ok as i32)
+        }
+        (ITEM, "canBeDepleted", _) => I((item_prop(vm, o, "#maxDamage").and_then(|v| v.int().ok()).unwrap_or(0) > 0) as i32),
+        (ITEM, "isBarVisible", [stack]) => I((stack_damage(vm, *stack) > 0) as i32),
+        (ITEM, "hasCraftingRemainingItem", _) => I((item_prop(vm, o, "#craftingRemainder").is_some_and(|v| v != Null)) as i32),
+        (ITEM, "getEnchantmentValue", []) => I(item_prop(vm, o, "#enchantmentValue").and_then(|v| v.int().ok()).unwrap_or(0)),
+        (ITEM, "getBarWidth", [stack]) => {
+            let max = stack_max_damage(vm, *stack);
+            let width = if max > 0 {
+                13 - ((stack_damage(vm, *stack) as f64 * 13.0 / max as f64).round() as i32)
+            } else {
+                13
+            };
+            I(width.clamp(0, 13))
+        }
+        (ITEM, "getBarColor", [..]) => I(0xFF0000),
+        (ITEM, "getRarity", []) => item_prop(vm, o, "#rarity").unwrap_or(vm.intern(RARITY, "COMMON")?),
+        (ITEM, "getItemStackLimit", []) => I(item_prop(vm, o, "#max").and_then(|v| v.int().ok()).unwrap_or(64)),
+        (ITEM, "getDrinkingSound", []) => item_prop(vm, o, "#drinkingSound").unwrap_or(vm.intern(SOUND_EVENT, "minecraft:entity.generic.drink")?),
+        (ITEM, "getEatingSound", []) => item_prop(vm, o, "#eatingSound").unwrap_or(vm.intern(SOUND_EVENT, "minecraft:entity.generic.eat")?),
+        (ITEM, "getSound", []) => item_prop(vm, o, "#sound").unwrap_or(vm.intern(SOUND_EVENT, "minecraft:entity.item.pickup")?),
         (ITEM, "toString", []) => {
             let __t29 = text(vm, o)?;
             vm.string(&__t29)?
@@ -1721,8 +3074,8 @@ pub(super) fn binding(
             vm.intern(ID, &full)?
         }
         (ID, "isValidPath" | "isValidNamespace", _) => I(1),
-        (ID, "compareTo", _) => I(0),
-        (ID, "hashCode", []) => I(0),
+        (ID, "compareTo", [other]) => I(super::bindings::java_string_compare(text(vm, o)?.as_str(), text(vm, *other)?.as_str())),
+        (ID, "hashCode", []) => I(super::bindings::identifier_hash(vm, o)),
         (RC, "createRegistryKey", [ident]) => {
             let __t30 = text(vm, *ident)?;
             let key = vm.intern(RC, &__t30)?;

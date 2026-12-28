@@ -6894,7 +6894,8 @@ fn builtin_kind(h: &Host, vm: &Vm, ty: &JType) -> &'static str {
             "java/net/URI" => "uri",
             "java/util/Locale" => "locale",
             "java/util/Date" => "date",
-            "java/util/Calendar" => "calendar",
+            "java/util/Calendar" | "java/util/GregorianCalendar" => "calendar",
+            "java/util/Currency" => "currency",
             "java/util/BitSet" => "bitset",
             "java/util/concurrent/atomic/AtomicInteger" => "atomic_integer",
             "java/util/concurrent/atomic/AtomicLong" => "atomic_long",
@@ -9011,6 +9012,11 @@ fn builtin_write(
             writer_value_number(vm, writer, &second.to_string())?;
             writer_end(vm, writer, 0)
         }
+        "currency" => {
+            let code = vm.obj(value)?.get("#code").map(|v| vm.text(v).unwrap_or("").to_owned()).unwrap_or_default();
+            let text = if code.is_empty() { vm.display(value)? } else { code };
+            writer_value_string(vm, writer, &text)
+        }
         "class" => Err(vm.exception("java/lang/UnsupportedOperationException")),
         "uuid" | "url" | "uri" | "locale" | "string_builder" | "string_buffer" => {
             let text = if vm.kind(value)? == "java/lang/String" {
@@ -9455,11 +9461,29 @@ fn builtin_read(
             } else {
                 naive - i64::from(adjusted) * 1000
             };
-            let object = vm.alloc("java/util/Calendar")?;
+            let class = if ty.raw_name() == "java/util/GregorianCalendar" {
+                "java/util/GregorianCalendar"
+            } else {
+                "java/util/Calendar"
+            };
+            let object = vm.alloc(class)?;
             vm.set(object, "#millis", J(millis))?;
             let tz_object = timezone_value(vm, tz.id())?;
             vm.set(object, "#timezone", tz_object)?;
             Ok(object)
+        }
+        "currency" => {
+            let text = reader_next_string(vm, reader)?;
+            let code = vm.string(&text)?;
+            vm.call_static(
+                h,
+                &Method::new(
+                    "java/util/Currency",
+                    "getInstance",
+                    "(Ljava/lang/String;)Ljava/util/Currency;",
+                ),
+                &[code],
+            )
         }
         "uuid" => {
             let text = reader_next_string(vm, reader)?;

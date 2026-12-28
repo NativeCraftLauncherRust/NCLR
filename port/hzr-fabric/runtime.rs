@@ -247,10 +247,102 @@ fn read_program(
         .and_then(|mods| mods.parent())
         .map(|home| VirtualFs::sandboxed(home.to_path_buf()))
         .unwrap_or_default();
-    Runtime::load_with_fs(classes, &entries, enabled.clone(), fs, |warning| {
+    let mut resources = BTreeMap::new();
+    let mut resource_bytes = 0usize;
+    if let Ok(mut reader) = m.content.reader() {
+        for file in &m.content.files {
+            if !(file.starts_with("assets/") || file.starts_with("data/")) {
+                continue;
+            }
+            if resources.len() >= 4096 || resource_bytes >= 8 * 1024 * 1024 {
+                break;
+            }
+            if let Ok(bytes) = reader.read(file) {
+                if resource_bytes + bytes.len() <= 8 * 1024 * 1024 {
+                    resource_bytes += bytes.len();
+                    resources.insert(file.clone(), bytes);
+                }
+            }
+        }
+    }
+    let item_tags = collect_item_tags(&resources);
+    Runtime::load_with_resources(classes, &entries, enabled.clone(), fs, resources, item_tags, |warning| {
         log::warn!("Fabric runtime {owner}: {warning}");
     })
     .map_err(|e| e.to_string())
+}
+
+fn normalize_tag_id(id: &str) -> String {
+    let id = id.trim();
+    if id.contains(':') {
+        id.to_owned()
+    } else {
+        format!("minecraft:{id}")
+    }
+}
+
+fn collect_item_tags(resources: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, BTreeSet<String>> {
+    let mut raw: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (path, bytes) in resources {
+        let Some(rest) = path.strip_prefix("data/") else { continue };
+        let Some((ns, tail)) = rest.split_once("/tags/item/") else { continue };
+        let Some(file) = tail.strip_suffix(".json") else { continue };
+        if ns.is_empty() || file.is_empty() || bytes.len() > 256 * 1024 {
+            continue;
+        }
+        let Ok(json) = serde_json::from_slice::<serde_json::Value>(bytes) else { continue };
+        let Some(values) = json.get("values").and_then(|v| v.as_array()) else { continue };
+        let tag = format!("{ns}:{file}");
+        let entry = raw.entry(tag).or_default();
+        for value in values {
+            let id = match value {
+                serde_json::Value::String(s) => Some(s.clone()),
+                serde_json::Value::Object(o) => o.get("id").and_then(|x| x.as_str()).map(str::to_owned),
+                _ => None,
+            };
+            if let Some(id) = id {
+                if id.len() <= 256 {
+                    if let Some(ref_tag) = id.strip_prefix('#') {
+                        entry.push(format!("#{}", normalize_tag_id(ref_tag)));
+                    } else {
+                        entry.push(normalize_tag_id(&id));
+                    }
+                }
+            }
+        }
+    }
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (tag, values) in &raw {
+        let set = out.entry(tag.clone()).or_default();
+        for value in values {
+            if !value.starts_with('#') {
+                set.insert(value.clone());
+            }
+        }
+    }
+    for _ in 0..8 {
+        let mut changed = false;
+        for (tag, values) in &raw {
+            let mut add = Vec::new();
+            for value in values {
+                if let Some(ref_tag) = value.strip_prefix('#') {
+                    if let Some(src) = out.get(ref_tag) {
+                        add.extend(src.iter().cloned());
+                    }
+                }
+            }
+            let set = out.entry(tag.clone()).or_default();
+            for item in add {
+                if set.insert(item) {
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    out
 }
 
 /// Built once alongside an admitted content generation. Parsing never occurs

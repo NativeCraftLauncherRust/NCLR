@@ -73,6 +73,24 @@ def layout_fixture(path):
         f"sha512='{hashlib.sha512(module).hexdigest()}'\ntoolchain='test'\nbuilt_with='test'\n")
 
 
+def check_linux_std(verifier, temporary, guest=None):
+    directory = temporary / 'linux-std'
+    directory.mkdir()
+    member = directory / 'horizon-wasm-std-1.99.1_legacy-linux.wasm'
+    original = (ROOT / 'ios/wasm-std' / member.name).read_bytes()
+    base = [verifier, directory, '--legacy', temporary / 'absent.wasm']
+    member.write_bytes(original)
+    run(base, contains=('shared-library link passed',))
+    if guest:
+        run(base + [guest.resolve()], contains=('package registration passed for 1 packages',))
+        print('PASS ABI 1 Linux guest links, initializes and registers with the Linux std alone')
+    # A valid extra custom section changes only the digest. The unversioned
+    # module must still be rejected even though its exports are identical.
+    member.write_bytes(original + section(0, name('digest-test')))
+    run(base, success=False, contains=('this shared std is older than the game',))
+    print('PASS only the pinned ABI 1 Linux std bytes are recognized')
+
+
 def check_loader(verifier, temporary):
     directory = temporary / 'members'
     directory.mkdir()
@@ -200,6 +218,9 @@ def check_preparation():
             paths.extend(p for p in (horizon / relative).rglob('*') if p.is_file())
         # Compare every patched integration point as well as the copied modules.
         reverse_patches = (
+            'nclr-sift-mod-api',
+            'nclr-mod-content-extensions',
+            'nclr-legacy-linux-std',
             'nclr-lan-login-mode-pin',
             'nclr-portal-lan-api',
             'fabric-surface-use',
@@ -386,9 +407,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--verifier', type=Path, default=ROOT / '.local/horizon/target/fast/nclr-wasm-verify')
     parser.add_argument('--ipa', type=Path)
+    parser.add_argument('--linux-guest', type=Path, help='ABI 1 Preview 1 HMOD built on x86_64 Linux')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='nclr-wasm-regression-') as temporary:
         temporary = Path(temporary)
+        check_linux_std(args.verifier, temporary, args.linux_guest)
         check_loader(args.verifier, temporary)
         check_preflight(temporary)
         check_preparation()

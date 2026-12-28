@@ -51,7 +51,7 @@ fn var(out: &mut Vec<u8>, mut n: u64) {
 }
 fn utf_limit(kind: &str) -> Result<usize> {
     match kind {
-        "STRING_UTF8" | "IDENTIFIER" => Ok(32767),
+        "STRING_UTF8" | "STRING" | "PLAYER_NAME" | "IDENTIFIER" => Ok(32767),
         _ => kind
             .strip_prefix("STRING_UTF8/")
             .and_then(|s| s.parse().ok())
@@ -75,6 +75,275 @@ fn list_limit(vm: &Vm, codec: Value) -> Result<usize> {
         .unwrap_or(1024)
         .clamp(0, 1024) as usize)
 }
+fn nbt_read_payload(
+    vm: &mut Vm,
+    h: &mut Host,
+    src: &mut &[u8],
+    kind: u8,
+    depth: u8,
+) -> Result<Value> {
+    if depth > MAX_DEPTH {
+        return Err("nbt depth".into());
+    }
+    vm.charge(2)?;
+    match kind {
+        0 => crate::tag::make(vm, 0, Null),
+        1 => {
+            let value = i8::from_be_bytes(take(src)?) as i32;
+            crate::tag::make(vm, 1, I(value))
+        }
+        2 => {
+            let value = i16::from_be_bytes(take(src)?) as i32;
+            crate::tag::make(vm, 2, I(value))
+        }
+        3 => {
+            let value = i32::from_be_bytes(take(src)?);
+            crate::tag::make(vm, 3, I(value))
+        }
+        4 => {
+            let value = i64::from_be_bytes(take(src)?);
+            crate::tag::make(vm, 4, J(value))
+        }
+        5 => {
+            let value = f32::from_be_bytes(take(src)?);
+            crate::tag::make(vm, 5, F(value))
+        }
+        6 => {
+            let value = f64::from_be_bytes(take(src)?);
+            crate::tag::make(vm, 6, D(value))
+        }
+        7 => {
+            let count = i32::from_be_bytes(take(src)?);
+            if !(0..=65536).contains(&count) {
+                return Err("nbt byte array length".into());
+            }
+            let count = count as usize;
+            let bytes = src.split_off(..count).ok_or("truncated nbt byte array")?;
+            let values = bytes.iter().map(|b| I(*b as i8 as i32)).collect::<Vec<_>>();
+            let array = vm.sequence("[B", &values)?;
+            crate::tag::make(vm, 7, array)
+        }
+        8 => {
+            let count = u16::from_be_bytes(take(src)?) as usize;
+            let bytes = src.split_off(..count).ok_or("truncated nbt string")?;
+            let text = std::str::from_utf8(bytes).map_err(|_| "invalid nbt string")?;
+            let value = vm.string(text)?;
+            crate::tag::make(vm, 8, value)
+        }
+        9 => {
+            let [element_kind] = take(src)?;
+            let count = i32::from_be_bytes(take(src)?);
+            if !(0..=65536).contains(&count) {
+                return Err("nbt list length".into());
+            }
+            let mut values = Vec::with_capacity(count as usize);
+            for _ in 0..count {
+                values.push(nbt_read_payload(vm, h, src, element_kind, depth + 1)?);
+            }
+            let list = vm.sequence("java/util/List", &values)?;
+            crate::tag::make(vm, 9, list)
+        }
+        10 => {
+            let compound = vm.alloc("net/minecraft/nbt/CompoundTag")?;
+            loop {
+                let [child_kind] = take(src)?;
+                if child_kind == 0 {
+                    break;
+                }
+                let name_len = u16::from_be_bytes(take(src)?) as usize;
+                if name_len > 1024 {
+                    return Err("nbt key length".into());
+                }
+                let name_bytes = src.split_off(..name_len).ok_or("truncated nbt key")?;
+                let name = std::str::from_utf8(name_bytes).map_err(|_| "invalid nbt key")?;
+                let value = nbt_read_payload(vm, h, src, child_kind, depth + 1)?;
+                crate::tag::put(vm, compound, name, value)?;
+            }
+            Ok(compound)
+        }
+        11 => {
+            let count = i32::from_be_bytes(take(src)?);
+            if !(0..=65536).contains(&count) {
+                return Err("nbt int array length".into());
+            }
+            let mut values = Vec::with_capacity(count as usize);
+            for _ in 0..count {
+                values.push(I(i32::from_be_bytes(take(src)?)));
+            }
+            let array = vm.sequence("[I", &values)?;
+            crate::tag::make(vm, 11, array)
+        }
+        12 => {
+            let count = i32::from_be_bytes(take(src)?);
+            if !(0..=65536).contains(&count) {
+                return Err("nbt long array length".into());
+            }
+            let mut values = Vec::with_capacity(count as usize);
+            for _ in 0..count {
+                values.push(J(i64::from_be_bytes(take(src)?)));
+            }
+            let array = vm.sequence("[J", &values)?;
+            crate::tag::make(vm, 12, array)
+        }
+        _ => Err("unknown nbt tag type".into()),
+    }
+}
+
+fn nbt_read_root(vm: &mut Vm, h: &mut Host, src: &mut &[u8]) -> Result<(u8, Value)> {
+    let [kind] = take(src)?;
+    let name_len = u16::from_be_bytes(take(src)?) as usize;
+    if name_len > 1024 {
+        return Err("nbt root name length".into());
+    }
+    let _ = src.split_off(..name_len).ok_or("truncated nbt root name")?;
+    let value = nbt_read_payload(vm, h, src, kind, 0)?;
+    Ok((kind, value))
+}
+
+fn nbt_write_payload(vm: &Vm, tag: Value, out: &mut Vec<u8>, depth: u8) -> Result<()> {
+    if depth > MAX_DEPTH {
+        return Err("nbt depth".into());
+    }
+    let kind = crate::tag::kind(vm, tag)?;
+    match kind {
+        0 => {}
+        1 => out.push(crate::tag::raw(vm, tag)?.int()? as u8),
+        2 => out.extend((crate::tag::raw(vm, tag)?.int()? as i16).to_be_bytes()),
+        3 => out.extend(crate::tag::raw(vm, tag)?.int()?.to_be_bytes()),
+        4 => out.extend(crate::tag::raw(vm, tag)?.long()?.to_be_bytes()),
+        5 => out.extend(crate::tag::raw(vm, tag)?.float()?.to_be_bytes()),
+        6 => out.extend(crate::tag::raw(vm, tag)?.double()?.to_be_bytes()),
+        7 => {
+            let raw = crate::tag::raw(vm, tag)?;
+            let values = &vm.obj(raw)?.elements;
+            if values.len() > 65536 {
+                return Err("nbt byte array length".into());
+            }
+            out.extend((values.len() as i32).to_be_bytes());
+            for value in values {
+                out.push(value.int()? as u8);
+            }
+        }
+        8 => {
+            let raw = crate::tag::raw(vm, tag)?;
+            let text = vm.text(raw)?;
+            let bytes = text.as_bytes();
+            if bytes.len() > u16::MAX as usize {
+                return Err("nbt string length".into());
+            }
+            out.extend((bytes.len() as u16).to_be_bytes());
+            out.extend_from_slice(bytes);
+        }
+        9 => {
+            let raw = crate::tag::raw(vm, tag)?;
+            let values = &vm.obj(raw)?.elements;
+            if values.len() > 65536 {
+                return Err("nbt list length".into());
+            }
+            let element_kind = match values.first() {
+                Some(value) => crate::tag::kind(vm, *value)?,
+                None => 0,
+            };
+            out.push(element_kind);
+            out.extend((values.len() as i32).to_be_bytes());
+            for value in values {
+                nbt_write_payload(vm, *value, out, depth + 1)?;
+            }
+        }
+        10 => {
+            let entries = crate::tag::entries(vm, tag)?
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect::<Vec<_>>();
+            for (key, value) in entries {
+                let child_kind = crate::tag::kind(vm, value)?;
+                let key_bytes = key.as_bytes();
+                if key_bytes.len() > u16::MAX as usize {
+                    return Err("nbt key length".into());
+                }
+                out.push(child_kind);
+                out.extend((key_bytes.len() as u16).to_be_bytes());
+                out.extend_from_slice(key_bytes);
+                nbt_write_payload(vm, value, out, depth + 1)?;
+            }
+            out.push(0);
+        }
+        11 => {
+            let raw = crate::tag::raw(vm, tag)?;
+            let values = &vm.obj(raw)?.elements;
+            if values.len() > 65536 {
+                return Err("nbt int array length".into());
+            }
+            out.extend((values.len() as i32).to_be_bytes());
+            for value in values {
+                out.extend(value.int()?.to_be_bytes());
+            }
+        }
+        12 => {
+            let raw = crate::tag::raw(vm, tag)?;
+            let values = &vm.obj(raw)?.elements;
+            if values.len() > 65536 {
+                return Err("nbt long array length".into());
+            }
+            out.extend((values.len() as i32).to_be_bytes());
+            for value in values {
+                out.extend(value.long()?.to_be_bytes());
+            }
+        }
+        _ => return Err("unknown nbt tag type".into()),
+    }
+    Ok(())
+}
+
+fn nbt_write_root(vm: &Vm, tag: Value, out: &mut Vec<u8>) -> Result<()> {
+    let kind = crate::tag::kind(vm, tag)?;
+    out.push(kind);
+    out.extend_from_slice(&0u16.to_be_bytes());
+    nbt_write_payload(vm, tag, out, 0)
+}
+
+fn nbt_component_text(vm: &Vm, tag: Value, depth: u8) -> Result<String> {
+    if depth > MAX_DEPTH {
+        return Err("component depth".into());
+    }
+    Ok(match crate::tag::kind(vm, tag)? {
+        8 => vm.text(crate::tag::raw(vm, tag)?)?.to_owned(),
+        9 => {
+            let raw = crate::tag::raw(vm, tag)?;
+            let mut out = String::new();
+            for child in vm.obj(raw)?.elements.clone() {
+                out.push_str(&nbt_component_text(vm, child, depth + 1)?);
+            }
+            out
+        }
+        10 => {
+            let entries = crate::tag::entries(vm, tag)?
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect::<Vec<_>>();
+            if let Some((_, value)) = entries.iter().find(|(key, _)| key == "text") {
+                nbt_component_text(vm, *value, depth + 1)?
+            } else if let Some((_, value)) = entries.iter().find(|(key, _)| key == "translate") {
+                nbt_component_text(vm, *value, depth + 1)?
+            } else {
+                String::new()
+            }
+        }
+        _ => String::new(),
+    })
+}
+
+fn nbt_component(vm: &mut Vm, tag: Value) -> Result<Value> {
+    let text = nbt_component_text(vm, tag, 0)?;
+    vm.named("net/minecraft/network/chat/MutableComponent", &text)
+}
+
+fn optional_int(vm: &mut Vm, value: Option<i32>) -> Result<Value> {
+    let optional = vm.alloc("java/util/OptionalInt")?;
+    if let Some(value) = value {
+        vm.set(optional, "#value", I(value))?;
+    }
+    Ok(optional)
+}
+
 fn scalar(
     vm: &mut Vm,
     h: &mut Host,
@@ -82,6 +351,125 @@ fn scalar(
     src: &mut &[u8],
     wire: &dyn NativeWire,
 ) -> Result<Value> {
+    if name == "VECTOR3F" {
+        let x = f32::from_be_bytes(take(src)?);
+        let y = f32::from_be_bytes(take(src)?);
+        let z = f32::from_be_bytes(take(src)?);
+        let v = vm.alloc("net/minecraft/world/phys/Vec3")?;
+        vm.set(v, "x", D(f64::from(x)))?;
+        vm.set(v, "y", D(f64::from(y)))?;
+        vm.set(v, "z", D(f64::from(z)))?;
+        return Ok(v);
+    }
+    if name == "QUATERNIONF" {
+        let x = f32::from_be_bytes(take(src)?);
+        let y = f32::from_be_bytes(take(src)?);
+        let z = f32::from_be_bytes(take(src)?);
+        let w = f32::from_be_bytes(take(src)?);
+        let v = vm.alloc("org/joml/Quaternionf")?;
+        vm.set(v, "x", F(x))?;
+        vm.set(v, "y", F(y))?;
+        vm.set(v, "z", F(z))?;
+        vm.set(v, "w", F(w))?;
+        return Ok(v);
+    }
+    if matches!(name, "NBT_COMPOUND" | "COMPOUND_TAG" | "TRUSTED_COMPOUND_TAG" | "UNLIMITED_NBT_COMPOUND") {
+        let (kind, tag) = nbt_read_root(vm, h, src)?;
+        if kind != 10 {
+            return Err("expected nbt compound".into());
+        }
+        return Ok(tag);
+    }
+    if matches!(name, "NBT_ELEMENT" | "TAG" | "TRUSTED_TAG" | "UNLIMITED_NBT_ELEMENT") {
+        let (_, tag) = nbt_read_root(vm, h, src)?;
+        return Ok(tag);
+    }
+    if name == "OPTIONAL_NBT" || name == "OPTIONAL_COMPOUND_TAG" {
+        let optional = vm.alloc("java/util/Optional")?;
+        if boolean(src)? {
+            let (kind, tag) = nbt_read_root(vm, h, src)?;
+            if name == "OPTIONAL_COMPOUND_TAG" && kind != 10 {
+                return Err("expected nbt compound".into());
+            }
+            vm.set(optional, "#some", tag)?;
+        }
+        return Ok(optional);
+    }
+    if name == "OPTIONAL_INT" || name == "OPTIONAL_VAR_INT" {
+        let value = variable(src, 32)?;
+        return optional_int(vm, if value == 0 { None } else { Some((value - 1) as i32) });
+    }
+    if name == "COMPONENT" {
+        let (_, tag) = nbt_read_root(vm, h, src)?;
+        return nbt_component(vm, tag);
+    }
+    if name == "OPTIONAL_COMPONENT" {
+        let optional = vm.alloc("java/util/Optional")?;
+        if boolean(src)? {
+            let (_, tag) = nbt_read_root(vm, h, src)?;
+            let component = nbt_component(vm, tag)?;
+            vm.set(optional, "#some", component)?;
+        }
+        return Ok(optional);
+    }
+    if name == "LONG_ARRAY" {
+        let count = variable(src, 32)? as usize;
+        if count > 65536 {
+            return Err("long array length".into());
+        }
+        let mut values = Vec::with_capacity(count);
+        for _ in 0..count {
+            values.push(J(i64::from_be_bytes(take(src)?)));
+        }
+        return vm.sequence("[J", &values);
+    }
+    if matches!(name, "ROTATION_BYTE" | "DEGREES" | "BINARY_DEGREES") {
+        let packed = i8::from_be_bytes(take(src)?) as f32;
+        let value = packed * 360.0 / 256.0;
+        let r = vm.alloc("java/lang/Float")?;
+        vm.set(r, "#value", F(value))?;
+        return Ok(r);
+    }
+    if matches!(name, "RGB_COLOR" | "CONTAINER_ID" | "SYNC_ID") {
+        let value = if name == "RGB_COLOR" {
+            i32::from_be_bytes(take(src)?)
+        } else {
+            variable(src, 32)? as i32
+        };
+        let r = vm.alloc("java/lang/Integer")?;
+        vm.set(r, "#value", I(value))?;
+        return Ok(r);
+    }
+    if name == "UUID" {
+        let msb = u64::from_be_bytes(take(src)?);
+        let lsb = u64::from_be_bytes(take(src)?);
+        let mut bytes = [0u8; 16];
+        bytes[..8].copy_from_slice(&msb.to_be_bytes());
+        bytes[8..].copy_from_slice(&lsb.to_be_bytes());
+        let text = uuid_text(&bytes);
+        let uuid = vm.named("java/util/UUID", &text)?;
+        let value = vm.string(&text)?;
+        vm.set(uuid, "#value", value)?;
+        return Ok(uuid);
+    }
+    if name == "BIT_SET" {
+        let count = variable(src, 32)? as usize;
+        if count > 1024 {
+            return Err("bit set length".into());
+        }
+        let mut bits = Vec::new();
+        for word in 0..count {
+            let value = u64::from_be_bytes(take(src)?);
+            for bit in 0..64 {
+                if value & (1u64 << bit) != 0 {
+                    bits.push(I((word * 64 + bit) as i32));
+                }
+            }
+        }
+        let set = vm.alloc("java/util/BitSet")?;
+        vm.obj_mut(set)?.elements = bits;
+        return Ok(set);
+    }
     let (boxed, raw) = match name {
         "INT" => ("Integer", I(i32::from_be_bytes(take(src)?))),
         "VAR_INT" => ("Integer", I(variable(src, 32)? as i32)),
@@ -119,7 +507,7 @@ fn scalar(
                 &bytes.iter().map(|b| I(*b as i8 as i32)).collect::<Vec<_>>(),
             );
         }
-        s if s.starts_with("STRING_UTF8") || s == "IDENTIFIER" => {
+        s if s.starts_with("STRING_UTF8") || s == "STRING" || s == "PLAYER_NAME" || s == "IDENTIFIER" => {
             let max = utf_limit(name)?;
             let count = variable(src, 32)? as usize;
             if count > max * 3 {
@@ -219,13 +607,163 @@ pub(crate) fn decode(
     }
     Ok(value)
 }
+fn uuid_text(bytes: &[u8; 16]) -> String {
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+fn uuid_bytes(vm: &Vm, value: Value) -> Result<[u8; 16]> {
+    let text = if let Some(inner) = vm.obj(value).ok().and_then(|obj| obj.get("#value")) {
+        vm.text(inner)?.to_owned()
+    } else {
+        vm.text(value)?.to_owned()
+    };
+    let hex: String = text.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    if hex.len() != 32 {
+        return Err("invalid uuid".into());
+    }
+    let mut bytes = [0u8; 16];
+    for index in 0..16 {
+        bytes[index] = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16)
+            .map_err(|_| "invalid uuid")?;
+    }
+    Ok(bytes)
+}
 fn scalar_write(
-    vm: &Vm,
+    vm: &mut Vm,
     name: &str,
     x: Value,
     out: &mut Vec<u8>,
     wire: &dyn NativeWire,
 ) -> Result<()> {
+    if name == "VECTOR3F" {
+        let obj = vm.obj(x)?;
+        let get = |key: &str| -> Result<f32> {
+            Ok(obj.get(key).unwrap_or(D(0.0)).double()? as f32)
+        };
+        out.extend(get("x")?.to_be_bytes());
+        out.extend(get("y")?.to_be_bytes());
+        out.extend(get("z")?.to_be_bytes());
+        return Ok(());
+    }
+    if name == "QUATERNIONF" {
+        let obj = vm.obj(x)?;
+        let get = |key: &str| -> Result<f32> {
+            Ok(obj.get(key).unwrap_or(F(0.0)).float()?)
+        };
+        out.extend(get("x")?.to_be_bytes());
+        out.extend(get("y")?.to_be_bytes());
+        out.extend(get("z")?.to_be_bytes());
+        out.extend(get("w")?.to_be_bytes());
+        return Ok(());
+    }
+    if matches!(name, "NBT_COMPOUND" | "COMPOUND_TAG" | "TRUSTED_COMPOUND_TAG" | "UNLIMITED_NBT_COMPOUND") {
+        if crate::tag::kind(vm, x)? != 10 {
+            return Err("expected nbt compound".into());
+        }
+        nbt_write_root(vm, x, out)?;
+        return Ok(());
+    }
+    if matches!(name, "NBT_ELEMENT" | "TAG" | "TRUSTED_TAG" | "UNLIMITED_NBT_ELEMENT") {
+        nbt_write_root(vm, x, out)?;
+        return Ok(());
+    }
+    if name == "OPTIONAL_NBT" || name == "OPTIONAL_COMPOUND_TAG" || name == "OPTIONAL_COMPONENT" {
+        let some = vm.obj(x)?.get("#some");
+        out.push(some.is_some() as u8);
+        if let Some(value) = some {
+            if name == "OPTIONAL_COMPONENT" {
+                let text = vm.text(value)?.to_owned();
+                let raw = vm.string(&text)?;
+                let tag = crate::tag::make(vm, 8, raw)?;
+                nbt_write_root(vm, tag, out)?;
+            } else {
+                if name == "OPTIONAL_COMPOUND_TAG" && crate::tag::kind(vm, value)? != 10 {
+                    return Err("expected nbt compound".into());
+                }
+                nbt_write_root(vm, value, out)?;
+            }
+        }
+        return Ok(());
+    }
+    if name == "OPTIONAL_INT" || name == "OPTIONAL_VAR_INT" {
+        let value = vm.obj(x)?.get("#value");
+        match value {
+            Some(value) => var(out, (value.int()? as i64 + 1) as u64),
+            None => var(out, 0),
+        }
+        return Ok(());
+    }
+    if name == "COMPONENT" {
+        let text = vm.text(x)?.to_owned();
+        let raw = vm.string(&text)?;
+        let tag = crate::tag::make(vm, 8, raw)?;
+        nbt_write_root(vm, tag, out)?;
+        return Ok(());
+    }
+    if name == "LONG_ARRAY" {
+        let values = &vm.obj(x)?.elements;
+        if values.len() > 65536 {
+            return Err("long array length".into());
+        }
+        var(out, values.len() as u64);
+        for value in values {
+            out.extend(value.long()?.to_be_bytes());
+        }
+        return Ok(());
+    }
+    if matches!(name, "ROTATION_BYTE" | "DEGREES" | "BINARY_DEGREES") {
+        let value = vm.obj(x)?.get("#value").unwrap_or(x).float()?;
+        let packed = (value * 256.0 / 360.0).round() as i8;
+        out.push(packed as u8);
+        return Ok(());
+    }
+    if matches!(name, "RGB_COLOR" | "CONTAINER_ID" | "SYNC_ID") {
+        let value = vm.obj(x)?.get("#value").unwrap_or(x).int()?;
+        if name == "RGB_COLOR" {
+            out.extend(value.to_be_bytes());
+        } else {
+            var(out, value as u32 as u64);
+        }
+        return Ok(());
+    }
+    if name == "UUID" {
+        let bytes = uuid_bytes(vm, x)?;
+        out.extend_from_slice(&bytes);
+        return Ok(());
+    }
+    if name == "BIT_SET" {
+        let mut bits: Vec<i32> = vm
+            .obj(x)?
+            .elements
+            .iter()
+            .filter_map(|value| value.int().ok())
+            .filter(|bit| *bit >= 0)
+            .collect();
+        bits.sort_unstable();
+        bits.dedup();
+        let words = bits.last().map_or(0, |bit| (*bit as usize) / 64 + 1);
+        if words > 1024 {
+            return Err("bit set length".into());
+        }
+        var(out, words as u64);
+        for word in 0..words {
+            let mut value = 0u64;
+            for bit in 0..64 {
+                if bits.binary_search(&((word * 64 + bit) as i32)).is_ok() {
+                    value |= 1u64 << bit;
+                }
+            }
+            out.extend_from_slice(&value.to_be_bytes());
+        }
+        return Ok(());
+    }
     let v = if matches!(x, Ref(_)) {
         vm.obj(x)?.get("#value").unwrap_or(x)
     } else {
@@ -258,7 +796,7 @@ fn scalar_write(
                 out.push(b.int()? as u8);
             }
         }
-        s if s.starts_with("STRING_UTF8") || s == "IDENTIFIER" => {
+        s if s.starts_with("STRING_UTF8") || s == "STRING" || s == "PLAYER_NAME" || s == "IDENTIFIER" => {
             let text = vm.text(v)?;
             if text.len() > MAX_OUT || text.encode_utf16().count() > utf_limit(s)? {
                 return Err("string size".into());
@@ -369,6 +907,17 @@ mod tests {
             ("BYTE_ARRAY", vec![3, 127, 128, 255]),
             ("BLOCK_POS", vec![255, 255, 255, 255, 255, 255, 255, 255]),
             ("STRING_UTF8/2", vec![4, 240, 159, 154, 178]),
+            (
+                "UUID",
+                vec![
+                    0x12, 0x3e, 0x45, 0x67, 0xe8, 0x9b, 0x12, 0xd3, 0xa4, 0x56, 0x42, 0x66, 0x14,
+                    0x17, 0x40, 0x00,
+                ],
+            ),
+            (
+                "BIT_SET",
+                vec![2, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 1],
+            ),
         ] {
             let codec = vm.intern(STREAM, kind).unwrap();
             let v = decode(&mut vm, &mut h, codec, &bytes, &()).unwrap();
@@ -398,6 +947,7 @@ mod tests {
             ("STRING_UTF8/1", vec![2, b'a', b'b']),
             ("STRING_UTF8/2", vec![1, 255]),
             ("BYTE_ARRAY", vec![129, 128, 4]),
+            ("BIT_SET", vec![129, 8]),
         ] {
             let codec = vm.intern(STREAM, kind).unwrap();
             assert!(decode(&mut vm, &mut h, codec, &bytes, &()).is_err());
@@ -415,6 +965,312 @@ mod tests {
         vm.obj_mut(list).unwrap().elements[0] = list;
         assert!(decode(&mut vm, &mut h, list, &[1; 32], &()).is_err());
         assert!(Codec::read(&vm, list).is_err());
+    }
+
+    #[test]
+    fn extended_scalars_round_trip() {
+        let mut vm = Vm::new(Default::default(), Default::default());
+        let mut h = Host::default();
+        let vec = vm.alloc("net/minecraft/world/phys/Vec3").unwrap();
+        vm.set(vec, "x", D(1.5)).unwrap();
+        vm.set(vec, "y", D(2.5)).unwrap();
+        vm.set(vec, "z", D(3.5)).unwrap();
+        let codec = vm.intern(STREAM, "VECTOR3F").unwrap();
+        let bytes = encode(&mut vm, &mut h, codec, vec, &()).unwrap();
+        assert_eq!(bytes.len(), 12);
+        let decoded = decode(&mut vm, &mut h, codec, &bytes, &()).unwrap();
+        assert_eq!(vm.obj(decoded).unwrap().get("x"), Some(D(1.5)));
+        assert_eq!(vm.obj(decoded).unwrap().get("y"), Some(D(2.5)));
+        assert_eq!(vm.obj(decoded).unwrap().get("z"), Some(D(3.5)));
+
+        let quat = vm.alloc("org/joml/Quaternionf").unwrap();
+        vm.set(quat, "x", F(0.5)).unwrap();
+        vm.set(quat, "y", F(0.25)).unwrap();
+        vm.set(quat, "z", F(0.125)).unwrap();
+        vm.set(quat, "w", F(1.0)).unwrap();
+        let codec = vm.intern(STREAM, "QUATERNIONF").unwrap();
+        let bytes = encode(&mut vm, &mut h, codec, quat, &()).unwrap();
+        assert_eq!(bytes.len(), 16);
+        let decoded = decode(&mut vm, &mut h, codec, &bytes, &()).unwrap();
+        assert_eq!(vm.obj(decoded).unwrap().get("w"), Some(F(1.0)));
+
+        let text = vm.string("hello").unwrap();
+        for kind in ["STRING", "PLAYER_NAME"] {
+            let codec = vm.intern(STREAM, kind).unwrap();
+            let bytes = encode(&mut vm, &mut h, codec, text, &()).unwrap();
+            assert_eq!(bytes, [5, b'h', b'e', b'l', b'l', b'o']);
+            let decoded = decode(&mut vm, &mut h, codec, &bytes, &()).unwrap();
+            assert_eq!(vm.text(decoded).unwrap(), "hello");
+        }
+
+        let opt = vm.alloc("java/util/OptionalInt").unwrap();
+        vm.set(opt, "#value", I(7)).unwrap();
+        let codec = vm.intern(STREAM, "OPTIONAL_INT").unwrap();
+        let bytes = encode(&mut vm, &mut h, codec, opt, &()).unwrap();
+        assert_eq!(bytes, [8]);
+        let decoded = decode(&mut vm, &mut h, codec, &bytes, &()).unwrap();
+        assert_eq!(vm.obj(decoded).unwrap().get("#value"), Some(I(7)));
+        let empty = vm.alloc("java/util/OptionalInt").unwrap();
+        let bytes = encode(&mut vm, &mut h, codec, empty, &()).unwrap();
+        assert_eq!(bytes, [0]);
+        let decoded = decode(&mut vm, &mut h, codec, &bytes, &()).unwrap();
+        assert!(vm.obj(decoded).unwrap().get("#value").is_none());
+
+        let array = vm.sequence("[J", &[J(1), J(-2)]).unwrap();
+        let codec = vm.intern(STREAM, "LONG_ARRAY").unwrap();
+        let bytes = encode(&mut vm, &mut h, codec, array, &()).unwrap();
+        assert_eq!(bytes.len(), 1 + 16);
+        assert_eq!(bytes[0], 2);
+        let decoded = decode(&mut vm, &mut h, codec, &bytes, &()).unwrap();
+        assert_eq!(vm.obj(decoded).unwrap().elements, vec![J(1), J(-2)]);
+
+        let rotation = vm.alloc("java/lang/Float").unwrap();
+        vm.set(rotation, "#value", F(90.0)).unwrap();
+        let codec = vm.intern(STREAM, "ROTATION_BYTE").unwrap();
+        let bytes = encode(&mut vm, &mut h, codec, rotation, &()).unwrap();
+        assert_eq!(bytes, [64]);
+        let decoded = decode(&mut vm, &mut h, codec, &bytes, &()).unwrap();
+        assert_eq!(vm.obj(decoded).unwrap().get("#value"), Some(F(90.0)));
+
+        let color = vm.alloc("java/lang/Integer").unwrap();
+        vm.set(color, "#value", I(0x112233)).unwrap();
+        let codec = vm.intern(STREAM, "RGB_COLOR").unwrap();
+        let bytes = encode(&mut vm, &mut h, codec, color, &()).unwrap();
+        assert_eq!(bytes, [0, 0x11, 0x22, 0x33]);
+        let decoded = decode(&mut vm, &mut h, codec, &bytes, &()).unwrap();
+        assert_eq!(vm.obj(decoded).unwrap().get("#value"), Some(I(0x112233)));
+    }
+
+    fn check_vector(vm: &mut Vm, h: &mut Host, kind: &str, value: Value, expected: &[u8]) {
+        let codec = vm.intern(STREAM, kind).unwrap();
+        let bytes = encode(vm, h, codec, value, &()).unwrap();
+        assert_eq!(bytes, expected, "{kind} encode");
+        let decoded = decode(vm, h, codec, expected, &()).unwrap();
+        let again = encode(vm, h, codec, decoded, &()).unwrap();
+        assert_eq!(again, expected, "{kind} decode");
+    }
+
+    #[test]
+    fn wire_matches_minecraft_protocol_vectors() {
+        let mut vm = Vm::new(Default::default(), Default::default());
+        let mut h = Host::default();
+        let boxed = |vm: &mut Vm, class: &str, value: Value| {
+            let x = vm.alloc(class).unwrap();
+            vm.set(x, "#value", value).unwrap();
+            x
+        };
+
+        for (value, expected) in [
+            (0, vec![0]),
+            (1, vec![1]),
+            (127, vec![127]),
+            (128, vec![0x80, 0x01]),
+            (255, vec![0xff, 0x01]),
+            (25565, vec![0xdd, 0xc7, 0x01]),
+            (-1, vec![0xff, 0xff, 0xff, 0xff, 0x0f]),
+            (-2147483648, vec![0x80, 0x80, 0x80, 0x80, 0x08]),
+        ] {
+            let v = boxed(&mut vm, "java/lang/Integer", I(value));
+            check_vector(&mut vm, &mut h, "VAR_INT", v, &expected);
+        }
+        for (value, expected) in [
+            (0i64, vec![0]),
+            (127, vec![127]),
+            (128, vec![0x80, 0x01]),
+            (9223372036854775807, vec![0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f]),
+            (-1, vec![0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]),
+            (-9223372036854775808, vec![0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01]),
+        ] {
+            let v = boxed(&mut vm, "java/lang/Long", J(value));
+            check_vector(&mut vm, &mut h, "VAR_LONG", v, &expected);
+        }
+        let v = boxed(&mut vm, "java/lang/Boolean", I(1));
+        check_vector(&mut vm, &mut h, "BOOL", v, &[1]);
+        let v = boxed(&mut vm, "java/lang/Boolean", I(0));
+        check_vector(&mut vm, &mut h, "BOOL", v, &[0]);
+        let v = boxed(&mut vm, "java/lang/Byte", I(-1));
+        check_vector(&mut vm, &mut h, "BYTE", v, &[0xff]);
+        let v = boxed(&mut vm, "java/lang/Integer", I(255));
+        check_vector(&mut vm, &mut h, "UNSIGNED_BYTE", v, &[0xff]);
+        let v = boxed(&mut vm, "java/lang/Short", I(-2));
+        check_vector(&mut vm, &mut h, "SHORT", v, &[0xff, 0xfe]);
+        let v = boxed(&mut vm, "java/lang/Integer", I(65535));
+        check_vector(&mut vm, &mut h, "UNSIGNED_SHORT", v, &[0xff, 0xff]);
+        let v = boxed(&mut vm, "java/lang/Integer", I(0x01020304));
+        check_vector(&mut vm, &mut h, "INT", v, &[1, 2, 3, 4]);
+        let v = boxed(&mut vm, "java/lang/Long", J(0x0102030405060708));
+        check_vector(&mut vm, &mut h, "LONG", v, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        let v = boxed(&mut vm, "java/lang/Float", F(1.0));
+        check_vector(&mut vm, &mut h, "FLOAT", v, &[0x3f, 0x80, 0, 0]);
+        let v = boxed(&mut vm, "java/lang/Double", D(1.0));
+        check_vector(&mut vm, &mut h, "DOUBLE", v, &[0x3f, 0xf0, 0, 0, 0, 0, 0, 0]);
+
+        let hello = vm.string("hello").unwrap();
+        check_vector(&mut vm, &mut h, "STRING", hello, &[5, b'h', b'e', b'l', b'l', b'o']);
+        let unicode = vm.string("你好").unwrap();
+        check_vector(&mut vm, &mut h, "STRING", unicode, &[6, 0xe4, 0xbd, 0xa0, 0xe5, 0xa5, 0xbd]);
+        let identifier = vm.named("net/minecraft/resources/Identifier", "minecraft:stone").unwrap();
+        let mut id_bytes = vec![15];
+        id_bytes.extend_from_slice(b"minecraft:stone");
+        check_vector(&mut vm, &mut h, "IDENTIFIER", identifier, &id_bytes);
+
+        let pos = crate::game::position(&mut vm, 1, 2, 3).unwrap();
+        check_vector(&mut vm, &mut h, "BLOCK_POS", pos, &[0, 0, 0, 0x40, 0, 0, 0x30, 0x02]);
+        let uuid = vm.named("java/util/UUID", "123e4567-e89b-12d3-a456-426614174000").unwrap();
+        check_vector(
+            &mut vm,
+            &mut h,
+            "UUID",
+            uuid,
+            &[0x12, 0x3e, 0x45, 0x67, 0xe8, 0x9b, 0x12, 0xd3, 0xa4, 0x56, 0x42, 0x66, 0x14, 0x17, 0x40, 0x00],
+        );
+        let bits = vm.alloc("java/util/BitSet").unwrap();
+        vm.obj_mut(bits).unwrap().elements = vec![I(0), I(3), I(64)];
+        check_vector(
+            &mut vm,
+            &mut h,
+            "BIT_SET",
+            bits,
+            &[2, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 1],
+        );
+        let optional_int = vm.alloc("java/util/OptionalInt").unwrap();
+        vm.set(optional_int, "#value", I(7)).unwrap();
+        check_vector(&mut vm, &mut h, "OPTIONAL_INT", optional_int, &[8]);
+        let empty_int = vm.alloc("java/util/OptionalInt").unwrap();
+        check_vector(&mut vm, &mut h, "OPTIONAL_INT", empty_int, &[0]);
+        let rotation = boxed(&mut vm, "java/lang/Float", F(90.0));
+        check_vector(&mut vm, &mut h, "ROTATION_BYTE", rotation, &[64]);
+        let color = boxed(&mut vm, "java/lang/Integer", I(0x112233));
+        check_vector(&mut vm, &mut h, "RGB_COLOR", color, &[0, 0x11, 0x22, 0x33]);
+        let long_array = vm.sequence("[J", &[J(1), J(-2)]).unwrap();
+        let mut long_bytes = vec![2];
+        long_bytes.extend_from_slice(&1i64.to_be_bytes());
+        long_bytes.extend_from_slice(&(-2i64).to_be_bytes());
+        check_vector(&mut vm, &mut h, "LONG_ARRAY", long_array, &long_bytes);
+
+        let compound = crate::tag::make(&mut vm, 10, Null).unwrap();
+        let text = vm.string("hello").unwrap();
+        let tag = crate::tag::make(&mut vm, 8, text).unwrap();
+        crate::tag::put(&mut vm, compound, "text", tag).unwrap();
+        let compound_bytes = vec![10, 0, 0, 8, 0, 4, b't', b'e', b'x', b't', 0, 5, b'h', b'e', b'l', b'l', b'o', 0];
+        check_vector(&mut vm, &mut h, "NBT_COMPOUND", compound, &compound_bytes);
+        let element_text = vm.string("hello").unwrap();
+        let element = crate::tag::make(&mut vm, 8, element_text).unwrap();
+        check_vector(&mut vm, &mut h, "NBT_ELEMENT", element, &[8, 0, 0, 0, 5, b'h', b'e', b'l', b'l', b'o']);
+        let optional = vm.alloc("java/util/Optional").unwrap();
+        vm.set(optional, "#some", compound).unwrap();
+        let mut optional_bytes = vec![1];
+        optional_bytes.extend_from_slice(&compound_bytes);
+        check_vector(&mut vm, &mut h, "OPTIONAL_NBT", optional, &optional_bytes);
+        let component = vm.named("net/minecraft/network/chat/MutableComponent", "hi").unwrap();
+        check_vector(&mut vm, &mut h, "COMPONENT", component, &[8, 0, 0, 0, 2, b'h', b'i']);
+        let optional_component = vm.alloc("java/util/Optional").unwrap();
+        vm.set(optional_component, "#some", component).unwrap();
+        check_vector(&mut vm, &mut h, "OPTIONAL_COMPONENT", optional_component, &[1, 8, 0, 0, 0, 2, b'h', b'i']);
+
+        let inner = vm.intern(STREAM, "VAR_INT").unwrap();
+        let list = vm.sequence(STREAM, &[inner]).unwrap();
+        vm.obj_mut(list).unwrap().text = "list".into();
+        vm.set(list, "#max", I(16)).unwrap();
+        let values = vm.sequence("java/util/ArrayList", &[I(1), I(2), I(3)]).unwrap();
+        let bytes = encode(&mut vm, &mut h, list, values, &()).unwrap();
+        assert_eq!(bytes, [3, 1, 2, 3]);
+        let decoded = decode(&mut vm, &mut h, list, &bytes, &()).unwrap();
+        assert_eq!(vm.obj(decoded).unwrap().elements.len(), 3);
+
+        let bool_codec = vm.intern(STREAM, "BOOL").unwrap();
+        let optional_codec = vm.sequence(STREAM, &[bool_codec]).unwrap();
+        vm.obj_mut(optional_codec).unwrap().text = "optional".into();
+        let some = vm.alloc("java/util/Optional").unwrap();
+        vm.set(some, "#some", I(1)).unwrap();
+        let bytes = encode(&mut vm, &mut h, optional_codec, some, &()).unwrap();
+        assert_eq!(bytes, [1, 1]);
+        let none = vm.alloc("java/util/Optional").unwrap();
+        let bytes = encode(&mut vm, &mut h, optional_codec, none, &()).unwrap();
+        assert_eq!(bytes, [0]);
+    }
+
+    #[test]
+    fn nbt_and_component_codecs_round_trip() {
+        let mut vm = Vm::new(Default::default(), Default::default());
+        let mut h = Host::default();
+        let compound = crate::tag::make(&mut vm, 10, Null).unwrap();
+        let text = vm.string("hello").unwrap();
+        let tag = crate::tag::make(&mut vm, 8, text).unwrap();
+        crate::tag::put(&mut vm, compound, "text", tag).unwrap();
+        let codec = vm.intern(STREAM, "NBT_COMPOUND").unwrap();
+        let bytes = encode(&mut vm, &mut h, codec, compound, &()).unwrap();
+        assert_eq!(bytes[0], 10);
+        assert_eq!(&bytes[1..3], &[0, 0]);
+        let decoded = decode(&mut vm, &mut h, codec, &bytes, &()).unwrap();
+        assert_eq!(crate::tag::kind(&vm, decoded).unwrap(), 10);
+        let entries = crate::tag::entries(&vm, decoded)
+            .unwrap()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, "text");
+        assert_eq!(crate::tag::kind(&vm, entries[0].1).unwrap(), 8);
+
+        let element_codec = vm.intern(STREAM, "NBT_ELEMENT").unwrap();
+        let element_bytes = encode(&mut vm, &mut h, element_codec, tag, &()).unwrap();
+        assert_eq!(element_bytes[0], 8);
+        let element = decode(&mut vm, &mut h, element_codec, &element_bytes, &()).unwrap();
+        assert_eq!(vm.text(crate::tag::raw(&vm, element).unwrap()).unwrap(), "hello");
+
+        let optional = vm.alloc("java/util/Optional").unwrap();
+        vm.set(optional, "#some", compound).unwrap();
+        let optional_codec = vm.intern(STREAM, "OPTIONAL_NBT").unwrap();
+        let optional_bytes = encode(&mut vm, &mut h, optional_codec, optional, &()).unwrap();
+        assert_eq!(optional_bytes[0], 1);
+        let decoded = decode(&mut vm, &mut h, optional_codec, &optional_bytes, &()).unwrap();
+        assert!(vm.obj(decoded).unwrap().get("#some").is_some());
+
+        let component = vm
+            .named("net/minecraft/network/chat/MutableComponent", "hi")
+            .unwrap();
+        let component_codec = vm.intern(STREAM, "COMPONENT").unwrap();
+        let component_bytes = encode(&mut vm, &mut h, component_codec, component, &()).unwrap();
+        assert_eq!(component_bytes[0], 8);
+        let decoded = decode(&mut vm, &mut h, component_codec, &component_bytes, &()).unwrap();
+        assert_eq!(vm.text(decoded).unwrap(), "hi");
+
+        let optional_component = vm.alloc("java/util/Optional").unwrap();
+        vm.set(optional_component, "#some", component).unwrap();
+        let optional_component_codec = vm.intern(STREAM, "OPTIONAL_COMPONENT").unwrap();
+        let optional_component_bytes = encode(
+            &mut vm,
+            &mut h,
+            optional_component_codec,
+            optional_component,
+            &(),
+        )
+        .unwrap();
+        assert_eq!(optional_component_bytes[0], 1);
+        assert_eq!(optional_component_bytes[1], 8);
+        let decoded = decode(
+            &mut vm,
+            &mut h,
+            optional_component_codec,
+            &optional_component_bytes,
+            &(),
+        )
+        .unwrap();
+        let some = vm.obj(decoded).unwrap().get("#some").unwrap();
+        assert_eq!(vm.text(some).unwrap(), "hi");
+
+        let serialization = h
+            .get_static(
+                &mut vm,
+                &Method::new(
+                    "net/minecraft/network/chat/ComponentSerialization",
+                    "STREAM_CODEC",
+                    "Lnet/minecraft/network/codec/StreamCodec;",
+                ),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(vm.obj(serialization).unwrap().text, "COMPONENT");
     }
 
     #[test]

@@ -108,6 +108,77 @@ fn owned(ns: &str, id: &str) -> bool {
             })
     })
 }
+fn normalize_tag_id(id: &str) -> String {
+    let id = id.trim();
+    if id.contains(':') {
+        id.to_owned()
+    } else {
+        format!("minecraft:{id}")
+    }
+}
+fn collect_block_tags(resources: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, BTreeSet<String>> {
+    let mut raw: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (path, bytes) in resources {
+        let Some(rest) = path.strip_prefix("data/") else { continue };
+        let Some((ns, tail)) = rest.split_once("/tags/block/") else { continue };
+        let Some(file) = tail.strip_suffix(".json") else { continue };
+        if ns.is_empty() || file.is_empty() || bytes.len() > 256 * 1024 {
+            continue;
+        }
+        let Ok(json) = serde_json::from_slice::<serde_json::Value>(bytes) else { continue };
+        let Some(values) = json.get("values").and_then(|v| v.as_array()) else { continue };
+        let tag = format!("{ns}:{file}");
+        let entry = raw.entry(tag).or_default();
+        for value in values {
+            let id = match value {
+                serde_json::Value::String(s) => Some(s.clone()),
+                serde_json::Value::Object(o) => o.get("id").and_then(|x| x.as_str()).map(str::to_owned),
+                _ => None,
+            };
+            if let Some(id) = id {
+                if id.len() <= 256 {
+                    if let Some(ref_tag) = id.strip_prefix('#') {
+                        entry.push(format!("#{}", normalize_tag_id(ref_tag)));
+                    } else {
+                        entry.push(normalize_tag_id(&id));
+                    }
+                }
+            }
+        }
+    }
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (tag, values) in &raw {
+        let set = out.entry(tag.clone()).or_default();
+        for value in values {
+            if !value.starts_with('#') {
+                set.insert(value.clone());
+            }
+        }
+    }
+    for _ in 0..8 {
+        let mut changed = false;
+        for (tag, values) in &raw {
+            let mut add = Vec::new();
+            for value in values {
+                if let Some(ref_tag) = value.strip_prefix('#') {
+                    if let Some(src) = out.get(ref_tag) {
+                        add.extend(src.iter().cloned());
+                    }
+                }
+            }
+            let set = out.entry(tag.clone()).or_default();
+            for item in add {
+                if set.insert(item) {
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    out
+}
 #[derive(Default, Clone)]
 pub struct Host {
     pub namespace: String,
@@ -121,6 +192,10 @@ pub struct Host {
     pub events: BTreeMap<String, Vec<Value>>,
     pub config: Config,
     pub game: Game,
+    pub resources: BTreeMap<String, Vec<u8>>,
+    pub item_tags: BTreeMap<String, BTreeSet<String>>,
+    pub block_tags: BTreeMap<String, BTreeSet<String>>,
+    pub recipes: Vec<Value>,
 }
 
 impl Host {
@@ -154,6 +229,18 @@ impl Runtime {
         entries: &Entrypoints,
         enabled: BTreeSet<String>,
         fs: VirtualFs,
+        warn: impl FnMut(&str),
+    ) -> Result<Self> {
+        Self::load_with_resources(classes, entries, enabled, fs, BTreeMap::new(), BTreeMap::new(), warn)
+    }
+
+    pub fn load_with_resources(
+        classes: Classes,
+        entries: &Entrypoints,
+        enabled: BTreeSet<String>,
+        fs: VirtualFs,
+        resources: BTreeMap<String, Vec<u8>>,
+        item_tags: BTreeMap<String, BTreeSet<String>>,
         mut warn: impl FnMut(&str),
     ) -> Result<Self> {
         if !valid_namespace(&entries.namespace)
@@ -165,6 +252,7 @@ impl Runtime {
         {
             return Err("invalid entrypoints".into());
         }
+        let block_tags = collect_block_tags(&resources);
         let mut vm = Vm::new(classes, Limits::default());
         vm.fs = fs;
         let mut rt = Self {
@@ -173,6 +261,9 @@ impl Runtime {
                 namespace: entries.namespace.clone(),
                 namespaces: entries.namespaces.clone(),
                 enabled,
+                resources,
+                item_tags,
+                block_tags,
                 ..Default::default()
             },
         };

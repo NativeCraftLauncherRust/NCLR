@@ -4352,6 +4352,32 @@ fn build_expr_target() -> ClassFile {
             1,
         )),
     );
+    for name in ["newRunCtor", "newRunWrapCtor"] {
+        target.add_method(
+            0x0001,
+            name,
+            "()I",
+            Some(code(
+                &[
+                    0xbb,
+                    u2(helper_class)[0],
+                    u2(helper_class)[1],
+                    0x59,
+                    0x10,
+                    7,
+                    0xb7,
+                    u2(helper_init)[0],
+                    u2(helper_init)[1],
+                    0xb6,
+                    u2(helper_get)[0],
+                    u2(helper_get)[1],
+                    0xac,
+                ],
+                3,
+                1,
+            )),
+        );
+    }
     target
 }
 
@@ -4496,6 +4522,74 @@ fn build_expr_mixin() -> ClassFile {
                 ),
         )
         .unwrap();
+    let mut redirect_ctor = vec![0xbb];
+    redirect_ctor.extend_from_slice(&u2(helper_class));
+    redirect_ctor.extend_from_slice(&[0x59, 0x1a, 0x10, 100, 0x60, 0xb7]);
+    redirect_ctor.extend_from_slice(&u2(helper_init));
+    redirect_ctor.push(0xb0);
+    mixin.add_method(0x000a, "redirectCtor", redirect_new_desc, Some(code(&redirect_ctor, 4, 2)));
+    mixin
+        .annotate_method(
+            "redirectCtor",
+            redirect_new_desc,
+            Annotation::new(REDIRECT)
+                .value("method", AnnotationValue::String("newRunCtor".into()))
+                .value(
+                    "at",
+                    AnnotationValue::Annotation(at(
+                        "INVOKE",
+                        Some("Ltest/WrapHelper;<init>(I)V"),
+                    )),
+                ),
+        )
+        .unwrap();
+    let operation_call = mixin
+        .methodref(
+            "com/llamalad7/mixinextras/injector/wrapoperation/Operation",
+            "call",
+            "([Ljava/lang/Object;)Ljava/lang/Object;",
+            true,
+        )
+        .unwrap();
+    let object_class = mixin.class("java/lang/Object").unwrap();
+    let integer_box = mixin
+        .methodref("java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;", false)
+        .unwrap();
+    let helper_get = mixin
+        .methodref("test/WrapHelper", "get", "()I", false)
+        .unwrap();
+    let wrap_ctor_desc = "(ILcom/llamalad7/mixinextras/injector/wrapoperation/Operation;)Ltest/WrapHelper;";
+    let mut wrap_ctor = vec![0x2b, 0x04, 0xbd];
+    wrap_ctor.extend_from_slice(&u2(object_class));
+    wrap_ctor.extend_from_slice(&[0x59, 0x03, 0x1a, 0xb8]);
+    wrap_ctor.extend_from_slice(&u2(integer_box));
+    wrap_ctor.extend_from_slice(&[0x53, 0xb9]);
+    wrap_ctor.extend_from_slice(&u2(operation_call));
+    wrap_ctor.extend_from_slice(&[0x02, 0x00, 0xc0]);
+    wrap_ctor.extend_from_slice(&u2(helper_class));
+    wrap_ctor.push(0xb6);
+    wrap_ctor.extend_from_slice(&u2(helper_get));
+    wrap_ctor.extend_from_slice(&[0x11, 0x03, 0xe8, 0x60, 0x3d, 0xbb]);
+    wrap_ctor.extend_from_slice(&u2(helper_class));
+    wrap_ctor.extend_from_slice(&[0x59, 0x1c, 0xb7]);
+    wrap_ctor.extend_from_slice(&u2(helper_init));
+    wrap_ctor.push(0xb0);
+    mixin.add_method(0x000a, "wrapCtor", wrap_ctor_desc, Some(code(&wrap_ctor, 4, 3)));
+    mixin
+        .annotate_method(
+            "wrapCtor",
+            wrap_ctor_desc,
+            Annotation::new("com/llamalad7/mixinextras/injector/wrapoperation/WrapOperation")
+                .value("method", AnnotationValue::String("newRunWrapCtor".into()))
+                .value(
+                    "at",
+                    AnnotationValue::Annotation(at(
+                        "INVOKE",
+                        Some("Ltest/WrapHelper;<init>(I)V"),
+                    )),
+                ),
+        )
+        .unwrap();
     mixin
 }
 
@@ -4542,6 +4636,16 @@ fn expression_and_redirect_new_execute() {
         vm.call(&mut host, obj, &Method::new("test/ExprTarget", "newRun", "()I"), &[])
             .unwrap(),
         I(57)
+    );
+    assert_eq!(
+        vm.call(&mut host, obj, &Method::new("test/ExprTarget", "newRunCtor", "()I"), &[])
+            .unwrap(),
+        I(107)
+    );
+    assert_eq!(
+        vm.call(&mut host, obj, &Method::new("test/ExprTarget", "newRunWrapCtor", "()I"), &[])
+            .unwrap(),
+        I(1007)
     );
 }
 
@@ -5769,4 +5873,23 @@ fn expression_comparisons_arrays_references_and_slice_execute() {
         .unwrap(),
         I(1)
     );
+}
+
+#[test]
+fn interpreter_executes_jsr_and_ret() {
+    let mut class = ClassFile::new("test/Jsr", "java/lang/Object", 0x0021).unwrap();
+    class.add_method(
+        0x0009,
+        "run",
+        "()I",
+        Some(code(&[0x08, 0xa8, 0x00, 0x04, 0xac, 0x4b, 0xa9, 0x00], 2, 1)),
+    );
+    let mut classes = Classes::default();
+    classes.insert(&class.to_bytes().unwrap()).unwrap();
+    let mut vm = Vm::new(classes, Limits::default());
+    let mut host = Host;
+    let value = vm
+        .call_static(&mut host, &Method::new("test/Jsr", "run", "()I"), &[])
+        .unwrap();
+    assert_eq!(value, I(5));
 }

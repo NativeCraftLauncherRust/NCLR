@@ -4,8 +4,23 @@
 //! Foundation `NSTimeZone` on Apple platforms, or the TZif database on Unix.
 //! Reads are size-limited and never execute guest code.
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 use crate::timezone_names;
+
+static DEFAULT_LOCALE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+pub fn set_default_locale(locale: &str) {
+    let normalized = timezone_names::normalize_locale(locale);
+    let value = if normalized.is_empty() {
+        locale.to_owned()
+    } else {
+        normalized
+    };
+    if let Ok(mut guard) = DEFAULT_LOCALE.get_or_init(|| Mutex::new(None)).lock() {
+        *guard = Some(value);
+    }
+}
 
 const MAX_TZIF: usize = 1024 * 1024;
 const MAX_TRANSITIONS: usize = 100_000;
@@ -347,6 +362,13 @@ fn long_zone_name(id: &str, daylight: bool) -> Option<&'static str> {
 }
 
 pub fn default_locale() -> String {
+    if let Some(guard) = DEFAULT_LOCALE.get() {
+        if let Ok(guard) = guard.lock() {
+            if let Some(locale) = guard.as_ref() {
+                return locale.clone();
+            }
+        }
+    }
     #[cfg(target_vendor = "apple")]
     if let Some(locale) = apple_default_locale() {
         return timezone_names::normalize_locale(&locale);

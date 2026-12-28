@@ -90,6 +90,44 @@ fn intern_id(vm: &mut Vm, class: &str, id: &str) -> Result<Value> {
     }
     Ok(v)
 }
+fn tag_matches(vm: &Vm, v: Value, tag_id: &str) -> bool {
+    if let Ok(s) = vm.text(v) {
+        if s == tag_id {
+            return true;
+        }
+    }
+    if let Ok(o) = vm.obj(v) {
+        for key in ["#id", "#location"] {
+            if let Some(inner) = o.get(key) {
+                if let Ok(s) = vm.text(inner) {
+                    if s == tag_id {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+fn tag_set_contains(vm: &Vm, tags: Value, tag_id: &str) -> bool {
+    let Ok(o) = vm.obj(tags) else { return false };
+    if o.class.contains("Map") {
+        for pair in o.elements.chunks(2) {
+            if let Some(k) = pair.first() {
+                if tag_matches(vm, *k, tag_id) {
+                    return true;
+                }
+            }
+        }
+    } else {
+        for e in &o.elements {
+            if tag_matches(vm, *e, tag_id) {
+                return true;
+            }
+        }
+    }
+    false
+}
 fn property(vm: &mut Vm, class: &str, name: &str, default: Option<Value>) -> Result<Value> {
     let prop = vm.intern(class, name)?;
     if vm.obj(prop)?.get("#name").is_none() {
@@ -312,6 +350,21 @@ fn enum_field(vm: &mut Vm, class: &str, name: &str, ordinal: usize) -> Result<Va
         vm.set(v, "#ordinal", I(ordinal as i32))?;
     }
     Ok(v)
+}
+fn effect_id(vm: &Vm, effect: Value) -> String {
+    if let Ok(o) = vm.obj(effect) {
+        if let Some(id) = o.get("#id") {
+            if let Ok(s) = vm.text(id) {
+                return s.to_owned();
+            }
+        }
+    }
+    vm.text(effect).map(str::to_owned).unwrap_or_default()
+}
+fn effect_description(vm: &Vm, effect: Value) -> String {
+    let id = effect_id(vm, effect);
+    let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id.as_str()));
+    format!("effect.{ns}.{}", path.replace('/', "."))
 }
 pub(super) fn field(vm: &mut Vm, m: &Method) -> Result<Option<Value>> {
     let c = m.owner.as_str();
@@ -973,6 +1026,54 @@ pub(super) fn binding(
             I(has as i32)
         }
         (BLOCK_STATE, "getBlock", []) => at(vm, o, "#block")?,
+        (BLOCK_STATE, "is", [tag]) if vm.kind(*tag)? == TAG_KEY => {
+            let block = at(vm, o, "#block")?;
+            let block_id = vm
+                .obj(block)?
+                .get("#id")
+                .and_then(|v| vm.text(v).ok())
+                .map(str::to_owned)
+                .unwrap_or_else(|| vm.text(block).unwrap_or("").to_owned());
+            let tag_id = vm
+                .obj(*tag)?
+                .get("#id")
+                .and_then(|v| vm.text(v).ok())
+                .map(str::to_owned)
+                .unwrap_or_else(|| vm.text(*tag).unwrap_or("").to_owned());
+            let mut found = h.block_tags.get(&tag_id).is_some_and(|set| set.contains(&block_id));
+            if !found {
+                if let Some(tags) = vm.obj(block)?.get("#tags") {
+                    found = tag_set_contains(vm, tags, &tag_id);
+                }
+            }
+            I(found as i32)
+        }
+        (BLOCK_STATE, "is", [block, tag]) if vm.kind(*tag)? == TAG_KEY => {
+            let actual = at(vm, o, "#block")?;
+            if actual != *block {
+                I(0)
+            } else {
+                let block_id = vm
+                    .obj(actual)?
+                    .get("#id")
+                    .and_then(|v| vm.text(v).ok())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| vm.text(actual).unwrap_or("").to_owned());
+                let tag_id = vm
+                    .obj(*tag)?
+                    .get("#id")
+                    .and_then(|v| vm.text(v).ok())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| vm.text(*tag).unwrap_or("").to_owned());
+                let mut found = h.block_tags.get(&tag_id).is_some_and(|set| set.contains(&block_id));
+                if !found {
+                    if let Some(tags) = vm.obj(actual)?.get("#tags") {
+                        found = tag_set_contains(vm, tags, &tag_id);
+                    }
+                }
+                I(found as i32)
+            }
+        }
         (BLOCK_STATE, "is", [block]) => I((at(vm, o, "#block")? == *block) as i32),
         (BLOCK_STATE, "isAir", []) => {
             let block = at(vm, o, "#block")?;
@@ -984,14 +1085,35 @@ pub(super) fn binding(
             if let Some(amplifier) = a.get(2) {
                 vm.set(o, "#amplifier", *amplifier)?;
             }
+            if let Some(ambient) = a.get(3) {
+                vm.set(o, "#ambient", *ambient)?;
+            }
+            if let Some(visible) = a.get(4) {
+                vm.set(o, "#visible", *visible)?;
+            }
+            if let Some(show_icon) = a.get(5) {
+                vm.set(o, "#showIcon", *show_icon)?;
+            }
             Void
         }
         ("net/minecraft/world/effect/MobEffectInstance", "getEffect", []) => at(vm, o, "#effect")?,
         ("net/minecraft/world/effect/MobEffectInstance", "getDuration", []) => at(vm, o, "#duration")?,
         ("net/minecraft/world/effect/MobEffectInstance", "getAmplifier", []) => vm.obj(o)?.get("#amplifier").unwrap_or(I(0)),
-        ("net/minecraft/world/effect/MobEffectInstance", "isAmbient" | "isVisible" | "showIcon", []) => I(0),
-        ("net/minecraft/world/effect/MobEffectInstance", "mapDuration", _) => at(vm, o, "#duration")?,
-        ("net/minecraft/world/effect/MobEffectInstance", "endsWithin", _) => I(0),
+        ("net/minecraft/world/effect/MobEffectInstance", "isAmbient", []) => vm.obj(o)?.get("#ambient").unwrap_or(I(0)),
+        ("net/minecraft/world/effect/MobEffectInstance", "isVisible", []) => vm.obj(o)?.get("#visible").unwrap_or(I(1)),
+        ("net/minecraft/world/effect/MobEffectInstance", "showIcon", []) => vm.obj(o)?.get("#showIcon").unwrap_or(I(1)),
+        ("net/minecraft/world/effect/MobEffectInstance", "mapDuration", [op]) => {
+            let duration = vm.obj(o)?.get("#duration").unwrap_or(I(0)).int()?;
+            let class = vm.kind(*op)?.to_owned();
+            match vm.call(h, *op, &Method::new(&class, "applyAsInt", "(I)I"), &[I(duration)]) {
+                Ok(v) => v,
+                Err(_) => I(duration),
+            }
+        }
+        ("net/minecraft/world/effect/MobEffectInstance", "endsWithin", [I(ticks)]) => {
+            let duration = vm.obj(o)?.get("#duration").unwrap_or(I(0)).int()?;
+            I((duration <= *ticks) as i32)
+        }
         ("net/minecraft/world/effect/MobEffectInstance", "toString", []) => vm.string("MobEffectInstance")?,
         (POTION, "<init>", [name, effects]) => {
             vm.set(o, "#name", *name)?;
@@ -1000,8 +1122,32 @@ pub(super) fn binding(
         }
         (POTION, "getName", []) => at(vm, o, "#name")?,
         (POTION, "getEffects", []) => at(vm, o, "#effects")?,
-        (POTION, "getEffect", _) => Null,
-        (POTION, "hasInstantEffect", []) => I(0),
+        (POTION, "getEffect", [effect]) => {
+            let mut found = Null;
+            if let Some(effects) = vm.obj(o)?.get("#effects") {
+                for instance in vm.obj(effects)?.elements.clone() {
+                    if vm.obj(instance)?.get("#effect") == Some(*effect) {
+                        found = instance;
+                        break;
+                    }
+                }
+            }
+            found
+        }
+        (POTION, "hasInstantEffect", []) => {
+            let mut instant = false;
+            if let Some(effects) = vm.obj(o)?.get("#effects") {
+                for instance in vm.obj(effects)?.elements.clone() {
+                    if let Some(effect) = vm.obj(instance)?.get("#effect") {
+                        if vm.obj(effect)?.get("#instant") == Some(I(1)) || effect_id(vm, effect).contains("instant") {
+                            instant = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            I(instant as i32)
+        }
         (POTION, "getBaseName", []) => at(vm, o, "#name")?,
         (POTION, "toString", []) => at(vm, o, "#name")?,
         (MOB_EFFECT, "<init>", [category, I(color), ..]) => {
@@ -1015,9 +1161,18 @@ pub(super) fn binding(
             let category = at(vm, o, "#category")?;
             I((vm.text(category).ok() == Some("BENEFICIAL")) as i32)
         }
-        (MOB_EFFECT, "isInstantaneous", []) => I(0),
-        (MOB_EFFECT, "getDescriptionId", []) => vm.string("effect.minecraft.unknown")?,
-        (MOB_EFFECT, "getDisplayName", []) => vm.alloc("net/minecraft/network/chat/MutableComponent")?,
+        (MOB_EFFECT, "isInstantaneous", []) => {
+            let instant = vm.obj(o)?.get("#instant").map(|v| v == I(1)).unwrap_or_else(|| effect_id(vm, o).contains("instant"));
+            I(instant as i32)
+        }
+        (MOB_EFFECT, "getDescriptionId", []) => {
+            let desc = effect_description(vm, o);
+            vm.string(&desc)?
+        }
+        (MOB_EFFECT, "getDisplayName", []) => {
+            let desc = effect_description(vm, o);
+            vm.named("net/minecraft/network/chat/MutableComponent", &desc)?
+        }
         (MOB_EFFECT, "addAttributeModifier", _) => o,
         (MOB_EFFECT, "setBlendDuration", _) => o,
         (MOB_EFFECT, "withSoundOnAdded", _) => o,

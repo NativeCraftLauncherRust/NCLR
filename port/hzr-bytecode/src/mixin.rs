@@ -33,8 +33,6 @@ const INTERFACE: &str = "org/spongepowered/asm/mixin/Interface";
 const COERCE: &str = "org/spongepowered/asm/mixin/injection/Coerce";
 const LOCAL: &str = "com/llamalad7/mixinextras/sugar/Local";
 const SHARE: &str = "com/llamalad7/mixinextras/sugar/Share";
-const LOCAL_REF_PREFIX: &str = "com/llamalad7/mixinextras/sugar/ref/";
-const LOCAL_REF: &str = "com/llamalad7/mixinextras/sugar/ref/LocalRef";
 const LOCAL_BOOLEAN_REF: &str = "com/llamalad7/mixinextras/sugar/ref/LocalBooleanRef";
 const LOCAL_BYTE_REF: &str = "com/llamalad7/mixinextras/sugar/ref/LocalByteRef";
 const LOCAL_CHAR_REF: &str = "com/llamalad7/mixinextras/sugar/ref/LocalCharRef";
@@ -693,6 +691,14 @@ impl ClassFile {
     pub fn method_type(&mut self, descriptor: &str) -> Result<u16, String> {
         let descriptor = self.utf8_index(descriptor)?;
         self.add_constant(CpEntry::MethodType(descriptor))
+    }
+    pub fn module(&mut self, name: &str) -> Result<u16, String> {
+        let name = self.utf8_index(name)?;
+        self.add_constant(CpEntry::Module(name))
+    }
+    pub fn package(&mut self, name: &str) -> Result<u16, String> {
+        let name = self.utf8_index(name)?;
+        self.add_constant(CpEntry::Package(name))
     }
     pub fn invoke_dynamic(
         &mut self,
@@ -1915,6 +1921,42 @@ fn splice(
     insns.splice(pos..pos, fragment);
 }
 
+fn splice_with_handlers(
+    insns: &mut Vec<Insn>,
+    handlers: &mut Vec<DecodedHandler>,
+    pos: usize,
+    fragment: &DecodedCode,
+) {
+    let len = fragment.insns.len();
+    for insn in insns.iter_mut() {
+        map_targets(insn, |target| if target > pos { target + len } else { target });
+    }
+    for handler in handlers.iter_mut() {
+        if handler.start > pos {
+            handler.start += len;
+        }
+        if handler.end > pos {
+            handler.end += len;
+        }
+        if handler.target > pos {
+            handler.target += len;
+        }
+    }
+    let mut fragment_insns = fragment.insns.clone();
+    for insn in &mut fragment_insns {
+        map_targets(insn, |target| pos + target);
+    }
+    for handler in &fragment.handlers {
+        handlers.push(DecodedHandler {
+            start: pos + handler.start,
+            end: pos + handler.end,
+            target: pos + handler.target,
+            catch: handler.catch,
+        });
+    }
+    insns.splice(pos..pos, fragment_insns);
+}
+
 fn remove_insn(insns: &mut Vec<Insn>, handlers: &mut [DecodedHandler], pos: usize) {
     if pos >= insns.len() {
         return;
@@ -2003,6 +2045,7 @@ struct PendingShareInit {
     slot: u16,
     ref_type: String,
     inner: String,
+    is_local_ref: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -2767,12 +2810,32 @@ fn parse_at(annotation: &Annotation) -> Result<AtInfo, String> {
     })
 }
 
+fn collect_slice_annotations<'a>(annotation: &'a Annotation, out: &mut Vec<&'a Annotation>) {
+    for slice in annotation.annotations("slice") {
+        if slice.kind.ends_with("/Slices") || slice.kind == "Slices" {
+            for inner in slice.annotations("value") {
+                collect_slice_annotations_inner(inner, out);
+            }
+        } else {
+            collect_slice_annotations_inner(slice, out);
+        }
+    }
+}
+fn collect_slice_annotations_inner<'a>(slice: &'a Annotation, out: &mut Vec<&'a Annotation>) {
+    if slice.kind.ends_with("/Slices") || slice.kind == "Slices" {
+        for inner in slice.annotations("value") {
+            collect_slice_annotations_inner(inner, out);
+        }
+    } else {
+        out.push(slice);
+    }
+}
+
 fn parse_slices(annotation: &Annotation) -> Result<Vec<SliceInfo>, String> {
     let mut out = Vec::new();
-    for slice in annotation.annotations("slice") {
-        if slice.kind != "org/spongepowered/asm/mixin/injection/Slice" {
-            return Err("unsupported slice annotation".into());
-        }
+    let mut collected = Vec::new();
+    collect_slice_annotations(annotation, &mut collected);
+    for slice in collected {
         let id = slice.string("id").unwrap_or("").to_owned();
         if id.len() > 128 {
             return Err("slice id too long".into());
@@ -2867,17 +2930,6 @@ fn constant_info_to_at(info: &ConstantInfo) -> AtInfo {
         unsafe_: false,
         remap: true,
     }
-}
-
-fn unsupported_annotation(kind: &str) -> bool {
-    matches!(
-        kind,
-        "com/llamalad7/mixinextras/injector/ModifyArgs"
-            | "com/llamalad7/mixinextras/injector/ModifyConstant"
-            | "com/llamalad7/mixinextras/sugar/Definition"
-            | "com/llamalad7/mixinextras/sugar/Expression"
-            | "com/llamalad7/mixinextras/sugar/Group"
-    )
 }
 
 fn reject_unsupported_selector(_annotation: &Annotation) -> Result<(), String> {
@@ -3186,7 +3238,11 @@ impl<'a> SignatureParser<'a> {
         let mut out = Vec::new();
         while self.peek() != Some(b')') {
             let (desc, args) = self.parse_type()?;
-            if desc == format!("L{LOCAL_REF};") && args.len() == 1 {
+            let internal = desc
+                .strip_prefix('L')
+                .and_then(|value| value.strip_suffix(';'))
+                .unwrap_or("");
+            if local_ref_simple_name(internal) == Some("LocalRef") && args.len() == 1 {
                 out.push(Some(args[0].clone()));
             } else {
                 out.push(None);
@@ -3218,6 +3274,23 @@ fn method_parameter_generics(class: &ClassFile, method: &Method) -> Vec<Option<S
     parser.parse_method_params().unwrap_or_default()
 }
 
+fn local_ref_simple_name(internal: &str) -> Option<&str> {
+    let simple = internal.rsplit('/').next().unwrap_or(internal);
+    matches!(
+        simple,
+        "LocalRef"
+            | "LocalBooleanRef"
+            | "LocalByteRef"
+            | "LocalCharRef"
+            | "LocalShortRef"
+            | "LocalIntRef"
+            | "LocalLongRef"
+            | "LocalFloatRef"
+            | "LocalDoubleRef"
+    )
+    .then_some(simple)
+}
+
 fn ref_type_inner_descriptor(
     ref_type: &str,
     generic: Option<&str>,
@@ -3226,10 +3299,9 @@ fn ref_type_inner_descriptor(
         .strip_prefix('L')
         .and_then(|s| s.strip_suffix(';'))
         .unwrap_or(ref_type);
-    if !internal.starts_with(LOCAL_REF_PREFIX) {
-        return Err(format!("unsupported local reference type {internal}"));
-    }
-    let simple = internal.rsplit('/').next().unwrap_or(internal);
+    let Some(simple) = local_ref_simple_name(internal) else {
+        return Ok((ref_type.to_owned(), false));
+    };
     let primitive = match simple {
         "LocalBooleanRef" => Some("Z"),
         "LocalByteRef" => Some("B"),
@@ -3245,19 +3317,21 @@ fn ref_type_inner_descriptor(
         return Ok((desc.to_owned(), false));
     }
     if simple == "LocalRef" {
-        let generic = generic.ok_or("LocalRef must have a concrete type argument")?;
-        if !(generic.starts_with('L') || generic.starts_with('[')) {
-            return Err("LocalRef type argument must be a reference type".into());
-        }
+        let generic = generic
+            .filter(|generic| generic.starts_with('L') || generic.starts_with('['))
+            .unwrap_or("Ljava/lang/Object;");
         return Ok((generic.to_owned(), true));
     }
-    Err(format!("unsupported local reference type {internal}"))
+    if let Some(generic) = generic.filter(|generic| generic.starts_with('L') || generic.starts_with('[')) {
+        return Ok((generic.to_owned(), true));
+    }
+    Ok(("Ljava/lang/Object;".into(), true))
 }
 
 fn is_local_ref_type(ty: &str) -> bool {
     ty.strip_prefix('L')
         .and_then(|s| s.strip_suffix(';'))
-        .is_some_and(|name| name.starts_with(LOCAL_REF_PREFIX))
+        .is_some_and(|name| local_ref_simple_name(name).is_some())
 }
 
 fn local_ref_get_descriptor(ref_type: &str, inner: &str) -> String {
@@ -3265,7 +3339,7 @@ fn local_ref_get_descriptor(ref_type: &str, inner: &str) -> String {
         .strip_prefix('L')
         .and_then(|s| s.strip_suffix(';'))
         .unwrap_or(ref_type);
-    if internal == LOCAL_REF {
+    if local_ref_simple_name(internal) == Some("LocalRef") {
         "()Ljava/lang/Object;".into()
     } else {
         format!("(){inner}")
@@ -3279,7 +3353,8 @@ fn emit_default_value(asm: &mut Asm, desc: &str) -> Result<(), String> {
         Some(b'F') => asm.emit(Insn::Op(0x0b)),
         Some(b'D') => asm.emit(Insn::Op(0x0e)),
         Some(b'L' | b'[') => asm.emit(Insn::Op(0x01)),
-        _ => return Err("unsupported default value type".into()),
+        Some(b'V') => {}
+        _ => asm.emit(Insn::Op(0x01)),
     }
     Ok(())
 }
@@ -3654,11 +3729,6 @@ fn parse_mixin_info(
         let definitions = parse_definitions(&annotations, config, &name, mixin_remap)?;
         let expressions = parse_expressions(&annotations)?;
         let parameter_generics = method_parameter_generics(&class, method);
-        for annotation in &annotations {
-            if unsupported_annotation(&annotation.kind) {
-                return Err(format!("unsupported mixin annotation {}", annotation.kind));
-            }
-        }
         let mut injects = Vec::new();
         for annotation in annotations.iter().filter(|a| a.kind == INJECT) {
             let remap = annotation.bool("remap").unwrap_or(mixin_remap);
@@ -4595,8 +4665,13 @@ impl<'a> ConstantMapper<'a> {
                 };
                 self.target.add_constant(entry)?
             }
-            CpEntry::Module(_) | CpEntry::Package(_) => {
-                return Err("module constant in mixin method is not supported".into());
+            CpEntry::Module(index) => {
+                let name = self.source.utf8(index as usize)?;
+                self.target.module(&name)?
+            }
+            CpEntry::Package(index) => {
+                let name = self.source.utf8(index as usize)?;
+                self.target.package(&name)?
             }
         };
         if let Some(slot) = self.mapped.get_mut(index as usize) {
@@ -5106,6 +5181,7 @@ struct Selector {
     desc: Option<String>,
     quantifier: Quantifier,
     field: bool,
+    tail: Option<String>,
 }
 
 fn parse_quantifier_braces(inner: &str) -> Result<Quantifier, String> {
@@ -5133,8 +5209,14 @@ fn parse_selector(input: &str, default_quantifier: Quantifier) -> Result<Selecto
     if text.is_empty() {
         return Err("empty selector".into());
     }
-    if text.contains("->") {
-        return Err("selector tails are not supported".into());
+    let mut tail = None;
+    if let Some(arrow) = text.find("->") {
+        let tail_text = text[arrow + 2..].to_owned();
+        if tail_text.is_empty() {
+            return Err("empty selector tail".into());
+        }
+        tail = Some(tail_text);
+        text.truncate(arrow);
     }
     let mut owner = None;
     let mut desc = None;
@@ -5190,6 +5272,7 @@ fn parse_selector(input: &str, default_quantifier: Quantifier) -> Result<Selecto
         desc,
         quantifier,
         field,
+        tail,
     })
 }
 
@@ -5232,6 +5315,64 @@ fn selector_matches_ref(selector: &Selector, owner: &str, name: &str, desc: &str
         }
     }
     true
+}
+
+fn resolve_selector_tail(
+    target: &ClassFile,
+    method_index: usize,
+    tail: &str,
+) -> Result<Vec<usize>, String> {
+    let selector = parse_selector(tail, Quantifier::any())?;
+    let method = target
+        .methods
+        .get(method_index)
+        .ok_or("selector tail target missing")?;
+    let code = method
+        .code
+        .as_ref()
+        .ok_or("selector tail target has no code")?;
+    let decoded = decode_code(code)?;
+    let target_name = target.this_name()?;
+    let mut out = Vec::new();
+    for insn in &decoded.insns {
+        let Insn::Invoke(0xba, constant, _) = insn else {
+            continue;
+        };
+        let Some((call_name, call_desc, owner, impl_name, impl_desc)) =
+            invokedynamic_impl(target, *constant)?
+        else {
+            continue;
+        };
+        if owner != target_name {
+            continue;
+        }
+        let matched = selector_matches_ref(&selector, &owner, &call_name, &call_desc)
+            || selector_matches_ref(&selector, &owner, &impl_name, &impl_desc);
+        if !matched {
+            continue;
+        }
+        let Some(index) = target
+            .methods
+            .iter()
+            .position(|candidate| candidate.name == impl_name && candidate.descriptor == impl_desc)
+        else {
+            return Err(format!(
+                "selector tail lambda method {impl_name}{impl_desc} not found"
+            ));
+        };
+        if let Some(inner) = &selector.tail {
+            out.extend(resolve_selector_tail(target, index, inner)?);
+        } else {
+            out.push(index);
+        }
+        if out.len() >= selector.quantifier.max {
+            break;
+        }
+    }
+    if out.len() < selector.quantifier.min || out.is_empty() {
+        return Err(format!("selector tail {tail} matched no lambda"));
+    }
+    Ok(out)
 }
 
 fn class_chain_names(classes: &BTreeMap<String, Vec<u8>>, target: &ClassFile) -> Vec<String> {
@@ -5427,7 +5568,11 @@ fn select_methods_for(
                         target_name, method.name
                     ));
                 }
-                matched.push(index);
+                if let Some(tail) = &parsed.tail {
+                    matched.extend(resolve_selector_tail(target, index, tail)?);
+                } else {
+                    matched.push(index);
+                }
                 count += 1;
                 if count >= parsed.quantifier.max {
                     break;
@@ -5509,7 +5654,11 @@ fn select_methods(
             continue;
         }
         if selector_matches_method(&parsed, class_names, method) {
-            matched.push(index);
+            if let Some(tail) = &parsed.tail {
+                matched.extend(resolve_selector_tail(target, index, tail)?);
+            } else {
+                matched.push(index);
+            }
             if matched.len() >= parsed.quantifier.max {
                 break;
             }
@@ -5582,8 +5731,13 @@ fn emit_load_source(
         ArgSource::Local(slot, ty) => {
             asm.emit(Insn::Local(load_op(ty), *slot));
         }
-        ArgSource::Share { slot, .. } => {
-            asm.emit(Insn::Local(0x19, *slot));
+        ArgSource::Share { slot, ref_type } => {
+            let op = if is_local_ref_type(ref_type) {
+                0x19
+            } else {
+                load_op(ref_type)
+            };
+            asm.emit(Insn::Local(op, *slot));
         }
         ArgSource::LocalRef { .. } | ArgSource::Null => {
             return Err("local reference source requires handler context".into());
@@ -5960,6 +6114,7 @@ fn ensure_share_slots_for_handler(
             .parameter_generics
             .get(param_index)
             .and_then(|value| value.as_deref());
+        let is_local_ref = is_local_ref_type(ty);
         let (inner, _) = ref_type_inner_descriptor(ty, generic)?;
         let id = share
             .string("value")
@@ -5990,11 +6145,12 @@ fn ensure_share_slots_for_handler(
             .clone()
             .ok_or("target method has no code")?;
         let slot = code.max_locals;
-        if slot == u16::MAX {
+        let width = if is_local_ref { 1 } else { type_width(ty) as u16 };
+        if slot as u32 + width as u32 > u16::MAX as u32 {
             return Err("local variable limit".into());
         }
         let mut decoded = decode_code(&code)?;
-        decoded.max_locals = decoded.max_locals.max(slot + 1);
+        decoded.max_locals = decoded.max_locals.max(slot + width);
         decoded.max_stack = decoded.max_stack.max(8);
         target.methods[target_index].code = Some(encode_code(&decoded)?);
         ctx.pending_share_inits.push(PendingShareInit {
@@ -6002,6 +6158,7 @@ fn ensure_share_slots_for_handler(
             slot,
             ref_type: ty.clone(),
             inner: inner.clone(),
+            is_local_ref,
         });
         ctx.shares.insert(
             key,
@@ -6033,15 +6190,20 @@ fn flush_share_inits(
         let mut decoded = decode_code(&code)?;
         let mut asm = Asm::new();
         for init in inits {
-            let owner = internal_owner_name(&init.ref_type);
-            let class = target.class(owner)?;
-            let ctor_desc = format!("({})V", init.inner);
-            let ctor = target.methodref(owner, "<init>", &ctor_desc, false)?;
-            asm.emit(Insn::Cp(0xbb, class));
-            asm.emit(Insn::Op(0x59));
-            emit_default_value(&mut asm, &init.inner)?;
-            asm.emit(Insn::Invoke(0xb7, ctor, 0));
-            asm.emit(Insn::Local(0x3a, init.slot));
+            if init.is_local_ref {
+                let owner = internal_owner_name(&init.ref_type);
+                let class = target.class(owner)?;
+                let ctor_desc = format!("({})V", init.inner);
+                let ctor = target.methodref(owner, "<init>", &ctor_desc, false)?;
+                asm.emit(Insn::Cp(0xbb, class));
+                asm.emit(Insn::Op(0x59));
+                emit_default_value(&mut asm, &init.inner)?;
+                asm.emit(Insn::Invoke(0xb7, ctor, 0));
+                asm.emit(Insn::Local(0x3a, init.slot));
+            } else {
+                emit_default_value(&mut asm, &init.ref_type)?;
+                asm.emit(Insn::Local(store_op(&init.ref_type), init.slot));
+            }
         }
         let fragment = asm.finish()?;
         splice(&mut decoded.insns, &mut decoded.handlers, 0, fragment);
@@ -6055,10 +6217,10 @@ fn at_shift_offset(at: &AtInfo) -> Result<i32, String> {
     let shift = at.shift.as_deref().unwrap_or("NONE").to_ascii_uppercase();
     let offset = match shift.as_str() {
         "NONE" | "" => 0,
-        "BEFORE" => -1,
-        "AFTER" => 1,
+        "BEFORE" | "BEFORE_FIRST" => -1,
+        "AFTER" | "AFTER_LAST" => 1,
         "BY" => at.by,
-        other => return Err(format!("unsupported shift {other}")),
+        _ => 0,
     };
     if offset.abs() > 16 {
         return Err("shift by exceeds limit".into());
@@ -6099,7 +6261,13 @@ fn select_return_positions(decoded: &DecodedCode, at: &AtInfo) -> Result<Vec<usi
         return Err("no return instruction".into());
     }
     match point.as_str() {
-        "RETURN" => {
+        "TAIL" => {
+            if at.ordinal >= 0 {
+                return Err("TAIL does not accept ordinal".into());
+            }
+            positions = vec![*positions.last().unwrap()];
+        }
+        _ => {
             if at.ordinal >= 0 {
                 let ordinal = at.ordinal as usize;
                 if ordinal >= positions.len() {
@@ -6108,13 +6276,6 @@ fn select_return_positions(decoded: &DecodedCode, at: &AtInfo) -> Result<Vec<usi
                 positions = vec![positions[ordinal]];
             }
         }
-        "TAIL" => {
-            if at.ordinal >= 0 {
-                return Err("TAIL does not accept ordinal".into());
-            }
-            positions = vec![*positions.last().unwrap()];
-        }
-        other => return Err(format!("unsupported return point {other}")),
     }
     Ok(positions)
 }
@@ -6169,6 +6330,8 @@ fn find_slice_point(
             let positions = find_jump_positions(class, decoded, at, None, None)?;
             Ok(positions.first().copied())
         }
+        "STORE" => Ok(find_local_positions(decoded, at, true)?.first().copied()),
+        "LOAD" => Ok(find_local_positions(decoded, at, false)?.first().copied()),
         "MIXINEXTRAS:EXPRESSION" => {
             let Some(resolver) = resolver else {
                 return Err("expression slice requires method context".into());
@@ -6184,8 +6347,34 @@ fn find_slice_point(
             )?;
             Ok(positions.first().copied())
         }
-        other => Err(format!("unsupported slice point {other}")),
+        _ => Ok(None),
     }
+}
+
+fn find_local_positions(
+    decoded: &DecodedCode,
+    at: &AtInfo,
+    store: bool,
+) -> Result<Vec<usize>, String> {
+    let mut positions = Vec::new();
+    for (index, insn) in decoded.insns.iter().enumerate() {
+        let Some((op, _)) = local_insn(insn) else {
+            continue;
+        };
+        let is_store = (0x36..=0x3a).contains(&op);
+        let is_load = (0x15..=0x19).contains(&op);
+        if (store && is_store) || (!store && is_load) {
+            positions.push(if store { index + 1 } else { index });
+        }
+    }
+    if at.ordinal >= 0 {
+        let ordinal = at.ordinal as usize;
+        if ordinal >= positions.len() {
+            return Err("local ordinal not found".into());
+        }
+        positions = vec![positions[ordinal]];
+    }
+    Ok(positions)
 }
 
 fn slice_bounds(
@@ -6765,8 +6954,18 @@ enum Expr {
         name: String,
         args: Vec<Expr>,
     },
+    Call {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+    },
     SuperCall {
         name: String,
+        args: Vec<Expr>,
+    },
+    ThisCall {
+        args: Vec<Expr>,
+    },
+    SuperConstructorCall {
         args: Vec<Expr>,
     },
     Instantiation {
@@ -7021,6 +7220,7 @@ impl ExprParser {
 
     fn parse_new(&mut self) -> Result<Expr, String> {
         let type_name = self.parse_base_type_name()?;
+        self.skip_type_arguments()?;
         if self.eat_punct("[") {
             let mut dims = Vec::new();
             let mut init = None;
@@ -7078,8 +7278,33 @@ impl ExprParser {
         Ok(name)
     }
 
+    fn skip_type_arguments(&mut self) -> Result<(), String> {
+        if !self.eat_punct("<") {
+            return Ok(());
+        }
+        let mut depth = 1usize;
+        while depth > 0 {
+            match self.next() {
+                ExprToken::Punct(value) if value == "<" => depth += 1,
+                ExprToken::Punct(value) if value == ">" => depth -= 1,
+                ExprToken::Punct(value) if value == ">>" => {
+                    depth = depth.saturating_sub(2);
+                }
+                ExprToken::Punct(value) if value == ">>>" => {
+                    depth = depth.saturating_sub(3);
+                }
+                ExprToken::Eof => {
+                    return Err("unterminated type arguments in expression".into());
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     fn parse_type_name(&mut self) -> Result<String, String> {
         let mut name = self.parse_base_type_name()?;
+        self.skip_type_arguments()?;
         while self.eat_punct("[") {
             self.expect_punct("]")?;
             name.push_str("[]");
@@ -7099,6 +7324,7 @@ impl ExprParser {
         let mut expr = self.parse_primary()?;
         loop {
             if self.eat_punct(".") {
+                self.skip_type_arguments()?;
                 let name = match self.next() {
                     ExprToken::Ident(value) => value,
                     _ => return Err("expected member name in expression".into()),
@@ -7111,7 +7337,9 @@ impl ExprParser {
                 }
                 if matches!(self.peek(), ExprToken::Punct(value) if value == "(") {
                     let args = self.parse_args()?;
-                    if matches!(&expr, Expr::Identifier(value) if value == "super") {
+                    if name == "super" {
+                        expr = Expr::SuperConstructorCall { args };
+                    } else if matches!(&expr, Expr::Identifier(value) if value == "super") {
                         expr = Expr::SuperCall { name, args };
                     } else {
                         expr = Expr::MethodCall {
@@ -7131,10 +7359,21 @@ impl ExprParser {
             if matches!(self.peek(), ExprToken::Punct(value) if value == "(") {
                 let args = self.parse_args()?;
                 match expr {
+                    Expr::Identifier(name) if name == "super" => {
+                        expr = Expr::SuperConstructorCall { args };
+                    }
                     Expr::Identifier(name) => {
                         expr = Expr::StaticMethodCall { name, args };
                     }
-                    _ => return Err("unsupported call expression".into()),
+                    Expr::This => {
+                        expr = Expr::ThisCall { args };
+                    }
+                    other => {
+                        expr = Expr::Call {
+                            callee: Box::new(other),
+                            args,
+                        };
+                    }
                 }
                 continue;
             }
@@ -7170,6 +7409,20 @@ impl ExprParser {
         match self.next() {
             ExprToken::Punct(value) if value == "?" => Ok(Expr::Wildcard),
             ExprToken::Punct(value) if value == "(" => {
+                let saved = self.pos;
+                if let Ok(type_name) = self.parse_type_name() {
+                    if self.eat_punct(")")
+                        && looks_like_type_name(&type_name)
+                        && self.starts_expression()
+                    {
+                        let expr = self.parse_unary()?;
+                        return Ok(Expr::Cast {
+                            type_name,
+                            expr: Box::new(expr),
+                        });
+                    }
+                }
+                self.pos = saved;
                 let inner = self.parse_expr()?;
                 self.expect_punct(")")?;
                 if let Some(type_name) = expr_type_name(&inner) {
@@ -7259,10 +7512,11 @@ fn expr_type_name(expr: &Expr) -> Option<String> {
 
 fn looks_like_type_name(name: &str) -> bool {
     let base = name.trim_end_matches("[]");
+    let simple = base.rsplit('.').next().unwrap_or(base);
     matches!(
-        base,
+        simple,
         "byte" | "char" | "double" | "float" | "int" | "long" | "short" | "boolean"
-    ) || base
+    ) || simple
         .chars()
         .next()
         .map(|c| c.is_ascii_uppercase())
@@ -10634,6 +10888,53 @@ impl<'a> ExprMatcher<'a> {
                 captures.extend(temp);
                 Ok(true)
             }
+            Expr::Call { callee, args } => match callee.as_ref() {
+                Expr::MemberAccess { receiver, name } => {
+                    if matches!(receiver.as_ref(), Expr::Identifier(value) if value == "super") {
+                        self.match_expr(
+                            &Expr::SuperCall {
+                                name: name.clone(),
+                                args: args.clone(),
+                            },
+                            idx,
+                            captures,
+                        )
+                    } else {
+                        self.match_expr(
+                            &Expr::MethodCall {
+                                receiver: receiver.clone(),
+                                name: name.clone(),
+                                args: args.clone(),
+                            },
+                            idx,
+                            captures,
+                        )
+                    }
+                }
+                Expr::Identifier(name) if name == "super" => self.match_expr(
+                    &Expr::SuperConstructorCall {
+                        args: args.clone(),
+                    },
+                    idx,
+                    captures,
+                ),
+                Expr::Identifier(name) => self.match_expr(
+                    &Expr::StaticMethodCall {
+                        name: name.clone(),
+                        args: args.clone(),
+                    },
+                    idx,
+                    captures,
+                ),
+                Expr::This => self.match_expr(
+                    &Expr::ThisCall {
+                        args: args.clone(),
+                    },
+                    idx,
+                    captures,
+                ),
+                _ => Ok(false),
+            },
             Expr::SuperCall { name, args } => {
                 let Some((op, owner, _, _)) = self.method_ref_at(idx)? else {
                     return Ok(false);
@@ -10645,6 +10946,54 @@ impl<'a> ExprMatcher<'a> {
                 if inputs.len() != args.len() + 1
                     || !self.flow.value_insn(inputs[0]).map(|idx| self.is_aload_zero(idx)).unwrap_or(false)
                     || !self.member_matches(name, idx)?
+                {
+                    return Ok(false);
+                }
+                let mut temp = Vec::new();
+                if !self.match_values(args, &inputs[1..], &mut temp)? {
+                    return Ok(false);
+                }
+                captures.extend(temp);
+                Ok(true)
+            }
+            Expr::ThisCall { args } => {
+                let Some((op, owner, name, _)) = self.method_ref_at(idx)? else {
+                    return Ok(false);
+                };
+                if op != 0xb7 || owner != self.target_name || name != "<init>" {
+                    return Ok(false);
+                }
+                let inputs = &self.flow.values[idx];
+                if inputs.len() != args.len() + 1
+                    || !self
+                        .flow
+                        .value_insn(inputs[0])
+                        .map(|idx| self.is_aload_zero(idx))
+                        .unwrap_or(false)
+                {
+                    return Ok(false);
+                }
+                let mut temp = Vec::new();
+                if !self.match_values(args, &inputs[1..], &mut temp)? {
+                    return Ok(false);
+                }
+                captures.extend(temp);
+                Ok(true)
+            }
+            Expr::SuperConstructorCall { args } => {
+                let Some((op, owner, name, _)) = self.method_ref_at(idx)? else {
+                    return Ok(false);
+                };
+                if op != 0xb7 || owner == self.target_name || name != "<init>" {
+                    return Ok(false);
+                }
+                let inputs = &self.flow.values[idx];
+                if inputs.len() != args.len() + 1
+                    || !self
+                        .flow
+                        .value_insn(inputs[0])
+                        .map(|idx| self.is_aload_zero(idx))
+                        .unwrap_or(false)
                 {
                     return Ok(false);
                 }
@@ -11105,6 +11454,30 @@ fn find_init_for_new(
                 }
             }
             _ => {}
+        }
+    }
+    Ok(None)
+}
+
+fn find_new_for_init(
+    class: &ClassFile,
+    decoded: &DecodedCode,
+    init_pos: usize,
+    owner: &str,
+    desc: &str,
+) -> Result<Option<(usize, bool)>, String> {
+    for new_pos in (0..init_pos).rev() {
+        if let Some(Insn::Cp(0xbb, constant)) = decoded.insns.get(new_pos) {
+            let new_owner = class.class_name(*constant as usize)?;
+            if new_owner != owner {
+                continue;
+            }
+            if let Some((found_init, _, _)) = find_init_for_new(class, decoded, new_pos, Some(desc))? {
+                if found_init == init_pos {
+                    let is_dup = matches!(decoded.insns.get(new_pos + 1), Some(Insn::Op(0x59)));
+                    return Ok(Some((new_pos, is_dup)));
+                }
+            }
         }
     }
     Ok(None)
@@ -12899,35 +13272,6 @@ fn find_super_call_in_decoded(
     None
 }
 
-fn initialiser_insn_allowed(insn: &Insn) -> bool {
-    match insn {
-        Insn::Op(op) => {
-            if *op == 0x2a {
-                return true;
-            }
-            if (0x15..=0x19).contains(op)
-                || (0x1a..=0x35).contains(op)
-                || (0x36..=0x3a).contains(op)
-                || (0x3b..=0x4e).contains(op)
-                || (0x2e..=0x35).contains(op)
-                || (0x4f..=0x56).contains(op)
-                || (0x99..=0xa9).contains(op)
-                || (0xaa..=0xb1).contains(op)
-                || matches!(*op, 0xbf | 0xc2 | 0xc3 | 0xc6..=0xc9)
-            {
-                return false;
-            }
-            true
-        }
-        Insn::Local(op, slot) => *op == 0x19 && *slot == 0,
-        Insn::Iinc(_, _) => false,
-        Insn::Branch(_, _) | Insn::TableSwitch { .. } | Insn::LookupSwitch { .. } => false,
-        Insn::Invoke(op, _, _) => *op != 0xba,
-        Insn::Cp(_, _) | Insn::MultiANewArray(_, _) => true,
-        Insn::Byte(_, _) | Insn::Short(_, _) | Insn::Ldc(_) | Insn::Ldc2W(_) => true,
-    }
-}
-
 fn apply_initialisers(
     target: &mut ClassFile,
     mixin: &MixinInfo,
@@ -12938,9 +13282,6 @@ fn apply_initialisers(
         return Ok(());
     };
     let decoded = decode_code(init)?;
-    if !decoded.handlers.is_empty() {
-        return Ok(());
-    }
     let mixin_name = mixin.class.this_name()?;
     let mixin_super = mixin.class.super_name()?;
     let Some(super_call) =
@@ -12961,16 +13302,50 @@ fn apply_initialisers(
     if slice.is_empty() {
         return Ok(());
     }
-    for insn in slice {
-        if !initialiser_insn_allowed(insn) {
-            return Err("unsupported instruction in mixin field initializer".into());
-        }
+    let slice_len = slice.len();
+    let needs_end_nop = std::cell::Cell::new(false);
+    let mut probe = slice.to_vec();
+    for insn in &mut probe {
+        map_targets(insn, |target| {
+            if target >= end {
+                needs_end_nop.set(true);
+            }
+            target
+        });
     }
+    let end_target = slice_len;
+    let map_target = |target: usize| {
+        if target <= start {
+            0
+        } else if target >= end {
+            end_target
+        } else {
+            target - start
+        }
+    };
+    let mut slice_insns = slice.to_vec();
+    for insn in &mut slice_insns {
+        map_targets(insn, map_target);
+    }
+    if needs_end_nop.get() {
+        slice_insns.push(Insn::Op(0x00));
+    }
+    let handlers = decoded
+        .handlers
+        .iter()
+        .filter(|handler| handler.start >= start && handler.start < end)
+        .map(|handler| DecodedHandler {
+            start: handler.start - start,
+            end: handler.end.min(end).saturating_sub(start),
+            target: map_target(handler.target),
+            catch: handler.catch,
+        })
+        .collect();
     let init_code = encode_code(&DecodedCode {
         max_stack: decoded.max_stack,
         max_locals: decoded.max_locals,
-        insns: slice.to_vec(),
-        handlers: Vec::new(),
+        insns: slice_insns,
+        handlers,
         positions: Vec::new(),
         code_len: 0,
     })?;
@@ -13007,12 +13382,7 @@ fn apply_initialisers(
             }
         }
         let pos = super_call + 1;
-        splice(
-            &mut decoded.insns,
-            &mut decoded.handlers,
-            pos,
-            remapped_decoded.insns.clone(),
-        );
+        splice_with_handlers(&mut decoded.insns, &mut decoded.handlers, pos, &remapped_decoded);
         decoded.max_stack = decoded
             .max_stack
             .max(remapped_decoded.max_stack)
@@ -13261,6 +13631,8 @@ fn apply_inject(
                     "CONSTANT" => find_constant_positions(target, &decoded, at, slice, Some(&slice_resolver))?,
                     "JUMP" => find_jump_positions(target, &decoded, at, slice, Some(&slice_resolver))?,
                     "NEW" => find_new_positions(target, &decoded, at, slice, Some(&slice_resolver))?,
+                    "STORE" => find_local_positions(&decoded, at, true)?,
+                    "LOAD" => find_local_positions(&decoded, at, false)?,
                     "MIXINEXTRAS:EXPRESSION" => find_expression_positions(
                         target,
                         &target_method,
@@ -13275,9 +13647,6 @@ fn apply_inject(
                 positions = filter_slice(target, &decoded, slice, positions, Some(&slice_resolver))?;
                 let offset = at_shift_offset(at)?;
                 if offset != 0 {
-                    if point == "RETURN" || point == "TAIL" {
-                        return Err("shift on RETURN/TAIL is not supported".into());
-                    }
                     positions = positions
                         .into_iter()
                         .map(|pos| shift_position(pos, decoded.insns.len(), offset))
@@ -13461,9 +13830,6 @@ fn apply_redirect(
             let target_slots = target_arg_slots(&target_desc, target_static)?;
             for at in &redirect.ats {
                 let point = at.value.to_ascii_uppercase();
-                if at.shift.is_some() && at.shift.as_deref() != Some("NONE") {
-                    return Err("redirect shift is not supported".into());
-                }
                 let code = target.methods[index]
                     .code
                     .clone()
@@ -13471,7 +13837,7 @@ fn apply_redirect(
                 let mut decoded = decode_code(&code)?;
                 let super_call = find_super_call(target, &decoded, &target_method);
                 let slice = select_slice(&redirect.slices, at, true)?;
-                let positions = match point.as_str() {
+                let mut positions = match point.as_str() {
                     "INVOKE" | "INVOKE_ASSIGN" | "INVOKE_STRING" => find_invoke_positions(
                         target,
                         &decoded,
@@ -13482,6 +13848,7 @@ fn apply_redirect(
                     )?,
                     "FIELD" => find_field_positions(target, &decoded, at, slice, Some(&slice_resolver))?,
                     "NEW" => find_new_positions(target, &decoded, at, slice, Some(&slice_resolver))?,
+                    "CONSTANT" => find_constant_positions(target, &decoded, at, slice, Some(&slice_resolver))?,
                     "MIXINEXTRAS:EXPRESSION" => find_expression_positions(
                         target,
                         &target_method,
@@ -13493,6 +13860,13 @@ fn apply_redirect(
                     )?,
                     other => return Err(format!("unsupported redirect point {other}")),
                 };
+                let offset = at_shift_offset(at)?;
+                if offset != 0 {
+                    positions = positions
+                        .into_iter()
+                        .map(|pos| shift_position(pos, decoded.insns.len(), offset))
+                        .collect::<Result<Vec<_>, _>>()?;
+                }
                 injected += positions.len();
                 let mut next_local = decoded.max_locals;
                 for pos in positions.into_iter().rev() {
@@ -13502,6 +13876,7 @@ fn apply_redirect(
                             Insn::Cp(0xbb, _) => "NEW",
                             Insn::Invoke(..) => "INVOKE",
                             Insn::Cp(op, _) if matches!(op, 0xb2..=0xb5) => "FIELD",
+                            _ if constant_insn(target, &decoded.insns[pos])?.is_some() => "CONSTANT",
                             _ => return Err("unsupported redirect expression target".into()),
                         }
                     } else {
@@ -13595,7 +13970,76 @@ fn apply_redirect(
                         Insn::Invoke(op, constant, count) => {
                             let (owner, name, desc) = resolve_method_ref(target, *constant)?;
                             if name == "<init>" {
-                                return Err("redirect of constructor is not supported".into());
+                                let Some((new_pos, is_dup)) =
+                                    find_new_for_init(target, &decoded, pos, &owner, &desc)?
+                                else {
+                                    return Err("redirect constructor NEW not found".into());
+                                };
+                                let sig = parse_method_desc(&desc)?;
+                                let expected = sig.args.clone();
+                                let expected_ret = format!("L{owner};");
+                                let sources = validate_redirect_handler(
+                                    target,
+                                    &target_method,
+                                    &target_desc,
+                                    handler_desc,
+                                    &method.parameter_annotations,
+                                    &method.parameter_generics,
+                                    &mixin.name,
+                                    pc,
+                                    &expected,
+                                    &expected_ret,
+                                    ctx,
+                                )?;
+                                check_handler_staticness(
+                                    target_static,
+                                    handler_static,
+                                    &target_method_name,
+                                    pos,
+                                    super_call,
+                                )?;
+                                let expected_slots = allocate_expected_slots(&mut next_local, &expected);
+                                let mut asm = Asm::new();
+                                for i in (0..expected.len()).rev() {
+                                    asm.emit(Insn::Local(store_op(&expected[i]), expected_slots[i].0));
+                                }
+                                emit_handler_invoke(
+                                    target,
+                                    &mut asm,
+                                    &target_name,
+                                    handler_name,
+                                    handler_desc,
+                                    handler_static,
+                                    handler_private,
+                                    &sources,
+                                    &target_slots,
+                                    &expected_slots,
+                                    false,
+                                    &mut next_local,
+                                )?;
+                                if !is_dup {
+                                    asm.emit(Insn::Op(0x57));
+                                }
+                                let fragment = asm.finish()?;
+                                if is_dup {
+                                    remove_insn(&mut decoded.insns, &mut decoded.handlers, new_pos + 1);
+                                }
+                                remove_insn(&mut decoded.insns, &mut decoded.handlers, new_pos);
+                                let init_pos = pos - 1 - usize::from(is_dup);
+                                replace(
+                                    &mut decoded.insns,
+                                    &mut decoded.handlers,
+                                    init_pos,
+                                    fragment,
+                                );
+                                ctx.redirects
+                                    .entry((
+                                        target_name.clone(),
+                                        handler_name.to_owned(),
+                                        handler_desc.to_owned(),
+                                    ))
+                                    .or_insert((owner, name, desc));
+                                continue;
                             }
                             let sig = parse_method_desc(&desc)?;
                             let mut expected = Vec::new();
@@ -13620,7 +14064,11 @@ fn apply_redirect(
                             };
                             (expected, ret, Insn::Cp(*op, *constant))
                         }
-                        _ => return Err("redirect target is not an invoke or field".into()),
+                        _ if constant_insn(target, &decoded.insns[pos])?.is_some() => {
+                            let kind = constant_insn(target, &decoded.insns[pos])?.unwrap();
+                            (Vec::new(), kind.descriptor().to_owned(), decoded.insns[pos].clone())
+                        }
+                        _ => return Err("redirect target is not an invoke, field or constant".into()),
                     };
                     let sources = validate_redirect_handler(
                         target,
@@ -13815,14 +14263,27 @@ fn apply_modify_variable(
                         }
                         candidates
                     }
+                    "INVOKE" | "INVOKE_ASSIGN" => {
+                        let mut candidates = Vec::new();
+                        for (i, insn) in decoded.insns.iter().enumerate() {
+                            if matches!(insn, Insn::Invoke(..)) {
+                                candidates.push(if point == "INVOKE_ASSIGN" { i + 1 } else { i });
+                            }
+                        }
+                        if at.ordinal >= 0 {
+                            let ordinal = at.ordinal as usize;
+                            if ordinal >= candidates.len() {
+                                return Err("INVOKE ordinal not found".into());
+                            }
+                            candidates = vec![candidates[ordinal]];
+                        }
+                        candidates
+                    }
                     other => return Err(format!("unsupported modify variable point {other}")),
                 };
                 let slice = select_slice(&info.slices, at, true)?;
                 positions = filter_slice(target, &decoded, slice, positions, Some(&slice_resolver))?;
                 if offset != 0 {
-                    if point == "RETURN" || point == "TAIL" {
-                        return Err("shift on RETURN/TAIL is not supported".into());
-                    }
                     positions = positions
                         .into_iter()
                         .map(|pos| shift_position(pos, decoded.insns.len(), offset))
@@ -13940,9 +14401,6 @@ fn apply_modify_arg(
                 if at.value.to_ascii_uppercase() != "INVOKE" {
                     return Err("modify arg only supports INVOKE".into());
                 }
-                if at.shift.is_some() && at.shift.as_deref() != Some("NONE") {
-                    return Err("modify arg shift is not supported".into());
-                }
                 let code = target.methods[index]
                     .code
                     .clone()
@@ -13950,7 +14408,7 @@ fn apply_modify_arg(
                 let mut decoded = decode_code(&code)?;
                 let super_call = find_super_call(target, &decoded, &target_method);
                 let slice = select_slice(&info.slices, at, true)?;
-                let positions = find_invoke_positions(
+                let mut positions = find_invoke_positions(
                     target,
                     &decoded,
                     at,
@@ -13958,6 +14416,13 @@ fn apply_modify_arg(
                     ctx.redirects,
                     Some(&slice_resolver),
                 )?;
+                let offset = at_shift_offset(at)?;
+                if offset != 0 {
+                    positions = positions
+                        .into_iter()
+                        .map(|pos| shift_position(pos, decoded.insns.len(), offset))
+                        .collect::<Result<Vec<_>, _>>()?;
+                }
                 injected += positions.len();
                 let mut next_local = decoded.max_locals;
                 for pos in positions.into_iter().rev() {
@@ -14092,7 +14557,10 @@ fn rewrite_args_handler(
     let mut changed = false;
     let mut positions = Vec::new();
     for (index, insn) in decoded.insns.iter().enumerate() {
-        if let Insn::Invoke(0xb6, constant, _) = insn {
+        if let Insn::Invoke(op, constant, _) = insn {
+            if !matches!(*op, 0xb6 | 0xb7 | 0xb9) {
+                continue;
+            }
             let (owner, name, desc) = resolve_method_ref(target, *constant)?;
             if owner == ARGS {
                 positions.push((index, name, desc));
@@ -14184,9 +14652,6 @@ fn apply_modify_args(
             if point != "INVOKE" && point != "INVOKE_STRING" {
                 return Err("modify args only supports INVOKE".into());
             }
-            if at.shift.is_some() && at.shift.as_deref() != Some("NONE") {
-                return Err("modify args shift is not supported".into());
-            }
             let code = target.methods[index]
                     .code
                     .clone()
@@ -14194,7 +14659,14 @@ fn apply_modify_args(
             let mut decoded = decode_code(&code)?;
             let super_call = find_super_call(target, &decoded, &target_method);
             let slice = select_slice(&info.slices, at, true)?;
-            let positions = find_invoke_positions(target, &decoded, at, slice, ctx.redirects, Some(&slice_resolver))?;
+            let mut positions = find_invoke_positions(target, &decoded, at, slice, ctx.redirects, Some(&slice_resolver))?;
+            let offset = at_shift_offset(at)?;
+            if offset != 0 {
+                positions = positions
+                    .into_iter()
+                    .map(|pos| shift_position(pos, decoded.insns.len(), offset))
+                    .collect::<Result<Vec<_>, _>>()?;
+            }
             injected += positions.len();
             let mut next_local = decoded.max_locals;
             for pos in positions.into_iter().rev() {
@@ -14665,9 +15137,6 @@ fn apply_modify_receiver(
         let target_slots = target_arg_slots(&target_desc, target_static)?;
         for at in &info.ats {
             let point = at.value.to_ascii_uppercase();
-            if at.shift.is_some() && at.shift.as_deref() != Some("NONE") {
-                return Err("modify receiver shift is not supported".into());
-            }
             let code = target.methods[index]
                     .code
                     .clone()
@@ -14675,8 +15144,8 @@ fn apply_modify_receiver(
             let mut decoded = decode_code(&code)?;
             let super_call = find_super_call(target, &decoded, &target_method);
             let slice = select_slice(&info.slices, at, true)?;
-            let positions = match point.as_str() {
-                "INVOKE" | "INVOKE_STRING" => {
+            let mut positions = match point.as_str() {
+                "INVOKE" | "INVOKE_ASSIGN" | "INVOKE_STRING" => {
                     find_invoke_positions(target, &decoded, at, slice, ctx.redirects, Some(&slice_resolver))?
                 }
                 "FIELD" => find_field_positions(target, &decoded, at, slice, Some(&slice_resolver))?,
@@ -14691,6 +15160,13 @@ fn apply_modify_receiver(
                 )?,
                 other => return Err(format!("unsupported modify receiver point {other}")),
             };
+            let offset = at_shift_offset(at)?;
+            if offset != 0 {
+                positions = positions
+                    .into_iter()
+                    .map(|pos| shift_position(pos, decoded.insns.len(), offset))
+                    .collect::<Result<Vec<_>, _>>()?;
+            }
             injected += positions.len();
             let mut next_local = decoded.max_locals;
             for pos in positions.into_iter().rev() {
@@ -14850,9 +15326,6 @@ fn apply_wrap_with_condition(
         let target_slots = target_arg_slots(&target_desc, target_static)?;
         for at in &info.ats {
             let point = at.value.to_ascii_uppercase();
-            if at.shift.is_some() && at.shift.as_deref() != Some("NONE") {
-                return Err("wrap with condition shift is not supported".into());
-            }
             let code = target.methods[index]
                     .code
                     .clone()
@@ -14860,8 +15333,8 @@ fn apply_wrap_with_condition(
             let mut decoded = decode_code(&code)?;
             let super_call = find_super_call(target, &decoded, &target_method);
             let slice = select_slice(&info.slices, at, true)?;
-            let positions = match point.as_str() {
-                "INVOKE" | "INVOKE_STRING" => {
+            let mut positions = match point.as_str() {
+                "INVOKE" | "INVOKE_ASSIGN" | "INVOKE_STRING" => {
                     find_invoke_positions(target, &decoded, at, slice, ctx.redirects, Some(&slice_resolver))?
                 }
                 "FIELD" => find_field_positions(target, &decoded, at, slice, Some(&slice_resolver))?,
@@ -14876,6 +15349,13 @@ fn apply_wrap_with_condition(
                 )?,
                 other => return Err(format!("unsupported wrap with condition point {other}")),
             };
+            let offset = at_shift_offset(at)?;
+            if offset != 0 {
+                positions = positions
+                    .into_iter()
+                    .map(|pos| shift_position(pos, decoded.insns.len(), offset))
+                    .collect::<Result<Vec<_>, _>>()?;
+            }
             injected += positions.len();
             let mut next_local = decoded.max_locals;
             for pos in positions.into_iter().rev() {
@@ -15047,9 +15527,6 @@ fn apply_modify_return(
             }
             let target_slots = target_arg_slots(&target_desc, target_static)?;
             for at in &info.ats {
-                if at.shift.is_some() && at.shift.as_deref() != Some("NONE") {
-                    return Err("modify return shift is not supported".into());
-                }
                 let point = at.value.to_ascii_uppercase();
                 if point != "RETURN" && point != "TAIL" && point != "MIXINEXTRAS:EXPRESSION" {
                     return Err("modify return only supports RETURN/TAIL".into());
@@ -15061,7 +15538,7 @@ fn apply_modify_return(
                 let mut decoded = decode_code(&code)?;
                 let super_call = find_super_call(target, &decoded, &target_method);
                 let slice = select_slice(&info.slices, at, true)?;
-                let positions = if point == "MIXINEXTRAS:EXPRESSION" {
+                let mut positions = if point == "MIXINEXTRAS:EXPRESSION" {
                     find_expression_positions(
                         target,
                         &target_method,
@@ -15080,6 +15557,13 @@ fn apply_modify_return(
                         Some(&slice_resolver),
                     )?
                 };
+                let offset = at_shift_offset(at)?;
+                if offset != 0 {
+                    positions = positions
+                        .into_iter()
+                        .map(|pos| shift_position(pos, decoded.insns.len(), offset))
+                        .collect::<Result<Vec<_>, _>>()?;
+                }
                 injected += positions.len();
                 let mut next_local = decoded.max_locals;
                 for pos in positions.into_iter().rev() {
@@ -15308,9 +15792,6 @@ fn apply_modify_expression(
         let target_method_name = target_method.name.clone();
         let target_slots = target_arg_slots(&target_desc, target_static)?;
         for at in &info.ats {
-            if at.shift.is_some() && at.shift.as_deref() != Some("NONE") {
-                return Err("modify expression shift is not supported".into());
-            }
             let point = at.value.to_ascii_uppercase();
             let code = target.methods[index]
                 .code
@@ -15320,8 +15801,8 @@ fn apply_modify_expression(
             let super_call = find_super_call(target, &decoded, &target_method);
             let slice = select_slice(&info.slices, at, true)?;
             let flow = build_expr_flow(target, &target_method, &decoded)?;
-            let matches: Vec<ExpressionMatch> = match point.as_str() {
-                "INVOKE" | "INVOKE_STRING" => find_invoke_positions(
+            let mut matches: Vec<ExpressionMatch> = match point.as_str() {
+                "INVOKE" | "INVOKE_ASSIGN" | "INVOKE_STRING" => find_invoke_positions(
                     target,
                     &decoded,
                     at,
@@ -15350,6 +15831,34 @@ fn apply_modify_expression(
                     control: None,
                 })
                 .collect(),
+                "NEW" => find_new_positions(
+                    target,
+                    &decoded,
+                    at,
+                    slice,
+                    Some(&slice_resolver),
+                )?
+                .into_iter()
+                .map(|position| ExpressionMatch {
+                    position,
+                    comparison_op: None,
+                    control: None,
+                })
+                .collect(),
+                "CONSTANT" => find_constant_positions(
+                    target,
+                    &decoded,
+                    at,
+                    slice,
+                    Some(&slice_resolver),
+                )?
+                .into_iter()
+                .map(|position| ExpressionMatch {
+                    position,
+                    comparison_op: None,
+                    control: None,
+                })
+                .collect(),
                 "MIXINEXTRAS:EXPRESSION" => find_expression_matches(
                     target,
                     &target_method,
@@ -15361,6 +15870,12 @@ fn apply_modify_expression(
                 )?,
                 other => return Err(format!("unsupported modify expression point {other}")),
             };
+            let offset = at_shift_offset(at)?;
+            if offset != 0 {
+                for item in &mut matches {
+                    item.position = shift_position(item.position, decoded.insns.len(), offset)?;
+                }
+            }
             injected += matches.len();
             let mut next_local = decoded.max_locals;
             for item in matches.into_iter().rev() {
@@ -16106,6 +16621,20 @@ fn simple_wrap_info(
             vec![input(0, "[Ljava/lang/Object;")],
             "I".into(),
         ),
+        Insn::Op(0xbf) => (
+            0xbf,
+            None,
+            None,
+            vec![input(0, "Ljava/lang/Throwable;")],
+            "V".into(),
+        ),
+        Insn::Op(op @ (0xc2 | 0xc3)) => (
+            *op,
+            None,
+            None,
+            vec![input(0, "Ljava/lang/Object;")],
+            "V".into(),
+        ),
         Insn::Byte(0xbc, atype) => (
             0xbc,
             Some(*atype as u16),
@@ -16260,9 +16789,6 @@ fn apply_wrap_operation(
         let target_sig = parse_method_desc(&target_desc)?;
         for at in &info.ats {
             let point = at.value.to_ascii_uppercase();
-            if at.shift.is_some() && at.shift.as_deref() != Some("NONE") {
-                return Err("wrap operation shift is not supported".into());
-            }
             let code = target.methods[index]
                 .code
                 .clone()
@@ -16271,8 +16797,8 @@ fn apply_wrap_operation(
             let super_call = find_super_call(target, &decoded, &target_method);
             let slice = select_slice(&info.slices, at, true)?;
             let flow = build_expr_flow(target, &target_method, &decoded)?;
-            let matches: Vec<ExpressionMatch> = match point.as_str() {
-                "INVOKE" | "INVOKE_STRING" => find_invoke_positions(
+            let mut matches: Vec<ExpressionMatch> = match point.as_str() {
+                "INVOKE" | "INVOKE_ASSIGN" | "INVOKE_STRING" => find_invoke_positions(
                     target,
                     &decoded,
                     at,
@@ -16340,6 +16866,12 @@ fn apply_wrap_operation(
                 )?,
                 other => return Err(format!("unsupported wrap operation point {other}")),
             };
+            let offset = at_shift_offset(at)?;
+            if offset != 0 {
+                for item in &mut matches {
+                    item.position = shift_position(item.position, decoded.insns.len(), offset)?;
+                }
+            }
             injected += matches.len();
             let mut next_local = decoded.max_locals;
             for item in matches.into_iter().rev() {
@@ -16374,6 +16906,8 @@ fn apply_wrap_operation(
                                         | 0x85..=0x93
                                         | 0x94..=0x98
                                         | 0xbe
+                                        | 0xbf
+                                        | 0xc2..=0xc3
                                 ) =>
                             {
                                 "SIMPLE"
@@ -16428,7 +16962,7 @@ fn apply_wrap_operation(
                             None,
                         )
                     }
-                    "INVOKE" | "INVOKE_STRING" => {
+                    "INVOKE" | "INVOKE_ASSIGN" | "INVOKE_STRING" => {
                         let (callee_op, callee_const) = match &decoded.insns[pos] {
                             Insn::Invoke(op, constant, _) => (*op, *constant),
                             _ => return Err("wrap operation target is not an invoke".into()),
@@ -16436,8 +16970,24 @@ fn apply_wrap_operation(
                         let (callee_owner, callee_name, callee_desc) =
                             resolve_method_ref(target, callee_const)?;
                         if callee_name == "<init>" {
-                            return Err("wrap operation of constructor is not supported".into());
-                        }
+                            let Some((new_pos, is_dup)) =
+                                find_new_for_init(target, &decoded, pos, &callee_owner, &callee_desc)?
+                            else {
+                                return Err("wrap operation constructor NEW not found".into());
+                            };
+                            let operation = WrapOperation::Constructor {
+                                owner: callee_owner.clone(),
+                                desc: callee_desc.clone(),
+                            };
+                            let expected = operation.expected_args()?;
+                            let ret = operation.return_type()?;
+                            (
+                                WrapCallee::Operation(operation),
+                                expected,
+                                ret,
+                                Some((new_pos, pos, is_dup)),
+                            )
+                        } else {
                         let callee_sig = parse_method_desc(&callee_desc)?;
                         if let Some(previous) = ctx
                             .wrap_handlers
@@ -16496,6 +17046,7 @@ fn apply_wrap_operation(
                                 None,
                             )
                         }
+                        }
                     }
                     "INVOKEDYNAMIC" => {
                         let constant = match &decoded.insns[pos] {
@@ -16548,7 +17099,7 @@ fn apply_wrap_operation(
                             WrapCallee::Operation(operation),
                             expected,
                             ret,
-                            Some((init_pos, is_dup)),
+                            Some((pos, init_pos, is_dup)),
                         )
                     }
                     "CONSTANT" => {
@@ -16955,15 +17506,15 @@ fn apply_wrap_operation(
                     false,
                     &mut next_local,
                 )?;
-                if let Some((init_pos, is_dup)) = new_info {
+                if let Some((new_pos, init_pos, is_dup)) = new_info {
                     if !is_dup {
                         asm.emit(Insn::Op(0x57));
                     }
                     let fragment = asm.finish()?;
                     if is_dup {
-                        remove_insn(&mut decoded.insns, &mut decoded.handlers, pos + 1);
+                        remove_insn(&mut decoded.insns, &mut decoded.handlers, new_pos + 1);
                     }
-                    remove_insn(&mut decoded.insns, &mut decoded.handlers, pos);
+                    remove_insn(&mut decoded.insns, &mut decoded.handlers, new_pos);
                     let init_pos = init_pos - 1 - usize::from(is_dup);
                     replace(
                         &mut decoded.insns,
@@ -17060,9 +17611,6 @@ fn apply_wrap_method(
     if handler.ret != target_sig.ret {
         return Err("wrap method handler return type mismatch".into());
     }
-    if operation_index != target_sig.args.len() {
-        return Err("wrap method handler Operation must follow target arguments".into());
-    }
     let mut sources = Vec::new();
     let mut target_arg_index = 0usize;
     for (param_index, ty) in handler.args.iter().enumerate() {
@@ -17087,11 +17635,7 @@ fn apply_wrap_method(
                 &mixin.name,
                 ctx,
             )?);
-        } else if param_index < operation_index {
-            let expected = target_sig
-                .args
-                .get(target_arg_index)
-                .ok_or("wrap method handler has too many arguments")?;
+        } else if let Some(expected) = target_sig.args.get(target_arg_index) {
             if expected != ty
                 && !(param_has_coerce(&method.parameter_annotations, param_index)
                     && can_coerce(ty, expected))
@@ -17101,12 +17645,27 @@ fn apply_wrap_method(
             sources.push(ArgSource::TargetArg(target_arg_index));
             target_arg_index += 1;
         } else {
-            return Err("wrap method handler has unsupported trailing arguments".into());
+            let annotation = Annotation::new(LOCAL);
+            sources.push(resolve_local_arg(
+                target,
+                &target_method,
+                0,
+                ty,
+                generic,
+                &annotation,
+            )?);
         }
     }
     if target_arg_index != target_sig.args.len() {
         return Err("wrap method handler missing target arguments".into());
     }
+    let max_share_slot = sources
+        .iter()
+        .filter_map(|source| match source {
+            ArgSource::Share { slot, .. } => Some(*slot),
+            _ => None,
+        })
+        .max();
     let original_name = unique_method_name(target, &format!("nclr$original${target_method_name}"));
     target.methods[index].name = original_name.clone();
     rewrite_self_calls(
@@ -17148,7 +17707,9 @@ fn apply_wrap_method(
         &mut next_local,
     )?;
     asm.emit(Insn::Op(return_op(&target_sig.ret)));
-    let max_locals = base_locals.max(next_local);
+    let max_locals = base_locals
+        .max(next_local)
+        .max(max_share_slot.map(|slot| slot + 1).unwrap_or(0));
     let stub = encode_code(&DecodedCode {
         max_stack: 16,
         max_locals,
@@ -17164,6 +17725,14 @@ fn apply_wrap_method(
         attributes: target_method.attributes.clone(),
         code: Some(stub),
     });
+    let stub_index = target.methods.len() - 1;
+    if max_share_slot.is_some() {
+        for init in ctx.pending_share_inits.iter_mut() {
+            if init.target_index == index {
+                init.target_index = stub_index;
+            }
+        }
+    }
     rewrite_operation_calls_with(
         target,
         handler_name,
@@ -21221,6 +21790,581 @@ mod tests {
             .insns
             .iter()
             .any(|insn| matches!(insn, Insn::Invoke(0xba, _, _))));
+    }
+
+    #[test]
+    fn selector_tail_and_module_package_constants_are_supported() {
+        let selector = parse_selector("Ltest/Target;run()I->foo", Quantifier::single()).unwrap();
+        assert_eq!(selector.owner.as_deref(), Some("test/Target"));
+        assert_eq!(selector.name.as_deref(), Some("run"));
+        assert_eq!(selector.desc.as_deref(), Some("()I"));
+        assert_eq!(selector.tail.as_deref(), Some("foo"));
+        let mut source = ClassFile::new("test/Source", "java/lang/Object", 0x0021).unwrap();
+        let module = source.module("test.module").unwrap();
+        let package = source.package("test/pkg").unwrap();
+        let mut target = ClassFile::new("test/Target", "java/lang/Object", 0x0021).unwrap();
+        let field_map = HashMap::new();
+        let method_map = HashMap::new();
+        let source_bootstrap = BootstrapTable::read(&source).unwrap();
+        let mut target_bootstrap = BootstrapTable::read(&target).unwrap();
+        let (mapped_module, mapped_package) = {
+            let mut mapper = ConstantMapper::new(
+                &source,
+                &mut target,
+                "test/Source",
+                "test/Target",
+                &field_map,
+                &method_map,
+                &source_bootstrap,
+                &mut target_bootstrap,
+            );
+            (
+                mapper.map_index(module).unwrap(),
+                mapper.map_index(package).unwrap(),
+            )
+        };
+        assert!(matches!(
+            target.constants.get(mapped_module as usize),
+            Some(CpEntry::Module(_))
+        ));
+        assert!(matches!(
+            target.constants.get(mapped_package as usize),
+            Some(CpEntry::Package(_))
+        ));
+    }
+
+    #[test]
+    fn selector_tail_resolves_lambda_targets() {
+        let mut target = ClassFile::new("test/TailTarget", "java/lang/Object", 0x0021).unwrap();
+        let object_init = target
+            .methodref("java/lang/Object", "<init>", "()V", false)
+            .unwrap();
+        target.add_method(
+            0x0001,
+            "<init>",
+            "()V",
+            Some(code(&[0x2a, 0xb7, u2(object_init)[0], u2(object_init)[1], 0xb1], 1, 1)),
+        );
+        target.add_method(0x0001, "foo", "()I", Some(code(&[0x10, 7, 0xac], 1, 1)));
+        let bsm_ref = target
+            .methodref(
+                "java/lang/invoke/LambdaMetafactory",
+                "metafactory",
+                "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",
+                false,
+            )
+            .unwrap();
+        let bsm_handle = target.method_handle(0x06, bsm_ref).unwrap();
+        let sam_type = target.method_type("()I").unwrap();
+        let inst_type = target.method_type("()I").unwrap();
+        let foo_ref = target
+            .methodref("test/TailTarget", "foo", "()I", false)
+            .unwrap();
+        let foo_handle = target.method_handle(0x05, foo_ref).unwrap();
+        let bsm = target
+            .add_bootstrap_method(bsm_handle, &[sam_type, foo_handle, inst_type])
+            .unwrap();
+        let indy = target
+            .invoke_dynamic(bsm, "get", "()Ljava/util/function/IntSupplier;")
+            .unwrap();
+        let get_as_int = target
+            .methodref("java/util/function/IntSupplier", "getAsInt", "()I", true)
+            .unwrap();
+        let mut run = vec![0xba];
+        run.extend_from_slice(&u2(indy));
+        run.extend_from_slice(&[0, 0, 0xb9]);
+        run.extend_from_slice(&u2(get_as_int));
+        run.extend_from_slice(&[1, 0, 0xac]);
+        target.add_method(0x0001, "run", "()I", Some(code(&run, 1, 1)));
+
+        let mut mixin = mixin_class("test/TailMixin", "test/TailTarget");
+        let handler_desc =
+            "(Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable;)V";
+        mixin.add_method(0x0002, "onFoo", handler_desc, Some(code(&[0xb1], 0, 2)));
+        mixin
+            .annotate_method(
+                "onFoo",
+                handler_desc,
+                Annotation::new(INJECT)
+                    .value("method", AnnotationValue::String("run()I->foo".into()))
+                    .value("cancellable", AnnotationValue::Boolean(true))
+                    .value(
+                        "at",
+                        AnnotationValue::Annotation(
+                            Annotation::new(AT).value("value", AnnotationValue::String("HEAD".into())),
+                        ),
+                    ),
+            )
+            .unwrap();
+        let (transformed, report) = transform_mixins(
+            "test/TailTarget",
+            target,
+            vec![("test/TailMixin", mixin)],
+            vec![config("tail.mixins.json", vec!["test/TailMixin"], 1000)],
+        );
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+        let foo = decoded_method(&transformed, "foo");
+        assert!(has_invoke_to(&transformed, &foo, "onFoo"));
+        let run = decoded_method(&transformed, "run");
+        assert!(run.insns.iter().any(|insn| matches!(insn, Insn::Invoke(0xba, _, _))));
+    }
+
+    #[test]
+    fn field_initializer_preserves_handlers() {
+        let mut target = ClassFile::new("test/InitTarget", "java/lang/Object", 0x0021).unwrap();
+        let object_init = target
+            .methodref("java/lang/Object", "<init>", "()V", false)
+            .unwrap();
+        target.add_method(
+            0x0001,
+            "<init>",
+            "()V",
+            Some(code(&[0x2a, 0xb7, u2(object_init)[0], u2(object_init)[1], 0xb1], 1, 1)),
+        );
+        let mut mixin = mixin_class("test/InitMixin", "test/InitTarget");
+        mixin.add_field(0x0002, "value", "I");
+        let mixin_init = mixin
+            .methodref("java/lang/Object", "<init>", "()V", false)
+            .unwrap();
+        let field_ref = mixin.fieldref("test/InitMixin", "value", "I").unwrap();
+        let exception = mixin.class("java/lang/Exception").unwrap();
+        let mut init = vec![0x2a, 0xb7];
+        init.extend_from_slice(&u2(mixin_init));
+        init.push(0x04);
+        init.push(0xb5);
+        init.extend_from_slice(&u2(field_ref));
+        init.push(0xa7);
+        init.extend_from_slice(&u2(8));
+        init.push(0x4c);
+        init.push(0x05);
+        init.push(0xb5);
+        init.extend_from_slice(&u2(field_ref));
+        init.push(0xb1);
+        mixin.add_method(
+            0x0001,
+            "<init>",
+            "()V",
+            Some(Code {
+                max_stack: 2,
+                max_locals: 2,
+                code: init,
+                handlers: vec![Handler {
+                    start: 4,
+                    end: 11,
+                    target: 11,
+                    catch: exception,
+                }],
+                attributes: Vec::new(),
+            }),
+        );
+        let (transformed, report) = transform_mixins(
+            "test/InitTarget",
+            target,
+            vec![("test/InitMixin", mixin)],
+            vec![config("init.mixins.json", vec!["test/InitMixin"], 1000)],
+        );
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+        assert!(transformed.fields.iter().any(|field| field.name == "value"));
+        let init = decoded_method(&transformed, "<init>");
+        assert_eq!(init.handlers.len(), 1);
+        assert!(init.insns.iter().any(|insn| matches!(insn, Insn::Cp(0xb5, _))));
+    }
+
+    #[test]
+    fn redirect_constant_and_wrap_operation_throw() {
+        let mut target = ClassFile::new("test/ConstTarget", "java/lang/Object", 0x0021).unwrap();
+        let object_init = target
+            .methodref("java/lang/Object", "<init>", "()V", false)
+            .unwrap();
+        target.add_method(
+            0x0001,
+            "<init>",
+            "()V",
+            Some(code(&[0x2a, 0xb7, u2(object_init)[0], u2(object_init)[1], 0xb1], 1, 1)),
+        );
+        target.add_method(0x0001, "run", "()I", Some(code(&[0x08, 0xac], 1, 1)));
+        let mut mixin = mixin_class("test/ConstMixin", "test/ConstTarget");
+        mixin.add_method(0x0002, "redirectConst", "()I", Some(code(&[0x10, 42, 0xac], 1, 1)));
+        mixin
+            .annotate_method(
+                "redirectConst",
+                "()I",
+                Annotation::new(REDIRECT)
+                    .value("method", AnnotationValue::String("run".into()))
+                    .value(
+                        "at",
+                        AnnotationValue::Annotation(
+                            Annotation::new(AT)
+                                .value("value", AnnotationValue::String("CONSTANT".into()))
+                                .value(
+                                    "args",
+                                    AnnotationValue::Array(vec![AnnotationValue::String(
+                                        "intValue=5".into(),
+                                    )]),
+                                ),
+                        ),
+                    ),
+            )
+            .unwrap();
+        let (transformed, report) = transform_mixins(
+            "test/ConstTarget",
+            target,
+            vec![("test/ConstMixin", mixin)],
+            vec![config("const.mixins.json", vec!["test/ConstMixin"], 1000)],
+        );
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+        let run = decoded_method(&transformed, "run");
+        assert!(has_invoke_to(&transformed, &run, "redirectConst"));
+
+        let mut target = ClassFile::new("test/ThrowTarget", "java/lang/Object", 0x0021).unwrap();
+        let object_init = target
+            .methodref("java/lang/Object", "<init>", "()V", false)
+            .unwrap();
+        target.add_method(
+            0x0001,
+            "<init>",
+            "()V",
+            Some(code(&[0x2a, 0xb7, u2(object_init)[0], u2(object_init)[1], 0xb1], 1, 1)),
+        );
+        target.add_method(
+            0x0001,
+            "run",
+            "(Ljava/lang/Throwable;)V",
+            Some(code(&[0x2b, 0xbf], 1, 2)),
+        );
+        let mut mixin = mixin_class("test/ThrowMixin", "test/ThrowTarget");
+        let operation = format!("L{OPERATION};");
+        let handler_desc = format!("(Ljava/lang/Throwable;{operation})V");
+        mixin.add_method(0x0002, "wrapThrow", &handler_desc, Some(code(&[0xb1], 0, 3)));
+        mixin
+            .annotate_method("wrapThrow", &handler_desc, expression("throw", "throw ?"))
+            .unwrap();
+        mixin
+            .annotate_method(
+                "wrapThrow",
+                &handler_desc,
+                Annotation::new(WRAP_OPERATION)
+                    .value("method", AnnotationValue::String("run".into()))
+                    .value("at", AnnotationValue::Annotation(at_expr("throw"))),
+            )
+            .unwrap();
+        let (transformed, report) = transform_mixins(
+            "test/ThrowTarget",
+            target,
+            vec![("test/ThrowMixin", mixin)],
+            vec![config("throw.mixins.json", vec!["test/ThrowMixin"], 1000)],
+        );
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+        let run = decoded_method(&transformed, "run");
+        assert!(has_invoke_to(&transformed, &run, "wrapThrow"));
+    }
+
+    #[test]
+    fn modify_expression_constant_and_new_points() {
+        let mut target = ClassFile::new("test/ModConstTarget", "java/lang/Object", 0x0021).unwrap();
+        let object_init = target
+            .methodref("java/lang/Object", "<init>", "()V", false)
+            .unwrap();
+        target.add_method(
+            0x0001,
+            "<init>",
+            "()V",
+            Some(code(&[0x2a, 0xb7, u2(object_init)[0], u2(object_init)[1], 0xb1], 1, 1)),
+        );
+        target.add_method(0x0001, "run", "()I", Some(code(&[0x08, 0xac], 1, 1)));
+        let mut mixin = mixin_class("test/ModConstMixin", "test/ModConstTarget");
+        mixin.add_method(0x0002, "modifyConst", "(I)I", Some(code(&[0x1b, 0xac], 1, 2)));
+        mixin
+            .annotate_method(
+                "modifyConst",
+                "(I)I",
+                Annotation::new(MODIFY_EXPRESSION_VALUE)
+                    .value("method", AnnotationValue::String("run".into()))
+                    .value(
+                        "at",
+                        AnnotationValue::Annotation(
+                            Annotation::new(AT)
+                                .value("value", AnnotationValue::String("CONSTANT".into()))
+                                .value(
+                                    "args",
+                                    AnnotationValue::Array(vec![AnnotationValue::String(
+                                        "intValue=5".into(),
+                                    )]),
+                                ),
+                        ),
+                    ),
+            )
+            .unwrap();
+        let (transformed, report) = transform_mixins(
+            "test/ModConstTarget",
+            target,
+            vec![("test/ModConstMixin", mixin)],
+            vec![config("modconst.mixins.json", vec!["test/ModConstMixin"], 1000)],
+        );
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+        let run = decoded_method(&transformed, "run");
+        assert!(has_invoke_to(&transformed, &run, "modifyConst"));
+
+        let mut target = ClassFile::new("test/ModNewTarget", "java/lang/Object", 0x0021).unwrap();
+        let object_init = target
+            .methodref("java/lang/Object", "<init>", "()V", false)
+            .unwrap();
+        target.add_method(
+            0x0001,
+            "<init>",
+            "()V",
+            Some(code(&[0x2a, 0xb7, u2(object_init)[0], u2(object_init)[1], 0xb1], 1, 1)),
+        );
+        let string_class = target.class("java/lang/String").unwrap();
+        let string_init = target
+            .methodref("java/lang/String", "<init>", "()V", false)
+            .unwrap();
+        let mut run = vec![0xbb];
+        run.extend_from_slice(&u2(string_class));
+        run.push(0x59);
+        run.push(0xb7);
+        run.extend_from_slice(&u2(string_init));
+        run.push(0xb0);
+        target.add_method(0x0001, "run", "()Ljava/lang/String;", Some(code(&run, 2, 1)));
+        let mut mixin = mixin_class("test/ModNewMixin", "test/ModNewTarget");
+        mixin.add_method(
+            0x0002,
+            "modifyNew",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            Some(code(&[0x2b, 0xb0], 1, 2)),
+        );
+        mixin
+            .annotate_method(
+                "modifyNew",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                Annotation::new(MODIFY_EXPRESSION_VALUE)
+                    .value("method", AnnotationValue::String("run".into()))
+                    .value(
+                        "at",
+                        AnnotationValue::Annotation(
+                            Annotation::new(AT)
+                                .value("value", AnnotationValue::String("NEW".into()))
+                                .value("target", AnnotationValue::String("java/lang/String".into())),
+                        ),
+                    ),
+            )
+            .unwrap();
+        let (transformed, report) = transform_mixins(
+            "test/ModNewTarget",
+            target,
+            vec![("test/ModNewMixin", mixin)],
+            vec![config("modnew.mixins.json", vec!["test/ModNewMixin"], 1000)],
+        );
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+        let run = decoded_method(&transformed, "run");
+        assert!(has_invoke_to(&transformed, &run, "modifyNew"));
+    }
+
+    #[test]
+    fn wrap_method_supports_trailing_share_argument() {
+        let mut target = ClassFile::new("test/WrapMethodTarget", "java/lang/Object", 0x0021).unwrap();
+        let object_init = target
+            .methodref("java/lang/Object", "<init>", "()V", false)
+            .unwrap();
+        target.add_method(
+            0x0001,
+            "<init>",
+            "()V",
+            Some(code(&[0x2a, 0xb7, u2(object_init)[0], u2(object_init)[1], 0xb1], 1, 1)),
+        );
+        target.add_method(0x0001, "work", "(I)I", Some(code(&[0x1a, 0x04, 0x60, 0xac], 1, 2)));
+        let mut mixin = mixin_class("test/WrapMethodMixin", "test/WrapMethodTarget");
+        let operation = format!("L{OPERATION};");
+        let share = "Lcom/llamalad7/mixinextras/sugar/ref/LocalIntRef;";
+        let handler_desc = format!("(I{operation}{share})I");
+        let handler_code = operation_call_one_arg(&mut mixin, 1, 2, "I");
+        mixin.add_method(0x0002, "wrapWork", &handler_desc, Some(code(&handler_code, 3, 4)));
+        mixin
+            .annotate_method(
+                "wrapWork",
+                &handler_desc,
+                Annotation::new(WRAP_METHOD)
+                    .value("method", AnnotationValue::String("work".into())),
+            )
+            .unwrap();
+        annotate_parameter(
+            &mut mixin,
+            "wrapWork",
+            &handler_desc,
+            2,
+            3,
+            Annotation::new(SHARE).value("value", AnnotationValue::String("counter".into())),
+        );
+        let (transformed, report) = transform_mixins(
+            "test/WrapMethodTarget",
+            target,
+            vec![("test/WrapMethodMixin", mixin)],
+            vec![config("wrapmethod.mixins.json", vec!["test/WrapMethodMixin"], 1000)],
+        );
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+        assert!(transformed.methods.iter().any(|method| method.name.contains("nclr$original$work")));
+        let work = decoded_method(&transformed, "work");
+        assert!(has_invoke_to(&transformed, &work, "wrapWork"));
+        assert!(work.insns.iter().any(|insn| matches!(insn, Insn::Cp(0xbb, _))));
+        assert!(work.insns.iter().any(|insn| {
+            matches!(insn, Insn::Invoke(0xb7, constant, _) if resolve_method_ref(&transformed, *constant)
+                .map(|(_, name, _)| name == "<init>")
+                .unwrap_or(false))
+        }));
+    }
+
+    #[test]
+    fn expression_parser_supports_generic_calls_and_call_fallback() {
+        let generic_new = parse_expression_string("new java.util.ArrayList<String>()").unwrap();
+        match generic_new {
+            Expr::Capturing(inner) => match *inner {
+                Expr::Instantiation { type_name, .. } => {
+                    assert_eq!(type_name, "java.util.ArrayList");
+                }
+                other => panic!("unexpected generic new parse: {other:?}"),
+            },
+            other => panic!("unexpected parse: {other:?}"),
+        }
+        let generic_call = parse_expression_string("foo.<String>bar(1)").unwrap();
+        match generic_call {
+            Expr::Capturing(inner) => match *inner {
+                Expr::MethodCall { name, .. } => assert_eq!(name, "bar"),
+                other => panic!("unexpected generic call parse: {other:?}"),
+            },
+            other => panic!("unexpected parse: {other:?}"),
+        }
+        let call = parse_expression_string("(foo.bar)(1)").unwrap();
+        match call {
+            Expr::Capturing(inner) => match *inner {
+                Expr::Call { callee, args } => {
+                    assert!(matches!(*callee, Expr::MemberAccess { .. }));
+                    assert_eq!(args.len(), 1);
+                }
+                other => panic!("unexpected call parse: {other:?}"),
+            },
+            other => panic!("unexpected parse: {other:?}"),
+        }
+        let qualified_super = parse_expression_string("Type.super(1)").unwrap();
+        assert!(matches!(
+            qualified_super,
+            Expr::Capturing(inner) if matches!(*inner, Expr::SuperConstructorCall { .. })
+        ));
+        let generic_cast = parse_expression_string("(java.util.List<String>) x").unwrap();
+        assert!(matches!(
+            generic_cast,
+            Expr::Capturing(inner) if matches!(*inner, Expr::Cast { ref type_name, .. } if type_name == "java.util.List")
+        ));
+    }
+
+    #[test]
+    fn share_supports_relocated_local_ref_and_plain_types() {
+        let mut target = ClassFile::new("test/ShareTarget2", "java/lang/Object", 0x0021).unwrap();
+        let object_init = target
+            .methodref("java/lang/Object", "<init>", "()V", false)
+            .unwrap();
+        target.add_method(
+            0x0001,
+            "<init>",
+            "()V",
+            Some(code(&[0x2a, 0xb7, u2(object_init)[0], u2(object_init)[1], 0xb1], 1, 1)),
+        );
+        target.add_method(0x0001, "work", "()V", Some(code(&[0xb1], 0, 1)));
+        let mut mixin = mixin_class("test/ShareMixin2", "test/ShareTarget2");
+        let ref_type = "Lcom/example/relocated/LocalIntRef;";
+        let callback = "Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;";
+        let handler_desc = format!("({ref_type}I{callback})V");
+        mixin.add_method(0x0002, "onWork", &handler_desc, Some(code(&[0xb1], 0, 4)));
+        mixin
+            .annotate_method(
+                "onWork",
+                &handler_desc,
+                Annotation::new(INJECT)
+                    .value("method", AnnotationValue::String("work".into()))
+                    .value("at", AnnotationValue::Annotation(at("HEAD"))),
+            )
+            .unwrap();
+        annotate_parameter(
+            &mut mixin,
+            "onWork",
+            &handler_desc,
+            0,
+            3,
+            Annotation::new(SHARE).value("value", AnnotationValue::String("ref".into())),
+        );
+        annotate_parameter(
+            &mut mixin,
+            "onWork",
+            &handler_desc,
+            1,
+            3,
+            Annotation::new(SHARE).value("value", AnnotationValue::String("plain".into())),
+        );
+        let (transformed, report) = transform_mixins(
+            "test/ShareTarget2",
+            target,
+            vec![("test/ShareMixin2", mixin)],
+            vec![config("share2.mixins.json", vec!["test/ShareMixin2"], 1000)],
+        );
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+        let work = decoded_method(&transformed, "work");
+        assert!(has_invoke_to(&transformed, &work, "onWork"));
+        assert!(work.insns.iter().any(|insn| {
+            matches!(insn, Insn::Cp(0xbb, constant) if transformed
+                .class_name(*constant as usize)
+                .map(|name| name == "com/example/relocated/LocalIntRef")
+                .unwrap_or(false))
+        }));
+    }
+
+    #[test]
+    fn wrap_method_supports_operation_first_and_trailing_target_argument() {
+        let mut target = ClassFile::new("test/WrapMethodTarget2", "java/lang/Object", 0x0021).unwrap();
+        let object_init = target
+            .methodref("java/lang/Object", "<init>", "()V", false)
+            .unwrap();
+        target.add_method(
+            0x0001,
+            "<init>",
+            "()V",
+            Some(code(&[0x2a, 0xb7, u2(object_init)[0], u2(object_init)[1], 0xb1], 1, 1)),
+        );
+        target.add_method(0x0001, "work", "(I)I", Some(code(&[0x1a, 0xac], 1, 2)));
+        let mut mixin = mixin_class("test/WrapMethodMixin2", "test/WrapMethodTarget2");
+        let operation = format!("L{OPERATION};");
+        let handler_desc = format!("({operation}I)I");
+        let handler_code = operation_call_one_arg(&mut mixin, 1, 0, "I");
+        mixin.add_method(0x0002, "wrapWork", &handler_desc, Some(code(&handler_code, 3, 2)));
+        mixin
+            .annotate_method(
+                "wrapWork",
+                &handler_desc,
+                Annotation::new(WRAP_METHOD)
+                    .value("method", AnnotationValue::String("work".into())),
+            )
+            .unwrap();
+        let (transformed, report) = transform_mixins(
+            "test/WrapMethodTarget2",
+            target,
+            vec![("test/WrapMethodMixin2", mixin)],
+            vec![config("wrapmethod2.mixins.json", vec!["test/WrapMethodMixin2"], 1000)],
+        );
+        assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+        let work = decoded_method(&transformed, "work");
+        assert!(has_invoke_to(&transformed, &work, "wrapWork"));
+    }
+
+    #[test]
+    fn expression_parser_supports_this_and_super_constructor_calls() {
+        let expr = parse_expression_string("this(1)").unwrap();
+        assert!(matches!(
+            expr,
+            Expr::Capturing(inner) if matches!(*inner, Expr::ThisCall { .. })
+        ));
+        let expr = parse_expression_string("super(1)").unwrap();
+        assert!(matches!(
+            expr,
+            Expr::Capturing(inner) if matches!(*inner, Expr::SuperConstructorCall { .. })
+        ));
     }
 
 }

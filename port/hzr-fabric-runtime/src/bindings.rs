@@ -11,6 +11,36 @@ const CALLBACK_INFO: &str = "org/spongepowered/asm/mixin/injection/callback/Call
 const CALLBACK_RETURNABLE: &str =
     "org/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable";
 
+pub(super) fn java_string_hash(text: &str) -> i32 {
+    let mut hash = 0i32;
+    for unit in text.encode_utf16() {
+        hash = hash.wrapping_mul(31).wrapping_add(i32::from(unit));
+    }
+    hash
+}
+
+pub(super) fn java_string_compare(left: &str, right: &str) -> i32 {
+    let mut a = left.encode_utf16();
+    let mut b = right.encode_utf16();
+    loop {
+        match (a.next(), b.next()) {
+            (Some(x), Some(y)) if x != y => return i32::from(x) - i32::from(y),
+            (Some(_), Some(_)) => {}
+            (Some(_), None) => return 1,
+            (None, Some(_)) => return -1,
+            (None, None) => return 0,
+        }
+    }
+}
+
+pub(super) fn identifier_hash(vm: &Vm, o: Value) -> i32 {
+    let text = vm.text(o).unwrap_or("");
+    let (namespace, path) = text.split_once(':').unwrap_or(("minecraft", text));
+    31i32
+        .wrapping_mul(java_string_hash(namespace))
+        .wrapping_add(java_string_hash(path))
+}
+
 pub(super) fn class(desc: &str) -> Result<&str> {
     desc.strip_prefix('L')
         .and_then(|s| s.strip_suffix(';'))
@@ -30,6 +60,9 @@ pub(super) fn put(map: &mut BTreeMap<String, Value>, key: &str, v: Value) -> Res
     Ok(())
 }
 impl Bindings for Host {
+    fn resource(&self, name: &str) -> Option<Vec<u8>> {
+        self.resources.get(name).cloned()
+    }
     fn is_a(&self, name: &str, parent: &str) -> bool {
         if parent == "net/minecraft/world/item/Item"
             && name.starts_with("net/minecraft/world/item/")
@@ -620,7 +653,8 @@ impl Bindings for Host {
                 vm.string(&text)?
             }
             (ID, "equals", [other]) => I((vm.text(o)? == vm.text(*other)?) as i32),
-            (ID, "hashCode", []) => I(0),
+            (ID, "hashCode", []) => I(identifier_hash(vm, o)),
+            (ID, "compareTo", [other]) => I(java_string_compare(vm.text(o)?, vm.text(*other)?)),
             (LOADER, "getInstance", []) => vm.intern(LOADER, "client")?,
             (LOADER, "isModLoaded", [k]) => I(self.enabled.contains(vm.text(*k)?) as i32),
             (LOADER, "isDevelopmentEnvironment", []) => I(0),

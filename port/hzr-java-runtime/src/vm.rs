@@ -164,6 +164,30 @@ pub trait Bindings {
     ) -> Result<Option<Value>> {
         Ok(None)
     }
+    fn current_time_millis(&self) -> Option<i64> {
+        None
+    }
+    fn nano_time(&self) -> Option<i64> {
+        None
+    }
+    fn write_stream(&mut self, stream: &str, text: &str) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use std::io::Write;
+            if stream == "err" {
+                let _ = std::io::stderr().write_all(text.as_bytes());
+            } else {
+                let _ = std::io::stdout().write_all(text.as_bytes());
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (stream, text);
+        }
+    }
+    fn resource(&self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
 }
 impl Bindings for () {}
 

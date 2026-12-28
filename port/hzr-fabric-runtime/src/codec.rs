@@ -67,6 +67,14 @@ pub fn field(vm: &mut Vm, m: &Method) -> Result<Option<Value>> {
         ("net/minecraft/world/item/Item", "STREAM_CODEC") => "ITEM",
         ("net/minecraft/core/component/TypedDataComponent", "STREAM_CODEC") => "TYPED_COMPONENT",
         ("net/minecraft/resources/Identifier", "STREAM_CODEC") => "IDENTIFIER",
+        (
+            "net/minecraft/network/chat/ComponentSerialization",
+            "STREAM_CODEC" | "TRUSTED_STREAM_CODEC" | "TRUSTED_CONTEXT_FREE_STREAM_CODEC",
+        ) => "COMPONENT",
+        (
+            "net/minecraft/network/chat/ComponentSerialization",
+            "OPTIONAL_STREAM_CODEC" | "TRUSTED_OPTIONAL_STREAM_CODEC",
+        ) => "OPTIONAL_COMPONENT",
         _ if m.owner.starts_with("net/minecraft/") => {
             return Ok(Some(vm.intern(STREAM, &format!("{}.{}", m.owner, m.name))?));
         }

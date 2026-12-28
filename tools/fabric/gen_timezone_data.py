@@ -24,6 +24,8 @@ JAVA_SOURCE = r"""
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.time.*;
+import java.time.format.*;
 
 public class GenNames {
     public static void main(String[] args) throws Exception {
@@ -41,7 +43,7 @@ public class GenNames {
         Arrays.sort(ids);
         LinkedHashMap<String, Integer> pool = new LinkedHashMap<>();
         List<String> strings = new ArrayList<>();
-        int[][][] indices = new int[locales.length][ids.length][4];
+        int[][][] indices = new int[locales.length][ids.length][6];
         for (int li = 0; li < locales.length; li++) {
             Locale loc = locales[li].equals("ROOT")
                     ? Locale.ROOT
@@ -61,6 +63,28 @@ public class GenNames {
                         indices[li][zi][col++] = idx;
                     }
                 }
+                ZoneId zone;
+                try {
+                    zone = ZoneId.of(ids[zi]);
+                } catch (Exception ex) {
+                    zone = tz.toZoneId();
+                }
+                ZonedDateTime sample = ZonedDateTime.of(2024, 1, 1, 0, 0, 0, 0, zone);
+                for (String pattern : new String[]{"vvvv", "v"}) {
+                    String s;
+                    try {
+                        s = DateTimeFormatter.ofPattern(pattern, loc).format(sample);
+                    } catch (Exception ex) {
+                        s = tz.getDisplayName(false, pattern.length() > 1 ? 1 : 0, loc);
+                    }
+                    Integer idx = pool.get(s);
+                    if (idx == null) {
+                        idx = strings.size();
+                        pool.put(s, idx);
+                        strings.add(s);
+                    }
+                    indices[li][zi][col++] = idx;
+                }
             }
         }
         if (strings.size() >= 65536) throw new IllegalStateException("too many strings: " + strings.size());
@@ -77,7 +101,7 @@ public class GenNames {
             for (String s : strings) writeString(out, s);
             for (int li = 0; li < locales.length; li++) {
                 for (int zi = 0; zi < ids.length; zi++) {
-                    for (int c = 0; c < 4; c++) out.writeShort(indices[li][zi][c]);
+                    for (int c = 0; c < 6; c++) out.writeShort(indices[li][zi][c]);
                 }
             }
         }

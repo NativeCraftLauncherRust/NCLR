@@ -1346,7 +1346,7 @@ fn files_permissions_owner_times_dos_attributes_and_stores() {
     assert_eq!(call!(&mut vm, plus_nanos, "java/time/Instant", "toEpochMilli", "()J", &[]), J(1235));
     let minus_nanos = call!(&mut vm, inst, "java/time/Instant", "minusNanos", "(J)Ljava/time/Instant;", &[J(1_000_000)]);
     assert_eq!(call!(&mut vm, minus_nanos, "java/time/Instant", "toEpochMilli", "()J", &[]), J(1233));
-    assert_eq!(text_of!(&mut vm, call!(&mut vm, inst, "java/time/Instant", "toString", "()Ljava/lang/String;", &[])), "1234ms");
+    assert_eq!(text_of!(&mut vm, call!(&mut vm, inst, "java/time/Instant", "toString", "()Ljava/lang/String;", &[])), "1970-01-01T00:00:01.234Z");
     assert_eq!(call!(&mut vm, inst, "java/time/Instant", "equals", "(Ljava/lang/Object;)Z", &[inst2]), I(1));
     assert_eq!(call!(&mut vm, inst, "java/time/Instant", "compareTo", "(Ljava/time/Instant;)I", &[inst2]), I(0));
     assert_eq!(call!(&mut vm, inst, "java/time/Instant", "hashCode", "()I", &[]), call!(&mut vm, inst2, "java/time/Instant", "hashCode", "()I", &[]));

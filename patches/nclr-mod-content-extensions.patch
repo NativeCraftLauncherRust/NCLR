@@ -1,0 +1,699 @@
+diff --git a/crates/horizon-client/src/game/blocks/level_access.rs b/crates/horizon-client/src/game/blocks/level_access.rs
+--- a/crates/horizon-client/src/game/blocks/level_access.rs
++++ b/crates/horizon-client/src/game/blocks/level_access.rs
+@@ -1082,6 +1082,10 @@
+     fn is_raining(&self) -> bool {
+         self.raining
+     }
++    fn rain_level(&self, partial: f32) -> f32 {
++        let (previous, current) = self.world.weather.rain_level;
++        previous + partial * (current - previous)
++    }
+     fn is_thundering(&self) -> bool {
+         self.thundering
+     }
+diff --git a/crates/horizon-client/src/game/items/use_hand.rs b/crates/horizon-client/src/game/items/use_hand.rs
+--- a/crates/horizon-client/src/game/items/use_hand.rs
++++ b/crates/horizon-client/src/game/items/use_hand.rs
+@@ -614,7 +614,14 @@
+         // PlaceOnWaterBlockItem.use: the lily pad and frogspawn aim at the block
+         // or water source the SOURCE_ONLY ray meets and are placed on the
+         // position above it.
+-        let water_placement = matches!(&*stack.item, "minecraft:lily_pad" | "minecraft:frogspawn");
++        let content_water_placement = self.res.behaviours().item_binding(&stack.item).is_some_and(|binding| {
++            self.res.behaviours().block_data(binding.block).aquatic_surface
++        });
++        // AquaticPlantBlockItem.useOn is PASS: only Item.use performs its own raycast.
++        if content_water_placement && on_block {
++            return Ok(false);
++        }
++        let water_placement = content_water_placement || matches!(&*stack.item, "minecraft:lily_pad" | "minecraft:frogspawn");
+         let water_hit;
+         let hit = if water_placement {
+             let Some(h) = self.pick_fluid() else {
+diff --git a/crates/horizon-client/src/mod_content.rs b/crates/horizon-client/src/mod_content.rs
+--- a/crates/horizon-client/src/mod_content.rs
++++ b/crates/horizon-client/src/mod_content.rs
+@@ -1758,7 +1758,11 @@
+                 let collision_shapes = decl.collision_shapes.as_ref().map(resolve).transpose()?;
+                 let extra = layouts.and_then(|l| l.extra(&decl.id));
+                 let occlusion_shapes = extra.map(|e| resolve(&e.occlusion)).transpose()?;
+-                let support_shapes = extra.map(|e| resolve(&e.support)).transpose()?;
++                let support_shapes = if let Some(spec) = &decl.support_shapes {
++                    Some(resolve(spec)?)
++                } else {
++                    extra.map(|e| resolve(&e.support)).transpose()?
++                };
+                 let fabric_rules = if let Some(extra) = extra {
+                     resolve_state_values(
+                         &extra.rules,
+@@ -2370,6 +2374,9 @@
+                     .unwrap_or(J::Obj(Default::default()));
+                 fields.set("block", J::Str(block.clone()));
+                 v.set("fields", fields);
++                if self.blocks.iter().any(|b| b.decl.id == *block && b.decl.aquatic_surface) {
++                    v.set("class", J::Arr(["PlaceOnWaterBlockItem", "BlockItem", "Item"].map(|s| J::Str(s.into())).into()));
++                }
+             }
+             if components {
+                 if i.own_item_name {
+@@ -2448,6 +2455,26 @@
+             "block-behaviours.json" => {
+                 states(doc, "states", false, false)?;
+                 block_rules::patch_behaviours_states(&self.blocks, doc);
++                if let Some(J::Arr(rows)) = doc.at("states") {
++                    for block in &self.blocks {
++                        if block.decl.support_shapes.is_none() {
++                            continue;
++                        }
++                        let Some(shapes) = &block.support_shapes else { continue; };
++                        for (offset, shape) in shapes.iter().enumerate() {
++                            let J::Arr(row) = &mut rows[block.rename.first as usize + offset] else {
++                                return Err("behaviour state row is not an array".into());
++                            };
++                            let old = match row.first() {
++                                Some(J::Num(n)) => n.as_u64().ok_or("invalid support mask")?,
++                                _ => return Err("missing support mask".into()),
++                            };
++                            let mask = support_mask(shape)?;
++                            // Preserve unrelated bits; static explicit support clears the dynamic marker.
++                            row[0] = J::Num(((old & !((1u64 << 18) - 1 | (1u64 << 30))) | u64::from(mask)).into());
++                        }
++                    }
++                }
+                 if let Some(J::Arr(state_rows)) = doc.at("states") {
+                     for b in &self.blocks {
+                         let Some(instrument) = b.decl.properties.instrument else {
+@@ -2479,6 +2506,38 @@
+                         if let Some(item) = b.item_row() {
+                             v.set("item", J::Str(item.into()));
+                         }
++                        if let Some([min, max]) = b.decl.experience_range {
++                            let is_xp_template = matches!(v.get("class"), Some(J::Arr(classes))
++                                if classes.iter().any(|c| matches!(c, J::Str(name) if name == "DropExperienceBlock")));
++                            if !is_xp_template {
++                                return Err(format!("{}: experience_range requires a DropExperienceBlock template", b.decl.id).into());
++                            }
++                            let fields = v.at("fields").ok_or("experience template has no fields")?;
++                            fields.set("xpRange", J::Obj(vec![
++                                ("minInclusive".into(), J::Num(i64::from(min).into())),
++                                ("maxInclusive".into(), J::Num(i64::from(max).into())),
++                            ]));
++                        }
++                        if b.decl.weather_chime {
++                            let mut fields = v.get("fields").cloned().unwrap_or(J::Obj(Default::default()));
++                            fields.set("weatherChime", J::Bool(true));
++                            v.set("fields", fields);
++                        }
++                        if b.decl.opening_block {
++                            let mut fields = v.get("fields").cloned().unwrap_or(J::Obj(Default::default()));
++                            fields.set("openingBlock", J::Bool(true));
++                            v.set("fields", fields);
++                        }
++                        if b.decl.aquatic_surface {
++                            let mut fields = v.get("fields").cloned().unwrap_or(J::Obj(Default::default()));
++                            fields.set("aquaticSurface", J::Bool(true));
++                            v.set("fields", fields);
++                        }
++                        if b.decl.stackable_half {
++                            let mut fields = v.get("fields").cloned().unwrap_or(J::Obj(Default::default()));
++                            fields.set("stackableHalf", J::Bool(true));
++                            v.set("fields", fields);
++                        }
+                         // `SignBlock.getWoodType`: the wood's name is what
+                         // the editor reads of it.
+                         if let Some(wood) = &b.decl.wood_type
+@@ -3838,6 +3897,24 @@
+     Ok(jobs)
+ }
+
++/// Computes the static face support flags from a resolved support shape.
++fn support_mask(shape: &VoxelShape) -> Result<u32> {
++    use horizon_core::geometry::Direction;
++    use horizon_world::block_support::SupportType;
++    let mut flags = 0u32;
++    for (i, support) in [SupportType::Full, SupportType::Center, SupportType::Rigid]
++        .into_iter()
++        .enumerate()
++    {
++        for direction in Direction::ALL {
++            if support.is_supporting(shape, direction)? {
++                flags |= 1 << (i * 6 + direction as usize);
++            }
++        }
++    }
++    Ok(flags)
++}
++
+ /// Rewrites the base's per-state tables (`jobs`, from [`table_jobs`]) for
+ /// the mods' states into the overlay. They are independent:
+ /// [`TABLE_THREADS`] threads take them, the largest first.
+diff --git a/crates/horizon-client/src/mod_content_shapes_tests.rs b/crates/horizon-client/src/mod_content_shapes_tests.rs
+--- a/crates/horizon-client/src/mod_content_shapes_tests.rs
++++ b/crates/horizon-client/src/mod_content_shapes_tests.rs
+@@ -795,3 +795,18 @@
+     assert!(!names.contains(&"planttest:plain_stone"));
+     fs::remove_dir_all(&scratch).unwrap();
+ }
++
++/// Distinct support from collision: a full-width 3/4 block supports its bottom,
++/// but no top face. The same mask is written to block-behaviours and the worldgen
++/// support NBT uses the same resolved shape.
++#[test]
++fn explicit_support_shape_mask_is_independent() {
++    use horizon_core::geometry::{Aabb, Direction, Vec3, VoxelShape};
++    let shape = VoxelShape::from_box(Aabb::new(Vec3::new(0.,0.,0.), Vec3::new(1.,0.75,1.))).unwrap();
++    let mask = support_mask(&shape).unwrap();
++    for family in 0..3 {
++        assert_ne!(mask & (1 << (family * 6 + Direction::Down as u32)), 0);
++        assert_eq!(mask & (1 << (family * 6 + Direction::Up as u32)), 0);
++    }
++    assert_eq!(support_mask(&VoxelShape::block()).unwrap(), (1 << 18) - 1);
++}
+diff --git a/crates/horizon-gameplay/src/api_values/content_declarations.rs b/crates/horizon-gameplay/src/api_values/content_declarations.rs
+--- a/crates/horizon-gameplay/src/api_values/content_declarations.rs
++++ b/crates/horizon-gameplay/src/api_values/content_declarations.rs
+@@ -173,6 +173,13 @@
+                 .as_ref()
+                 .map(|v| v.try_into_engine(&()))
+                 .transpose()?,
++            // Data-only additions; no change to the guest declaration ABI.
++            support_shapes: None,
++            experience_range: None,
++            stackable_half: false,
++            aquatic_surface: false,
++            opening_block: false,
++            weather_chime: false,
+             outline_context_shapes: self
+                 .outline_context_shapes
+                 .iter()
+diff --git a/crates/horizon-mod-package/src/content.rs b/crates/horizon-mod-package/src/content.rs
+--- a/crates/horizon-mod-package/src/content.rs
++++ b/crates/horizon-mod-package/src/content.rs
+@@ -672,6 +672,16 @@
+     properties: BlockProperties,
+     shapes: Option<BlockShapes>,
+     collision_shapes: Option<BlockShapes>,
++    support_shapes: Option<BlockShapes>,
++    experience_range: Option<[i32; 2]>,
++    #[serde(default)]
++    stackable_half: bool,
++    #[serde(default)]
++    aquatic_surface: bool,
++    #[serde(default)]
++    opening_block: bool,
++    #[serde(default)]
++    weather_chime: bool,
+     #[serde(default)]
+     outline_context_shapes: BTreeMap<ShapeEntityKind, BlockShapes>,
+     #[serde(default)]
+@@ -738,6 +748,20 @@
+     pub properties: BlockProperties,
+     pub shapes: Option<BlockShapes>,
+     pub collision_shapes: Option<BlockShapes>,
++    /// A block's independent static getBlockSupportShape; omitted keeps the template support facts.
++    pub support_shapes: Option<BlockShapes>,
++    /// An inclusive uniform XP range, for a DropExperienceBlock template.
++    pub experience_range: Option<[i32; 2]>,
++    /// A single half merges with the same block item from any face, even sneaking.
++    /// Requires an own block item and the two declared type=single,double states.
++    pub stackable_half: bool,
++    /// A plant placed by the source-only water-surface BlockItem path.
++    /// Survives on a water source or IceBlock with an empty upper fluid.
++    pub aquatic_surface: bool,
++    /// A single-cell hinged opening block: no upper companion, native redstone and hand toggle.
++    pub opening_block: bool,
++    /// A rain-driven wind chime, with native exact world-tick RNG and scheduled echo.
++    pub weather_chime: bool,
+     /// Independent overrides for actual entity queries; omitted kinds use the defaults.
+     pub outline_context_shapes: BTreeMap<ShapeEntityKind, BlockShapes>,
+     pub collision_context_shapes: BTreeMap<ShapeEntityKind, BlockShapes>,
+@@ -1959,6 +1983,12 @@
+                 properties: file.properties,
+                 shapes: file.shapes,
+                 collision_shapes: file.collision_shapes,
++                support_shapes: file.support_shapes,
++                experience_range: file.experience_range,
++                stackable_half: file.stackable_half,
++                aquatic_surface: file.aquatic_surface,
++                opening_block: file.opening_block,
++                weather_chime: file.weather_chime,
+                 outline_context_shapes: file.outline_context_shapes,
+                 collision_context_shapes: file.collision_context_shapes,
+                 interaction_shapes: file.interaction_shapes,
+@@ -2400,12 +2430,45 @@
+         .shapes
+         .iter()
+         .chain(file.collision_shapes.iter())
++        .chain(file.support_shapes.iter())
+         .chain(file.outline_context_shapes.values())
+         .chain(file.collision_context_shapes.values())
+         .chain(file.interaction_shapes.iter())
+     {
+         shapes.check()?;
+     }
++    if let Some([min, max]) = file.experience_range
++        && !(0 <= min && min <= max && max <= 32767)
++    {
++        return Err("experience_range must be within 0..=32767, min <= max".into());
++    }
++    if file.weather_chime && (file.opening_block || file.aquatic_surface || file.stackable_half
++        || !matches!(file.properties.random_ticks.as_ref(), Some(RandomTicks::All(true)))) {
++        return Err("weather_chime requires random_ticks true and no incompatible native behaviour".into());
++    }
++    if file.opening_block {
++        let values = |k| file.state_properties.get(k).map(StateProperty::values);
++        let exact = |key, expected: &[&str]| values(key).is_some_and(|v| v.len() == expected.len() && expected.iter().all(|e| v.contains(e)));
++        if !file.item || file.stackable_half || file.aquatic_surface
++            || !exact("facing", &["north", "east", "south", "west"])
++            || !exact("hinge", &["left", "right"])
++            || !matches!(file.state_properties.get("powered"), Some(StateProperty::Boolean))
++            || !matches!(file.state_properties.get("open"), Some(StateProperty::Boolean))
++        {
++            return Err("opening_block requires own item, horizontal facing, hinge and boolean open/powered states".into());
++        }
++    }
++    if file.aquatic_surface && (!file.item || file.stackable_half) {
++        return Err("aquatic_surface requires an own item and cannot also be stackable_half".into());
++    }
++    if file.stackable_half {
++        let values = file.state_properties.get("type").map(StateProperty::values);
++        if !file.item || !matches!(values.as_deref(), Some(["single", "double"]) | Some(["double", "single"]))
++            || file.default_state.get("type").map(String::as_str) != Some("single")
++        {
++            return Err("stackable_half requires an own item and type=single,double with default single".into());
++        }
++    }
+     if let Some(light) = &file.state_light {
+         light.check()?;
+     }
+@@ -2897,6 +2960,45 @@
+         dir
+     }
+     #[test]
++    fn opening_block_requires_native_state_contract() {
++        let decl = br#"{"template":"minecraft:stone","item":true,"opening_block":true,"state_properties":{"facing":{"type":"enum","values":["north","east","south","west"]},"hinge":{"type":"enum","values":["left","right"]},"open":{"type":"boolean"},"powered":{"type":"boolean"}}}"#;
++        let block = |bytes: &[u8]| hmod("opening", MANIFEST_TEXT, &[("data/ruby/horizon/block/a.json", bytes)]);
++        assert!(block(decl).unwrap().blocks[0].opening_block);
++        assert!(block(br#"{"template":"minecraft:stone","item":true,"opening_block":true}"#).is_err());
++    }
++    #[test]
++    fn aquatic_surface_is_optional_and_requires_own_item() {
++        let block = |bytes: &[u8]| hmod("aquatic", MANIFEST_TEXT, &[("data/ruby/horizon/block/a.json", bytes)]);
++        assert!(block(br#"{"template":"minecraft:stone","item":true,"aquatic_surface":true}"#).unwrap().blocks[0].aquatic_surface);
++        assert!(block(br#"{"template":"minecraft:stone","item":false,"aquatic_surface":true}"#).is_err());
++        assert!(!block(br#"{"template":"minecraft:stone"}"#).unwrap().blocks[0].aquatic_surface);
++    }
++    #[test]
++    fn stackable_half_requires_exact_declared_type_and_item() {
++        let good = br#"{"template":"minecraft:stone","item":true,"stackable_half":true,"state_properties":{"type":{"type":"enum","values":["single","double"]}},"default_state":{"type":"single"}}"#;
++        let block = |bytes: &[u8]| hmod("stackable", MANIFEST_TEXT, &[("data/ruby/horizon/block/a.json", bytes)]);
++        assert!(block(good).unwrap().blocks[0].stackable_half);
++        let text = std::str::from_utf8(good).unwrap();
++        for (old, new) in [("\"item\":true", "\"item\":false"), ("\"single\",\"double\"", "\"bottom\",\"double\""), ("\"type\":\"single\"", "\"type\":\"double\"")] {
++            assert!(block(text.replace(old, new).as_bytes()).is_err());
++        }
++        assert!(!block(br#"{"template":"minecraft:stone"}"#).unwrap().blocks[0].stackable_half);
++    }
++    #[test]
++    fn support_shapes_and_xp_range_are_optional_checked_data() {
++        let good = hmod("support-xp", MANIFEST_TEXT, &[(
++            "data/ruby/horizon/block/a.json",
++            br#"{"template":"minecraft:lapis_ore","support_shapes":{"default":[[0,0,0,1,0.75,1]]},"experience_range":[1,3]}"#,
++        )]).unwrap();
++        assert_eq!(good.blocks[0].experience_range, Some([1, 3]));
++        assert_eq!(good.blocks[0].support_shapes.as_ref().unwrap().default, Some(vec![[0.,0.,0.,1.,0.75,1.]]));
++        for value in ["[-1,3]", "[3,1]", "[0,32768]", "[1]"] {
++            let declaration = format!(r#"{{"template":"minecraft:lapis_ore","experience_range":{value}}}"#);
++            assert!(hmod("bad-xp", MANIFEST_TEXT, &[("data/ruby/horizon/block/a.json", declaration.as_bytes())]).is_err());
++        }
++    }
++
++    #[test]
+     fn shape_tables_validate_tuples_defaults_and_collision() {
+         let content = hmod("shape-tuples", MANIFEST_TEXT, &[(
+             "data/ruby/horizon/block/a.json",
+@@ -3235,6 +3337,12 @@
+                 growing_plant: None,
+                 shapes: None,
+                 collision_shapes: None,
++                support_shapes: None,
++                experience_range: None,
++                stackable_half: false,
++                aquatic_surface: false,
++                opening_block: false,
++                weather_chime: false,
+                 outline_context_shapes: BTreeMap::new(),
+                 collision_context_shapes: BTreeMap::new(),
+                 interaction_shapes: None,
+diff --git a/crates/horizon-world/src/level/data.rs b/crates/horizon-world/src/level/data.rs
+--- a/crates/horizon-world/src/level/data.rs
++++ b/crates/horizon-world/src/level/data.rs
+@@ -236,6 +236,11 @@
+     /// Declared boolean `waterlogged` property from a content mod: copies source water
+     /// on default placement and schedules water ticks on default shape updates.
+     pub declared_waterlogged: bool,
++    /// A content-defined stackable half, not the native top/bottom slab rule.
++    pub stackable_half: bool,
++    pub aquatic_surface: bool,
++    pub opening_block: bool,
++    pub weather_chime: bool,
+     pub weather: u8,
+     pub ignite_odds: i32,
+     pub burn_odds: i32,
+@@ -1102,6 +1107,10 @@
+             declared_waterlogged: field("declaredWaterlogged")
+                 .and_then(Value::as_bool)
+                 .unwrap_or(false),
++            stackable_half: field("stackableHalf").and_then(Value::as_bool).unwrap_or(false),
++            aquatic_surface: field("aquaticSurface").and_then(Value::as_bool).unwrap_or(false),
++            opening_block: field("openingBlock").and_then(Value::as_bool).unwrap_or(false),
++            weather_chime: field("weatherChime").and_then(Value::as_bool).unwrap_or(false),
+             // `WeatheringCopper.getAge`: copper golem statues name the field
+             // `weatheringState`.
+             weather: match field("weatherState")
+diff --git a/crates/horizon-world/src/level/data/cache.rs b/crates/horizon-world/src/level/data/cache.rs
+--- a/crates/horizon-world/src/level/data/cache.rs
++++ b/crates/horizon-world/src/level/data/cache.rs
+@@ -27,7 +27,7 @@
+ };
+
+ const MAGIC: &[u8; 8] = b"HZBEHAV\0";
+-const VERSION: u32 = 6;
++const VERSION: u32 = 10;
+ const FILE_NAME: &str = "behaviours-v6.bin";
+ const REGISTRY_MAGIC: &[u8; 8] = b"HZREGIS\0";
+ const REGISTRY_VERSION: u32 = 2;
+@@ -135,6 +135,10 @@
+     growing_plant_kelp: bool,
+     schedule_fluid_ticks: bool,
+     declared_waterlogged: bool,
++    stackable_half: bool,
++    aquatic_surface: bool,
++    opening_block: bool,
++    weather_chime: bool,
+     weather: u8,
+     ignite_odds: i32,
+     burn_odds: i32,
+@@ -602,6 +606,10 @@
+                 growing_plant_kelp: block.growing_plant_kelp,
+                 schedule_fluid_ticks: block.schedule_fluid_ticks,
+                 declared_waterlogged: block.declared_waterlogged,
++                stackable_half: block.stackable_half,
++                aquatic_surface: block.aquatic_surface,
++                opening_block: block.opening_block,
++                weather_chime: block.weather_chime,
+                 weather: block.weather,
+                 ignite_odds: block.ignite_odds,
+                 burn_odds: block.burn_odds,
+@@ -768,6 +776,10 @@
+                     growing_plant_kelp: wire.growing_plant_kelp,
+                     schedule_fluid_ticks: wire.schedule_fluid_ticks,
+                     declared_waterlogged: wire.declared_waterlogged,
++                    stackable_half: wire.stackable_half,
++                    aquatic_surface: wire.aquatic_surface,
++                    opening_block: wire.opening_block,
++                    weather_chime: wire.weather_chime,
+                     weather: wire.weather,
+                     ignite_odds: wire.ignite_odds,
+                     burn_odds: wire.burn_odds,
+diff --git a/crates/horizon-world/src/level/hooks.rs b/crates/horizon-world/src/level/hooks.rs
+--- a/crates/horizon-world/src/level/hooks.rs
++++ b/crates/horizon-world/src/level/hooks.rs
+@@ -39,6 +39,19 @@
+         }
+         let b = self.b;
+         let block = b.block(state);
++        if b.data(state).opening_block {
++            let p = b.props;
++            let signal = self.has_neighbor_signal(pos);
++            if block != changed && signal != b.table.bool(state, p.powered) {
++                if signal != b.table.bool(state, p.open) {
++                    self.opening_sound(pos, signal);
++                    self.game_event(pos, if signal { "minecraft:block_open" } else { "minecraft:block_close" });
++                }
++                let next = b.table.set_bool(b.table.set_bool(state, p.powered, signal), p.open, signal);
++                self.set_block(pos, next, 2);
++            }
++            return;
++        }
+         let chain = &b.data(state).chain;
+         for &class in chain.iter() {
+             match class {
+diff --git a/crates/horizon-world/src/level/interact.rs b/crates/horizon-world/src/level/interact.rs
+--- a/crates/horizon-world/src/level/interact.rs
++++ b/crates/horizon-world/src/level/interact.rs
+@@ -136,6 +136,15 @@
+         let data = b.data(state);
+         let block = b.block(state);
+         use InteractionResult::*;
++        if data.opening_block {
++            let next = table.cycle(state, p.open);
++            let open = table.bool(next, p.open);
++            self.set_block(pos, next, 10);
++            self.opening_sound(pos, open);
++            self.level_event(if open { 1006 } else { 1012 }, pos, 0);
++            self.game_event(pos, if open { "minecraft:block_open" } else { "minecraft:block_close" });
++            return Success;
++        }
+         for &class in data.chain.iter() {
+             return match class {
+                 Class::Door => {
+diff --git a/crates/horizon-world/src/level/mod.rs b/crates/horizon-world/src/level/mod.rs
+--- a/crates/horizon-world/src/level/mod.rs
++++ b/crates/horizon-world/src/level/mod.rs
+@@ -1055,6 +1055,8 @@
+     fn is_raining(&self) -> bool {
+         false
+     }
++    /// Level.getRainLevel(partialTick), not the boolean precipitating test.
++    fn rain_level(&self, _partial: f32) -> f32 { 0.0 }
+     fn is_thundering(&self) -> bool {
+         false
+     }
+diff --git a/crates/horizon-world/src/level/place.rs b/crates/horizon-world/src/level/place.rs
+--- a/crates/horizon-world/src/level/place.rs
++++ b/crates/horizon-world/src/level/place.rs
+@@ -216,6 +216,9 @@
+         let p = b.props;
+         let block = b.block(state);
+         let data = b.data(state);
++        if data.stackable_half {
++            return stackable_half_replaces(b.table.text(state, p.kind), self.item_is(ctx, block));
++        }
+         let default = |sim: &Self| {
+             b.is_replaceable(state) && (ctx.item.is_empty() || !sim.item_is(ctx, block))
+         };
+@@ -330,6 +333,25 @@
+             Some(None) => return None,
+             _ => {}
+         }
++        if self.b.block_data(block).opening_block {
++            let b = self.b;
++            let p = b.props;
++            let table = &b.table;
++            let signal = self.has_neighbor_signal(ctx.pos);
++            let hinge = self.opening_hinge(ctx, block);
++            let state = table.set_dir(default, p.facing, ctx.horizontal_direction());
++            let state = table.set_text(state, p.hinge, hinge);
++            return Some(table.set_bool(table.set_bool(state, p.open, signal), p.powered, signal));
++        }
++        if self.b.block_data(block).stackable_half {
++            let old = self.state(ctx.pos);
++            let table = &self.b.table;
++            return Some(if self.b.block(old) == block {
++                table.set_text(old, self.b.props.kind, "double")
++            } else {
++                table.set_text(default, self.b.props.kind, "single")
++            });
++        }
+         self.place_with_waterlogged(block, ctx)
+     }
+
+@@ -1466,6 +1488,24 @@
+             }
+         }
+     }
++    /// OpeningBlock.getHinge uses the same block identity, not all DoorBlock lower halves.
++    fn opening_hinge(&self, ctx: &PlacementContext, block: BlockId) -> &'static str {
++        let b = self.b;
++        let pos = ctx.pos;
++        let place = ctx.horizontal_direction();
++        let left = counter_clockwise(place);
++        let right = clockwise(place);
++        let l = self.rel_state(pos, left);
++        let la = self.rel_state(above(pos), left);
++        let r = self.rel_state(pos, right);
++        let ra = self.rel_state(above(pos), right);
++        let balance = -i32::from(b.full_collision(l)) - i32::from(b.full_collision(la))
++            + i32::from(b.full_collision(r)) + i32::from(b.full_collision(ra));
++        let click_x = ctx.hit.x - f64::from(pos.x);
++        let click_z = ctx.hit.z - f64::from(pos.z);
++        opening_hinge_rule(b.block(l) == block, b.block(r) == block, balance, place, click_x, click_z)
++    }
++
+     /// `DoorBlock.getHinge`.
+     fn door_hinge(&self, ctx: &PlacementContext) -> &'static str {
+         let b = self.b;
+@@ -1924,3 +1964,41 @@
+         }
+     }
+ }
++
++fn stackable_half_replaces(kind: &str, same_item: bool) -> bool {
++    kind == "single" && same_item
++}
++
++#[cfg(test)]
++#[test]
++fn stackable_half_native_replacement_rule() {
++    for kind in ["single", "double", "bottom", "top", ""] {
++        for same in [false, true] {
++            assert_eq!(stackable_half_replaces(kind, same), kind == "single" && same);
++        }
++    }
++}
++
++fn opening_hinge_rule(left: bool, right: bool, balance: i32, facing: Direction, x: f64, z: f64) -> &'static str {
++    if (!left || right) && balance <= 0 {
++        if (!right || left) && balance == 0 {
++            let j = facing.normal()[0];
++            let k = facing.normal()[2];
++            if (j >= 0 || z >= 0.5) && (j <= 0 || z <= 0.5) && (k >= 0 || x <= 0.5) && (k <= 0 || x >= 0.5) { "left" } else { "right" }
++        } else { "left" }
++    } else { "right" }
++}
++#[cfg(test)]
++#[test]
++fn opening_hinge_native_original_rules() {
++    for facing in [Direction::North, Direction::East, Direction::South, Direction::West] {
++        for left in [false, true] { for right in [false, true] {
++            for balance in -2..=2 { for x in [0.0, 0.5, 1.0] { for z in [0.0, 0.5, 1.0] {
++                let expected = if (left && !right) || balance > 0 { "right" }
++                    else if (right && !left) || balance < 0 { "left" }
++                    else if match facing { Direction::North => x <= 0.5, Direction::South => x >= 0.5, Direction::West => z >= 0.5, _ => z <= 0.5 } { "left" } else { "right" };
++                assert_eq!(opening_hinge_rule(left, right, balance, facing, x, z), expected);
++            }}}
++        }}
++    }
++}
+diff --git a/crates/horizon-world/src/level/redstone.rs b/crates/horizon-world/src/level/redstone.rs
+--- a/crates/horizon-world/src/level/redstone.rs
++++ b/crates/horizon-world/src/level/redstone.rs
+@@ -891,6 +891,11 @@
+             self.set_block(pos, next, 2);
+         }
+     }
++    pub(crate) fn opening_sound(&mut self, pos: BlockPos, open: bool) {
++        let pitch = self.random().next_float() * 0.1 + 0.9;
++        let sound = std::sync::Arc::from(if open { "minecraft:block.wooden_door.open" } else { "minecraft:block.wooden_door.close" });
++        self.sound(pos, &sound, 1.0, pitch);
++    }
+     pub(crate) fn door_sound(&mut self, pos: BlockPos, state: BlockStateId, open: bool) {
+         if let Some(set) = self.b.data(state).set_type.clone() {
+             let pitch = self.random().next_float() * 0.1 + 0.9;
+diff --git a/crates/horizon-world/src/level/shapes.rs b/crates/horizon-world/src/level/shapes.rs
+--- a/crates/horizon-world/src/level/shapes.rs
++++ b/crates/horizon-world/src/level/shapes.rs
+@@ -57,6 +57,9 @@
+             self.level.send_block_updated(pos);
+             return state;
+         }
++        if self.b.data(state).aquatic_surface && !self.can_survive(state, pos) {
++            return self.b.default_of(self.b.named.air);
++        }
+         if self.b.data(state).declared_waterlogged {
+             self.waterlogged_tick(state, pos);
+         }
+diff --git a/crates/horizon-world/src/level/survive.rs b/crates/horizon-world/src/level/survive.rs
+--- a/crates/horizon-world/src/level/survive.rs
++++ b/crates/horizon-world/src/level/survive.rs
+@@ -18,6 +18,10 @@
+         survives.unwrap_or_else(|| self.can_survive_at(0, state, pos))
+     }
+     fn can_survive_at(&self, depth: usize, state: BlockStateId, pos: BlockPos) -> bool {
++        if self.b.data(state).aquatic_surface {
++            let ground_pos = below(pos);
++            return self.may_place_on(state, self.state(ground_pos), ground_pos);
++        }
+         let chain = &self.b.data(state).chain;
+         for (index, class) in chain.iter().enumerate().skip(depth) {
+             if let Some(result) = self.can_survive_class(*class, index, state, pos) {
+@@ -377,6 +381,11 @@
+         let b = self.b;
+         let t = &b.tags;
+         let data = b.data(state);
++        if data.aquatic_surface {
++            let fluid = self.fluid_at(ground_pos).kind();
++            let upper = self.fluid_at(above(ground_pos)).kind();
++            return aquatic_surface_survives(fluid, b.instance_of(ground, Class::Ice), upper);
++        }
+         for class in &data.chain {
+             let result = match class {
+                 Class::AttachedStem | Class::NetherFungus | Class::NetherRoots | Class::Stem => {
+@@ -677,4 +686,21 @@
+             }
+         }
+     }
++}
++
++fn aquatic_surface_survives(below: crate::fluid::FluidKind, ice: bool, upper: crate::fluid::FluidKind) -> bool {
++    use crate::fluid::FluidKind;
++    (below == FluidKind::Water || ice) && upper == FluidKind::Empty
++}
++#[cfg(test)]
++#[test]
++fn aquatic_surface_source_water_ice_and_empty_above() {
++    use crate::fluid::FluidKind;
++    for below in FluidKind::ALL {
++        for upper in FluidKind::ALL {
++            for ice in [false, true] {
++                assert_eq!(aquatic_surface_survives(below, ice, upper), (below == FluidKind::Water || ice) && upper == FluidKind::Empty);
++            }
++        }
++    }
+ }
+diff --git a/crates/horizon-world/src/level/tick.rs b/crates/horizon-world/src/level/tick.rs
+--- a/crates/horizon-world/src/level/tick.rs
++++ b/crates/horizon-world/src/level/tick.rs
+@@ -20,12 +20,20 @@
+         self.random().next_int_bound(bound).unwrap_or(0)
+     }
+
++    fn weather_chime_sound(&mut self, pos: BlockPos) {
++        let pitch = 2.0 - self.random().next_float() * 0.15;
++        self.sound(pos, &Arc::from("minecraft:block.note_block.chime"), 1.5, pitch);
++    }
+     /// `BlockState.tick` (scheduled block tick).
+     pub fn tick_block(&mut self, state: BlockStateId, pos: BlockPos) {
+         if self.level.template_suppressed(state) {
+             return;
+         }
+         let b = self.b;
++        if b.data(state).weather_chime {
++            if !self.level.is_client_side() { self.weather_chime_sound(pos); }
++            return;
++        }
+         let p = b.props;
+         let block = b.block(state);
+         let chain = &b.data(state).chain;
+@@ -406,6 +414,19 @@
+         let p = b.props;
+         let block = b.block(state);
+         let data = b.data(state);
++        if data.weather_chime {
++            if !self.level.is_client_side() {
++                let rain = self.level.rain_level(0.1);
++                if self.random().next_float() * rain > 0.2 {
++                    self.weather_chime_sound(pos);
++                    if self.random().next_float() > 0.5 {
++                        let delay = self.rand_int(3);
++                        self.schedule_tick(pos, block, delay);
++                    }
++                }
++            }
++            return;
++        }
+         let chain = &data.chain;
+         for class in chain.iter().copied() {
+             match class {

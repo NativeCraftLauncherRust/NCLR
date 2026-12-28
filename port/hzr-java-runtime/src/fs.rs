@@ -6,6 +6,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+fn now_system_time() -> Option<SystemTime> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Some(SystemTime::now())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
+    }
+}
+
 pub const MAX_FILE: usize = 1024 * 1024;
 pub const MAX_FILES: usize = 4096;
 pub const MAX_WATCHES: usize = 64;
@@ -34,7 +45,7 @@ pub struct FsMetadata {
 
 impl FsMetadata {
     fn file(size: u64, file_key: String) -> Self {
-        let now = Some(SystemTime::now());
+        let now = now_system_time();
         Self {
             is_file: true,
             is_dir: false,
@@ -55,7 +66,7 @@ impl FsMetadata {
     }
 
     fn dir(file_key: String) -> Self {
-        let now = Some(SystemTime::now());
+        let now = now_system_time();
         Self {
             is_file: false,
             is_dir: true,
@@ -76,7 +87,7 @@ impl FsMetadata {
     }
 
     fn symlink(target: &str, file_key: String) -> Self {
-        let now = Some(SystemTime::now());
+        let now = now_system_time();
         Self {
             is_file: false,
             is_dir: false,
@@ -422,7 +433,7 @@ impl VirtualFs {
                 .entry(dir)
                 .or_insert_with(|| FsMetadata::dir(format!("mem:{path}")));
         }
-        let now = Some(SystemTime::now());
+        let now = now_system_time();
         let meta = self
             .meta
             .entry(path.clone())
@@ -532,7 +543,7 @@ impl VirtualFs {
         if self.files.len() >= MAX_FILES {
             return Err("file limit".into());
         }
-        let now = Some(SystemTime::now());
+        let now = now_system_time();
         self.files.insert(path.clone(), Vec::new());
         let mut meta = FsMetadata::file(0, format!("mem:{path}"));
         meta.modified = now;

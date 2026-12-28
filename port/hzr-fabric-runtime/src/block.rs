@@ -215,7 +215,9 @@ pub(super) fn binding(
         (LEVEL | CLIENT_LEVEL, "getBlockEntity", [pos]) => entity(vm, h, o, *pos)?,
         (LEVEL | CLIENT_LEVEL, "getBlockState", [pos]) => at(vm, *pos, "#state")?,
         (STATE, "getBlock", []) => at(vm, o, "#block")?,
-        (STATE, "is", [block]) => I((at(vm, o, "#block")? == *block) as i32),
+        (STATE, "is", [block]) if vm.kind(*block)? != "net/minecraft/tags/TagKey" => {
+            I((at(vm, o, "#block")? == *block) as i32)
+        }
         (ACCESS, "create", [level, pos]) => vm.sequence(ACCESS, &[*level, *pos])?,
         (ENTITY, "<init>", [ty, pos, state]) => {
             vm.set(o, "#type", *ty)?;

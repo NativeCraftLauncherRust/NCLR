@@ -16,6 +16,7 @@ EXPECTED_STD = {
     "horizon-wasm-std-1.99.1.wasm": "c1d04e08fb402134fb849ae6cb5d5af518c1e5612d715a75b3757c2a5bd3ec5f",
     "horizon-wasm-std-69ab572-legacy.wasm": "123d39c44516ea2fed47f9a8099b5a96e35a675cf802a7e9aa4d149cb781296b",
     "horizon-wasm-std-1.99.1_legacy-darwin.wasm": "3e961c6b0eaac00c85b7c8d203b41165b6f6337cbf6592bbd5e0410d875ee1c1",
+    "horizon-wasm-std-1.99.1_legacy-linux.wasm": "520af1c39f24a7c2488ae5a2498ed8cc83b7e03821c65593215965c49ea08ae9",
 }
 
 
@@ -45,7 +46,7 @@ def main():
         actual = hashlib.sha256((std / name).read_bytes()).hexdigest()
         if actual != expected or member.get("sha256") != expected:
             raise SystemExit(f"ios/wasm-std: {name} is not the expected compatibility bytes")
-    print("iOS engine features and 3 WASM std candidates verified")
+    print(f"iOS engine features and {len(EXPECTED_STD)} WASM std candidates verified")
 
 
 if __name__ == "__main__":

@@ -2,8 +2,9 @@
 //!
 //! The binary layout is:
 //! `TZN1`, locale count (u16), zone count (u16), string count (u32),
-//! locale strings, zone strings, string pool, then four u16 string indices
-//! per locale/zone (short standard, short daylight, long standard, long daylight).
+//! locale strings, zone strings, string pool, then six u16 string indices
+//! per locale/zone (short standard, short daylight, long standard, long daylight,
+//! long generic, short generic).
 //! Integers are big-endian, matching `DataOutputStream`.
 use std::sync::OnceLock;
 
@@ -56,7 +57,7 @@ fn parse(data: &'static [u8]) -> Option<Table> {
     for _ in 0..string_count {
         strings.push(read_str(data, &mut at)?);
     }
-    let index_count = locale_count.checked_mul(zone_count)?.checked_mul(4)?;
+    let index_count = locale_count.checked_mul(zone_count)?.checked_mul(6)?;
     let mut indices = Vec::with_capacity(index_count);
     for _ in 0..index_count {
         indices.push(read_u16(data, &mut at)?);
@@ -104,7 +105,7 @@ pub(crate) fn lookup(
         .or_else(|| table.locale_index(&language_default(&normalized)))
         .or_else(|| table.locale_index("en_US"))?;
     let zone_index = table.zones.binary_search(&id).ok()?;
-    let base = (locale_index * table.zones.len() + zone_index) * 4;
+    let base = (locale_index * table.zones.len() + zone_index) * 6;
     let column = match (style == 1, daylight) {
         (false, false) => 0,
         (false, true) => 1,
@@ -117,6 +118,31 @@ pub(crate) fn lookup(
         .get(index)
         .copied()
         .filter(|name| !name.is_empty())
+}
+
+pub(crate) fn lookup_generic(locale: &str, id: &str, style: i32) -> Option<&'static str> {
+    let table = table();
+    if table.zones.is_empty() {
+        return None;
+    }
+    let normalized = normalize_locale(locale);
+    let locale_index = table
+        .locale_index(&normalized)
+        .or_else(|| table.locale_index(&language_default(&normalized)))
+        .or_else(|| table.locale_index("en_US"))?;
+    let zone_index = table.zones.binary_search(&id).ok()?;
+    let base = (locale_index * table.zones.len() + zone_index) * 6;
+    let column = if style == 1 { 4 } else { 5 };
+    let index = *table.indices.get(base + column)? as usize;
+    table
+        .strings
+        .get(index)
+        .copied()
+        .filter(|name| !name.is_empty())
+}
+
+pub(crate) fn zones() -> Vec<&'static str> {
+    table().zones.clone()
 }
 
 pub(crate) fn normalize_locale(raw: &str) -> String {
