@@ -124,7 +124,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 Path::new(out),
             )?;
             println!(
-                "legacy 1.12.2 export: {} blocks, {} block states, {} behaviour states, {} block sound rows / {} sound types, {} materials / {} material blocks, {} tool rules, {} item properties, {} item semantics, {} entities, {} spawn eggs, {} biomes, {} biome generation rows, {} biome decorators, {} biome feature rows / {} flower types, {} generator templates, {} decorator ores / {} decorator generators, {} chunk generator settings, {} structure generators, {} biome spawn entries, {} block drops ({} randomized probes), {} creative tabs / {} creative stacks, {} enchantments, {} potion types, {} mob effects, {} entity spawn placements, {} entity attributes, {} entity dimensions, {} dimensions / {} world types, {} brewing mixes / {} conversions / {} ingredients, {} furnace fuel values, {} block models / {} blockstate files, {} crafting recipes, {} smelting recipes, {} asset entries, {} lang entries, {} loot tables, {} block items, {} items; {} files, {} bytes ({} extracted, {} imported)",
+                "legacy 1.12.2 export: {} blocks, {} block states, {} behaviour states, {} block sound rows / {} sound types, {} materials / {} material blocks, {} tool rules, {} item properties, {} item semantics, {} entities, {} spawn eggs, {} biomes, {} biome generation rows, {} biome decorators, {} biome feature rows / {} flower types, {} generator templates, {} decorator ores / {} decorator generators, {} stronghold pieces / {} village sizes / {} fortress spawns, {} chunk generator settings, {} structure generators, {} biome spawn entries, {} block drops ({} randomized probes), {} creative tabs / {} creative stacks, {} enchantments, {} potion types, {} mob effects, {} entity spawn placements, {} entity attributes, {} entity dimensions, {} dimensions / {} world types, {} brewing mixes / {} conversions / {} ingredients, {} furnace fuel values, {} block models / {} blockstate files, {} crafting recipes, {} smelting recipes, {} asset entries, {} lang entries, {} loot tables, {} block items, {} items; {} files, {} bytes ({} extracted, {} imported)",
                 done.blocks,
                 done.block_states,
                 done.behaviour_states,
@@ -145,6 +145,9 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 done.biome_generator_templates,
                 done.biome_decorator_ores,
                 done.biome_decorator_generators,
+                done.stronghold_pieces,
+                done.village_piece_sizes,
+                done.fortress_spawns,
                 done.chunk_generator_settings,
                 done.structure_generators,
                 done.biome_spawn_entries,

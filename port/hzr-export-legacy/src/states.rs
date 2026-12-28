@@ -10562,3 +10562,289 @@ mod biome_decorator_generator_tests {
         assert_eq!(seen_generators.len(), 10);
     }
 }
+
+/// Export weighted structure-piece tables: the 11 stronghold piece weights,
+/// the 8-9 village piece weights for each of the three village sizes, and the
+/// Nether fortress structure mob spawn list.
+pub fn export_structure_piece_weights(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+
+    fn field_by_name(value: &Value, suffix: &str) -> Option<Value> {
+        let Value::Object(object) = value else { return None; };
+        let borrowed = object.borrow();
+        borrowed
+            .fields
+            .iter()
+            .find(|(key, _)| key.as_str() == suffix || key.ends_with(&format!(".{suffix}")))
+            .map(|(_, value)| value.clone())
+    }
+    fn class_field(value: &Value) -> Option<String> {
+        match &field_by_name(value, "a")? {
+            Value::Class(name) => Some(name.clone()),
+            Value::Str(name) => Some(name.clone()),
+            Value::Object(object) => match object.borrow().fields.get("name") {
+                Some(Value::Str(name)) => Some(name.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    fn stronghold_name(class: &str) -> String {
+        match class {
+            "bbt$n" => "straight".to_string(),
+            "bbt$h" => "prison".to_string(),
+            "bbt$d" => "left_turn".to_string(),
+            "bbt$i" => "right_turn".to_string(),
+            "bbt$j" => "room_crossing".to_string(),
+            "bbt$o" => "stairs_straight".to_string(),
+            "bbt$l" => "stairs".to_string(),
+            "bbt$c" => "crossing".to_string(),
+            "bbt$a" => "chest_corridor".to_string(),
+            "bbt$e" => "library".to_string(),
+            "bbt$g" => "portal_room".to_string(),
+            other => other.to_string(),
+        }
+    }
+    fn village_name(class: &str) -> String {
+        match class {
+            "bcb$a" => "house1".to_string(),
+            "bcb$b" => "field1".to_string(),
+            "bcb$c" => "field2".to_string(),
+            "bcb$d" => "torch".to_string(),
+            "bcb$f" => "hall".to_string(),
+            "bcb$g" => "house4_garden".to_string(),
+            "bcb$h" => "wood_hut".to_string(),
+            "bcb$i" => "church".to_string(),
+            "bcb$j" => "house2".to_string(),
+            "bcb$k" => "start".to_string(),
+            "bcb$l" => "path".to_string(),
+            "bcb$m" => "house3".to_string(),
+            "bcb$n" => "village".to_string(),
+            "bcb$o" => "road".to_string(),
+            "bcb$p" => "well".to_string(),
+            other => other.to_string(),
+        }
+    }
+    let weight_row = |item: &Value, name: &str, row_class: &str| -> Result<Json, String> {
+        let class = class_field(item).ok_or_else(|| format!("{row_class}: missing piece class"))?;
+        let weight = field_by_name(item, "b").and_then(|v| v.as_int()).ok_or_else(|| format!("{row_class}: missing weight"))?;
+        let placed = field_by_name(item, "c").and_then(|v| v.as_int()).unwrap_or(0);
+        let max_place = field_by_name(item, "d").and_then(|v| v.as_int()).ok_or_else(|| format!("{row_class}: missing max place count"))?;
+        Ok(json!({
+            "class": class,
+            "piece": name,
+            "weight": weight,
+            "placedCount": placed,
+            "maxPlaceCount": max_place,
+        }))
+    };
+
+    let mut failures = Vec::new();
+    let mut stronghold_pieces = Vec::new();
+    match vm.get_static("bbt", "b", "[Lbbt$f;") {
+        Ok(Value::Array(items)) => {
+            for item in items.borrow().iter() {
+                let class = class_field(item).unwrap_or_default();
+                match weight_row(item, &stronghold_name(&class), "stronghold piece") {
+                    Ok(row) => stronghold_pieces.push(row),
+                    Err(error) => failures.push(error),
+                }
+            }
+        }
+        Ok(other) => failures.push(format!("stronghold piece array has wrong type: {other:?}")),
+        Err(error) => failures.push(format!("stronghold piece array: {error}")),
+    }
+
+    let mut village_sizes = Vec::new();
+    for size in 0i32..=2 {
+        let village_random = Value::Object(Rc::new(RefCell::new(Object {
+            class: "java/util/Random".to_string(),
+            fields: BTreeMap::from([("random.seed".to_string(), Value::Long(0x5DEECE66D))]),
+        })));
+        let list = vm.call_static(
+            "bcb",
+            "a",
+            "(Ljava/util/Random;I)Ljava/util/List;",
+            vec![village_random, Value::Int(size)],
+            0,
+        );
+        let items = match list {
+            Ok(Value::Array(items)) => items.borrow().clone(),
+            Ok(other) => {
+                failures.push(format!("village size {size}: result is not a list: {other:?}"));
+                continue;
+            }
+            Err(error) => {
+                failures.push(format!("village size {size}: {error}"));
+                continue;
+            }
+        };
+        let mut pieces = Vec::new();
+        for item in &items {
+            let class = class_field(item).unwrap_or_default();
+            match weight_row(item, &village_name(&class), "village piece") {
+                Ok(row) => pieces.push(row),
+                Err(error) => failures.push(error),
+            }
+        }
+        village_sizes.push(json!({"size": size, "pieces": pieces}));
+    }
+
+    // Entity class -> registry name for the Nether fortress spawn list.
+    let entity_class = vm.classes.load("vi")?;
+    let method = entity_class
+        .methods
+        .iter()
+        .find(|method| method.name == "c" && method.descriptor == "()V")
+        .cloned()
+        .ok_or_else(|| "EntityList.registerEntities (vi.c()V) not found".to_string())?;
+    vm.exec_method(entity_class, &method, None, Vec::new(), 0)?;
+    let entity_names: BTreeMap<String, String> = vm
+        .captured_entities
+        .iter()
+        .map(|(_, name, class_name, _)| (class_name.clone(), name.clone()))
+        .collect();
+
+    let mut fortress_spawns = Vec::new();
+    let fortress = Value::Object(Rc::new(RefCell::new(Object {
+        class: "bbm".to_string(),
+        fields: BTreeMap::new(),
+    })));
+    if let Err(error) = vm.construct("bbm", "()V", fortress.clone(), Vec::new(), 0) {
+        failures.push(format!("nether bridge constructor: {error}"));
+    } else {
+        match field_by_name(&fortress, "a") {
+            Some(Value::Array(items)) => {
+                for item in items.borrow().iter() {
+                    let class = match field_by_name(item, "b") {
+                        Some(Value::Class(name)) => name.clone(),
+                        other => {
+                            failures.push(format!("fortress spawn: bad entity class {other:?}"));
+                            continue;
+                        }
+                    };
+                    let weight = field_by_name(item, "a").and_then(|v| v.as_int());
+                    let min_group = field_by_name(item, "c").and_then(|v| v.as_int());
+                    let max_group = field_by_name(item, "d").and_then(|v| v.as_int());
+                    match (weight, min_group, max_group) {
+                        (Some(weight), Some(min_group), Some(max_group)) => {
+                            let entity = entity_names.get(&class).cloned().unwrap_or_default().to_ascii_lowercase();
+                            fortress_spawns.push(json!({
+                                "class": class,
+                                "entity": entity,
+                                "weight": weight,
+                                "minGroup": min_group,
+                                "maxGroup": max_group,
+                            }));
+                        }
+                        _ => failures.push(format!("fortress spawn {class}: missing weight/group fields")),
+                    }
+                }
+            }
+            Some(other) => failures.push(format!("nether bridge field a is not a list: {other:?}")),
+            None => failures.push("nether bridge field a missing".to_string()),
+        }
+    }
+
+    Ok(json!({
+        "strongholdPieceCount": stronghold_pieces.len(),
+        "villageSizes": village_sizes.len(),
+        "fortressSpawnCount": fortress_spawns.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "strongholdPieces": stronghold_pieces,
+        "villagePieces": village_sizes,
+        "fortressSpawns": fortress_spawns,
+    }))
+}
+
+#[cfg(test)]
+mod structure_piece_weight_tests {
+    use super::*;
+    #[test]
+    fn structure_piece_weights_export_and_match_oracle_when_available() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_structure_piece_weights(Path::new(&jar_path)).expect("structure piece weights");
+        assert_eq!(data["failureCount"], 0, "data: {data}");
+        assert_eq!(data["strongholdPieceCount"], 11, "data: {data}");
+        assert_eq!(data["villageSizes"], 3);
+        assert_eq!(data["fortressSpawnCount"], 5);
+        let stronghold = data["strongholdPieces"].as_array().expect("stronghold pieces");
+        let villages = data["villagePieces"].as_array().expect("village pieces");
+        let fortress = data["fortressSpawns"].as_array().expect("fortress spawns");
+        assert_eq!(stronghold.len(), 11);
+        assert_eq!(villages.len(), 3);
+        assert_eq!(fortress.len(), 5);
+        assert_eq!(stronghold[0]["class"], "bbt$n");
+        assert_eq!(stronghold[0]["piece"], "straight");
+        assert_eq!(stronghold[0]["weight"], 40);
+        assert_eq!(stronghold[0]["maxPlaceCount"], 0);
+        assert!(stronghold.iter().any(|row| row["class"] == "bbt$g" && row["piece"] == "portal_room" && row["weight"] == 20 && row["maxPlaceCount"] == 1));
+        assert!(stronghold.iter().any(|row| row["class"] == "bbt$j" && row["piece"] == "room_crossing" && row["weight"] == 10 && row["maxPlaceCount"] == 6));
+        let v0 = villages[0]["pieces"].as_array().unwrap();
+        let v1 = villages[1]["pieces"].as_array().unwrap();
+        let v2 = villages[2]["pieces"].as_array().unwrap();
+        assert_eq!((v0.len(), v1.len(), v2.len()), (8, 8, 8), "village data: {data}");
+        assert!(v0.iter().any(|row| row["class"] == "bcb$g" && row["piece"] == "house4_garden" && row["weight"] == 4 && row["maxPlaceCount"] == 2));
+        assert!(v1.iter().any(|row| row["class"] == "bcb$g" && row["maxPlaceCount"] == 5));
+        assert!(v2.iter().any(|row| row["class"] == "bcb$h" && row["piece"] == "wood_hut" && row["maxPlaceCount"] == 8));
+        assert!(fortress.iter().any(|row| row["class"] == "acq" && row["entity"] == "blaze" && row["weight"] == 10 && row["minGroup"] == 2 && row["maxGroup"] == 3));
+        assert!(fortress.iter().any(|row| row["class"] == "add" && row["entity"] == "magma_cube" && row["weight"] == 3));
+        assert!(fortress.iter().any(|row| row["class"] == "ads" && row["entity"] == "wither_skeleton" && row["weight"] == 8 && row["minGroup"] == 5 && row["maxGroup"] == 5));
+
+        let Ok(oracle_path) = std::env::var("MC_1122_ORACLE_STRUCTURE_PIECE_WEIGHTS") else { return; };
+        let text = std::fs::read_to_string(&oracle_path).expect("read structure piece weight oracle");
+        let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines.len(), 40);
+        let mut seen_stronghold = std::collections::HashSet::new();
+        let mut seen_village = std::collections::HashSet::new();
+        let mut seen_fortress = std::collections::HashSet::new();
+        for line in lines {
+            let parts: Vec<&str> = line.split('|').collect();
+            assert_eq!(parts[0], "OK");
+            match parts[1] {
+                "STRONGHOLD" => {
+                    assert_eq!(parts.len(), 6, "bad stronghold oracle {line}");
+                    let row = stronghold.iter().find(|row| row["class"].as_str() == Some(parts[2]))
+                        .unwrap_or_else(|| panic!("missing stronghold piece {}", parts[2]));
+                    assert_eq!(row["weight"].as_i64().unwrap().to_string(), parts[3]);
+                    assert_eq!(row["placedCount"].as_i64().unwrap().to_string(), parts[4]);
+                    assert_eq!(row["maxPlaceCount"].as_i64().unwrap().to_string(), parts[5]);
+                    assert!(row["piece"].as_str().map(|s| !s.is_empty() && s != parts[2]).unwrap_or(false), "missing semantic name for {}", parts[2]);
+                    assert!(seen_stronghold.insert(parts[2].to_string()));
+                }
+                "VILLAGE" => {
+                    assert_eq!(parts.len(), 7, "bad village oracle {line}");
+                    let size: usize = parts[2].parse().unwrap();
+                    let pieces = villages[size]["pieces"].as_array().unwrap();
+                    let row = pieces.iter().find(|row| row["class"].as_str() == Some(parts[3]))
+                        .unwrap_or_else(|| panic!("missing village piece {} size {size}", parts[3]));
+                    assert_eq!(row["weight"].as_i64().unwrap().to_string(), parts[4]);
+                    assert_eq!(row["placedCount"].as_i64().unwrap().to_string(), parts[5]);
+                    assert_eq!(row["maxPlaceCount"].as_i64().unwrap().to_string(), parts[6]);
+                    assert!(row["piece"].as_str().map(|s| !s.is_empty() && s != parts[3]).unwrap_or(false), "missing semantic name for {}", parts[3]);
+                    assert!(seen_village.insert(format!("{size}:{}", parts[3])));
+                }
+                "FORTRESS" => {
+                    assert_eq!(parts.len(), 6, "bad fortress oracle {line}");
+                    let row = fortress.iter().find(|row| row["class"].as_str() == Some(parts[2]))
+                        .unwrap_or_else(|| panic!("missing fortress spawn {}", parts[2]));
+                    assert_eq!(row["weight"].as_i64().unwrap().to_string(), parts[3]);
+                    assert_eq!(row["minGroup"].as_i64().unwrap().to_string(), parts[4]);
+                    assert_eq!(row["maxGroup"].as_i64().unwrap().to_string(), parts[5]);
+                    assert!(row["entity"].as_str().map(|s| !s.is_empty()).unwrap_or(false), "missing entity name for {}", parts[2]);
+                    assert!(seen_fortress.insert(parts[2].to_string()));
+                }
+                other => panic!("unexpected oracle kind {other}"),
+            }
+        }
+        assert_eq!(seen_stronghold.len(), 11);
+        assert_eq!(seen_village.len(), 24);
+        assert_eq!(seen_fortress.len(), 5);
+    }
+}
