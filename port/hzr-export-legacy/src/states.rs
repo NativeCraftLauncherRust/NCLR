@@ -1160,6 +1160,14 @@ impl Vm {
                 self.capture_smelting(descriptor, &args)?;
                 return Ok(Some(Value::Null));
             }
+            if object.borrow().class == "aip" {
+                match (name, descriptor) {
+                    ("b", "()Z") => return Ok(Some(Value::Bool(Vm::field_i32(target, "count") <= 0))),
+                    ("c", "()Lain;") => return Ok(Some(Vm::field_of(target, "first"))),
+                    ("j", "()I") => return Ok(Some(Value::Int(Vm::field_i32(target, "meta")))),
+                    _ => {}
+                }
+            }
             if object.borrow().class == "amy" {
                 match (name, descriptor) {
                     ("o", "(Let;)Lawt;") => {
@@ -6547,6 +6555,169 @@ mod creative_tab_tests {
     }
 }
 
+
+fn potion_key_for(value: &Value) -> Option<String> {
+    match value {
+        Value::Object(object) => object.borrow().fields.get("__registry_key").and_then(|field| match field {
+            Value::Str(text) => Some(text.clone()),
+            _ => None,
+        }),
+        _ => None,
+    }
+}
+
+fn ingredient_stack_text(vm: &Vm, stack: &Value) -> Result<String, String> {
+    let item = Vm::declared_field(stack, "aip", "e")
+        .or_else(|_| Vm::declared_field(stack, "aip", "first"))
+        .unwrap_or(Value::Null);
+    let name = match &item {
+        Value::Object(target) => vm.captured_items.iter().find_map(|(_, name, candidate)| match candidate {
+            Value::Object(object) if Rc::ptr_eq(object, target) => Some(name.clone()),
+            _ => None,
+        }),
+        _ => None,
+    }.ok_or_else(|| format!("ingredient stack has unknown item: {stack:?}"))?;
+    let meta = match Vm::declared_field(stack, "aip", "h") {
+        Ok(value) => value.as_int().unwrap_or_else(|| Vm::field_i32(stack, "meta")),
+        Err(_) => Vm::field_i32(stack, "meta"),
+    };
+    Ok(format!("{meta}:minecraft:{name}"))
+}
+
+fn ingredient_text(vm: &mut Vm, ingredient: &Value) -> Result<String, String> {
+    let stacks = vm.call_method("akq", Some(ingredient.clone()), "a", "()[Laip;", Vec::new(), 0)?;
+    let Value::Array(array) = stacks else {
+        return Err(format!("Ingredient.a() returned {stacks:?}"));
+    };
+    if array.borrow().is_empty() {
+        return Err(format!("empty ingredient {ingredient:?}"));
+    }
+    let mut out = Vec::new();
+    for stack in array.borrow().iter() {
+        out.push(ingredient_stack_text(vm, stack)?);
+    }
+    Ok(out.join(","))
+}
+
+fn mix_entry_parts(entry: &Value) -> Result<(Value, Value, Value), String> {
+    let input = Vm::declared_field(entry, "akh$a", "a").unwrap_or(Value::Null);
+    let ingredient = Vm::declared_field(entry, "akh$a", "b").unwrap_or(Value::Null);
+    let output = Vm::declared_field(entry, "akh$a", "c").unwrap_or(Value::Null);
+    Ok((input, ingredient, output))
+}
+
+fn item_object_name(vm: &Vm, value: &Value) -> Option<String> {
+    vm.captured_items.iter().find_map(|(_, name, candidate)| match (value, candidate) {
+        (Value::Object(target), Value::Object(object)) if Rc::ptr_eq(target, object) => Some(name.clone()),
+        _ => None,
+    })
+}
+
+pub fn export_brewing_recipes(jar: &Path) -> Result<Json, String> {
+    let mut classes = Classes::open(jar)?;
+    let specs = parse_property_specs(&mut classes)?;
+    let mut vm = Vm::new(classes, &specs);
+    vm.resolve_properties(&specs)?;
+    vm.run_register_blocks()?;
+    vm.run_register_items()?;
+    vm.ensure_initialized("vi")?;
+    vm.call_method("vi", None, "c", "()V", Vec::new(), 0)?;
+    vm.call_static("akg", "b", "()V", Vec::new(), 0)?;
+    vm.ensure_initialized("akj")?;
+    vm.call_static("akh", "a", "()V", Vec::new(), 0)?;
+    let mixes_value = vm.get_static("akh", "a", "Ljava/util/List;")?;
+    let conv_value = vm.get_static("akh", "b", "Ljava/util/List;")?;
+    let ing_value = vm.get_static("akh", "c", "Ljava/util/List;")?;
+    let list_values = |value: Value, label: &str| -> Result<Vec<Value>, String> {
+        match value {
+            Value::Array(array) => Ok(array.borrow().clone()),
+            other => Err(format!("{label} is not array: {other:?}")),
+        }
+    };
+    let mix_entries = list_values(mixes_value, "brewing mixes")?;
+    let conv_entries = list_values(conv_value, "brewing conversions")?;
+    let ing_entries = list_values(ing_value, "brewing ingredients")?;
+    let mut failures = Vec::new();
+    let item_class = |value: &Value| -> Option<String> {
+        match value {
+            Value::Object(object) if object.borrow().class == "ain" => Some("item".into()),
+            Value::Object(object) if object.borrow().class == "akg" => Some("potion".into()),
+            _ => None,
+        }
+    };
+    let mut mixes = Vec::new();
+    for (index, entry) in mix_entries.iter().enumerate() {
+        let (input, ingredient, output) = match mix_entry_parts(entry) {
+            Ok(parts) => parts,
+            Err(error) => { failures.push(format!("mix {index}: {error}")); continue; }
+        };
+        let input_text = match potion_key_for(&input) {
+            Some(name) => name,
+            None => match item_class(&input) {
+                Some(_) => match item_object_name(&vm, &input) {
+                    Some(name) => format!("item:{name}"),
+                    None => { failures.push(format!("mix {index}: unknown input {input:?}")); continue; }
+                },
+                None => { failures.push(format!("mix {index}: unsupported input {input:?}")); continue; }
+            },
+        };
+        let ingredient_text_value = match ingredient_text(&mut vm, &ingredient) {
+            Ok(text) => text,
+            Err(error) => { failures.push(format!("mix {index} ingredient: {error}")); continue; }
+        };
+        let output_text = match potion_key_for(&output) {
+            Some(name) => name,
+            None => match item_class(&output) {
+                Some(_) => match item_object_name(&vm, &output) {
+                    Some(name) => format!("item:{name}"),
+                    None => { failures.push(format!("mix {index}: unknown output {output:?}")); continue; }
+                },
+                None => { failures.push(format!("mix {index}: unsupported output {output:?}")); continue; }
+            },
+        };
+        mixes.push(json!({
+            "input": input_text,
+            "ingredient": ingredient_text_value,
+            "output": output_text,
+        }));
+    }
+    let mut conversions = Vec::new();
+    for (index, entry) in conv_entries.iter().enumerate() {
+        let (input, ingredient, output) = match mix_entry_parts(entry) {
+            Ok(parts) => parts,
+            Err(error) => { failures.push(format!("conversion {index}: {error}")); continue; }
+        };
+        let input_name = item_object_name(&vm, &input).map(|name| format!("minecraft:{name}")).ok_or_else(|| format!("unknown input item {input:?}"));
+        let output_name = item_object_name(&vm, &output).map(|name| format!("minecraft:{name}")).ok_or_else(|| format!("unknown output item {output:?}"));
+        let ingredient_text_value = ingredient_text(&mut vm, &ingredient);
+        match (input_name, ingredient_text_value, output_name) {
+            (Ok(input_text), Ok(ingredient_text_value), Ok(output_text)) => conversions.push(json!({
+                "inputItem": input_text,
+                "ingredient": ingredient_text_value,
+                "outputItem": output_text,
+            })),
+            (input_name, ingredient_text_value, output_name) => failures.push(format!("conversion {index}: input={input_name:?} ingredient={ingredient_text_value:?} output={output_name:?}")),
+        }
+    }
+    let mut ingredients = Vec::new();
+    for (index, ingredient) in ing_entries.iter().enumerate() {
+        match ingredient_text(&mut vm, ingredient) {
+            Ok(text) => ingredients.push(text),
+            Err(error) => failures.push(format!("ingredient {index}: {error}")),
+        }
+    }
+    Ok(json!({
+        "mixes": mixes.len(),
+        "conversions": conversions.len(),
+        "ingredients": ingredients.len(),
+        "failureCount": failures.len(),
+        "failures": failures,
+        "mixData": mixes,
+        "conversionData": conversions,
+        "ingredientData": ingredients,
+    }))
+}
+
 #[cfg(test)]
 mod gameplay_registry_tests {
     use super::*;
@@ -6636,5 +6807,50 @@ mod gameplay_registry_tests {
             assert_eq!(left, right, "potion mismatch at row {index}");
         }
         assert_eq!(got.len(), want.len(), "potion count mismatch");
+    }
+}
+
+#[cfg(test)]
+mod brewing_tests {
+    use super::*;
+
+    #[test]
+    fn brewing_recipes_export_49_mixes_2_conversions_3_ingredients() {
+        let Ok(jar_path) = std::env::var("MC_1122_JAR") else { return; };
+        let data = export_brewing_recipes(Path::new(&jar_path)).expect("brewing recipes");
+        assert_eq!(data["mixes"], 49, "failures: {}", data["failures"]);
+        assert_eq!(data["conversions"], 2, "failures: {}", data["failures"]);
+        assert_eq!(data["ingredients"], 3, "failures: {}", data["failures"]);
+        assert_eq!(data["failureCount"], 0, "failures: {}", data["failures"]);
+        let mixes = data["mixData"].as_array().expect("mixes");
+        let awkward = mixes.iter().find(|row| row["ingredient"] == "0:minecraft:nether_wart").expect("nether wart mix");
+        assert_eq!(awkward["input"], "minecraft:water");
+        assert_eq!(awkward["output"], "minecraft:awkward");
+        let healing = mixes.iter().find(|row| row["input"] == "minecraft:awkward" && row["ingredient"] == "0:minecraft:speckled_melon").expect("healing mix");
+        assert_eq!(healing["output"], "minecraft:healing");
+        let conv = data["conversionData"].as_array().expect("conversions");
+        assert_eq!(conv[0]["inputItem"], "minecraft:potion");
+        assert_eq!(conv[0]["ingredient"], "0:minecraft:gunpowder");
+        assert_eq!(conv[0]["outputItem"], "minecraft:splash_potion");
+        assert_eq!(conv[1]["outputItem"], "minecraft:lingering_potion");
+        assert_eq!(data["ingredientData"], json!(["0:minecraft:potion", "0:minecraft:splash_potion", "0:minecraft:lingering_potion"]));
+        let Ok(mix_oracle) = std::env::var("MC_1122_ORACLE_BREWING_MIXES") else { return; };
+        let mix_text = std::fs::read_to_string(&mix_oracle).expect("read mixes oracle");
+        let got_mixes: Vec<String> = mixes.iter().map(|row| format!("{}|{}|{}", row["input"].as_str().unwrap(), row["ingredient"].as_str().unwrap(), row["output"].as_str().unwrap())).collect();
+        let want_mixes: Vec<String> = mix_text.lines().map(str::to_string).collect();
+        for (index, (left, right)) in got_mixes.iter().zip(want_mixes.iter()).enumerate() {
+            assert_eq!(left, right, "mix mismatch at row {index}");
+        }
+        assert_eq!(got_mixes.len(), want_mixes.len(), "mix row count mismatch");
+        let conv_oracle = std::env::var("MC_1122_ORACLE_BREWING_CONVERSIONS").expect("missing conversions oracle env");
+        let conv_text = std::fs::read_to_string(&conv_oracle).expect("read conversions oracle");
+        let got_conv: Vec<String> = conv.iter().map(|row| format!("{}|{}|{}", row["inputItem"].as_str().unwrap(), row["ingredient"].as_str().unwrap(), row["outputItem"].as_str().unwrap())).collect();
+        let want_conv: Vec<String> = conv_text.lines().map(str::to_string).collect();
+        assert_eq!(got_conv, want_conv, "conversion mismatch");
+        let ing_oracle = std::env::var("MC_1122_ORACLE_BREWING_INGREDIENTS").expect("missing ingredients oracle env");
+        let ing_text = std::fs::read_to_string(&ing_oracle).expect("read ingredients oracle");
+        let got_ing: Vec<String> = data["ingredientData"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+        let want_ing: Vec<String> = ing_text.lines().map(str::to_string).collect();
+        assert_eq!(got_ing, want_ing, "ingredient mismatch");
     }
 }

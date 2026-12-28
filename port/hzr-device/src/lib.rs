@@ -76,6 +76,9 @@ pub struct LegacyAssembled {
     pub creative_tab_items: usize,
     pub enchantments: usize,
     pub potion_types: usize,
+    pub brewing_mixes: usize,
+    pub brewing_conversions: usize,
+    pub brewing_ingredients: usize,
     pub block_models: usize,
     pub blockstate_files: usize,
     pub crafting_recipes: usize,
@@ -300,6 +303,22 @@ fn assemble_legacy_1_12_2_inner(
     let potion_type_bytes = serde_json::to_vec_pretty(&potion_types)
         .map_err(|error| format!("serialize potion-types.json: {error}"))?;
     write(&out.join("potion-types.json"), &potion_type_bytes)?;
+    let brewing = hzr_export_legacy::export_brewing_recipes(client_jar)?;
+    let brewing_mix_count = brewing
+        .get("mixes")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("brewing-recipes.json mixes missing")? as usize;
+    let brewing_conversion_count = brewing
+        .get("conversions")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("brewing-recipes.json conversions missing")? as usize;
+    let brewing_ingredient_count = brewing
+        .get("ingredients")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or("brewing-recipes.json ingredients missing")? as usize;
+    let brewing_bytes = serde_json::to_vec_pretty(&brewing)
+        .map_err(|error| format!("serialize brewing-recipes.json: {error}"))?;
+    write(&out.join("brewing-recipes.json"), &brewing_bytes)?;
     let block_models = hzr_export_legacy::export_block_models(client_jar)?;
     let block_model_count = block_models
         .get("models")
@@ -446,6 +465,16 @@ fn assemble_legacy_1_12_2_inner(
             }),
         );
         object.insert(
+            "brewing_recipes".into(),
+            serde_json::json!({
+                "file": "brewing-recipes.json",
+                "mixes": brewing_mix_count,
+                "conversions": brewing_conversion_count,
+                "ingredients": brewing_ingredient_count,
+                "failures": brewing["failureCount"],
+            }),
+        );
+        object.insert(
             "block_models".into(),
             serde_json::json!({
                 "file": "block-models.json",
@@ -478,7 +507,7 @@ fn assemble_legacy_1_12_2_inner(
         object.insert(
             "note".into(),
             serde_json::Value::String(
-                "M2 slice 19: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists), the 62-biome spawn list table (798 entries across MONSTER, CREATURE, AMBIENT and WATER_CREATURE with entity class, entity name, weight and min/max group counts), and per-block default-state drop probes (254 blocks, 8 fixed seeds each, marking randomized drops and keeping the deterministic seed-0 drop plus oracle-verified item/metadata/quantity), the 12 vanilla creative inventory tabs (1726 stacks in exact Java display order with item ids, metadata, counts and variant NBT for potions, spawn eggs and enchanted books), the 30 vanilla enchantments (numeric id, registry name, type, rarity, min/max level, per-level min/max enchantability arrays, curse flag and applicable equipment slots), the 37 vanilla potion types (numeric id, registry name, instant flag and effect entries with effect name, duration, amplifier, ambient and particle flags), and the vanilla blockstate/model graph (407 normalized blockstate files with 2062 variant entries and 242 multipart rules, plus 1595 models with resolved parent inheritance, merged/resolved texture variables, elements, ambient occlusion, display transforms and item overrides), all oracle-verified against the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
+                "M2 slice 20: block/item numeric registries, full block state tables (properties, default states, metadata mappings, per-state light values, bounding boxes and collision boxes), item properties (max stack size, max damage, subtypes, damageability, unlocalized name and creative tab), per-state block behaviour flags (face shapes, full/opaque/translucent/power/comparator/push flags, render layer/type, offset and light/AO values), per-block tool rules for 21 tools (canHarvestBlock, getDestroySpeed, tool material stats), per-item semantics (block binding, food and fish types, armor material/slot/defense, sword attack damage, records/sounds, enchantability, container items, map/full-3D/rotation flags), the entity registry (83 entity names/classes/ids and 43 spawn egg color pairs), recipes (432 crafting JSON recipes and 67 furnace recipes with input/output metadata and experience), the validated vanilla asset catalog (1595 models, 407 blockstates, 82 loot tables, 488 advancements, 113 structures, 1432 textures, 87 shaders), and the 3303-entry en_us localization table, the 62-entry biome registry (id, localized name, temperature, rainfall, base height, height variation, water color, temperature category), and the 82 vanilla loot tables (entity, chest and fishing pools with referenced item lists), the 62-biome spawn list table (798 entries across MONSTER, CREATURE, AMBIENT and WATER_CREATURE with entity class, entity name, weight and min/max group counts), and per-block default-state drop probes (254 blocks, 8 fixed seeds each, marking randomized drops and keeping the deterministic seed-0 drop plus oracle-verified item/metadata/quantity), the 12 vanilla creative inventory tabs (1726 stacks in exact Java display order with item ids, metadata, counts and variant NBT for potions, spawn eggs and enchanted books), the 30 vanilla enchantments (numeric id, registry name, type, rarity, min/max level, per-level min/max enchantability arrays, curse flag and applicable equipment slots), the 37 vanilla potion types (numeric id, registry name, instant flag and effect entries with effect name, duration, amplifier, ambient and particle flags), the vanilla blockstate/model graph (407 normalized blockstate files with 2062 variant entries and 242 multipart rules, plus 1595 models with resolved parent inheritance, merged/resolved texture variables, elements, ambient occlusion, display transforms and item overrides), and the vanilla brewing table (49 potion mixes, 2 container conversions and 3 potion-container ingredients), all oracle-verified against the player's official client.jar; entity behaviour, worldgen and runtime are not exported yet".into(),
             ),
         );
     }
@@ -503,6 +532,9 @@ fn assemble_legacy_1_12_2_inner(
         creative_tab_items: creative_tab_item_count,
         enchantments: enchantment_count,
         potion_types: potion_type_count,
+        brewing_mixes: brewing_mix_count,
+        brewing_conversions: brewing_conversion_count,
+        brewing_ingredients: brewing_ingredient_count,
         block_models: block_model_count,
         blockstate_files: blockstate_file_count,
         crafting_recipes: crafting_count,
@@ -538,6 +570,7 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         "creative-tabs.json",
         "enchantments.json",
         "potion-types.json",
+        "brewing-recipes.json",
         "block-models.json",
         "recipes.json",
         "vanilla-assets.json",
@@ -1078,6 +1111,35 @@ pub fn verify_legacy_1_12_2(out: &Path) -> Result<(), String> {
         || strong_strength.and_then(|row| row.get("effects")).and_then(serde_json::Value::as_array).and_then(|rows| rows.first()).and_then(|effect| effect.get("amplifier")).and_then(serde_json::Value::as_u64) != Some(1)
     {
         return Err(format!("1.12.2 potion types are incomplete: count={potion_count:?}, failures={potion_failures:?}, rows={:?}", potion_rows.map(|rows| rows.len())));
+    }
+    let brewing_json: serde_json::Value =
+        serde_json::from_slice(&read(&out.join("brewing-recipes.json"))?)
+            .map_err(|e| format!("brewing-recipes.json: {e}"))?;
+    let brewing_mixes_count = brewing_json.get("mixes").and_then(serde_json::Value::as_u64);
+    let brewing_conversions_count = brewing_json.get("conversions").and_then(serde_json::Value::as_u64);
+    let brewing_ingredients_count = brewing_json.get("ingredients").and_then(serde_json::Value::as_u64);
+    let brewing_failures_count = brewing_json.get("failureCount").and_then(serde_json::Value::as_u64);
+    let brewing_mix_rows = brewing_json.get("mixData").and_then(serde_json::Value::as_array);
+    let brewing_conv_rows = brewing_json.get("conversionData").and_then(serde_json::Value::as_array);
+    let brewing_ing_rows = brewing_json.get("ingredientData").and_then(serde_json::Value::as_array);
+    let wart_mix = brewing_mix_rows.and_then(|rows| rows.iter().find(|row| row.get("ingredient") == Some(&serde_json::json!("0:minecraft:nether_wart"))));
+    let healing_mix = brewing_mix_rows.and_then(|rows| rows.iter().find(|row| row.get("input") == Some(&serde_json::json!("minecraft:awkward")) && row.get("ingredient") == Some(&serde_json::json!("0:minecraft:speckled_melon"))));
+    if brewing_mixes_count != Some(49)
+        || brewing_conversions_count != Some(2)
+        || brewing_ingredients_count != Some(3)
+        || brewing_failures_count != Some(0)
+        || brewing_mix_rows.map(|rows| rows.len()) != Some(49)
+        || brewing_conv_rows.map(|rows| rows.len()) != Some(2)
+        || brewing_ing_rows.map(|rows| rows.len()) != Some(3)
+        || wart_mix.and_then(|row| row.get("input")).and_then(serde_json::Value::as_str) != Some("minecraft:water")
+        || wart_mix.and_then(|row| row.get("output")).and_then(serde_json::Value::as_str) != Some("minecraft:awkward")
+        || healing_mix.and_then(|row| row.get("output")).and_then(serde_json::Value::as_str) != Some("minecraft:healing")
+        || brewing_conv_rows.and_then(|rows| rows.first()).and_then(|row| row.get("inputItem")).and_then(serde_json::Value::as_str) != Some("minecraft:potion")
+        || brewing_conv_rows.and_then(|rows| rows.first()).and_then(|row| row.get("outputItem")).and_then(serde_json::Value::as_str) != Some("minecraft:splash_potion")
+        || brewing_conv_rows.and_then(|rows| rows.get(1)).and_then(|row| row.get("outputItem")).and_then(serde_json::Value::as_str) != Some("minecraft:lingering_potion")
+        || brewing_ing_rows != Some(&vec![serde_json::json!("0:minecraft:potion"), serde_json::json!("0:minecraft:splash_potion"), serde_json::json!("0:minecraft:lingering_potion")])
+    {
+        return Err(format!("1.12.2 brewing recipes are incomplete: mixes={brewing_mixes_count:?}, conversions={brewing_conversions_count:?}, ingredients={brewing_ingredients_count:?}, failures={brewing_failures_count:?}"));
     }
     let models_json: serde_json::Value =
         serde_json::from_slice(&read(&out.join("block-models.json"))?)
@@ -2159,6 +2221,9 @@ mod legacy_export_tests {
         assert_eq!(done.creative_tab_items, 1726);
         assert_eq!(done.enchantments, 30);
         assert_eq!(done.potion_types, 37);
+        assert_eq!(done.brewing_mixes, 49);
+        assert_eq!(done.brewing_conversions, 2);
+        assert_eq!(done.brewing_ingredients, 3);
         assert_eq!(done.block_models, 1595);
         assert_eq!(done.blockstate_files, 407);
         assert_eq!(done.crafting_recipes, 432);
@@ -2181,6 +2246,7 @@ mod legacy_export_tests {
         assert!(out.join("creative-tabs.json").is_file());
         assert!(out.join("enchantments.json").is_file());
         assert!(out.join("potion-types.json").is_file());
+        assert!(out.join("brewing-recipes.json").is_file());
         assert!(out.join("block-models.json").is_file());
         assert!(out.join("recipes.json").is_file());
         assert!(out.join("vanilla-assets.json").is_file());
