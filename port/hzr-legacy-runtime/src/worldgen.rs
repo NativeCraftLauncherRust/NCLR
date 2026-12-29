@@ -14,6 +14,7 @@
 
 use crate::java_random::JavaRandom;
 use crate::registry::{BlockStateId, Registry, WorldSettings};
+use crate::structures::{self, StructureTemplate};
 use crate::world::{Chunk, ChunkPos, SEA_LEVEL, WORLD_HEIGHT};
 
 pub struct LegacyChunkGenerator {
@@ -183,9 +184,180 @@ impl LegacyChunkGenerator {
         // 5. Surface features: trees, cacti, grass/flowers, sugar cane, lakes?
         self.generate_features(registry, &mut chunk, pos, &heights, &biomes, sea_level);
 
-        // 6. Recompute heightmap and keep water columns consistent.
+        // 6. Exported structure templates (igloos on cold biomes, fossils
+        // underground in deserts/swamps). Stamping is clipped to this chunk so
+        // chunk generation stays order independent.
+        self.generate_structures(registry, &mut chunk, pos, sea_level);
+
+        // 7. Recompute heightmap and keep water columns consistent.
         chunk.recalculate_all_heights();
         chunk
+    }
+
+    fn generate_structures(
+        &self,
+        registry: &Registry,
+        chunk: &mut Chunk,
+        pos: ChunkPos,
+        sea_level: i32,
+    ) {
+        if registry.structures.is_empty() {
+            return;
+        }
+        // Igloo: one deterministic candidate per 24x24 chunk cell; only on
+        // cold biomes (Ice Plains/Cold Taiga families, matching 1.12.2 igloo
+        // biome selection).
+        const CELL: i32 = 24;
+        let cell_x = pos.x.div_euclid(CELL);
+        let cell_z = pos.z.div_euclid(CELL);
+        let cold = ["Ice Plains", "Ice Mountains", "Cold Taiga", "Cold Taiga Hills",
+            "Ice Plains Spikes", "Cold Beach", "Ice Plains M"];
+        if let (Some(bottom), Some(middle), Some(top)) = (
+            structures::find_template(&registry.structures, "igloo/igloo_bottom.nbt"),
+            structures::find_template(&registry.structures, "igloo/igloo_middle.nbt"),
+            structures::find_template(&registry.structures, "igloo/igloo_top.nbt"),
+        ) {
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let cx = cell_x + dx;
+                    let cz = cell_z + dz;
+                    let mut rng = JavaRandom::new(self.structure_seed(cx, cz, 0x19_6010));
+                    if rng.next_float() > 0.35 {
+                        continue;
+                    }
+                    let span = CELL * 16;
+                    let ox = cx * span + rng.next_int_bound(span - 16);
+                    let oz = cz * span + rng.next_int_bound(span - 16);
+                    let biome = self.pick_biome(registry, ox + 3, oz + 4);
+                    if !cold.contains(&biome.name.as_str()) {
+                        continue;
+                    }
+                    let surface = self.terrain_height(ox, oz, biome, sea_level);
+                    let top_y = surface - 4;
+                    if top_y < 12 || top_y > WORLD_HEIGHT as i32 - 12 {
+                        continue;
+                    }
+                    let top_origin = (ox, top_y, oz);
+                    let middle_origin = (ox + 2, top_y - 3, oz + 2);
+                    let bottom_origin = (ox, top_y - 9, oz);
+                    if Self::template_overlaps(top, top_origin, pos) {
+                        Self::stamp_template(chunk, top, top_origin, 0, registry);
+                    }
+                    if Self::template_overlaps(middle, middle_origin, pos) {
+                        Self::stamp_template(chunk, middle, middle_origin, 0, registry);
+                    }
+                    if Self::template_overlaps(bottom, bottom_origin, pos) {
+                        Self::stamp_template(chunk, bottom, bottom_origin, 0, registry);
+                    }
+                }
+            }
+        }
+
+        // Fossils: 1/64 per chunk in Desert/Swampland families, buried at
+        // y 15..45 with a random 90-degree rotation. Neighbouring chunk
+        // candidates are evaluated too so pieces crossing a chunk border are
+        // not clipped away.
+        let allowed = ["Desert", "DesertHills", "Swampland", "Swampland M", "Desert M"];
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let ccx = pos.x + dx;
+                let ccz = pos.z + dz;
+                let mut rng = JavaRandom::new(self.structure_seed(ccx, ccz, 0x0F_0551));
+                if rng.next_float() >= 1.0 / 64.0 {
+                    continue;
+                }
+                let center_x = ccx * 16 + 8;
+                let center_z = ccz * 16 + 8;
+                let biome = self.pick_biome(registry, center_x, center_z);
+                if !allowed.contains(&biome.name.as_str()) {
+                    continue;
+                }
+                let rot = rng.next_int_bound(4) as u8;
+                let y = 15 + rng.next_int_bound(30);
+                let ox = ccx * 16 + rng.next_int_bound(8) - 2;
+                let oz = ccz * 16 + rng.next_int_bound(8) - 2;
+                let candidates: Vec<&StructureTemplate> = registry.structures.iter()
+                    .filter(|t| t.path.starts_with("fossils/"))
+                    .filter(|t| !t.path.ends_with("_coal.nbt"))
+                    .filter(|t| !t.path.contains("skull") || t.path.ends_with("skull_01.nbt") || t.path.ends_with("skull_04.nbt"))
+                    .collect();
+                if candidates.is_empty() {
+                    continue;
+                }
+                let index = rng.next_int_bound(candidates.len() as i32) as usize;
+                let template = candidates[index];
+                let origin = (ox, y, oz);
+                if Self::template_overlaps(template, origin, pos) {
+                    Self::stamp_template(chunk, template, origin, rot, registry);
+                }
+            }
+        }
+    }
+
+    fn structure_seed(&self, cx: i32, cz: i32, salt: i64) -> i64 {
+        let mut value = self.seed as u64;
+        value ^= (cx as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        value ^= (cz as i64 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        value ^= salt as u64;
+        value ^= value >> 29;
+        value.wrapping_mul(0x94D0_49BB_1331_11EB) as i64
+    }
+
+    fn template_overlaps(template: &StructureTemplate, origin: (i32, i32, i32), pos: ChunkPos) -> bool {
+        let [sx, sy, sz] = template.size;
+        if sy <= 0 || sx <= 0 || sz <= 0 {
+            return false;
+        }
+        let chunk_x = pos.x * 16;
+        let chunk_z = pos.z * 16;
+        let max_x = origin.0 + sx.max(sz);
+        let max_z = origin.2 + sx.max(sz);
+        origin.0 < chunk_x + 16 && max_x > chunk_x
+            && origin.2 < chunk_z + 16 && max_z > chunk_z
+            && origin.1 < WORLD_HEIGHT as i32 && origin.1 + sy > 0
+    }
+
+    fn stamp_template(
+        chunk: &mut Chunk,
+        template: &StructureTemplate,
+        origin: (i32, i32, i32),
+        rotation: u8,
+        registry: &Registry,
+    ) {
+        let [sx, _, sz] = template.size;
+        let states: Vec<Option<crate::registry::BlockStateId>> = template
+            .palette
+            .iter()
+            .map(|entry| {
+                let name = structures::block_name(entry);
+                if name == "structure_block" || name == "air" {
+                    return Some(BlockStateId::AIR);
+                }
+                registry.state_for_template_palette(entry)
+            })
+            .collect();
+        let chunk_x = chunk.pos.x * 16;
+        let chunk_z = chunk.pos.z * 16;
+        for block in &template.blocks {
+            let (lx, ly, lz, palette_index) = (block[0], block[1], block[2], block[3]);
+            let Some(Some(state)) = states.get(palette_index.max(0) as usize) else { continue; };
+            let (rx, rz) = match rotation & 3 {
+                0 => (lx, lz),
+                1 => (sz - 1 - lz, lx),
+                2 => (sx - 1 - lx, sz - 1 - lz),
+                _ => (lz, sx - 1 - lx),
+            };
+            let wx = origin.0 + rx;
+            let wy = origin.1 + ly;
+            let wz = origin.2 + rz;
+            if wx < chunk_x || wx >= chunk_x + 16 || wz < chunk_z || wz >= chunk_z + 16 {
+                continue;
+            }
+            if wy < 0 || wy >= WORLD_HEIGHT as i32 {
+                continue;
+            }
+            chunk.set((wx - chunk_x) as usize, wy as usize, (wz - chunk_z) as usize, *state);
+        }
     }
 
     fn pick_biome<'a>(&self, registry: &'a Registry, x: i32, z: i32) -> &'a crate::registry::BiomeDef {
@@ -655,5 +827,102 @@ mod tests {
         assert!(a.heightmap.iter().any(|&h| h > 40));
         let biomes: std::collections::HashSet<u8> = a.biomes.iter().copied().collect();
         assert!(!biomes.is_empty());
+    }
+
+    #[test]
+    fn exported_structure_templates_load_and_stamp() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let registry = Registry::load_from_dir(Path::new(&root)).expect("registry");
+        assert_eq!(registry.structures.len(), 113, "all exported 1.12.2 templates");
+        let top = structures::find_template(&registry.structures, "igloo/igloo_top.nbt").expect("igloo top");
+        let mut chunk = Chunk::new(ChunkPos::new(0, 0));
+        LegacyChunkGenerator::stamp_template(&mut chunk, top, (0, 80, 0), 0, &registry);
+        let crafting_table = registry.block_id("crafting_table").unwrap();
+        let snow = registry.block_id("snow").unwrap();
+        let structure_block = registry.block_id("structure_block").unwrap();
+        let mut found_table = false;
+        let mut found_snow = false;
+        let mut found_marker = false;
+        for y in 80..85 {
+            for z in 0..8 {
+                for x in 0..7 {
+                    let id = chunk.get(x, y, z).block_id();
+                    if id == crafting_table { found_table = true; }
+                    if id == snow { found_snow = true; }
+                    if id == structure_block { found_marker = true; }
+                }
+            }
+        }
+        assert!(found_table && found_snow, "igloo blocks are stamped with resolved palette states");
+        assert!(!found_marker, "structure marker blocks are skipped");
+        // Palette property resolution: chest facing south must resolve to a
+        // state whose facing property is south.
+        let chest_props = [("facing".to_string(), "south".to_string())].into_iter().collect();
+        let entry = crate::structures::PaletteEntry { name: "minecraft:chest".into(), properties: chest_props };
+        let state = registry.state_for_template_palette(&entry).expect("chest state");
+        assert_eq!(registry.state_property(state, "facing"), Some("south"));
+    }
+
+    #[test]
+    fn generated_chunks_contain_structure_templates() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let registry = Registry::load_from_dir(Path::new(&root)).expect("registry");
+        let generator = LegacyChunkGenerator::new(12345, &registry.world);
+        let cold = ["Ice Plains", "Ice Mountains", "Cold Taiga", "Cold Taiga Hills",
+            "Ice Plains Spikes", "Cold Beach", "Ice Plains M"];
+        // Locate one deterministic igloo candidate cell without generating
+        // chunks, then generate the 2-3 chunks covering its 7x8 footprint.
+        let span = 24 * 16;
+        let mut igloo_origin = None;
+        'search_igloo: for cz in -80..80 {
+            for cx in -80..80 {
+                let mut rng = JavaRandom::new(generator.structure_seed(cx, cz, 0x19_6010));
+                if rng.next_float() > 0.35 { continue; }
+                let ox = cx * span + rng.next_int_bound(span - 16);
+                let oz = cz * span + rng.next_int_bound(span - 16);
+                let biome = generator.pick_biome(&registry, ox + 3, oz + 4);
+                if cold.contains(&biome.name.as_str()) {
+                    igloo_origin = Some((ox, oz));
+                    break 'search_igloo;
+                }
+            }
+        }
+        let (ox, oz) = igloo_origin.expect("a cold-biome igloo candidate exists near spawn");
+        let furnace = registry.block_id("furnace").unwrap();
+        let mut found_furnace = false;
+        for cz in (oz.div_euclid(16) - 1)..=(oz + 9).div_euclid(16) {
+            for cx in (ox.div_euclid(16) - 1)..=(ox + 7).div_euclid(16) {
+                let chunk = generator.generate(&registry, ChunkPos::new(cx, cz));
+                for section in &chunk.sections {
+                    if section.states.iter().any(|state| BlockStateId(*state).block_id() == furnace) {
+                        found_furnace = true;
+                    }
+                }
+            }
+        }
+        assert!(found_furnace, "generated igloo chunks contain the template furnace");
+
+        // Locate one deterministic fossil chunk candidate (1/64 in an allowed
+        // biome) and check its generated chunk contains bone blocks.
+        let allowed = ["Desert", "DesertHills", "Swampland", "Swampland M", "Desert M"];
+        let mut fossil_pos = None;
+        'search_fossil: for cz in -80..80 {
+            for cx in -80..80 {
+                let mut rng = JavaRandom::new(generator.structure_seed(cx, cz, 0x0F_0551));
+                if rng.next_float() >= 1.0 / 64.0 { continue; }
+                let biome = generator.pick_biome(&registry, cx * 16 + 8, cz * 16 + 8);
+                if allowed.contains(&biome.name.as_str()) {
+                    fossil_pos = Some((cx, cz));
+                    break 'search_fossil;
+                }
+            }
+        }
+        let (fcx, fcz) = fossil_pos.expect("a fossil candidate exists near spawn");
+        let bone = registry.block_id("bone_block").unwrap();
+        let chunk = generator.generate(&registry, ChunkPos::new(fcx, fcz));
+        let has_bone = chunk.sections.iter().any(|section| {
+            section.states.iter().any(|state| BlockStateId(*state).block_id() == bone)
+        });
+        assert!(has_bone, "generated fossil chunk contains bone blocks");
     }
 }

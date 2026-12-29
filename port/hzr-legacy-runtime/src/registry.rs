@@ -552,6 +552,8 @@ pub struct Registry {
     /// Blocks for which at least one tool harvests, i.e. blocks that require
     /// the correct tool to drop anything (stone, ores, etc.).
     pub blocks_requiring_tool: Vec<bool>,
+    /// Exported 1.12.2 structure templates (igloo, fossils, end city, mansion).
+    pub structures: Vec<crate::structures::StructureTemplate>,
 }
 
 impl Registry {
@@ -595,6 +597,7 @@ impl Registry {
                 registry.tool_rules.insert(block.id, tools);
             }
         }
+        registry.structures = crate::structures::load_templates(root);
         Ok(registry)
     }
 
@@ -809,6 +812,7 @@ impl Registry {
             },
             tool_rules: HashMap::new(),
             blocks_requiring_tool: vec![false; 4096],
+            structures: Vec::new(),
         })
     }
 

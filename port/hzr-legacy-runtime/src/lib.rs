@@ -20,5 +20,6 @@ pub mod registry;
 pub mod save;
 pub mod session;
 pub mod software;
+pub mod structures;
 pub mod world;
 pub mod worldgen;
