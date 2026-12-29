@@ -20,6 +20,7 @@ pub mod player;
 pub mod projectiles;
 pub mod potion;
 pub mod recipes;
+pub mod redstone;
 pub mod registry;
 pub mod repair;
 pub mod save;

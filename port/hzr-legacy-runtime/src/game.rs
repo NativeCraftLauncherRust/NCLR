@@ -86,6 +86,8 @@ pub struct LegacyGame {
     pub anvil_cost: i32,
     /// In-flight arrows/snowballs/eggs (arrows stick in blocks for 60 s).
     pub projectiles: Vec<Projectile>,
+    /// Pressed buttons with remaining pressed ticks.
+    pub button_timers: Vec<(BlockPos, i32)>,
 }
 
 impl LegacyGame {
@@ -133,6 +135,7 @@ impl LegacyGame {
             anvil_output: None,
             anvil_cost: 0,
             projectiles: Vec::new(),
+            button_timers: Vec::new(),
         }
     }
 
@@ -190,6 +193,7 @@ impl LegacyGame {
             return;
         }
         self.world.tick();
+        self.tick_buttons();
         for tile in self.tiles.values_mut() {
             tile.tick(&self.recipes, &self.world.registry);
         }
@@ -465,7 +469,18 @@ impl LegacyGame {
         if self.world.registry.is_unbreakable(old) && !self.player.is_creative() {
             return false;
         }
+        let broken_name = self.world.registry.block_name(old.block_id()).unwrap_or("").to_string();
         self.world.set_block(pos, BlockStateId::AIR);
+        if matches!(broken_name.as_str(), "piston" | "sticky_piston") {
+            let facing = old.meta() & 7;
+            let dir = match facing { 0 => [0, -1, 0], 1 => [0, 1, 0], 2 => [0, 0, -1], 3 => [0, 0, 1], 4 => [-1, 0, 0], _ => [1, 0, 0] };
+            let front = pos.offset(dir[0], dir[1], dir[2]);
+            let front_state = self.world.get_block(front);
+            if self.world.registry.block_name(front_state.block_id()) == Some("piston_head") {
+                self.world.set_block(front, BlockStateId::AIR);
+            }
+        }
+        crate::redstone::refresh(&mut self.world, pos);
         if self.open_ui.is_some_and(|ui| match ui {
             OpenUi::Chest(p) | OpenUi::Furnace(p) | OpenUi::Sign(p) | OpenUi::EnchantingTable(p) | OpenUi::BrewingStand(p) | OpenUi::Anvil(p) => p == pos,
             OpenUi::CraftingTable | OpenUi::Villager(_) => false,
@@ -627,6 +642,7 @@ impl LegacyGame {
                 self.inventory.consume_selected(1);
             }
             self.stats.blocks_placed += 1;
+            crate::redstone::refresh(&mut self.world, place_pos);
             return true;
         }
         self.world.set_block(place_pos, new_state);
@@ -637,6 +653,7 @@ impl LegacyGame {
             self.inventory.consume_selected(1);
         }
         self.stats.blocks_placed += 1;
+        crate::redstone::refresh(&mut self.world, place_pos);
         true
     }
 
@@ -720,6 +737,17 @@ impl LegacyGame {
             "lever" => {
                 let toggled = BlockStateId::from_parts(state.block_id(), state.meta() ^ 8);
                 self.world.set_block(pos, toggled);
+                crate::redstone::refresh(&mut self.world, pos);
+                true
+            }
+            "stone_button" | "wooden_button" => {
+                if state.meta() & 8 != 0 {
+                    return false;
+                }
+                let pressed = BlockStateId::from_parts(state.block_id(), state.meta() | 8);
+                self.world.set_block(pos, pressed);
+                self.button_timers.push((pos, 30));
+                crate::redstone::refresh(&mut self.world, pos);
                 true
             }
             "enchanting_table" => {
@@ -994,6 +1022,23 @@ impl LegacyGame {
             Some(rest) => {
                 furnace.output = Some(rest);
                 None
+            }
+        }
+    }
+
+    fn tick_buttons(&mut self) {
+        if self.button_timers.is_empty() { return; }
+        let timers = std::mem::take(&mut self.button_timers);
+        for (pos, remaining) in timers {
+            if remaining > 1 {
+                self.button_timers.push((pos, remaining - 1));
+                continue;
+            }
+            let state = self.world.get_block(pos);
+            let name = self.world.registry.block_name(state.block_id()).unwrap_or("").to_string();
+            if matches!(name.as_str(), "stone_button" | "wooden_button") && state.meta() & 8 != 0 {
+                self.world.set_block(pos, BlockStateId::from_parts(state.block_id(), state.meta() & !8));
+                crate::redstone::refresh(&mut self.world, pos);
             }
         }
     }
@@ -2480,6 +2525,110 @@ mod tests {
         assert!(session.ui_action("villager_trade", index));
         assert!(session.game.entities.find(id).unwrap().villager.as_ref().unwrap().uses[index as usize] == 1);
         let _ = std::fs::remove_dir_all(&world_dir);
+    }
+
+    fn block_name_at(game: &mut LegacyGame, pos: BlockPos) -> String {
+        let state = game.world.get_block(pos);
+        game.world.registry.block_name(state.block_id()).unwrap_or("").to_string()
+    }
+
+    fn place_block_state(game: &mut LegacyGame, x: i32, y: i32, z: i32, name: &str, meta: u8) -> BlockPos {
+        let id = game.world.registry.block_id(name).unwrap_or_else(|| panic!("missing block {name}"));
+        let state = game.world.registry.state_for(id, meta);
+        let pos = BlockPos::new(x, y, z);
+        game.world.set_block(pos, state);
+        pos
+    }
+
+    #[test]
+    fn redstone_wire_powers_lamp_and_lever_toggles_off() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 6001).unwrap();
+        clear_arena(&mut game);
+        let y = 102;
+        let lever = place_block_state(&mut game, 0, y, 0, "lever", 0);
+        place_block_state(&mut game, 0, y, 1, "redstone_wire", 0);
+        place_block_state(&mut game, 0, y, 2, "redstone_wire", 0);
+        place_block_state(&mut game, 0, y, 3, "redstone_wire", 0);
+        place_block_state(&mut game, 0, y, 4, "redstone_lamp", 0);
+        crate::redstone::refresh(&mut game.world, lever);
+        assert!(game.interact_block(lever), "lever toggles on");
+        assert_eq!(game.world.get_block(BlockPos::new(0, y, 1)).meta(), 15);
+        assert_eq!(game.world.get_block(BlockPos::new(0, y, 2)).meta(), 14);
+        assert_eq!(game.world.get_block(BlockPos::new(0, y, 3)).meta(), 13);
+        let lamp = game.world.get_block(BlockPos::new(0, y, 4));
+        assert_eq!(game.world.registry.block_name(lamp.block_id()), Some("lit_redstone_lamp"));
+        assert!(game.interact_block(lever), "lever toggles off");
+        assert_eq!(game.world.get_block(BlockPos::new(0, y, 1)).meta(), 0);
+        let lamp = game.world.get_block(BlockPos::new(0, y, 4));
+        assert_eq!(game.world.registry.block_name(lamp.block_id()), Some("redstone_lamp"));
+    }
+
+    #[test]
+    fn button_powers_briefly_then_releases() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 6002).unwrap();
+        clear_arena(&mut game);
+        let y = 102;
+        let button = place_block_state(&mut game, 0, y, 0, "stone_button", 0);
+        place_block_state(&mut game, 0, y, 1, "redstone_wire", 0);
+        place_block_state(&mut game, 0, y, 2, "redstone_lamp", 0);
+        assert!(game.interact_block(button));
+        let lamp_pos = BlockPos::new(0, y, 2);
+        assert_eq!(block_name_at(&mut game, lamp_pos), "lit_redstone_lamp");
+        for _ in 0..32 { game.tick(PlayerInput::default(), false); }
+        assert_eq!(block_name_at(&mut game, lamp_pos), "redstone_lamp");
+        assert_eq!(game.world.get_block(button).meta() & 8, 0);
+    }
+
+    #[test]
+    fn piston_extends_pushes_block_and_retracts() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 6003).unwrap();
+        clear_arena(&mut game);
+        let y = 102;
+        // Facing east (+X) = meta 5.
+        let piston = place_block_state(&mut game, 0, y, 0, "piston", 5);
+        let pushed = place_block_state(&mut game, 1, y, 0, "stone", 0);
+        let source = place_block_state(&mut game, 0, y, -1, "redstone_block", 0);
+        crate::redstone::refresh(&mut game.world, source);
+        assert_eq!(game.world.get_block(piston).meta() & 8, 8, "piston extended");
+        assert_eq!(block_name_at(&mut game, pushed), "piston_head");
+        let moved_pos = BlockPos::new(2, y, 0);
+        assert_eq!(block_name_at(&mut game, moved_pos), "stone");
+        // Remove power -> retract, pushed block stays.
+        game.world.set_block(source, BlockStateId::AIR);
+        crate::redstone::refresh(&mut game.world, source);
+        assert_eq!(game.world.get_block(piston).meta() & 8, 0, "piston retracted");
+        assert_eq!(block_name_at(&mut game, pushed), "air");
+        assert_eq!(block_name_at(&mut game, moved_pos), "stone");
+    }
+
+    #[test]
+    fn sticky_piston_pulls_block_back_and_obsidian_blocks_push() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 6004).unwrap();
+        clear_arena(&mut game);
+        let y = 102;
+        let sticky = place_block_state(&mut game, 0, y, 0, "sticky_piston", 5);
+        let front = place_block_state(&mut game, 1, y, 0, "stone", 0);
+        let source = place_block_state(&mut game, 0, y, -1, "redstone_block", 0);
+        crate::redstone::refresh(&mut game.world, source);
+        assert_eq!(block_name_at(&mut game, front), "piston_head");
+        let pulled_pos = BlockPos::new(2, y, 0);
+        assert_eq!(block_name_at(&mut game, pulled_pos), "stone");
+        game.world.set_block(source, BlockStateId::AIR);
+        crate::redstone::refresh(&mut game.world, source);
+        assert_eq!(game.world.get_block(sticky).meta() & 8, 0);
+        assert_eq!(block_name_at(&mut game, front), "stone", "sticky piston pulls block back");
+        assert_eq!(block_name_at(&mut game, pulled_pos), "air");
+
+        // Obsidian cannot be pushed: piston stays retracted.
+        game.world.set_block(front, BlockStateId::AIR);
+        place_block_state(&mut game, 1, y, 0, "obsidian", 0);
+        let source = place_block_state(&mut game, 0, y, -1, "redstone_block", 0);
+        crate::redstone::refresh(&mut game.world, source);
+        assert_eq!(game.world.get_block(sticky).meta() & 8, 0, "obsidian blocks a piston");
     }
 
 }
