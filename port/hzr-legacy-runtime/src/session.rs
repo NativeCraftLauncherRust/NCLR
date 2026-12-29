@@ -382,6 +382,8 @@ impl LegacySession {
             "spawnPoint": [self.game.spawn_point.x, self.game.spawn_point.y, self.game.spawn_point.z],
             "dirty": self.dirty,
             "error": self.last_error,
+            "notice": self.game.notice,
+            "dimension": self.game.world.dimension,
         })
     }
 

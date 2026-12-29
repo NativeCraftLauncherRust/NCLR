@@ -8245,10 +8245,14 @@ static __weak NCLRLegacyGameController *NCLRLegacyActiveGame = nil;
     NSNumber *food = [player[@"food"] isKindOfClass:NSNumber.class] ? player[@"food"] : @0;
     NSDictionary *inventory = [parsed[@"inventory"] isKindOfClass:NSDictionary.class] ? parsed[@"inventory"] : nil;
     NSNumber *slot = [inventory[@"selected"] isKindOfClass:NSNumber.class] ? inventory[@"selected"] : @0;
-    return [NSString stringWithFormat:@"HP %.0f  饱食 %.0f  XYZ %.1f %.1f %.1f  物品栏 %@",
+    NSNumber *dimension = [parsed[@"dimension"] isKindOfClass:NSNumber.class] ? parsed[@"dimension"] : @0;
+    NSString *dimName = dimension.integerValue == -1 ? @"下界" : (dimension.integerValue == 1 ? @"末地" : @"主世界");
+    NSString *notice = [parsed[@"notice"] isKindOfClass:NSString.class] ? parsed[@"notice"] : @"";
+    NSString *base = [NSString stringWithFormat:@"HP %.0f  饱食 %.0f  XYZ %.1f %.1f %.1f  %@  物品栏 %@",
             health.doubleValue, food.doubleValue,
             [pos[0] doubleValue], [pos[1] doubleValue], [pos[2] doubleValue],
-            @(slot.integerValue + 1)];
+            dimName, @(slot.integerValue + 1)];
+    return notice.length > 0 ? [base stringByAppendingFormat:@"  %@", notice] : base;
 }
 
 - (void)appDidEnterBackground:(NSNotification *)note {

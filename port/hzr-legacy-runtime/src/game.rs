@@ -96,6 +96,8 @@ pub struct LegacyGame {
     pub portal_ticks: u32,
     /// Ticks before a portal can be used again after a dimension change.
     pub portal_cooldown: u32,
+    /// Latest status/chat notice (e.g. Eye of Ender heading to the portal room).
+    pub notice: Option<String>,
 }
 
 impl LegacyGame {
@@ -146,6 +148,7 @@ impl LegacyGame {
             button_timers: Vec::new(),
             portal_ticks: 0,
             portal_cooldown: 0,
+            notice: None,
         }
     }
 
@@ -1967,6 +1970,30 @@ impl LegacyGame {
         // Farming: hoes till grass/dirt into farmland, seeds plant crops on
         // farmland when the clicked face is the top face.
         let item_name = item.name.as_str();
+        if item_name == "ender_eye" {
+            if self.world.dimension != 0 {
+                self.notice = Some("末地之眼只在主世界指向要塞".into());
+                return true;
+            }
+            let dx = 200.0 - self.player.pos[0];
+            let dz = 0.0 - self.player.pos[2];
+            let distance = (dx * dx + dz * dz).sqrt();
+            let yaw = dx.atan2(-dz).to_degrees().rem_euclid(360.0);
+            let directions = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"];
+            let index = ((yaw + 22.5) / 45.0).floor() as usize % 8;
+            self.notice = Some(format!(
+                "末地之眼指向{}方（偏角 {:.0}°），要塞传送门约 {:.0} 格，位于地下 y=32",
+                directions[index], yaw, distance
+            ));
+            if !self.player.is_creative() {
+                // 20% chance to shatter, matching vanilla's Eye of Ender throw.
+                let roll = (self.stats.ticks_played.wrapping_mul(1103515245).wrapping_add(self.world.seed as u64)) % 5;
+                if roll == 0 {
+                    self.inventory.consume_selected(1);
+                }
+            }
+            return true;
+        }
         if item_name.ends_with("_hoe") {
             let Some(hit) = self.current_target() else { return false; };
             if hit.face[1] == 1 {
@@ -3416,6 +3443,22 @@ mod tests {
         game.entities.find_mut(id).unwrap().health = 0.0;
         game.drop_mob_loot(id, 0);
         assert!(game.player.xp_level >= 120, "Ender Dragon awards 12000 XP (120 levels here)");
+    }
+
+    #[test]
+    fn eye_of_ender_points_toward_portal_room() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 9103).unwrap();
+        clear_arena(&mut game);
+        game.player.pos = [0.5, 102.0, 0.5];
+        let eye_id = game.world.registry.item_id("ender_eye").unwrap();
+        game.inventory.slots[0] = Some(ItemStack::new(eye_id, 3, 0));
+        game.inventory.set_selected(0);
+        assert!(game.use_item());
+        let notice = game.notice.clone().unwrap_or_default();
+        assert!(notice.contains("东"), "portal room east of origin: {notice}");
+        assert!(notice.contains("200"), "distance to portal room shown: {notice}");
+        assert!(notice.contains("y=32"), "portal room depth shown: {notice}");
     }
 
 }
