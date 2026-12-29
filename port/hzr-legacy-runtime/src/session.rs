@@ -345,6 +345,7 @@ impl LegacySession {
             "anvil_put_right" => self.game.anvil_put(1),
             "anvil_take" => self.game.anvil_take().is_some(),
             "villager_trade" => self.game.villager_trade(slot),
+            "armor_equip" => self.game.equip_selected_armor(),
             "craft_clear" => { self.game.clear_crafting_grid(); true }
             "close" => {
                 if self.game.open_ui.is_some() { self.game.close_ui(); true } else { false }

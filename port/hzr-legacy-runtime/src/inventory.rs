@@ -173,6 +173,18 @@ impl Inventory {
         if amount == 0 {
             return false;
         }
+        // Unbreaking: chance to ignore durability loss is level/(level+1).
+        let unbreaking = crate::enchant::enchantment_level(stack, registry, "unbreaking");
+        if unbreaking > 0 {
+            static UNBREAKING_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let seq = UNBREAKING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mixed = seq.wrapping_mul(6364136223846793005)
+                .wrapping_add(stack.meta as u64 + stack.item_id as u64)
+                ^ (seq >> 17);
+            if mixed % (unbreaking as u64 + 1) != 0 {
+                return false;
+            }
+        }
         // In 1.12.2 ItemStack metadata stores accumulated damage for damageable
         // items; breaking occurs when damage exceeds max damage.
         let current = stack.meta as u32;

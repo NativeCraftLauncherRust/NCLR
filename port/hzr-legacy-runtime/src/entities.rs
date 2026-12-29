@@ -638,6 +638,7 @@ impl EntityManager {
         if let Some(amplifier) = player.effect_amplifier(crate::potion::EFFECT_WEAKNESS) {
             damage = (damage - 4.0 * (amplifier + 1) as f32).max(0.0);
         }
+        let knockback_level = held.map_or(0, |stack| crate::enchant::enchantment_level(stack, registry, "knockback"));
         let target_pos = self.entities[index].pos;
         let target_name = self.entities[index].name.clone();
         // Critical hit when falling (not on ground, downward motion).
@@ -647,7 +648,7 @@ impl EntityManager {
         let killed = self.entities[index].hurt(damage);
         let dx = target_pos[0] - player.pos[0];
         let dz = target_pos[2] - player.pos[2];
-        self.entities[index].knockback(dx, dz, 0.4);
+        self.entities[index].knockback(dx, dz, 0.4 + 0.3 * knockback_level as f64);
         Some(AttackResult {
             entity_id: self.entities[index].id,
             entity_name: target_name,

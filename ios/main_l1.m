@@ -8047,6 +8047,9 @@ static __weak NCLRLegacyGameController *NCLRLegacyActiveGame = nil;
             if (type.length == 0) {
                 UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"背包/界面"
                     message:@"先对准箱子、熔炉、工作台、附魔台、酿造台、铁砧或村民点“用”打开界面。" preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"装备选中护甲" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                    [strong performLegacyUiAction:@"armor_equip" arg:0];
+                }]];
                 [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
                 [strong presentViewController:alert animated:YES completion:nil];
                 return;

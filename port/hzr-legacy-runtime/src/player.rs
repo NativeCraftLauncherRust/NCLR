@@ -106,6 +106,12 @@ pub struct Player {
     pub xp_total: i32,
     /// Active potion/mob effects, ticked down by the game loop.
     pub effects: Vec<ActiveEffect>,
+    /// Synced from equipped armor each tick (armor points, toughness, EPF).
+    pub armor_points: f32,
+    pub armor_toughness: f32,
+    pub enchant_protection: f32,
+    pub feather_falling: i32,
+    pub respiration: i32,
 }
 
 impl Player {
@@ -137,6 +143,11 @@ impl Player {
             xp_progress: 0.0,
             xp_total: 0,
             effects: Vec::new(),
+            armor_points: 0.0,
+            armor_toughness: 0.0,
+            enchant_protection: 0.0,
+            feather_falling: 0,
+            respiration: 0,
         }
     }
 
@@ -217,6 +228,31 @@ impl Player {
         let mut amount = amount.max(0.0);
         if let Some(amplifier) = self.effect_amplifier(crate::potion::EFFECT_RESISTANCE) {
             amount *= (1.0 - 0.2 * (amplifier + 1) as f32).max(0.2);
+        }
+        // 1.12.2 armor formula + enchantment protection points (4% each).
+        let armor = self.armor_points.clamp(0.0, 20.0);
+        if armor > 0.0 {
+            let reduction = (armor / 5.0).max(armor - amount / (2.0 + self.armor_toughness / 4.0)).clamp(0.0, 20.0) / 25.0;
+            amount *= 1.0 - reduction;
+        }
+        if self.enchant_protection > 0.0 {
+            amount *= (1.0 - 0.04 * self.enchant_protection.clamp(0.0, 20.0)).max(0.2);
+        }
+        self.health = (self.health - amount).max(0.0);
+        self.hurt_time = 10;
+        if self.health <= 0.0 {
+            self.dead = true;
+        }
+    }
+
+    /// Fall damage bypasses armor; Feather Falling reduces it 12% per level.
+    pub fn hurt_fall(&mut self, amount: f32) {
+        if self.dead || self.game_mode == 1 || self.game_mode == 3 || self.hurt_time > 0 {
+            return;
+        }
+        let mut amount = amount.max(0.0);
+        if self.feather_falling > 0 {
+            amount *= (1.0 - 0.12 * self.feather_falling as f32).max(0.2);
         }
         self.health = (self.health - amount).max(0.0);
         self.hurt_time = 10;
@@ -387,7 +423,7 @@ impl Player {
         if self.on_ground {
             if self.fall_distance > 3.0 && self.game_mode == 0 {
                 let damage = (self.fall_distance - 3.0).ceil() as f32;
-                self.hurt(damage);
+                self.hurt_fall(damage);
             }
             self.fall_distance = 0.0;
         }
@@ -395,7 +431,10 @@ impl Player {
 
         // Basic drowning.
         if (head_name == "water" || head_name == "flowing_water") && !self.has_effect(crate::potion::EFFECT_WATER_BREATHING) {
-            self.air_supply -= 1;
+            let skip_air = self.respiration > 0 && (self.air_supply as u32 + self.respiration as u32) % (self.respiration as u32 + 1) != 0;
+            if !skip_air {
+                self.air_supply -= 1;
+            }
             if self.air_supply <= -20 {
                 self.air_supply = 0;
                 self.hurt(2.0);

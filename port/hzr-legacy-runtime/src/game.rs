@@ -192,6 +192,7 @@ impl LegacyGame {
             self.stats.ticks_played += 1;
             return;
         }
+        self.refresh_armor_stats();
         self.world.tick();
         self.tick_buttons();
         for tile in self.tiles.values_mut() {
@@ -492,6 +493,8 @@ impl LegacyGame {
         if !self.player.is_creative() {
             self.drop_tile_contents(pos, removed_tile);
             let stack = self.inventory.selected().cloned();
+            let silk_touch = stack.as_ref().map_or(0, |held| crate::enchant::enchantment_level(held, &self.world.registry, "silk_touch"));
+            let fortune = stack.as_ref().map_or(0, |held| crate::enchant::enchantment_level(held, &self.world.registry, "fortune"));
             if let Some(stack) = stack {
                 if stack.item_id != 0 && self.inventory.damage_selected(&self.world.registry, 1) {
                     self.spawn_item(ItemStack::new(stack.item_id, 1, stack.meta), self.player.pos);
@@ -499,9 +502,27 @@ impl LegacyGame {
             }
             // Drops: randomized blocks use the position-seeded Java RNG.
             let mut random = JavaRandom::new(position_random(pos.x, pos.y, pos.z) ^ self.world.seed);
-            let drops = self.crop_drops(old, &mut random).unwrap_or_else(|| {
-                self.world.registry.drops_with_random(old.block_id(), old.meta(), &mut random)
+            let block_name = self.world.registry.block_name(old.block_id()).unwrap_or("").to_string();
+            let silk_block = block_name.ends_with("_ore")
+                || matches!(block_name.as_str(), "stone" | "glass" | "glowstone" | "ice" | "clay" | "grass" | "mycelium");
+            let silk_drop = if silk_touch > 0 && silk_block {
+                self.world.registry.item_id(&block_name).map(|item_id| {
+                    vec![crate::registry::ItemDrop { item_id, metadata: 0, quantity: 1 }]
+                })
+            } else {
+                None
+            };
+            let mut drops = silk_drop.unwrap_or_else(|| {
+                self.crop_drops(old, &mut random).unwrap_or_else(|| {
+                    self.world.registry.drops_with_random(old.block_id(), old.meta(), &mut random)
+                })
             });
+            if fortune > 0 && block_name.ends_with("_ore") {
+                for drop in drops.iter_mut() {
+                    let bonus = random.next_int_bound(fortune + 1) as u8;
+                    drop.quantity = drop.quantity.saturating_add(bonus);
+                }
+            }
             let center = [pos.x as f64 + 0.5, pos.y as f64 + 0.5, pos.z as f64 + 0.5];
             for drop in drops {
                 self.spawn_item(ItemStack::new(drop.item_id, drop.quantity, drop.metadata), center);
@@ -1189,6 +1210,47 @@ impl LegacyGame {
         true
     }
 
+    /// Sync equipped-armor defense, toughness and enchantment protection onto
+    /// the player before physics/hurt processing.
+    pub fn refresh_armor_stats(&mut self) {
+        let registry = &self.world.registry;
+        let armor_points = self.inventory.armor_points(registry) as f32;
+        let armor_toughness = self.inventory.armor_toughness(registry);
+        let mut protection = 0.0f32;
+        let mut feather_falling = 0;
+        let mut respiration = 0;
+        for stack in self.inventory.armor.iter().flatten() {
+            for name in ["protection", "fire_protection", "blast_protection", "projectile_protection"] {
+                protection += crate::enchant::enchantment_level(stack, registry, name) as f32;
+            }
+            feather_falling = feather_falling.max(crate::enchant::enchantment_level(stack, registry, "feather_falling"));
+            respiration = respiration.max(crate::enchant::enchantment_level(stack, registry, "respiration"));
+        }
+        self.player.armor_points = armor_points;
+        self.player.armor_toughness = armor_toughness;
+        self.player.enchant_protection = protection;
+        self.player.feather_falling = feather_falling;
+        self.player.respiration = respiration;
+    }
+
+    /// Equip the selected armor item into its matching armor slot, swapping
+    /// with whatever was previously worn there.
+    pub fn equip_selected_armor(&mut self) -> bool {
+        let Some(stack) = self.inventory.selected().cloned() else { return false; };
+        let Some(name) = self.world.registry.item(stack.item_id).map(|item| item.name.clone()) else { return false; };
+        let slot = if name.ends_with("_helmet") || name == "pumpkin" { 3 }
+            else if name.ends_with("_chestplate") || name == "elytra" { 2 }
+            else if name.ends_with("_leggings") { 1 }
+            else if name.ends_with("_boots") { 0 }
+            else { return false; };
+        let index = self.inventory.selected_slot();
+        let previous = self.inventory.armor[slot].take();
+        self.inventory.armor[slot] = Some(stack);
+        self.inventory.slots[index] = previous;
+        self.refresh_armor_stats();
+        true
+    }
+
     fn refresh_anvil_output(&mut self) {
         self.anvil_output = None;
         self.anvil_cost = 0;
@@ -1612,14 +1674,17 @@ impl LegacyGame {
             return false;
         }
         if item_name == "bow" {
-            if !self.player.is_creative() && !self.consume_inventory_item("arrow") {
+            let infinity = crate::enchant::enchantment_level(&stack, &self.world.registry, "infinity") > 0;
+            if !self.player.is_creative() && !infinity && !self.consume_inventory_item("arrow") {
                 return false;
             }
+            let power = crate::enchant::enchantment_level(&stack, &self.world.registry, "power");
+            let damage = 6.0 * (1.0 + 0.25 * power as f32);
             let look = self.player.look_vector();
             let eye = self.player.eye_pos();
             let pos = [eye[0] + look[0] * 0.5, eye[1] + look[1] * 0.5 - 0.1, eye[2] + look[2] * 0.5];
             let velocity = [look[0] * 3.0, look[1] * 3.0, look[2] * 3.0];
-            self.projectiles.push(Projectile::arrow(pos, velocity, 6.0, true, 0));
+            self.projectiles.push(Projectile::arrow(pos, velocity, damage, true, 0));
             if !self.player.is_creative() {
                 self.inventory.damage_selected(&self.world.registry, 1);
             }
@@ -2629,6 +2694,106 @@ mod tests {
         let source = place_block_state(&mut game, 0, y, -1, "redstone_block", 0);
         crate::redstone::refresh(&mut game.world, source);
         assert_eq!(game.world.get_block(sticky).meta() & 8, 0, "obsidian blocks a piston");
+    }
+
+    fn enchant_id(registry: &Registry, name: &str) -> i32 {
+        registry.enchantments.iter().find(|e| e.name.strip_prefix("minecraft:").unwrap_or(&e.name) == name).unwrap().id
+    }
+
+    #[test]
+    fn armor_equip_reduces_damage_and_protection_enchant_adds_more() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 7001).unwrap();
+        clear_arena(&mut game);
+        let chest_id = game.world.registry.item_id("diamond_chestplate").unwrap();
+        let protection = enchant_id(&game.world.registry, "protection");
+        let mut plain = ItemStack::new(chest_id, 1, 0);
+        let _ = &mut plain;
+        game.inventory.slots[0] = Some(plain);
+        game.inventory.set_selected(0);
+        assert!(game.equip_selected_armor());
+        assert!(game.inventory.armor[2].is_some());
+        assert!(game.player.armor_points > 0.0);
+        let armor_only = game.player.armor_points;
+        game.player.health = 20.0;
+        game.player.hurt_time = 0;
+        game.player.hurt(10.0);
+        let damage_with_armor = 20.0 - game.player.health;
+        assert!(damage_with_armor < 10.0, "armor reduces damage ({damage_with_armor})");
+        assert!(armor_only >= 8.0);
+
+        // Protection II on the chestplate further reduces the same hit.
+        let mut protected = ItemStack::new(chest_id, 1, 0);
+        crate::enchant::set_enchantments(&mut protected, &[(protection, 2)]);
+        game.inventory.slots[0] = Some(protected);
+        game.inventory.set_selected(0);
+        assert!(game.equip_selected_armor());
+        assert!(game.player.enchant_protection >= 2.0);
+        game.player.health = 20.0;
+        game.player.hurt_time = 0;
+        game.player.hurt(10.0);
+        let damage_protected = 20.0 - game.player.health;
+        assert!(damage_protected < damage_with_armor, "protection enchant reduces damage further");
+    }
+
+    #[test]
+    fn feather_falling_and_unbreaking_enchantments_work() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 7002).unwrap();
+        clear_arena(&mut game);
+        let boots_id = game.world.registry.item_id("diamond_boots").unwrap();
+        let feather = enchant_id(&game.world.registry, "feather_falling");
+        let unbreaking = enchant_id(&game.world.registry, "unbreaking");
+        let mut boots = ItemStack::new(boots_id, 1, 0);
+        crate::enchant::set_enchantments(&mut boots, &[(feather, 2)]);
+        game.inventory.slots[0] = Some(boots);
+        game.inventory.set_selected(0);
+        assert!(game.equip_selected_armor());
+        assert_eq!(game.player.feather_falling, 2);
+        game.player.health = 20.0;
+        game.player.hurt_time = 0;
+        game.player.hurt_fall(10.0);
+        let fall_damage = 20.0 - game.player.health;
+        assert!(fall_damage < 10.0 && (fall_damage - 7.6).abs() < 1e-4, "feather falling II cuts fall damage by 24%: {fall_damage}");
+
+        let pick = game.world.registry.item_id("iron_pickaxe").unwrap();
+        let mut tool = ItemStack::new(pick, 1, 0);
+        crate::enchant::set_enchantments(&mut tool, &[(unbreaking, 3)]);
+        game.inventory.slots[0] = Some(tool);
+        game.inventory.set_selected(0);
+        for _ in 0..100 {
+            game.inventory.damage_selected(&game.world.registry, 1);
+        }
+        let meta = game.inventory.slots[0].as_ref().map(|s| s.meta).unwrap_or(99);
+        assert!(meta >= 10 && meta <= 40, "unbreaking III skips most durability loss: meta={meta}");
+    }
+
+    #[test]
+    fn silk_touch_and_infinity_enchantments_work() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 7003).unwrap();
+        clear_arena(&mut game);
+        let pick = game.world.registry.item_id("diamond_pickaxe").unwrap();
+        let silk = enchant_id(&game.world.registry, "silk_touch");
+        let mut tool = ItemStack::new(pick, 1, 0);
+        crate::enchant::set_enchantments(&mut tool, &[(silk, 1)]);
+        game.inventory.slots[0] = Some(tool);
+        game.inventory.set_selected(0);
+        let ore = place_block_state(&mut game, 0, 103, 2, "diamond_ore", 0);
+        assert!(game.break_block_at(ore));
+        let diamond_ore_item = game.world.registry.item_id("diamond_ore").unwrap();
+        assert!(game.items.iter().any(|item| item.stack.item_id == diamond_ore_item), "silk touch drops the ore block itself");
+
+        let bow_id = game.world.registry.item_id("bow").unwrap();
+        let infinity = enchant_id(&game.world.registry, "infinity");
+        let mut bow = ItemStack::new(bow_id, 1, 0);
+        crate::enchant::set_enchantments(&mut bow, &[(infinity, 1)]);
+        game.inventory.slots[1] = Some(bow);
+        game.inventory.set_selected(1);
+        // Remove every arrow from the inventory.
+        for slot in game.inventory.slots.iter_mut() { if slot.as_ref().is_some_and(|s| game.world.registry.item(s.item_id).map(|i| i.name.as_str()) == Some("arrow")) { *slot = None; } }
+        assert!(game.use_item(), "infinity bow fires without consuming arrows");
+        assert_eq!(game.projectiles.len(), 1);
     }
 
 }
