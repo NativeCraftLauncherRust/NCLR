@@ -347,8 +347,13 @@ pub struct Entity {
     pub villager: Option<crate::villager::VillagerData>,
 }
 
+pub fn is_flying_entity(name: &str) -> bool {
+    matches!(name, "ender_dragon" | "ghast" | "blaze" | "wither" | "vex" | "bat")
+}
+
 impl Entity {
     pub fn from_def(id: u32, def: &EntityDef, pos: [f64; 3]) -> Self {
+        let is_dragon = def.name == "ender_dragon";
         Self {
             id,
             name: def.name.clone(),
@@ -369,9 +374,9 @@ impl Entity {
             wander_timer: 0,
             wander_yaw: 0.0,
             fire_immune: def.fire_immune,
-            attack_damage: def.attack_damage,
+            attack_damage: if is_dragon && def.attack_damage <= 0.0 { 6.0 } else { def.attack_damage },
             movement_speed: def.movement_speed,
-            follow_range: def.follow_range,
+            follow_range: if is_dragon { 128.0 } else { def.follow_range },
             knockback_resistance: def.knockback_resistance,
             armor: def.armor,
             ai: ai_for_name(&def.name),
@@ -498,7 +503,12 @@ impl EntityManager {
                         let horizontal = (dx * dx + dz * dz).sqrt();
                         if horizontal <= entity.follow_range as f64 && dy.abs() < 16.0 {
                             entity.yaw = (dx as f32).atan2(dz as f32).to_degrees();
-                            if horizontal > 1.1 {
+                            if is_flying_entity(&entity.name) {
+                                let speed = (entity.movement_speed * 0.55) as f64;
+                                entity.velocity[1] = (dy / horizontal.max(4.0) * speed * 0.8).clamp(-0.3, 0.3);
+                            }
+                            let reach = if entity.name == "ender_dragon" { 4.5 } else { 1.1 };
+                            if horizontal > reach {
                                 let speed = (entity.movement_speed * 0.55) as f64;
                                 entity.velocity[0] = entity.velocity[0] * 0.7 + dx / horizontal * speed * 0.3;
                                 entity.velocity[2] = entity.velocity[2] * 0.7 + dz / horizontal * speed * 0.3;
@@ -799,7 +809,13 @@ fn tick_entity_physics(world: &mut World, entity: &mut Entity) {
         entity.pos[2].floor() as i32,
     ));
     let in_water = world.registry.block_name(feet_block.block_id()).is_some_and(is_liquid_name);
-    if in_water {
+    if is_flying_entity(&entity.name) {
+        // Flying mobs (Ender Dragon, Ghast, Blaze, Wither, Vex, Bat) ignore
+        // gravity and hover with light drag.
+        entity.velocity[0] *= 0.94;
+        entity.velocity[2] *= 0.94;
+        entity.velocity[1] *= 0.90;
+    } else if in_water {
         entity.velocity[1] = entity.velocity[1] * 0.8 + 0.02;
         entity.velocity[0] *= 0.8;
         entity.velocity[2] *= 0.8;

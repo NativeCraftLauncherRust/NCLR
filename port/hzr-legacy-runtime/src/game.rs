@@ -397,6 +397,7 @@ impl LegacyGame {
             self.items.clear();
             self.projectiles.clear();
             self.primed_tnt.clear();
+            let _ = self.entities.spawn(&self.entity_tables, "ender_dragon", [0.5, top as f64 + 25.0, 8.5]);
         } else if self.world.dimension == 1 {
             self.world.switch_dimension(0);
             let sx = self.spawn_point.x;
@@ -3399,6 +3400,22 @@ mod tests {
         assert_eq!(game.player.pos[0], sx as f64 + 0.5);
         assert_eq!(game.player.pos[2], sz as f64 + 0.5);
         assert!(game.player.pos[1] >= sy as f64, "returns above the spawn ground");
+    }
+
+    #[test]
+    fn ender_dragon_hovers_and_awards_boss_xp() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 9102).unwrap();
+        clear_arena(&mut game);
+        let tables = game.entity_tables.clone();
+        let id = game.entities.spawn(&tables, "ender_dragon", [0.5, 108.0, 4.5]).unwrap();
+        for _ in 0..12 { game.tick(PlayerInput::default(), false); }
+        let dragon = game.entities.find(id).expect("dragon alive");
+        assert!(dragon.pos[1] > 103.0, "flying dragon does not fall to the ground: y={}", dragon.pos[1]);
+        assert!(dragon.attack_damage > 0.0, "dragon has melee damage: {}", dragon.attack_damage);
+        game.entities.find_mut(id).unwrap().health = 0.0;
+        game.drop_mob_loot(id, 0);
+        assert!(game.player.xp_level >= 120, "Ender Dragon awards 12000 XP (120 levels here)");
     }
 
 }

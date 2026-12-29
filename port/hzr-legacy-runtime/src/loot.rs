@@ -105,6 +105,7 @@ pub fn mob_xp(name: &str) -> i32 {
         "zombie" | "zombie_villager" | "husk" | "skeleton" | "stray" | "creeper" | "spider" | "cave_spider" | "enderman" => 5,
         "wither_skeleton" | "blaze" | "witch" | "ghast" | "magma_cube" | "zombie_pigman" => 10,
         "slime" => 4,
+        "ender_dragon" => 12000,
         "guardian" => 10,
         "elder_guardian" => 10,
         "cow" | "pig" | "sheep" | "chicken" | "rabbit" | "mooshroom" | "squid" => 1 + 2,
