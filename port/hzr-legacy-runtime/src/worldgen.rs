@@ -189,6 +189,7 @@ impl LegacyChunkGenerator {
         // chunk generation stays order independent.
         self.generate_structures(registry, &mut chunk, pos, sea_level);
         self.stamp_end_portal_room(registry, &mut chunk, pos);
+        self.stamp_village(registry, &mut chunk, pos);
 
         // 7. Recompute heightmap and keep water columns consistent.
         chunk.recalculate_all_heights();
@@ -918,6 +919,155 @@ impl LegacyChunkGenerator {
         }
         chunk.recalculate_all_heights();
         chunk
+    }
+
+    /// Deterministic village anchor for a 16x16-chunk region, or `None`.
+    /// Villages only generate in Plains, Savanna, Taiga and Desert biomes,
+    /// mirroring 1.12.2's allowed village biomes.
+    pub fn village_anchor(&self, registry: &Registry, cell_x: i32, cell_z: i32) -> Option<(i32, i32, i32)> {
+        const CELL: i32 = 16;
+        let mut rng = JavaRandom::new(self.structure_seed(cell_x, cell_z, 0x56494C4C));
+        if rng.next_float() >= 0.30 { return None; }
+        let span = CELL * 16;
+        let ox = cell_x * span + 48 + rng.next_int_bound(span - 96);
+        let oz = cell_z * span + 48 + rng.next_int_bound(span - 96);
+        let biome = self.pick_biome(registry, ox, oz);
+        let allowed = ["Plains", "Savanna", "Taiga", "Desert", "Sunflower Plains", "Savanna Plateau"];
+        if !allowed.contains(&biome.name.as_str()) { return None; }
+        let sea_level = self.settings.number("seaLevel").map(|v| v as i32).unwrap_or(SEA_LEVEL);
+        let y = self.terrain_height(ox, oz, biome, sea_level) + 1;
+        if y <= sea_level + 1 || y > 200 { return None; }
+        Some((ox, y, oz))
+    }
+
+    /// Stamp the parts of a village that overlap `chunk`: well, four houses
+    /// (planks, cobble, log pillars, glass windows, wooden doors), gravel/
+    /// grass-path walkways and a farmland plot with a water strip and mature
+    /// wheat.
+    fn stamp_village(&self, registry: &Registry, chunk: &mut Chunk, pos: ChunkPos) {
+        let cell_x = pos.x.div_euclid(16);
+        let cell_z = pos.z.div_euclid(16);
+        let Some((ox, oy, oz)) = self.village_anchor(registry, cell_x, cell_z) else { return; };
+        let origin_x = pos.x * 16;
+        let origin_z = pos.z * 16;
+        if ox + 24 < origin_x || ox - 24 >= origin_x + 16 || oz + 24 < origin_z || oz - 24 >= origin_z + 16 { return; }
+        let cobble = registry.block_id("cobblestone").unwrap_or(4);
+        let planks = registry.block_id("planks").unwrap_or(5);
+        let log = registry.block_id("log").unwrap_or(17);
+        let glass = registry.block_id("glass").unwrap_or(20);
+        let door = registry.block_id("wooden_door").unwrap_or(64);
+        let farmland = registry.block_id("farmland").unwrap_or(60);
+        let wheat = registry.block_id("wheat").unwrap_or(59);
+        let water = registry.block_id("water").unwrap_or(9);
+        let path = registry.block_id("grass_path").unwrap_or(208);
+        let gravel = registry.block_id("gravel").unwrap_or(13);
+        let cobble_s = BlockStateId::from_parts(cobble, 0);
+        let planks_s = BlockStateId::from_parts(planks, 0);
+        let log_s = BlockStateId::from_parts(log, 0);
+        let glass_s = BlockStateId::from_parts(glass, 0);
+        let farmland_s = registry.state_for(farmland, 7);
+        let water_s = BlockStateId::from_parts(water, 0);
+        let path_s = BlockStateId::from_parts(path, 0);
+        let gravel_s = BlockStateId::from_parts(gravel, 0);
+        let wheat_s = registry.state_for(wheat, 7);
+        let mut set = |wx: i32, wy: i32, wz: i32, state: BlockStateId| {
+            if wx >= origin_x && wx < origin_x + 16 && wz >= origin_z && wz < origin_z + 16 && (0..256).contains(&wy) {
+                chunk.set((wx - origin_x) as usize, wy as usize, (wz - origin_z) as usize, state);
+            }
+        };
+        // Well: 3x3 cobble rim with a water block in the middle and corner posts.
+        for dz in -1i32..=1 {
+            for dx in -1i32..=1 {
+                let rim = dx != 0 || dz != 0;
+                set(ox + dx, oy - 1, oz + dz, if rim { cobble_s } else { water_s });
+                set(ox + dx, oy, oz + dz, BlockStateId::AIR);
+                set(ox + dx, oy + 1, oz + dz, BlockStateId::AIR);
+            }
+        }
+        for (dx, dz) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            for wy in oy..=oy + 2 { set(ox + dx, wy, oz + dz, cobble_s); }
+        }
+        // Houses: (center_dx, center_dz, width, depth, door_axis) where the
+        // doorway sits on the wall facing the well.
+        let houses: [(i32, i32, i32, i32, bool); 4] = [
+            (15, 0, 7, 6, true),
+            (-15, 0, 7, 6, true),
+            (0, 15, 6, 7, false),
+            (0, -15, 6, 7, false),
+        ];
+        for (hcx, hcz, width, depth, _door_x_axis) in houses {
+            let x0 = ox + hcx - width / 2;
+            let x1 = x0 + width - 1;
+            let z0 = oz + hcz - depth / 2;
+            let z1 = z0 + depth - 1;
+            for wx in x0..=x1 {
+                for wz in z0..=z1 {
+                    // Foundation/floor and cleared interior.
+                    for dy in -3..=-1 { set(wx, oy + dy, wz, cobble_s); }
+                    set(wx, oy - 1, wz, planks_s);
+                    for wy in oy..=oy + 4 { set(wx, wy, wz, BlockStateId::AIR); }
+                }
+            }
+            // Walls y oy..oy+2 (cobble base, planks upper, log corners), roof oy+3.
+            for wx in x0..=x1 {
+                for wz in z0..=z1 {
+                    let edge_x = wx == x0 || wx == x1;
+                    let edge_z = wz == z0 || wz == z1;
+                    if !edge_x && !edge_z { continue; }
+                    let corner = edge_x && edge_z;
+                    for wy in oy..=oy + 2 {
+                        let state = if corner { log_s } else if wy == oy { cobble_s } else { planks_s };
+                        set(wx, wy, wz, state);
+                    }
+                    for wy in oy + 4..=oy + 5 { set(wx, wy, wz, planks_s); }
+                    // Glass windows on the three upper wall blocks.
+                    if !corner && (wx + wz) % 2 == 0 {
+                        set(wx, oy + 1, wz, glass_s);
+                    }
+                }
+            }
+            // Roof cap.
+            for wx in x0..=x1 {
+                for wz in z0..=z1 {
+                    let border = wx == x0 || wx == x1 || wz == z0 || wz == z1;
+                    set(wx, oy + 3, wz, planks_s);
+                    if !border && (width >= 7 || depth >= 7) { set(wx, oy + 4, wz, planks_s); }
+                }
+            }
+            // Doorway on the wall nearest the well.
+            let (door_x, door_z) = if hcx > 0 { (x0, oz + hcz) } else if hcx < 0 { (x1, oz + hcz) } else if hcz > 0 { (ox + hcx, z0) } else { (ox + hcx, z1) };
+            set(door_x, oy, door_z, BlockStateId::from_parts(door, 0));
+            set(door_x, oy + 1, door_z, BlockStateId::from_parts(door, 8));
+            // Walkway from well to the door.
+            let (mut px, mut pz) = (ox, oz);
+            let (tx, tz) = (door_x, if hcx == 0 { door_z } else { oz + hcz });
+            while px != tx || pz != tz {
+                if px != tx { px += (tx - px).signum(); }
+                else if pz != tz { pz += (tz - pz).signum(); }
+                set(px, oy - 1, pz, if (px + pz) % 3 == 0 { gravel_s } else { path_s });
+                for wy in oy..=oy + 1 { set(px, wy, pz, BlockStateId::AIR); }
+            }
+        }
+        // Farm plot at (ox+15, oz+15): 7x5 farmland, central water strip,
+        // mature wheat, log border.
+        let (fx, fz) = (ox + 15, oz + 15);
+        for dz in -2i32..=2 {
+            for dx in -3i32..=3 {
+                let wx = fx + dx;
+                let wz = fz + dz;
+                let border = dx.abs() == 3 || dz.abs() == 2;
+                if border {
+                    set(wx, oy - 1, wz, log_s);
+                    set(wx, oy, wz, BlockStateId::AIR);
+                } else if dx == 0 {
+                    set(wx, oy - 1, wz, water_s);
+                    set(wx, oy, wz, BlockStateId::AIR);
+                } else {
+                    set(wx, oy - 1, wz, farmland_s);
+                    set(wx, oy, wz, wheat_s);
+                }
+            }
+        }
     }
 
     /// Stamp a buried end-portal room centered at world (200, 32, 0):

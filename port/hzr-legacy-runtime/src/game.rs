@@ -15,7 +15,7 @@ use crate::projectiles::{tick_projectile, Projectile, ProjectileKind, Projectile
 use crate::recipes::RecipeBook;
 use crate::registry::{BlockStateId, ItemDrop, Registry};
 use crate::world::{BlockPos, RaycastHit, World};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 #[derive(Debug, Clone)]
@@ -98,6 +98,8 @@ pub struct LegacyGame {
     pub portal_cooldown: u32,
     /// Latest status/chat notice (e.g. Eye of Ender heading to the portal room).
     pub notice: Option<String>,
+    /// Village cells whose villagers were already spawned this session.
+    pub spawned_village_cells: HashSet<(i32, i32)>,
 }
 
 impl LegacyGame {
@@ -149,6 +151,7 @@ impl LegacyGame {
             portal_ticks: 0,
             portal_cooldown: 0,
             notice: None,
+            spawned_village_cells: HashSet::new(),
         }
     }
 
@@ -506,6 +509,9 @@ impl LegacyGame {
         }
         self.hostile_spawn_timer += 1;
         self.creature_spawn_timer += 1;
+        if self.world.dimension == 0 && self.world.world_time.rem_euclid(40) == 0 {
+            self.tick_village_spawning();
+        }
         if self.world.dimension == -1 {
             if self.hostile_spawn_timer >= 20 {
                 self.hostile_spawn_timer = 0;
@@ -594,6 +600,41 @@ impl LegacyGame {
             let ox = if i == 0 { 0 } else { random.next_int_bound(3) - 1 };
             let oz = if i == 0 { 0 } else { random.next_int_bound(3) - 1 };
             let _ = self.entities.spawn(&self.entity_tables, name, [x as f64 + ox as f64 + 0.5, y as f64, z as f64 + oz as f64 + 0.5]);
+        }
+    }
+
+    /// When the player comes within 64 blocks of a generated village, spawn a
+    /// handful of villagers around its well once per session.
+    fn tick_village_spawning(&mut self) {
+        let px = self.player.pos[0].floor() as i32;
+        let pz = self.player.pos[2].floor() as i32;
+        let cell_x = px.div_euclid(256);
+        let cell_z = pz.div_euclid(256);
+        if self.spawned_village_cells.contains(&(cell_x, cell_z)) {
+            return;
+        }
+        let Some((ox, oy, oz)) = self.world.generator.village_anchor(&self.world.registry, cell_x, cell_z) else { return; };
+        let dx = (px - ox) as f64;
+        let dz = (pz - oz) as f64;
+        if dx * dx + dz * dz > 64.0 * 64.0 {
+            return;
+        }
+        self.spawned_village_cells.insert((cell_x, cell_z));
+        let offsets = [(2, 0), (-2, 0), (0, 2), (0, -2), (3, 2), (-3, -2)];
+        for (ox2, oz2) in offsets {
+            let x = ox + ox2;
+            let z = oz + oz2;
+            let mut y = oy;
+            for candidate in (oy - 6..=oy + 10).rev() {
+                let feet = self.world.get_block(BlockPos::new(x, candidate, z));
+                let head = self.world.get_block(BlockPos::new(x, candidate + 1, z));
+                let below = self.world.get_block(BlockPos::new(x, candidate - 1, z));
+                if self.world.registry.is_air(feet) && self.world.registry.is_air(head) && self.world.registry.collision_box(below).is_some() {
+                    y = candidate;
+                    break;
+                }
+            }
+            let _ = self.entities.spawn(&self.entity_tables, "villager", [x as f64 + 0.5, y as f64, z as f64 + 0.5]);
         }
     }
 
@@ -3459,6 +3500,43 @@ mod tests {
         assert!(notice.contains("东"), "portal room east of origin: {notice}");
         assert!(notice.contains("200"), "distance to portal room shown: {notice}");
         assert!(notice.contains("y=32"), "portal room depth shown: {notice}");
+    }
+
+    #[test]
+    fn village_generates_structures_and_spawns_villagers() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 9201).unwrap();
+        let mut anchor = None;
+        'search: for cz in -12..=12 {
+            for cx in -12..=12 {
+                if let Some(a) = game.world.generator.village_anchor(&game.world.registry, cx, cz) {
+                    anchor = Some(a);
+                    break 'search;
+                }
+            }
+        }
+        let (ox, oy, oz) = anchor.expect("a village anchor exists near origin");
+        // Well water at the anchor, planks floor of the east house, wheat farm.
+        assert_eq!(block_name_at(&mut game, BlockPos::new(ox, oy - 1, oz)), "water");
+        assert_eq!(block_name_at(&mut game, BlockPos::new(ox + 15, oy - 1, oz)), "planks");
+        let mut found_wheat = false;
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                let pos = BlockPos::new(ox + 15 + dx, oy, oz + 15 + dz);
+                if block_name_at(&mut game, pos) == "wheat" {
+                    found_wheat = true;
+                }
+            }
+        }
+        assert!(found_wheat, "village farm has wheat crops");
+        game.entities.entities.clear();
+        game.player.pos = [ox as f64 + 2.5, oy as f64, oz as f64 + 0.5];
+        game.tick_village_spawning();
+        let villagers = game.entities.entities.iter().filter(|e| e.name == "villager").count();
+        assert!(villagers >= 4, "village spawns villagers: {villagers}");
+        game.tick_village_spawning();
+        let villagers_again = game.entities.entities.iter().filter(|e| e.name == "villager").count();
+        assert_eq!(villagers, villagers_again, "village villagers spawn only once");
     }
 
 }
