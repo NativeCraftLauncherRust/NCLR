@@ -250,6 +250,20 @@ impl World {
         self.scheduled_ticks.clear();
     }
 
+    /// Chunks of a dimension that is not currently active (kept in memory
+    /// after a dimension change) for saving.
+    pub fn archived_chunks(&self, dimension: i32) -> Option<&HashMap<ChunkPos, Chunk>> {
+        self.archived_chunks.get(&dimension)
+    }
+
+    /// Insert a chunk loaded from disk into a non-active dimension.
+    pub fn load_archived_chunk(&mut self, dimension: i32, pos: ChunkPos, mut chunk: Chunk) {
+        chunk.pos = pos;
+        chunk.loaded_from_disk = true;
+        chunk.recalculate_all_heights();
+        self.archived_chunks.entry(dimension).or_default().insert(pos, chunk);
+    }
+
     pub fn load_region_chunk(&mut self, pos: ChunkPos, mut chunk: Chunk) {
         chunk.pos = pos;
         chunk.loaded_from_disk = true;

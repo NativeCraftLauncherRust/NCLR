@@ -501,14 +501,37 @@ pub fn save_game(game: &LegacyGame, dir: &Path) -> Result<SaveSummary, String> {
     let root = level_data_to_nbt(game);
     let compressed = nbt::write_gzip_root("", &root)?;
     fs::write(dir.join("level.dat"), compressed).map_err(|e| format!("write level.dat: {e}"))?;
-    let mut chunk_tiles: HashMap<ChunkPos, Vec<Tag>> = HashMap::new();
-    for (pos, tile) in &game.tiles {
-        chunk_tiles
-            .entry(pos.chunk())
-            .or_default()
-            .push(tile_to_nbt(*pos, tile, &game.world.registry));
+    // Save each dimension in its own region folder: Overworld -> region/,
+    // Nether -> DIM-1/region/, End -> DIM1/region/. Chunks of dimensions that
+    // are not currently active come from `World`'s in-memory archive.
+    let current_dim = game.world.dimension;
+    let empty: HashMap<ChunkPos, crate::world::Chunk> = HashMap::new();
+    let mut chunks_saved = 0usize;
+    let regions = [
+        (0i32, dir.join("region")),
+        (-1i32, dir.join("DIM-1").join("region")),
+        (1i32, dir.join("DIM1").join("region")),
+    ];
+    for (dim, region) in regions {
+        let chunks = if dim == current_dim {
+            &game.world.chunks
+        } else {
+            game.world.archived_chunks(dim).unwrap_or(&empty)
+        };
+        if chunks.is_empty() {
+            continue;
+        }
+        let mut chunk_tiles: HashMap<ChunkPos, Vec<Tag>> = HashMap::new();
+        for (pos, tile) in &game.tiles {
+            if chunks.contains_key(&pos.chunk()) {
+                chunk_tiles
+                    .entry(pos.chunk())
+                    .or_default()
+                    .push(tile_to_nbt(*pos, tile, &game.world.registry));
+            }
+        }
+        chunks_saved += anvil::save_world_chunks_with_tiles(&region, chunks, &chunk_tiles)?;
     }
-    let chunks_saved = anvil::save_world_chunks_with_tiles(&dir.join("region"), &game.world.chunks, &chunk_tiles)?;
     let player_items = game.inventory.slots.iter().flatten().count()
         + game.inventory.armor.iter().flatten().count()
         + usize::from(game.inventory.offhand.is_some());
@@ -523,8 +546,18 @@ pub fn load_game(export_dir: &Path, dir: &Path) -> Result<LegacyGame, String> {
     let seed = data.get("RandomSeed").and_then(|t| t.as_i64()).unwrap_or(0);
     let mut game = LegacyGame::new(export_dir, seed)?;
     game.world.chunks.clear();
-    let region_dir = dir.join("region");
-    if region_dir.is_dir() {
+    // Overworld region goes into the active world; DIM-1/DIM1 regions go into
+    // the archived dimension map and are swapped in after the player's
+    // Dimension tag is applied.
+    let region_dirs = [
+        (0i32, dir.join("region")),
+        (-1i32, dir.join("DIM-1").join("region")),
+        (1i32, dir.join("DIM1").join("region")),
+    ];
+    for (dim, region_dir) in region_dirs {
+        if !region_dir.is_dir() {
+            continue;
+        }
         let mut paths: Vec<_> = fs::read_dir(&region_dir)
             .map_err(|e| format!("read region dir: {e}"))?
             .filter_map(|entry| entry.ok().map(|e| e.path()))
@@ -534,7 +567,11 @@ pub fn load_game(export_dir: &Path, dir: &Path) -> Result<LegacyGame, String> {
         for path in paths {
             for (chunk, tile_tags) in anvil::read_region_file_with_tiles(&path)? {
                 let pos = chunk.pos;
-                game.world.load_region_chunk(pos, chunk);
+                if dim == 0 {
+                    game.world.load_region_chunk(pos, chunk);
+                } else {
+                    game.world.load_archived_chunk(dim, pos, chunk);
+                }
                 for tag in &tile_tags {
                     if let Some((tile_pos, tile)) = tile_from_nbt(tag, &game.world.registry) {
                         game.tiles.insert(tile_pos, tile);
@@ -548,6 +585,13 @@ pub fn load_game(export_dir: &Path, dir: &Path) -> Result<LegacyGame, String> {
     }
     if let Some(player) = data.get("Player") {
         apply_player_nbt(&mut game, player)?;
+        let loaded_dim = game.world.dimension;
+        if loaded_dim != 0 {
+            // `apply_player_nbt` only writes the integer; move loaded Overworld
+            // chunks into the archive and activate the saved dimension's chunks.
+            game.world.dimension = 0;
+            game.world.switch_dimension(loaded_dim);
+        }
     } else {
         // Older/flat level.dat may store SpawnX/Y/Z at Data root.
         if let (Some(x), Some(y), Some(z)) = (
@@ -717,4 +761,44 @@ mod tests {
         let _ = summary;
         let _ = fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn save_and_load_preserves_archived_dimensions() {
+        let Ok(export) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let export = Path::new(&export);
+        let dir = std::env::temp_dir().join(format!("hzr_dims_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut game = LegacyGame::new(export, 9401).unwrap();
+        let gold = game.world.registry.block_id("gold_block").unwrap();
+        let overworld_pos = BlockPos::new(2, 102, 2);
+        game.world.set_block(overworld_pos, BlockStateId::from_parts(gold, 0));
+        game.world.switch_dimension(-1);
+        let nether_pos = BlockPos::new(4, 60, 4);
+        game.world.set_block(nether_pos, BlockStateId::from_parts(gold, 0));
+        game.world.set_block(BlockPos::new(4, 61, 4), BlockStateId::AIR);
+        game.world.set_block(BlockPos::new(4, 62, 4), BlockStateId::AIR);
+        game.world.switch_dimension(0);
+        save_game(&game, &dir).unwrap();
+        assert!(dir.join("DIM-1").join("region").is_dir());
+        let mut loaded = load_game(export, &dir).unwrap();
+        assert_eq!(loaded.world.dimension, 0);
+        assert_eq!(loaded.world.get_block(overworld_pos).block_id(), gold);
+        loaded.world.switch_dimension(-1);
+        // Force the saved chunk at (4,60,4) to be the archived one, not a
+        // freshly generated chunk.
+        let state = loaded.world.get_block(nether_pos);
+        assert_eq!(state.block_id(), gold, "Nether chunk survives save/load");
+        // Saving while inside the Nether and reloading starts in the Nether.
+        let dir2 = std::env::temp_dir().join(format!("hzr_dims2_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir2);
+        // Switch to the Nether (Overworld chunks become archived) and save.
+        loaded.world.switch_dimension(-1);
+        save_game(&loaded, &dir2).unwrap();
+        let mut again = load_game(export, &dir2).unwrap();
+        assert_eq!(again.world.dimension, -1);
+        let st = again.world.get_block(nether_pos);
+        assert_eq!(st.block_id(), gold, "saved Nether starts in the Nether");
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&dir2);
+    }
+
 }
