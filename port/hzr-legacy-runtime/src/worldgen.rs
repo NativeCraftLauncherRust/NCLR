@@ -890,7 +890,7 @@ impl LegacyChunkGenerator {
                     Some((60.0 + (1.0 - (r / 104.0).powi(2)).max(0.0).sqrt() * 8.0 + noise * 2.0) as i32)
                 } else if r > 1000.0 {
                     let island = self.height_noise.fbm(wx as f64 * 0.004, wz as f64 * 0.004, 4);
-                    if island > 0.42 { Some((48.0 + island * 18.0 + noise * 3.0) as i32) } else { None }
+                    if island > 0.16 { Some((48.0 + island * 18.0 + noise * 3.0) as i32) } else { None }
                 } else {
                     None
                 };
@@ -917,8 +917,64 @@ impl LegacyChunkGenerator {
             }
             chunk.set(lx, top as usize, lz, bedrock_state);
         }
+        self.stamp_end_city(registry, &mut chunk, pos);
         chunk.recalculate_all_heights();
         chunk
+    }
+
+    /// Deterministic End City anchor for a 32x32-chunk region (must be on an
+    /// outer island, farther than 1200 blocks from the central island).
+    pub fn end_city_anchor(&self, cell_x: i32, cell_z: i32) -> Option<(i32, i32, i32)> {
+        const CELL: i32 = 32;
+        let mut rng = JavaRandom::new(self.structure_seed(cell_x, cell_z, 0x454E4443));
+        if rng.next_float() >= 0.35 { return None; }
+        let span = CELL * 16;
+        let ox = cell_x * span + 192 + rng.next_int_bound(128);
+        let oz = cell_z * span + 192 + rng.next_int_bound(128);
+        if ox * ox + oz * oz < 1200 * 1200 { return None; }
+        let island = self.height_noise.fbm(ox as f64 * 0.004, oz as f64 * 0.004, 4);
+        if island <= 0.16 { return None; }
+        let noise = self.detail_noise.fbm(ox as f64 * 0.05, oz as f64 * 0.05, 3);
+        let top = (48.0 + island * 18.0 + noise * 3.0) as i32;
+        Some((ox, top + 1, oz))
+    }
+
+    /// Stamp a purpur End City tower made from exported `endcity/` templates:
+    /// base floor, tower base, 2–4 tower pieces and a tower top.
+    fn stamp_end_city(&self, registry: &Registry, chunk: &mut Chunk, pos: ChunkPos) {
+        let cell_x = pos.x.div_euclid(32);
+        let cell_z = pos.z.div_euclid(32);
+        let Some((ox, oy, oz)) = self.end_city_anchor(cell_x, cell_z) else { return; };
+        let origin_x = pos.x * 16;
+        let origin_z = pos.z * 16;
+        if ox + 16 < origin_x || ox - 16 >= origin_x + 16 || oz + 16 < origin_z || oz - 16 >= origin_z + 16 { return; }
+        let Some(base_floor) = structures::find_template(&registry.structures, "endcity/base_floor.nbt") else { return; };
+        let Some(tower_base) = structures::find_template(&registry.structures, "endcity/tower_base.nbt") else { return; };
+        let Some(tower_piece) = structures::find_template(&registry.structures, "endcity/tower_piece.nbt") else { return; };
+        let Some(tower_top) = structures::find_template(&registry.structures, "endcity/tower_top.nbt") else { return; };
+        let mut rng = JavaRandom::new(self.structure_seed(ox, oz, 0x43495459));
+        let pieces = 2 + rng.next_int_bound(3);
+        let base_origin = (ox - 5, oy, oz - 5);
+        if Self::template_overlaps(base_floor, base_origin, pos) {
+            Self::stamp_template(chunk, base_floor, base_origin, 0, registry);
+        }
+        let mut y = oy + 4;
+        let tb_origin = (ox - 3, y, oz - 3);
+        if Self::template_overlaps(tower_base, tb_origin, pos) {
+            Self::stamp_template(chunk, tower_base, tb_origin, 0, registry);
+        }
+        y += 7;
+        for _ in 0..pieces {
+            let piece_origin = (ox - 3, y, oz - 3);
+            if Self::template_overlaps(tower_piece, piece_origin, pos) {
+                Self::stamp_template(chunk, tower_piece, piece_origin, 0, registry);
+            }
+            y += 4;
+        }
+        let top_origin = (ox - 4, y, oz - 4);
+        if Self::template_overlaps(tower_top, top_origin, pos) {
+            Self::stamp_template(chunk, tower_top, top_origin, 0, registry);
+        }
     }
 
     /// Deterministic village anchor for a 16x16-chunk region, or `None`.
@@ -1410,6 +1466,31 @@ mod tests {
         assert_eq!(name(8, 76, 0), "nether_brick");
         // Keep corner chest at world (55,71,37) -> local (7,71,5).
         assert_eq!(name(7, 71, 5), "chest");
+    }
+
+    #[test]
+    fn end_city_tower_uses_exported_purpur_templates() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let registry = Registry::load_from_dir(std::path::Path::new(&root)).unwrap();
+        let generator = LegacyChunkGenerator::new(555, &registry.world);
+        let mut anchor = None;
+        'cells: for cz in -12..=12 {
+            for cx in -12..=12 {
+                if let Some(a) = generator.end_city_anchor(cx, cz) { anchor = Some(a); break 'cells; }
+            }
+        }
+        let (ox, oy, oz) = anchor.expect("an outer End island End City anchor exists");
+        let purpur = registry.block_id("purpur_block").unwrap();
+        let mut found = false;
+        for cz in ((oz - 10) >> 4)..=((oz + 10) >> 4) {
+            for cx in ((ox - 10) >> 4)..=((ox + 10) >> 4) {
+                let chunk = generator.generate_end(&registry, ChunkPos::new(cx, cz));
+                if chunk.sections.iter().any(|section| section.states.iter().any(|state| BlockStateId(*state).block_id() == purpur)) {
+                    found = true;
+                }
+            }
+        }
+        assert!(found, "End City tower contains purpur blocks at ({ox},{oy},{oz})");
     }
 
 }
