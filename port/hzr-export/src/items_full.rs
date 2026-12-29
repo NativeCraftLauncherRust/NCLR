@@ -653,6 +653,40 @@ fn registries_fields(jar: &Jar) -> BTreeMap<String, String> {
     out
 }
 
+/// Whether an instruction in `BuiltInRegistries.<clinit>` creates one registry.
+///
+/// 26.4.1 builds them with `BuiltinRegistryBuilder.registerSimple`,
+/// `registerDefaulted` and their intrusive-holder variants (all `invokevirtual`).
+/// Older jars called `Registry.register` through `invokestatic`.
+fn is_registry_build_call(opcode: u8, owner: &str, name: &str) -> bool {
+    if !name.starts_with("register") {
+        return false;
+    }
+    opcode == 0xb8 || (opcode == 0xb6 && owner.ends_with("/BuiltinRegistryBuilder"))
+}
+
+#[cfg(test)]
+#[test]
+fn registry_builder_calls_are_recognized() {
+    let builder = "net/minecraft/core/registries/BuiltinRegistryBuilder";
+    for method in [
+        "registerSimple",
+        "registerDefaulted",
+        "registerSimpleWithIntrusiveHolders",
+        "registerDefaultedWithIntrusiveHolders",
+    ] {
+        assert!(is_registry_build_call(0xb6, builder, method));
+    }
+    assert!(!is_registry_build_call(0xb6, builder, "staticFieldBootstrap"));
+    assert!(!is_registry_build_call(
+        0xb6,
+        "net/minecraft/core/registries/Registries",
+        "registerSimple"
+    ));
+    assert!(is_registry_build_call(0xb8, "net/minecraft/core/Registry", "register"));
+    assert!(!is_registry_build_call(0xb8, builder, "staticFieldBootstrap"));
+}
+
 fn registry_order(jar: &Jar) -> Vec<RegistryInfo> {
     let fields = registries_fields(jar);
     let class = jar
@@ -695,12 +729,14 @@ fn registry_order(jar: &Jar) -> Vec<RegistryInfo> {
                     last_impl = bootstrap_impl(&class, index);
                 }
             }
-            0xb8 => {
-                if let Some((_, name, _)) = instruction
+            // 26.4.1 creates registries through BuiltinRegistryBuilder;
+            // older jars call Registry.register statically.
+            0xb6 | 0xb8 => {
+                if let Some((owner, name, _)) = instruction
                     .index
                     .and_then(|index| method_ref(&class.constants, index))
                 {
-                    if name.starts_with("register") {
+                    if is_registry_build_call(instruction.opcode, &owner, &name) {
                         if let Some(registry_field) = last_registry.take() {
                             let key = fields
                                 .get(&registry_field)
