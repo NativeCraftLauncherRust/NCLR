@@ -21,6 +21,7 @@ mod-api = { package = "horizon-mod-api", path = "../horizon-mod-api" }
 mod-points = { package = "horizon-mod-points", path = "../horizon-mod-points" }
 mod-render = { package = "horizon-mod-render", path = "../horizon-mod-render" }
 hzr-device = { path = "../hzr-device" }
+hzr-legacy-runtime = { path = "../hzr-legacy-runtime" }
 hzr-download = { path = "../hzr-download" }
 hzr-community = { path = "../hzr-community" }
 hzr-fetch = { path = "../hzr-fetch" }

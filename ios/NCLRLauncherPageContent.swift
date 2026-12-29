@@ -236,6 +236,7 @@ private struct InstanceEditor: View {
 
     private var editing: Bool { model.flag("editing") }
     private var isFabric: Bool { profile.hasPrefix("fabric") }
+    private var isNative1122: Bool { profile == "native1.12.2" }
 
     var body: some View {
         NavigationView {
@@ -272,12 +273,17 @@ private struct InstanceEditor: View {
                 Section("版本") {
                     Picker("运行版本", selection: $profile) {
                         Text("Native26.3").tag("native26.3")
+                        Text("Native1.12.2").tag("native1.12.2")
                         Text("Fabric26.3").tag("fabric26.3")
                         Text("Fabric1.21.1").tag("fabric1.21.1")
                     }
                     .pickerStyle(.menu)
                     if isFabric {
                         Label("仅支持多人游戏，JAR 转换效果无法预测，请谨慎使用。", systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    } else if isNative1122 {
+                        Label("1.12.2 已完成版本档案与资源下载隔离；原生资源导出和客户端运行时尚未开放，当前暂不能进入世界。", systemImage: "wrench.and.screwdriver.fill")
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }

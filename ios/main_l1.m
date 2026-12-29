@@ -163,7 +163,8 @@ static UIVisualEffectView *NCLRAddBlur(UIView *view, BOOL dark) {
 @interface NCLRResourcePreparer : NSObject
 + (instancetype)shared;
 - (void)prepareWithProgress:(void (^)(NSString *line))progress
-                 completion:(void (^)(NSString *error))completion;
+                    version:(NSString *)version
+                 completion:(void (^)(NSString *error, BOOL downloadedOnly))completion;
 @property (nonatomic, copy) NSString *lastLine;
 @property (nonatomic, assign) float progressValue;
 @property (nonatomic, assign) BOOL preparing;
@@ -190,6 +191,21 @@ void NCLRAssemblyProgress(int done, int total) {
 extern const char *horizon_ios_assemble_from_jar(const char *client_jar, const char *index,
                                                   const char *store, const char *out);
 extern void horizon_ios_free_string(char *value);
+extern const char *horizon_ios_assemble_legacy_1_12_2(const char *client_jar, const char *index,
+                                                       const char *store, const char *out);
+extern int hzr_legacy_open(const char *export_dir, const char *world_dir, int64_t seed);
+extern char *hzr_legacy_tick(int handle, float forward, float strafe, uint8_t jump, uint8_t sneak,
+                             uint8_t sprint, float yaw_delta, float pitch_delta, uint8_t primary,
+                             int hotbar_slot);
+extern char *hzr_legacy_use(int handle);
+extern char *hzr_legacy_ui_action(int handle, const char *action, int arg);
+extern char *hzr_legacy_break(int handle);
+extern char *hzr_legacy_save(int handle);
+extern uint8_t hzr_legacy_close(int handle);
+extern char *hzr_legacy_last_error(void);
+extern void hzr_legacy_free_string(char *value);
+extern int hzr_legacy_render_frame(int handle, uint32_t width, uint32_t height,
+                                   int32_t chunk_radius, uint8_t *rgba);
 
 
 static NSString *const kNCLRService = @"dev.zrxmaxlnx.nclr.launcher";
@@ -971,6 +987,31 @@ static BOOL NCLRAuthCanRenewAccount(NSString *accountKey) {
     if (NCLRAuthRefreshToken(accountKey).length) return YES;
     NSString *microsoftToken = NCLRAuthCachedMicrosoftToken(accountKey);
     return microsoftToken.length && !NCLRTokenExpired(microsoftToken);
+}
+
+#pragma mark - Version profiles
+
+static BOOL NCLRIsNative1122GameVersion(NSString *gameVersion) {
+    return [gameVersion isEqualToString:@"1.12.2"];
+}
+
+/// The engine resource profile an instance uses. Existing Fabric 1.21.1
+/// multiplayer still runs on the 26.3 engine, so only native1.12.2 maps to the
+/// isolated 1.12.2 resource tree.
+static NSString *NCLRResourceVersionForGameVersion(NSString *gameVersion) {
+    return NCLRIsNative1122GameVersion(gameVersion) ? @"1.12.2" : @"26.3";
+}
+
+static NSDictionary *NCLRResourceProfile(NSString *resourceVersion) {
+    if ([resourceVersion isEqualToString:@"1.12.2"]) {
+        return @{@"cache": @".nclr-cache/1.12.2", @"resources": @"horizon-client/1.12.2", @"exportReady": @YES};
+    }
+    return @{@"cache": @".nclr-cache", @"resources": @"horizon-client/26.3", @"exportReady": @YES};
+}
+
+static NSString *NCLRResourceDirectoryForGameVersion(NSString *gameVersion) {
+    NSString *resourceVersion = NCLRResourceVersionForGameVersion(gameVersion);
+    return [NCLRDocuments() stringByAppendingPathComponent:NCLRResourceProfile(resourceVersion)[@"resources"]];
 }
 
 #pragma mark - Models
@@ -5720,14 +5761,15 @@ static BOOL NCLRMergePackLines(NSString *from, NSString *to, NSArray<NSString *>
 - (BOOL)updateVersion:(NCLRVersion *)version name:(NSString *)name profile:(NSString *)profile
      sharedResources:(BOOL)sharedResources sharedKeymap:(BOOL)sharedKeymap sharedGameSettings:(BOOL)sharedGameSettings icon:(UIImage *)icon {
     if (!version || !NCLRValidInstanceFolder(name) ||
-        ![@[@"native26.3", @"fabric26.3", @"fabric1.21.1"] containsObject:profile]) return NO;
+        ![@[@"native26.3", @"native1.12.2", @"fabric26.3", @"fabric1.21.1"] containsObject:profile]) return NO;
     BOOL editing = [self.versions containsObject:version];
     NCLRVersion *draft = [NCLRVersion new];
     draft.identifier = [name isEqual:version.name] ? version.identifier : [self safeInstanceIdentifier:name];
     if (!draft.identifier) return NO;
     draft.storageID = version.storageID;
     draft.name = draft.identifier;
-    draft.gameVersion = [profile isEqual:@"fabric1.21.1"] ? @"1.21.1" : @"26.3";
+    draft.gameVersion = [profile isEqual:@"fabric1.21.1"] ? @"1.21.1"
+        : [profile isEqual:@"native1.12.2"] ? @"1.12.2" : @"26.3";
     draft.loader = [profile hasPrefix:@"fabric"] ? @"Fabric" : @"Native";
     draft.installed = YES;
     draft.useSharedResources = sharedResources;
@@ -7155,7 +7197,8 @@ static NSArray<NSDictionary *> *NCLRLauncherVersionRows(BOOL home) {
     [store.versions enumerateObjectsUsingBlock:^(NCLRVersion *version, NSUInteger index, BOOL *stop) {
         BOOL current = [version.identifier isEqualToString:store.selectedVersion];
         NSString *detail = version.javaProfile
-            ? [NSString stringWithFormat:@"Fabric%@ · 仅多人游戏", version.gameVersion] : @"Native26.3";
+            ? [NSString stringWithFormat:@"Fabric%@ · 仅多人游戏", version.gameVersion]
+            : (NCLRIsNative1122GameVersion(version.gameVersion) ? @"Native1.12.2 · 版本接入阶段" : @"Native26.3");
         if (!home) detail = [detail stringByAppendingFormat:@"\n%@ · %@ · %@",
             version.useSharedResources ? @"共享资源" : @"独立资源",
             version.useSharedKeymap ? @"共享按键" : @"独立按键",
@@ -7812,6 +7855,543 @@ static BOOL NCLRResumeTitle(UIWindow *launcher) {
 }
 @end
 
+
+@class NCLRLegacyGameController;
+static __weak NCLRLegacyGameController *NCLRLegacyActiveGame = nil;
+
+@interface NCLRLegacyGameController : UIViewController <UIGestureRecognizerDelegate>
+@property (nonatomic, weak) UIWindow *launcherWindow;
+@property (nonatomic, strong) UIWindow *gameWindow;
+@property (nonatomic, strong) NCLRGameLoading *loading;
+@property (nonatomic, copy) dispatch_block_t didReturn;
+- (void)startFromWindow:(UIWindow *)launcherWindow resources:(NSString *)resources
+               gameHome:(NSString *)game loading:(NCLRGameLoading *)loading
+              didReturn:(dispatch_block_t)didReturn;
+- (void)failOpen:(NSString *)message;
+- (void)presentGameWindow;
+- (void)addReleaseEvents:(UIButton *)button action:(SEL)action;
+- (UIButton *)makeButton:(NSString *)title action:(SEL)action event:(UIControlEvents)event;
+- (void)handleMovePan:(UIPanGestureRecognizer *)gesture;
+- (void)handleLookPan:(UIPanGestureRecognizer *)gesture;
+- (void)jumpDown; - (void)jumpUp; - (void)sneakDown; - (void)sneakUp;
+- (void)breakDown; - (void)breakUp; - (void)useTapped; - (void)hotbarTapped; - (void)sprintTapped;
+- (void)displayTick:(CADisplayLink *)link;
+- (void)processFrameWithDelta:(NSTimeInterval)delta;
+- (UIImage *)imageFromRGBA;
+- (NSString *)statusLineFromJSON:(const char *)json;
+- (void)appDidEnterBackground:(NSNotification *)note;
+- (void)appDidBecomeActive:(NSNotification *)note;
+- (void)exitTapped;
+- (void)finishReturnToLauncher;
+@end
+
+@implementation NCLRLegacyGameController {
+    dispatch_queue_t _queue;
+    CADisplayLink *_displayLink;
+    UIImageView *_imageView;
+    UILabel *_statusLabel;
+    UIView *_movePad;
+    UIView *_moveKnob;
+    UIButton *_exitButton, *_packButton, *_jumpButton, *_sneakButton, *_sprintButton;
+    UIButton *_breakButton, *_useButton, *_hotbarButton;
+    NSMutableData *_rgba;
+    uint32_t _width, _height;
+    int32_t _radius;
+    NSLock *_inputLock;
+    float _forward, _strafe, _yawDelta, _pitchDelta, _pendingYaw, _pendingPitch;
+    BOOL _jump, _sneak, _sprint, _primary;
+    int _useRequests;
+    int _selectedSlot;
+    double _accumulator;
+    NSTimeInterval _lastFrameTime;
+    BOOL _frameInFlight, _running, _exiting;
+    int _handle;
+    NSInteger _ticksSinceSave, _statusTick;
+}
+
+- (void)startFromWindow:(UIWindow *)launcherWindow resources:(NSString *)resources
+               gameHome:(NSString *)game loading:(NCLRGameLoading *)loading
+              didReturn:(dispatch_block_t)didReturn {
+    self.launcherWindow = launcherWindow;
+    self.loading = loading;
+    self.didReturn = didReturn;
+    _inputLock = [NSLock new];
+    _queue = dispatch_queue_create("dev.zrxmaxlnx.nclr.legacy", DISPATCH_QUEUE_SERIAL);
+    _width = 320;
+    _height = 180;
+    _radius = 2;
+    _rgba = [NSMutableData dataWithLength:(NSUInteger)(_width * _height * 4)];
+    _selectedSlot = 0;
+    NCLRLegacyActiveGame = self;
+    __weak typeof(self) weakSelf = self;
+    NSString *world = [game stringByAppendingPathComponent:@"saves/legacy-1.12.2"];
+    dispatch_async(_queue, ^{
+        NCLRLegacyGameController *strong = weakSelf;
+        if (!strong) return;
+        int handle = hzr_legacy_open(resources.fileSystemRepresentation, world.fileSystemRepresentation, 20261229);
+        if (handle <= 0) {
+            char *raw = hzr_legacy_last_error();
+            NSString *message = raw ? [NSString stringWithUTF8String:raw] : @"无法打开 1.12.2 世界";
+            if (raw) hzr_legacy_free_string(raw);
+            dispatch_async(dispatch_get_main_queue(), ^{ [strong failOpen:message]; });
+            return;
+        }
+        strong->_handle = handle;
+        dispatch_async(dispatch_get_main_queue(), ^{ [strong presentGameWindow]; });
+    });
+}
+
+- (void)failOpen:(NSString *)message {
+    _exiting = YES;
+    [self.loading dismissLoading];
+    self.loading = nil;
+    UIWindow *launcher = self.launcherWindow;
+    UIViewController *host = launcher.rootViewController;
+    while (host.presentedViewController) host = host.presentedViewController;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Native1.12.2 无法启动"
+        message:message ?: @"未知错误" preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    if (host) [host presentViewController:alert animated:YES completion:nil];
+    if (self.didReturn) self.didReturn();
+    self.didReturn = nil;
+    NCLRLegacyActiveGame = nil;
+}
+
+- (void)presentGameWindow {
+    [self.loading dismissLoading];
+    self.loading = nil;
+    UIWindow *window = [[UIWindow alloc] initWithWindowScene:self.launcherWindow.windowScene];
+    window.windowLevel = UIWindowLevelNormal + 1.0;
+    window.backgroundColor = UIColor.blackColor;
+    window.rootViewController = self;
+    _gameWindow = window;
+    self.gameWindow = window;
+    [window makeKeyAndVisible];
+    self.launcherWindow.hidden = YES;
+    _running = YES;
+    _lastFrameTime = 0;
+    _accumulator = 0;
+    _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayTick:)];
+    if (@available(iOS 15.0, *)) {
+        _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(15, 30, 20);
+    } else {
+        _displayLink.preferredFramesPerSecond = 20;
+    }
+    [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.blackColor;
+    _imageView = [[UIImageView alloc] initWithFrame:self.view.bounds];
+    _imageView.contentMode = UIViewContentModeScaleAspectFit;
+    _imageView.backgroundColor = UIColor.blackColor;
+    _imageView.userInteractionEnabled = NO;
+    _imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:_imageView];
+    _statusLabel = [UILabel new];
+    _statusLabel.textColor = UIColor.whiteColor;
+    _statusLabel.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightMedium];
+    _statusLabel.textAlignment = NSTextAlignmentCenter;
+    _statusLabel.shadowColor = UIColor.blackColor;
+    _statusLabel.shadowOffset = CGSizeMake(0, 1);
+    _statusLabel.text = @"正在加载 1.12.2…";
+    _statusLabel.userInteractionEnabled = NO;
+    [self.view addSubview:_statusLabel];
+
+    _exitButton = [self makeButton:@"退出" action:@selector(exitTapped) event:UIControlEventTouchUpInside];
+    _packButton = [self makeButton:@"包" action:@selector(packTapped) event:UIControlEventTouchUpInside];
+    _jumpButton = [self makeButton:@"跳" action:nil event:0];
+    [_jumpButton addTarget:self action:@selector(jumpDown) forControlEvents:UIControlEventTouchDown];
+    [self addReleaseEvents:_jumpButton action:@selector(jumpUp)];
+    _sneakButton = [self makeButton:@"蹲" action:nil event:0];
+    [_sneakButton addTarget:self action:@selector(sneakDown) forControlEvents:UIControlEventTouchDown];
+    [self addReleaseEvents:_sneakButton action:@selector(sneakUp)];
+    _sprintButton = [self makeButton:@"跑" action:@selector(sprintTapped) event:UIControlEventTouchUpInside];
+    _breakButton = [self makeButton:@"挖" action:nil event:0];
+    [_breakButton addTarget:self action:@selector(breakDown) forControlEvents:UIControlEventTouchDown];
+    [self addReleaseEvents:_breakButton action:@selector(breakUp)];
+    _useButton = [self makeButton:@"用" action:@selector(useTapped) event:UIControlEventTouchDown];
+    _hotbarButton = [self makeButton:@"切换" action:@selector(hotbarTapped) event:UIControlEventTouchUpInside];
+
+    _movePad = [UIView new];
+    _movePad.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    _movePad.layer.cornerRadius = 67.0;
+    _movePad.layer.borderWidth = 1.0;
+    _movePad.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
+    _movePad.userInteractionEnabled = YES;
+    UIPanGestureRecognizer *movePan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleMovePan:)];
+    movePan.maximumNumberOfTouches = 1;
+    [_movePad addGestureRecognizer:movePan];
+    _moveKnob = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 54, 54)];
+    _moveKnob.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.22];
+    _moveKnob.layer.cornerRadius = 27.0;
+    _moveKnob.userInteractionEnabled = NO;
+    [_movePad addSubview:_moveKnob];
+    [self.view addSubview:_movePad];
+
+    UIPanGestureRecognizer *lookPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handleLookPan:)];
+    lookPan.maximumNumberOfTouches = 1;
+    lookPan.delegate = self;
+    [self.view addGestureRecognizer:lookPan];
+
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(appDidEnterBackground:)
+        name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(appDidBecomeActive:)
+        name:UIApplicationDidBecomeActiveNotification object:nil];
+}
+
+- (void)addReleaseEvents:(UIButton *)button action:(SEL)action {
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpOutside];
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchCancel];
+}
+
+- (UIButton *)makeButton:(NSString *)title action:(SEL)action event:(UIControlEvents)event {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    [button setTitle:title forState:UIControlStateNormal];
+    button.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [button setTitleColor:[UIColor colorWithWhite:1.0 alpha:0.45] forState:UIControlStateHighlighted];
+    button.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
+    button.layer.cornerRadius = 14.0;
+    button.layer.borderWidth = 1.0;
+    button.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
+    button.exclusiveTouch = YES;
+    button.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
+    if (action) [button addTarget:self action:action forControlEvents:event];
+    [self.view addSubview:button];
+    return button;
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGRect bounds = self.view.bounds;
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    _imageView.frame = bounds;
+    CGFloat right = bounds.size.width - safe.right;
+    CGFloat bottom = bounds.size.height - safe.bottom;
+    _statusLabel.frame = CGRectMake(bounds.size.width * 0.2, safe.top + 4, bounds.size.width * 0.6, 22);
+    _exitButton.frame = CGRectMake(safe.left + 10, safe.top + 6, 56, 34);
+    _packButton.frame = CGRectMake(safe.left + 72, safe.top + 6, 48, 34);
+    _sneakButton.frame = CGRectMake(right - 58, safe.top + 6, 48, 40);
+    _sprintButton.frame = CGRectMake(right - 112, safe.top + 6, 48, 40);
+    _breakButton.frame = CGRectMake(right - 92, bottom - 92, 80, 80);
+    _jumpButton.frame = CGRectMake(right - 164, bottom - 82, 64, 64);
+    _useButton.frame = CGRectMake(right - 84, bottom - 160, 60, 60);
+    _hotbarButton.frame = CGRectMake(right - 150, bottom - 154, 58, 58);
+    _movePad.frame = CGRectMake(safe.left + 18, bottom - 154, 134, 134);
+    _moveKnob.center = CGPointMake(CGRectGetMidX(_movePad.bounds), CGRectGetMidY(_movePad.bounds));
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
+    if (gesture.view != self.view) return YES;
+    UIView *view = touch.view;
+    while (view && view != self.view) {
+        if (view == _movePad || [view isKindOfClass:UIButton.class]) return NO;
+        view = view.superview;
+    }
+    return YES;
+}
+
+- (void)performLegacyUiAction:(NSString *)action arg:(int)arg {
+    int handle = _handle;
+    if (handle <= 0 || action.length == 0) return;
+    dispatch_async(_queue, ^{
+        char *result = hzr_legacy_ui_action(handle, action.UTF8String, arg);
+        if (result) hzr_legacy_free_string(result);
+    });
+}
+
+- (void)packTapped {
+    int handle = _handle;
+    if (handle <= 0) return;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(_queue, ^{
+        char *raw = hzr_legacy_status(handle);
+        NSDictionary *ui = nil;
+        if (raw) {
+            NSData *data = [NSData dataWithBytes:raw length:strlen(raw)];
+            id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if ([parsed isKindOfClass:NSDictionary.class]) {
+                id value = ((NSDictionary *)parsed)[@"ui"];
+                if ([value isKindOfClass:NSDictionary.class]) ui = value;
+            }
+            hzr_legacy_free_string(raw);
+        }
+        NSString *type = ui[@"type"];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NCLRLegacyGameController *strong = weakSelf;
+            if (!strong || !strong->_running) return;
+            if (type.length == 0) {
+                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"背包/界面"
+                    message:@"先对准箱子、熔炉、工作台、附魔台、酿造台、铁砧或村民点“用”打开界面。" preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"装备选中护甲" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                    [strong performLegacyUiAction:@"armor_equip" arg:0];
+                }]];
+                [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+                [strong presentViewController:alert animated:YES completion:nil];
+                return;
+            }
+            UIAlertController *sheet = [UIAlertController alertControllerWithTitle:type
+                message:@"输入格子编号（0-26 / 0-8），再选择操作" preferredStyle:UIAlertControllerStyleAlert];
+            [sheet addTextFieldWithConfigurationHandler:^(UITextField *field) {
+                field.text = @"0";
+                field.keyboardType = UIKeyboardTypeNumberPad;
+            }];
+            void (^run)(NSString *) = ^(NSString *action) {
+                int arg = [sheet.textFields.firstObject.text intValue];
+                [strong performLegacyUiAction:action arg:arg];
+            };
+            if ([type isEqualToString:@"chest"]) {
+                [sheet addAction:[UIAlertAction actionWithTitle:@"取出该格全部" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"chest_take"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"取出该格1个" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"chest_take_one"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"存入选中物品" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"chest_store"); }]];
+            } else if ([type isEqualToString:@"furnace"]) {
+                [sheet addAction:[UIAlertAction actionWithTitle:@"放入选中原料" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"furnace_input"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"放入选中燃料" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"furnace_fuel"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"取出产物" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"furnace_take"); }]];
+            } else if ([type isEqualToString:@"crafting_table"]) {
+                [sheet addAction:[UIAlertAction actionWithTitle:@"放入选中物品到该格" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"craft_place"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"取出合成结果" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"craft_take"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"清空合成格" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"craft_clear"); }]];
+            } else if ([type isEqualToString:@"villager"]) {
+                [sheet addAction:[UIAlertAction actionWithTitle:@"按编号购买该交易(0起)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"villager_trade"); }]];
+            } else if ([type isEqualToString:@"anvil"]) {
+                [sheet addAction:[UIAlertAction actionWithTitle:@"放入选中物品到左格" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"anvil_put_left"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"放入选中物品到右格（材料/附魔书）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"anvil_put_right"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"取出铁砧产物" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"anvil_take"); }]];
+            } else if ([type isEqualToString:@"brewing_stand"]) {
+                [sheet addAction:[UIAlertAction actionWithTitle:@"放入选中瓶子到编号格(0-2)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"brew_bottle_place"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"放入选中材料" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"brew_ingredient"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"放入烈焰粉燃料" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"brew_fuel"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"取出该格药水(0-2)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"brew_take"); }]];
+            } else if ([type isEqualToString:@"enchanting_table"]) {
+                [sheet addAction:[UIAlertAction actionWithTitle:@"附魔（消耗1级）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [strong performLegacyUiAction:@"enchant" arg:1]; }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"附魔（消耗2级）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [strong performLegacyUiAction:@"enchant" arg:2]; }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"附魔（消耗3级）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [strong performLegacyUiAction:@"enchant" arg:3]; }]];
+            }
+            [sheet addAction:[UIAlertAction actionWithTitle:@"关闭界面" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { run(@"close"); }]];
+            [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [strong presentViewController:sheet animated:YES completion:nil];
+        });
+    });
+}
+
+- (void)handleMovePan:(UIPanGestureRecognizer *)gesture {
+    CGPoint center = CGPointMake(CGRectGetMidX(_movePad.bounds), CGRectGetMidY(_movePad.bounds));
+    if (gesture.state == UIGestureRecognizerStateEnded ||
+        gesture.state == UIGestureRecognizerStateCancelled ||
+        gesture.state == UIGestureRecognizerStateFailed) {
+        _moveKnob.center = center;
+        [_inputLock lock];
+        _forward = 0;
+        _strafe = 0;
+        [_inputLock unlock];
+        return;
+    }
+    CGPoint t = [gesture translationInView:_movePad];
+    CGFloat radius = 50.0;
+    CGFloat len = hypot(t.x, t.y);
+    if (len > radius && len > 0) { t.x *= radius / len; t.y *= radius / len; }
+    _moveKnob.center = CGPointMake(center.x + t.x, center.y + t.y);
+    [_inputLock lock];
+    _strafe = (float)(t.x / radius);
+    _forward = (float)(-t.y / radius);
+    [_inputLock unlock];
+}
+
+- (void)handleLookPan:(UIPanGestureRecognizer *)gesture {
+    CGPoint t = [gesture translationInView:self.view];
+    [gesture setTranslation:CGPointZero inView:self.view];
+    [_inputLock lock];
+    _yawDelta += (float)(t.x * 0.35);
+    _pitchDelta += (float)(t.y * 0.35);
+    [_inputLock unlock];
+}
+
+- (void)jumpDown { [_inputLock lock]; _jump = YES; [_inputLock unlock]; }
+- (void)jumpUp { [_inputLock lock]; _jump = NO; [_inputLock unlock]; }
+- (void)sneakDown { [_inputLock lock]; _sneak = YES; [_inputLock unlock]; }
+- (void)sneakUp { [_inputLock lock]; _sneak = NO; [_inputLock unlock]; }
+- (void)breakDown { [_inputLock lock]; _primary = YES; [_inputLock unlock]; }
+- (void)breakUp { [_inputLock lock]; _primary = NO; [_inputLock unlock]; }
+- (void)useTapped { [_inputLock lock]; _useRequests += 1; [_inputLock unlock]; }
+- (void)hotbarTapped { [_inputLock lock]; _selectedSlot = (_selectedSlot + 1) % 9; [_inputLock unlock]; }
+- (void)sprintTapped {
+    [_inputLock lock];
+    _sprint = !_sprint;
+    BOOL sprint = _sprint;
+    [_inputLock unlock];
+    _sprintButton.backgroundColor = sprint ? [UIColor colorWithRed:0.25 green:0.66 blue:0.35 alpha:0.65]
+                                           : [UIColor colorWithWhite:1.0 alpha:0.16];
+}
+
+- (void)displayTick:(CADisplayLink *)link {
+    if (!_running || _frameInFlight || _handle <= 0) return;
+    NSTimeInterval now = CACurrentMediaTime();
+    NSTimeInterval delta = _lastFrameTime > 0 ? MIN(now - _lastFrameTime, 0.25) : 0.05;
+    _lastFrameTime = now;
+    _frameInFlight = YES;
+    dispatch_async(_queue, ^{ [self processFrameWithDelta:delta]; });
+}
+
+- (void)processFrameWithDelta:(NSTimeInterval)delta {
+    int handle = _handle;
+    if (handle <= 0) return;
+    [_inputLock lock];
+    float forward = _forward, strafe = _strafe;
+    BOOL jump = _jump, sneak = _sneak, sprint = _sprint, primary = _primary;
+    int uses = _useRequests;
+    _useRequests = 0;
+    int slot = _selectedSlot;
+    float yaw = _pendingYaw + _yawDelta, pitch = _pendingPitch + _pitchDelta;
+    _yawDelta = 0; _pitchDelta = 0; _pendingYaw = 0; _pendingPitch = 0;
+    [_inputLock unlock];
+    _accumulator += delta;
+    if (_accumulator > 0.25) _accumulator = 0.25;
+    int ticks = 0;
+    char *lastStatus = NULL;
+    while (_accumulator >= 0.045 && ticks < 4) {
+        _accumulator -= 0.05;
+        char *status = hzr_legacy_tick(handle, forward, strafe, jump ? 1 : 0, sneak ? 1 : 0,
+                                       sprint ? 1 : 0, ticks == 0 ? yaw : 0.0f,
+                                       ticks == 0 ? pitch : 0.0f, primary ? 1 : 0, slot);
+        if (lastStatus) hzr_legacy_free_string(lastStatus);
+        lastStatus = status;
+        ticks++;
+    }
+    if (ticks == 0) {
+        [_inputLock lock];
+        _pendingYaw += yaw;
+        _pendingPitch += pitch;
+        [_inputLock unlock];
+    }
+    for (int i = 0; i < uses; i++) {
+        char *result = hzr_legacy_use(handle);
+        if (result) hzr_legacy_free_string(result);
+    }
+    if (ticks > 0) {
+        _ticksSinceSave += ticks;
+        if (_ticksSinceSave >= 600) {
+            _ticksSinceSave = 0;
+            char *saved = hzr_legacy_save(handle);
+            if (saved) hzr_legacy_free_string(saved);
+        }
+    }
+    UIImage *image = nil;
+    if (hzr_legacy_render_frame(handle, _width, _height, _radius, _rgba.mutableBytes)) {
+        image = [self imageFromRGBA];
+    }
+    NSString *statusLine = nil;
+    if (lastStatus && (_statusTick++ % 4) == 0) statusLine = [self statusLineFromJSON:lastStatus];
+    if (lastStatus) hzr_legacy_free_string(lastStatus);
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NCLRLegacyGameController *strong = weakSelf;
+        if (!strong || !strong->_running) return;
+        if (image) strong->_imageView.image = image;
+        if (statusLine) strong->_statusLabel.text = statusLine;
+        strong->_frameInFlight = NO;
+    });
+}
+
+- (UIImage *)imageFromRGBA {
+    NSData *data = [NSData dataWithBytes:_rgba.bytes length:_rgba.length];
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    if (!provider) return nil;
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGImageRef cg = CGImageCreate(_width, _height, 8, 32, _width * 4, colorSpace,
+                                  kCGImageAlphaNoneSkipLast | kCGBitmapByteOrderDefault,
+                                  provider, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colorSpace);
+    CGDataProviderRelease(provider);
+    if (!cg) return nil;
+    UIImage *image = [UIImage imageWithCGImage:cg];
+    CGImageRelease(cg);
+    return image;
+}
+
+- (NSString *)statusLineFromJSON:(const char *)json {
+    if (!json) return nil;
+    NSData *data = [NSData dataWithBytes:json length:strlen(json)];
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![parsed isKindOfClass:NSDictionary.class]) return nil;
+    NSDictionary *player = parsed[@"player"];
+    if (![player isKindOfClass:NSDictionary.class]) return nil;
+    NSArray *pos = [player[@"pos"] isKindOfClass:NSArray.class] ? player[@"pos"] : @[@0, @0, @0];
+    NSNumber *health = [player[@"health"] isKindOfClass:NSNumber.class] ? player[@"health"] : @0;
+    NSNumber *food = [player[@"food"] isKindOfClass:NSNumber.class] ? player[@"food"] : @0;
+    NSDictionary *inventory = [parsed[@"inventory"] isKindOfClass:NSDictionary.class] ? parsed[@"inventory"] : nil;
+    NSNumber *slot = [inventory[@"selected"] isKindOfClass:NSNumber.class] ? inventory[@"selected"] : @0;
+    NSNumber *dimension = [parsed[@"dimension"] isKindOfClass:NSNumber.class] ? parsed[@"dimension"] : @0;
+    NSString *dimName = dimension.integerValue == -1 ? @"下界" : (dimension.integerValue == 1 ? @"末地" : @"主世界");
+    NSString *notice = [parsed[@"notice"] isKindOfClass:NSString.class] ? parsed[@"notice"] : @"";
+    NSString *base = [NSString stringWithFormat:@"HP %.0f  饱食 %.0f  XYZ %.1f %.1f %.1f  %@  物品栏 %@",
+            health.doubleValue, food.doubleValue,
+            [pos[0] doubleValue], [pos[1] doubleValue], [pos[2] doubleValue],
+            dimName, @(slot.integerValue + 1)];
+    return notice.length > 0 ? [base stringByAppendingFormat:@"  %@", notice] : base;
+}
+
+- (void)appDidEnterBackground:(NSNotification *)note {
+    if (_handle <= 0) return;
+    dispatch_async(_queue, ^{
+        int handle = self->_handle;
+        if (handle > 0) {
+            char *saved = hzr_legacy_save(handle);
+            if (saved) hzr_legacy_free_string(saved);
+        }
+    });
+}
+
+- (void)appDidBecomeActive:(NSNotification *)note {
+    _lastFrameTime = 0;
+    _accumulator = 0;
+}
+
+- (void)exitTapped {
+    if (_exiting) return;
+    _exiting = YES;
+    _running = NO;
+    [_displayLink invalidate];
+    _displayLink = nil;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(_queue, ^{
+        NCLRLegacyGameController *strong = weakSelf;
+        if (!strong) return;
+        int handle = strong->_handle;
+        if (handle > 0) {
+            char *saved = hzr_legacy_save(handle);
+            if (saved) hzr_legacy_free_string(saved);
+            hzr_legacy_close(handle);
+            strong->_handle = 0;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ [strong finishReturnToLauncher]; });
+    });
+}
+
+- (void)finishReturnToLauncher {
+    UIWindow *gameWindow = _gameWindow;
+    _gameWindow = nil;
+    gameWindow.hidden = YES;
+    self.gameWindow = nil;
+    self.launcherWindow.hidden = NO;
+    self.launcherWindow.userInteractionEnabled = YES;
+    [self.launcherWindow makeKeyAndVisible];
+    dispatch_block_t didReturn = self.didReturn;
+    self.didReturn = nil;
+    if (didReturn) didReturn();
+    NCLRLegacyActiveGame = nil;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    if (_displayLink) [_displayLink invalidate];
+}
+
+@end
+
 static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *extensions) {
     NSString *directory = [NCLRStore.shared resourceDirectoryNamed:name];
     NSFileManager *files = NSFileManager.defaultManager;
@@ -7963,7 +8543,8 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
     [self hostPage:@"home" values:@{
         @"title": selected.name ?: @"Native26.3",
         @"subtitle": store.javaNativeServer ? [NSString stringWithFormat:@"Fabric%@ · 仅多人游戏", selected.gameVersion]
-            : @"Native26.3 · 单人及多人游戏",
+            : (NCLRIsNative1122GameVersion(selected.gameVersion) ? @"Native1.12.2 · 暂未开放启动"
+                                                                   : @"Native26.3 · 单人及多人游戏"),
         @"playerView": stage,
         @"appearancePreview": @(self.appearancePreview),
         @"versionCount": [NSString stringWithFormat:@"%lu", (unsigned long)store.versions.count],
@@ -8090,6 +8671,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 }
 
 - (void)launchGameIfReady {
+    if (NCLRLegacyActiveGame) return;
     if (NCLRHardwareGameActive || NCLRResourcePreparer.shared.preparing || self.checkingAccount) return;
     NCLRAuth *auth = NCLRAuth.shared;
     __block NSDictionary *account = auth.selectedAccount;
@@ -8125,8 +8707,16 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         return;
     }
 
-    NSString *resources = [NCLRDocuments() stringByAppendingPathComponent:@"horizon-client/26.3"];
+    NCLRVersion *selectedVersion = NCLRStore.shared.selected;
+    NSString *resourceVersion = NCLRResourceVersionForGameVersion(selectedVersion.gameVersion);
+    NSString *resources = [NCLRDocuments() stringByAppendingPathComponent:NCLRResourceProfile(resourceVersion)[@"resources"]];
     NSFileManager *files = NSFileManager.defaultManager;
+    if (NCLRIsNative1122GameVersion(selectedVersion.gameVersion)) {
+        if (![files fileExistsAtPath:[resources stringByAppendingPathComponent:@"legacy-export.json"]]) {
+            [self prepareResources];
+            return;
+        }
+    }
     NSArray<NSString *> *required = @[@"horizon-resources.json", @"assets/minecraft/sounds.json", @"assets/minecraft/sounds"];
     for (NSString *relative in required) {
         if (![files fileExistsAtPath:[resources stringByAppendingPathComponent:relative]]) {
@@ -8275,6 +8865,12 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
             [self updateLaunchControlsAnimated:NO];
             return;
         }
+        if (NCLRIsNative1122GameVersion(NCLRStore.shared.selected.gameVersion)) {
+            NCLRLegacyGameController *legacy = [NCLRLegacyGameController new];
+            [legacy startFromWindow:window resources:resources gameHome:game
+                            loading:loading didReturn:loading.didReturn];
+            return;
+        }
         int result = [NCLRGameLaunchCoordinator runFromWindow:window resources:resources
                                                      gameHome:game sessionPath:sessionPath loading:loading];
         if (result == 5) {
@@ -8303,7 +8899,9 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
 - (void)prepareResources {
     if (NCLRResourcePreparer.shared.preparing) return;
     self.prepareStatus = @"正在检查游戏资源…";
-    [[NCLRResourcePreparer shared] prepareWithProgress:nil completion:^(NSString *error) {
+    NCLRVersion *selected = NCLRStore.shared.selected;
+    NSString *resourceVersion = NCLRResourceVersionForGameVersion(selected.gameVersion);
+    [[NCLRResourcePreparer shared] prepareWithProgress:nil version:resourceVersion completion:^(NSString *error, BOOL downloadedOnly) {
         if (!self.viewIfLoaded.window || [error isEqualToString:@"下载已取消"]) return;
         if (error.length > 0) {
             UIAlertController *fail = [UIAlertController alertControllerWithTitle:@"资源准备失败"
@@ -8311,6 +8909,14 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
                                                                     preferredStyle:UIAlertControllerStyleAlert];
             [fail addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
             [self presentViewController:fail animated:YES completion:nil];
+        } else if (downloadedOnly) {
+            self.prepareStatus = @"1.12.2 资源已下载并校验，等待资源导出阶段";
+            [self updateLaunchControlsAnimated:YES];
+            UIAlertController *notice = [UIAlertController alertControllerWithTitle:@"Native1.12.2 资源已下载"
+                                                                             message:@"版本档案与资源已完成校验并隔离保存；原生资源导出与客户端运行时将在后续阶段接入，当前暂不能进入世界。"
+                                                                      preferredStyle:UIAlertControllerStyleAlert];
+            [notice addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:notice animated:YES completion:nil];
         } else {
             [self launchTapped];
         }
@@ -8382,7 +8988,7 @@ static NSArray<NSString *> *NCLRPackFiles(NSString *name, NSArray<NSString *> *e
         @"editing": @(version != nil),
         @"name": version.name ?: @"",
         @"profile": version.javaProfile.length ? [NSString stringWithFormat:@"fabric%@", version.javaProfile]
-                                                : @"native26.3",
+                                                : (NCLRIsNative1122GameVersion(version.gameVersion) ? @"native1.12.2" : @"native26.3"),
         @"useSharedResources": @(version ? version.useSharedResources : YES),
         @"useSharedKeymap": @(version ? version.useSharedKeymap : YES),
         @"useSharedGameSettings": @(version.useSharedGameSettings),
@@ -12381,9 +12987,10 @@ static BOOL NCLRValidResourceMetadata(id metadata) {
            size.unsignedLongLongValue <= UINT32_MAX;
 }
 
-static NSDictionary *NCLRParseResourceVersion(NSData *data) {
+static NSDictionary *NCLRParseResourceVersion(NSData *data, NSString *expectedVersion) {
     id version = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    if (![version isKindOfClass:NSDictionary.class] || ![NCLRString(version[@"id"]) isEqualToString:@"26.3"]) return nil;
+    if (![version isKindOfClass:NSDictionary.class] ||
+        ![NCLRString(version[@"id"]) isEqualToString:expectedVersion]) return nil;
     id downloads = version[@"downloads"];
     if (![downloads isKindOfClass:NSDictionary.class] || !NCLRValidResourceMetadata(downloads[@"client"]) ||
         !NCLRValidResourceMetadata(version[@"assetIndex"])) return nil;
@@ -12416,14 +13023,15 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     [self.downloader invalidate];
 }
 
-- (NSDictionary *)resourceVersionInCache:(NSString *)cache
+- (NSDictionary *)resourceVersionInCache:(NSString *)cache version:(NSString *)version
                                   report:(NCLRResourceReport)report error:(NSString **)error {
-    NSString *path = [cache stringByAppendingPathComponent:@"version-26.3.plist"];
+    NSString *path = [cache stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"version-%@.plist", version]];
     NSDictionary *record = [NSDictionary dictionaryWithContentsOfFile:path];
     NSData *bytes = [record[@"bytes"] isKindOfClass:NSData.class] ? record[@"bytes"] : nil;
     NSString *sha1 = NCLRString(record[@"sha1"]);
     NSDictionary *cached = NCLRIsResourceSHA1(sha1) && NCLRResourceDataMatches(bytes, sha1, nil)
-        ? NCLRParseResourceVersion(bytes) : nil;
+        ? NCLRParseResourceVersion(bytes, version) : nil;
     NSDate *modified = [[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil] fileModificationDate];
     NSTimeInterval age = -modified.timeIntervalSinceNow;
     if (cached && modified && age >= 0 && age < 6 * 60 * 60) return cached;
@@ -12436,27 +13044,29 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     id manifest = manifestData ? [NSJSONSerialization JSONObjectWithData:manifestData options:0 error:nil] : nil;
     id versions = [manifest isKindOfClass:NSDictionary.class] ? manifest[@"versions"] : nil;
     for (id entry in [versions isKindOfClass:NSArray.class] ? versions : @[]) {
-        if (![entry isKindOfClass:NSDictionary.class] || ![NCLRString(entry[@"id"]) isEqualToString:@"26.3"]) continue;
+        if (![entry isKindOfClass:NSDictionary.class] || ![NCLRString(entry[@"id"]) isEqualToString:version]) continue;
         NSString *expected = NCLRString(entry[@"sha1"]);
         NSString *address = NCLRString(entry[@"url"]);
         if (!NCLRIsResourceSHA1(expected) || !address.length) break;
-        report(@"读取 26.3 版本信息…", 0.02);
+        report([NSString stringWithFormat:@"读取 %@ 版本信息…", version], 0.02);
         NSData *versionData = [self.downloader fetchResource:[NSURL URLWithString:address] toPath:nil
                         sha1:expected size:nil preferMirror:NO usedMirror:NULL progress:nil error:&problem];
-        NSDictionary *version = NCLRParseResourceVersion(versionData);
-        if (version) {
+        NSDictionary *parsed = NCLRParseResourceVersion(versionData, version);
+        if (parsed) {
             [@{@"sha1": expected, @"bytes": versionData} writeToFile:path atomically:YES];
-            return version;
+            return parsed;
         }
         break;
     }
 
     if (cached && !self.cancelRequested) {
-        NCLRLog(@"resource metadata: reused validated 26.3 cache (%@)", problem.localizedDescription ?: @"invalid version data");
+        NCLRLog(@"resource metadata: reused validated %@ cache (%@)", version,
+                problem.localizedDescription ?: @"invalid version data");
         report(@"暂时无法刷新版本信息，使用已校验的缓存…", 0.02);
         return cached;
     }
-    if (error) *error = problem.localizedDescription ?: @"Mojang 版本清单或 26.3 版本信息无效";
+    if (error) *error = problem.localizedDescription ?:
+        [NSString stringWithFormat:@"Mojang 版本清单或 %@ 版本信息无效", version];
     return nil;
 }
 
@@ -12505,7 +13115,8 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
 }
 
 - (void)prepareWithProgress:(void (^)(NSString *))progress
-                 completion:(void (^)(NSString *))completion {
+                    version:(NSString *)resourceVersion
+                 completion:(void (^)(NSString *, BOOL))completion {
     if (self.preparing) return;
     self.preparing = YES;
     // Generating the tables from the jar takes minutes on a phone; a locked
@@ -12515,12 +13126,14 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
     self.cancelRequested = NO;
     BOOL preferMirror = NCLRResourceMirrorEnabled();
     NSInteger concurrency = NCLRResourceDownloadConcurrency();
+    NSDictionary *resourceProfile = NCLRResourceProfile(resourceVersion);
+    BOOL exportReady = [resourceProfile[@"exportReady"] boolValue];
     self.progressValue = 0;
     self.lastLine = @"准备游戏资源";
     self.downloader = [[NCLRResourceDownloader alloc] initWithConcurrency:concurrency];
 
     dispatch_async(_queue, ^{
-        void (^finish)(NSString *) = ^(NSString *error) {
+        void (^finish)(NSString *, BOOL) = ^(NSString *error, BOOL downloadedOnly) {
             [self.downloader invalidate];
             self.downloader = nil;
             if (error && !self.cancelRequested) NCLRLog(@"resource preparation failed: %@", error);
@@ -12529,11 +13142,14 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
                 UIApplication.sharedApplication.idleTimerDisabled = NO;
                 self.cancellable = NO;
                 self.preparing = NO;
-                self.lastLine = result ?: @"资源准备完成";
+                NSString *successLine = downloadedOnly
+                    ? [NSString stringWithFormat:@"%@ 资源已下载并校验（等待资源导出）", resourceVersion]
+                    : @"资源准备完成";
+                self.lastLine = result ?: successLine;
                 if (!result) self.progressValue = 1.0;
                 [[NSNotificationCenter defaultCenter] postNotificationName:NCLRPrepareFinishedNotification
                                                                     object:self userInfo:@{@"status": self.lastLine}];
-                if (completion) completion(result);
+                if (completion) completion(result, downloadedOnly && !result);
             });
         };
         void (^report)(NSString *, float) = ^(NSString *line, float value) {
@@ -12546,32 +13162,32 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
                 if (progress) progress(line);
             });
         };
-        NSString *cache = [NCLRDocuments() stringByAppendingPathComponent:@".nclr-cache"];
+        NSString *cache = [NCLRDocuments() stringByAppendingPathComponent:resourceProfile[@"cache"]];
         NSString *jarPath = [cache stringByAppendingPathComponent:@"client.jar"];
         NSString *indexPath = [cache stringByAppendingPathComponent:@"index.json"];
         NSString *objects = [cache stringByAppendingPathComponent:@"objects"];
-        NSString *out = [NCLRDocuments() stringByAppendingPathComponent:@"horizon-client/26.3"];
+        NSString *out = [NCLRDocuments() stringByAppendingPathComponent:resourceProfile[@"resources"]];
         NCLRCreateDirectory(cache);
         NCLRCreateDirectory(objects);
         NSString *error = nil;
 
-        NSDictionary *version = [self resourceVersionInCache:cache report:report error:&error];
-        if (!version) { finish(error); return; }
+        NSDictionary *version = [self resourceVersionInCache:cache version:resourceVersion report:report error:&error];
+        if (!version) { finish(error, NO); return; }
 
         NSDictionary *client = version[@"downloads"][@"client"];
         NSDictionary *assets = version[@"assetIndex"];
         if (![self prepareFile:jarPath metadata:client preferMirror:preferMirror
                        startValue:0.03 endValue:0.08 report:report error:&error]) {
-            finish(error);
+            finish(error, NO);
             return;
         }
         NSData *indexData = [self prepareFile:indexPath metadata:assets preferMirror:preferMirror
                                     startValue:0.08 endValue:0.09 report:report error:&error];
-        if (!indexData) { finish(error); return; }
+        if (!indexData) { finish(error, NO); return; }
         id index = [NSJSONSerialization JSONObjectWithData:indexData options:0 error:nil];
         NSDictionary *objectsMap = [index isKindOfClass:NSDictionary.class] ? index[@"objects"] : nil;
         if (![objectsMap isKindOfClass:NSDictionary.class] || objectsMap.count == 0) {
-            finish(@"资源索引缺少资源列表");
+            finish(@"资源索引缺少资源列表", NO);
             return;
         }
         NSArray<NSString *> *names = [objectsMap.allKeys sortedArrayUsingSelector:@selector(compare:)];
@@ -12583,7 +13199,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
             if (!NCLRIsResourceSHA1(hash) || ![size isKindOfClass:NSNumber.class] ||
                 size.longLongValue < 0 || size.unsignedLongLongValue > UINT32_MAX ||
                 (sizes[hash] && ![sizes[hash] isEqualToNumber:size])) {
-                finish(@"资源索引中的校验值或文件大小无效");
+                finish(@"资源索引中的校验值或文件大小无效", NO);
                 return;
             }
             sizes[hash] = size;
@@ -12598,7 +13214,7 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
         NSTimeInterval lastScanReport = 0;
         for (NSString *hash in sizes) {
             @autoreleasepool {
-                if (self.cancelRequested) { finish(@"下载已取消"); return; }
+                if (self.cancelRequested) { finish(@"下载已取消", NO); return; }
                 NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
                 if (now - lastScanReport >= 0.25) {
                     report([NSString stringWithFormat:@"校验本地资源缓存 %lu/%lu…",
@@ -12725,18 +13341,31 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
             reportAssets(NSProcessInfo.processInfo.systemUptime);
             downloadBatch(failures.allKeys, MIN(4, concurrency));
         }
-        if (self.cancelRequested) { finish(@"下载已取消"); return; }
+        if (self.cancelRequested) { finish(@"下载已取消", NO); return; }
         if (done != sizes.count) {
             NSString *reason = lastFailure.localizedDescription ?: @"有资源未完成下载";
             finish([NSString stringWithFormat:@"已保存 %lu/%lu 个资源。%@。再次启动可继续下载。",
-                    (unsigned long)done, (unsigned long)sizes.count, reason]);
+                    (unsigned long)done, (unsigned long)sizes.count, reason], NO);
             return;
         }
         NCLRLog(@"resource objects: BMCLAPI=%lu Mojang=%lu cache=%lu",
                 (unsigned long)mirrorCount, (unsigned long)officialCount, (unsigned long)cachedCount);
 
         dispatch_sync(dispatch_get_main_queue(), ^{ self.cancellable = NO; });
-        if (self.cancelRequested) { finish(@"下载已取消"); return; }
+        if (self.cancelRequested) { finish(@"下载已取消", NO); return; }
+
+        if (!exportReady) {
+            NCLRCreateDirectory(out);
+            NSString *marker = [out stringByAppendingPathComponent:@".nclr-downloaded"];
+            NSError *markerError = nil;
+            if (![resourceVersion writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding
+                                        error:&markerError]) {
+                finish(markerError.localizedDescription, NO);
+                return;
+            }
+            finish(nil, YES);
+            return;
+        }
 
         // Every table is generated from the player's own client.jar, so the
         // app ships no Mojang-derived data.
@@ -12746,22 +13375,26 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
         NSFileManager *files = NSFileManager.defaultManager;
         NSError *cleanupError = nil;
         if ([files fileExistsAtPath:out] && ![files removeItemAtPath:out error:&cleanupError]) {
-            finish(cleanupError.localizedDescription);
+            finish(cleanupError.localizedDescription, NO);
             return;
         }
         NCLRCreateDirectory([out stringByDeletingLastPathComponent]);
-        const char *message = horizon_ios_assemble_from_jar(jarPath.UTF8String,
-                                                           indexPath.UTF8String,
-                                                           objects.UTF8String,
-                                                           out.UTF8String);
+        BOOL legacyAssembly = [resourceVersion isEqualToString:@"1.12.2"];
+        const char *message = legacyAssembly
+            ? horizon_ios_assemble_legacy_1_12_2(jarPath.UTF8String, indexPath.UTF8String,
+                                                 objects.UTF8String, out.UTF8String)
+            : horizon_ios_assemble_from_jar(jarPath.UTF8String, indexPath.UTF8String,
+                                            objects.UTF8String, out.UTF8String);
         if (message != NULL) {
             NSString *messageText = [NSString stringWithUTF8String:message];
             horizon_ios_free_string((char *)message);
-            finish(messageText);
+            finish(messageText, NO);
             return;
         }
         // hzr-device assembles models/data but not the optional 360 MB sound
         // store; copy the official sounds into the finished tree as well.
+        // The native 1.12.2 export already carries every needed texture/table.
+        if (!legacyAssembly) {
         report(@"复制原版音效…", 0.96);
         NSString *soundRoot = [out stringByAppendingPathComponent:@"assets/minecraft"];
         for (NSString *name in names) {
@@ -12781,31 +13414,36 @@ static NSString *NCLRResourceObjectPath(NSString *objects, NSString *hash) {
                                 stringByAppendingPathComponent:hash];
             NSError *copyError = nil;
             if (![[NSFileManager defaultManager] copyItemAtPath:source toPath:dest error:&copyError]) {
-                finish(copyError.localizedDescription);
+                finish(copyError.localizedDescription, NO);
                 return;
             }
         }
         if (![[NSFileManager defaultManager] fileExistsAtPath:
                 [out stringByAppendingPathComponent:@"horizon-resources.json"]]) {
-            finish(@"组装完成但资源清单不存在");
+            finish(@"组装完成但资源清单不存在", NO);
             return;
         }
         if (![files fileExistsAtPath:[soundRoot stringByAppendingPathComponent:@"sounds.json"]] ||
             ![files fileExistsAtPath:[soundRoot stringByAppendingPathComponent:@"sounds"]]) {
-            finish(@"原版音效资源缺失，无法完成安装");
+            finish(@"原版音效资源缺失，无法完成安装", NO);
             return;
+        }
         }
         NSError *publishError = nil;
         if ([files fileExistsAtPath:destination] &&
             ![files removeItemAtPath:destination error:&publishError]) {
-            finish(publishError.localizedDescription);
+            finish(publishError.localizedDescription, NO);
             return;
         }
         if (![files moveItemAtPath:out toPath:destination error:&publishError]) {
-            finish(publishError.localizedDescription);
+            finish(publishError.localizedDescription, NO);
             return;
         }
-        finish(nil);
+        if (legacyAssembly) {
+            [[resourceVersion dataUsingEncoding:NSUTF8StringEncoding]
+                writeToFile:[destination stringByAppendingPathComponent:@".nclr-downloaded"] atomically:YES];
+        }
+        finish(nil, NO);
     });
 }
 

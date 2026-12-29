@@ -17,6 +17,7 @@ hzr-export-creative = { path = "../hzr-export-creative" }
 hzr-export-entity = { path = "../hzr-export-entity" }
 hzr-export-gameplay = { path = "../hzr-export-gameplay" }
 hzr-export-items = { path = "../hzr-export-items" }
+hzr-export-legacy = { path = "../hzr-export-legacy" }
 hzr-export-mob = { path = "../hzr-export-mob" }
 hzr-export-models = { path = "../hzr-export-models" }
 hzr-export-registries = { path = "../hzr-export-registries" }

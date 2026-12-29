@@ -34,9 +34,9 @@ cp -R "$ROOT/port/horizon-ios" "$HORIZON_DIR/crates/horizon-ios"
 
 for crate in nclr-voice hzr-p2p hzr-pack hzr-fetch hzr-device hzr-download hzr-community hzr-bytecode hzr-java-runtime hzr-fabric-runtime hzr-export \
     hzr-export-behaviour hzr-export-blocks hzr-export-commands hzr-export-creative \
-    hzr-export-entity hzr-export-gameplay hzr-export-items hzr-export-mob \
+    hzr-export-entity hzr-export-gameplay hzr-export-items hzr-export-legacy hzr-export-mob \
     hzr-export-models hzr-export-registries hzr-export-render hzr-export-shapes \
-    hzr-export-structure hzr-export-world; do
+    hzr-export-structure hzr-export-world hzr-legacy-runtime; do
     rm -rf "$HORIZON_DIR/crates/$crate"
     # Do not embed a developer's Cargo build cache in a prepared source tree.
     mkdir -p "$HORIZON_DIR/crates/$crate"
@@ -56,9 +56,9 @@ root = Path(sys.argv[1])
 members = ["horizon-ios", "nclr-voice", "hzr-p2p", "hzr-pack", "hzr-fetch", "hzr-device", "hzr-download",
            "hzr-community", "hzr-bytecode", "hzr-java-runtime", "hzr-fabric-runtime", "hzr-export", "hzr-export-behaviour", "hzr-export-blocks",
            "hzr-export-commands", "hzr-export-creative", "hzr-export-entity",
-           "hzr-export-gameplay", "hzr-export-items", "hzr-export-mob",
+           "hzr-export-gameplay", "hzr-export-items", "hzr-export-legacy", "hzr-export-mob",
            "hzr-export-models", "hzr-export-registries", "hzr-export-render",
-           "hzr-export-shapes", "hzr-export-structure", "hzr-export-world"]
+           "hzr-export-shapes", "hzr-export-structure", "hzr-export-world", "hzr-legacy-runtime"]
 
 # Each crate ships with a standalone `[workspace]` so it can be tested on its
 # own; inside Horizon it has to join the parent workspace instead.

@@ -3,6 +3,8 @@
 //! This first milestone only reports what was compiled and linked. The game
 //! entry point will replace it once the client library builds for iOS.
 
+mod legacy;
+
 pub use hzr_community::{
     nclr_community_asset_redirect, nclr_community_call, nclr_community_free, nclr_community_link,
     nclr_community_open, nclr_community_validate_archive,
@@ -1052,6 +1054,41 @@ pub extern "C" fn horizon_ios_assemble(
     }
 }
 
+/// Export the full native Minecraft 1.12.2 resource tree from the player's
+/// own `client.jar` and asset index. Returns null on success, otherwise an
+/// error message owned by this library (free with `horizon_ios_free_string`).
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_assemble_legacy_1_12_2(
+    client_jar: *const c_char,
+    index: *const c_char,
+    store: *const c_char,
+    out: *const c_char,
+) -> *const c_char {
+    let text = |pointer: *const c_char| -> Option<String> {
+        if pointer.is_null() {
+            return None;
+        }
+        unsafe { CStr::from_ptr(pointer) }
+            .to_str()
+            .ok()
+            .map(str::to_owned)
+    };
+    let (Some(client_jar), Some(index), Some(store), Some(out)) =
+        (text(client_jar), text(index), text(store), text(out))
+    else {
+        return message("legacy assemble needs four UTF-8 paths");
+    };
+    match hzr_device::assemble_legacy_1_12_2_clean(
+        std::path::Path::new(&client_jar),
+        std::path::Path::new(&index),
+        Some(std::path::Path::new(&store)),
+        std::path::Path::new(&out),
+    ) {
+        Ok(_) => std::ptr::null(),
+        Err(error) => message(&error),
+    }
+}
+
 /// Assembles the resource tree from the player's own `client.jar` alone:
 /// every table is generated on device, so no Mojang-derived data ships in the
 /// bundle. Returns null on success, otherwise a message owned by the library.
@@ -1076,7 +1113,8 @@ pub extern "C" fn horizon_ios_assemble_from_jar(
     else {
         return message("assemble needs four UTF-8 paths");
     };
-    match hzr_device::assemble_from_jar_clean(
+    match hzr_device::assemble_from_jar_clean_for_version(
+        "26.3",
         std::path::Path::new(&client_jar),
         std::path::Path::new(&index),
         std::path::Path::new(&store),
@@ -1151,6 +1189,8 @@ fn fetch_into(version: &str, jar_dir: &str, store_dir: &str) -> Result<(), Strin
             return Err("this account does not own Minecraft: Java Edition".into());
         }
     }
+    let profile = hzr_fetch::profile::by_id(&version)
+        .ok_or_else(|| format!("unsupported native Minecraft version {version}"))?;
     let reference = hzr_download::resolve(&transport, version)?;
     let json = hzr_download::version_json(&transport, &reference)?;
 
@@ -1167,14 +1207,10 @@ fn fetch_into(version: &str, jar_dir: &str, store_dir: &str) -> Result<(), Strin
         .join(format!("{}.json", json.asset_index.id));
     let bytes = std::fs::read(&index_path).map_err(|e| format!("{}: {e}", index_path.display()))?;
     let index = hzr_fetch::AssetIndex::parse(&bytes)?;
-    // Only what the assembly imports: fonts, languages, the panorama and the
-    // built-in packs. Everything else comes out of the jar.
+    // Only what the assembly imports for this version: the 26.3 subtrees are
+    // fonts/languages/panorama/packs; 1.12.2 carries languages and sounds.
     let objects = hzr_download::plan::object_files_where(&index, store, |name| {
-        name.starts_with("minecraft/font/")
-            || name.starts_with("minecraft/lang/")
-            || name.starts_with("minecraft/textures/gui/title/background/")
-            || name.starts_with("minecraft/resourcepacks/")
-            || name == "pack.mcmeta"
+        profile.wants_asset(name)
     });
     let report =
         hzr_download::download_with_concurrency(&transport, &objects, concurrency, |_, _| {});
