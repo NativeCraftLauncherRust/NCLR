@@ -42,6 +42,7 @@ pub enum OpenUi {
     Sign(BlockPos),
     EnchantingTable(BlockPos),
     BrewingStand(BlockPos),
+    Anvil(BlockPos),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -76,6 +77,11 @@ pub struct LegacyGame {
     pub creature_spawn_timer: u32,
     /// Primed TNT blocks: position and remaining fuse ticks (80 = 4 seconds).
     pub primed_tnt: Vec<(BlockPos, i32)>,
+    /// Anvil UI slots (left input, right sacrifice, combined output + XP cost).
+    pub anvil_first: Option<ItemStack>,
+    pub anvil_second: Option<ItemStack>,
+    pub anvil_output: Option<ItemStack>,
+    pub anvil_cost: i32,
 }
 
 impl LegacyGame {
@@ -118,6 +124,10 @@ impl LegacyGame {
             hostile_spawn_timer: 0,
             creature_spawn_timer: 0,
             primed_tnt: Vec::new(),
+            anvil_first: None,
+            anvil_second: None,
+            anvil_output: None,
+            anvil_cost: 0,
         }
     }
 
@@ -280,7 +290,7 @@ impl LegacyGame {
         let removed = crate::explosion::explode(&mut self.world, &mut self.player, &mut self.entities, center, power);
         for (pos, old) in removed {
             if let Some(ui_pos) = match self.open_ui {
-                Some(OpenUi::Chest(p) | OpenUi::Furnace(p) | OpenUi::Sign(p) | OpenUi::EnchantingTable(p) | OpenUi::BrewingStand(p)) => Some(p),
+                Some(OpenUi::Chest(p) | OpenUi::Furnace(p) | OpenUi::Sign(p) | OpenUi::EnchantingTable(p) | OpenUi::BrewingStand(p) | OpenUi::Anvil(p)) => Some(p),
                 _ => None,
             } {
                 if ui_pos == pos { self.close_ui(); }
@@ -449,7 +459,10 @@ impl LegacyGame {
             return false;
         }
         self.world.set_block(pos, BlockStateId::AIR);
-        if self.open_ui.is_some_and(|ui| matches!(ui, OpenUi::Chest(p) | OpenUi::Furnace(p) | OpenUi::Sign(p) if p == pos)) {
+        if self.open_ui.is_some_and(|ui| match ui {
+            OpenUi::Chest(p) | OpenUi::Furnace(p) | OpenUi::Sign(p) | OpenUi::EnchantingTable(p) | OpenUi::BrewingStand(p) | OpenUi::Anvil(p) => p == pos,
+            OpenUi::CraftingTable => false,
+        }) {
             self.open_ui = None;
         }
         let removed_tile = self.tiles.remove(&pos);
@@ -707,6 +720,10 @@ impl LegacyGame {
                 self.open_ui = Some(OpenUi::BrewingStand(pos));
                 true
             }
+            "anvil" => {
+                self.open_ui = Some(OpenUi::Anvil(pos));
+                true
+            }
             "bed" => {
                 self.sleep_in_bed(pos);
                 true
@@ -800,6 +817,12 @@ impl LegacyGame {
                 self.spawn_item(leftover, self.player.pos);
             }
         }
+        for stack in [self.anvil_first.take(), self.anvil_second.take(), self.anvil_output.take()].into_iter().flatten() {
+            if let Some(leftover) = self.inventory.add_item(stack, &self.world.registry) {
+                self.spawn_item(leftover, self.player.pos);
+            }
+        }
+        self.anvil_cost = 0;
         self.open_ui = None;
         self.crafting_size = 2;
     }
@@ -962,6 +985,45 @@ impl LegacyGame {
                 None
             }
         }
+    }
+
+    fn refresh_anvil_output(&mut self) {
+        self.anvil_output = None;
+        self.anvil_cost = 0;
+        let (Some(first), Some(second)) = (self.anvil_first.as_ref(), self.anvil_second.as_ref()) else { return; };
+        if let Some((output, cost)) = crate::repair::combine(first, second, &self.world.registry) {
+            self.anvil_output = Some(output);
+            self.anvil_cost = cost;
+        }
+    }
+
+    /// Put one selected item into anvil slot `slot` (0 = left, 1 = right).
+    pub fn anvil_put(&mut self, slot: usize) -> bool {
+        if !matches!(self.open_ui, Some(OpenUi::Anvil(_))) || slot > 1 { return false; }
+        let Some(stack) = self.inventory.selected().cloned() else { return false; };
+        let target = if slot == 0 { &mut self.anvil_first } else { &mut self.anvil_second };
+        if target.is_some() { return false; }
+        let mut single = stack;
+        single.count = 1;
+        *target = Some(single);
+        self.inventory.consume_selected(1);
+        self.refresh_anvil_output();
+        true
+    }
+
+    /// Take the anvil output, consuming both inputs and the XP level cost.
+    pub fn anvil_take(&mut self) -> Option<ItemStack> {
+        if !matches!(self.open_ui, Some(OpenUi::Anvil(_))) { return None; }
+        let output = self.anvil_output.clone()?;
+        if self.player.xp_level < self.anvil_cost { return None; }
+        let leftover = self.inventory.add_item(output.clone(), &self.world.registry);
+        if leftover.is_some() { return None; }
+        self.player.xp_level -= self.anvil_cost;
+        self.anvil_first = None;
+        self.anvil_second = None;
+        self.anvil_output = None;
+        self.anvil_cost = 0;
+        Some(output)
     }
 
     /// Insert the selected bottle into brewing stand slot `slot` (0..3).
@@ -1977,6 +2039,68 @@ mod tests {
         game.player.add_effect(crate::potion::EFFECT_WEAKNESS, 100, 0);
         let weak = game.entities.player_attack(&game.player, &game.world.registry, None).unwrap().damage;
         assert!((weak - (strong - 4.0)).abs() < 1e-5, "weakness I removes 4 melee damage");
+    }
+
+    #[test]
+    fn anvil_repairs_with_material_and_same_item() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let registry = Registry::load_from_dir(Path::new(&root)).unwrap();
+        let pickaxe = registry.item_id("iron_pickaxe").unwrap();
+        let ingot = registry.item_id("iron_ingot").unwrap();
+        let damaged = ItemStack::new(pickaxe, 1, 100);
+        let (repaired, cost) = crate::repair::combine(&damaged, &ItemStack::new(ingot, 1, 0), &registry).unwrap();
+        assert_eq!(cost, 1);
+        assert!(repaired.meta < 100 && repaired.meta > 0, "one ingot repairs 25% durability");
+        let max = damaged.max_damage(&registry) as u32;
+        let (combined, cost) = crate::repair::combine(&damaged, &ItemStack::new(pickaxe, 1, 100), &registry).unwrap();
+        assert_eq!(cost, 2);
+        assert!(combined.meta < damaged.meta && (combined.meta as u32) <= max, "combining two tools adds 12% bonus durability");
+        // Full-durability item with no enchantments cannot be combined.
+        assert!(crate::repair::combine(&ItemStack::new(pickaxe, 1, 0), &ItemStack::new(pickaxe, 1, 0), &registry).is_none());
+    }
+
+    #[test]
+    fn anvil_merges_enchantments_and_charges_levels() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 3001).unwrap();
+        let sword_id = game.world.registry.item_id("iron_sword").unwrap();
+        let book_id = game.world.registry.item_id("enchanted_book").unwrap();
+        let sharpness = game.world.registry.enchantments.iter().find(|e| e.name.contains("sharpness")).unwrap().id;
+        let mut book = ItemStack::new(book_id, 1, 0);
+        crate::enchant::set_enchantments(&mut book, &[(sharpness, 2)]);
+        let anvil_id = game.world.registry.block_id("anvil").unwrap();
+        let anvil_state = game.world.registry.state_for(anvil_id, 0);
+        game.world.set_block(BlockPos::new(0, 120, 0), anvil_state);
+        assert!(game.interact_block(BlockPos::new(0, 120, 0)));
+        assert!(matches!(game.open_ui, Some(OpenUi::Anvil(_))));
+        game.player.xp_level = 10;
+        game.inventory.slots[0] = Some(ItemStack::new(sword_id, 1, 0));
+        game.inventory.slots[1] = Some(book);
+        game.inventory.set_selected(0);
+        assert!(game.anvil_put(0));
+        game.inventory.set_selected(1);
+        assert!(game.anvil_put(1));
+        let output = game.anvil_output.clone().expect("enchanted book combines onto sword");
+        assert_eq!(crate::enchant::enchantment_level(&output, &game.world.registry, "sharpness"), 2);
+        let cost = game.anvil_cost;
+        assert!(cost >= 2 && cost <= 10);
+        assert!(game.anvil_take().is_some());
+        assert_eq!(game.player.xp_level, 10 - cost);
+        assert!(game.anvil_first.is_none() && game.anvil_second.is_none());
+        // Not enough levels blocks taking the output.
+        game.anvil_first = Some(ItemStack::new(sword_id, 1, 0));
+        game.anvil_second = Some(ItemStack::new(book_id, 1, 0));
+        game.anvil_second.as_mut().unwrap().nbt = Some(crate::nbt::write_root("", &{
+            let mut root = crate::nbt::Tag::compound();
+            let mut e = crate::nbt::Tag::compound();
+            e.insert("id", crate::nbt::Tag::Short(sharpness as i16));
+            e.insert("lvl", crate::nbt::Tag::Short(1));
+            root.insert("ench", crate::nbt::Tag::List(vec![e]));
+            root
+        }));
+        game.refresh_anvil_output();
+        game.player.xp_level = 0;
+        assert!(game.anvil_take().is_none());
     }
 
 }

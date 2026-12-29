@@ -20,6 +20,7 @@ pub mod player;
 pub mod potion;
 pub mod recipes;
 pub mod registry;
+pub mod repair;
 pub mod save;
 pub mod session;
 pub mod software;

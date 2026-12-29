@@ -114,7 +114,7 @@ impl LegacySession {
             .block_name(state.block_id())
             .unwrap_or("")
             .to_string();
-        if matches!(name.as_str(), "chest" | "trapped_chest" | "ender_chest" | "furnace" | "lit_furnace" | "crafting_table" | "enchanting_table" | "sign" | "wall_sign" | "brewing_stand") {
+        if matches!(name.as_str(), "chest" | "trapped_chest" | "ender_chest" | "furnace" | "lit_furnace" | "crafting_table" | "enchanting_table" | "sign" | "wall_sign" | "brewing_stand" | "anvil") {
             if self.game.interact_block(hit.pos) {
                 return true;
             }
@@ -263,6 +263,16 @@ impl LegacySession {
                     "brewTime": brew_time, "brewTotal": 400,
                 })
             }
+            Some(OpenUi::Anvil(_)) => {
+                json!({
+                    "type": "anvil",
+                    "first": item_json(&self.game.anvil_first, &self.game),
+                    "second": item_json(&self.game.anvil_second, &self.game),
+                    "output": item_json(&self.game.anvil_output, &self.game),
+                    "cost": self.game.anvil_cost,
+                    "xpLevel": self.game.player.xp_level,
+                })
+            }
             Some(OpenUi::Sign(pos)) => {
                 let lines = match self.game.tiles.get(&pos) {
                     Some(TileEntity::Sign(sign)) => sign.lines.to_vec(),
@@ -296,6 +306,9 @@ impl LegacySession {
             "brew_ingredient" => self.game.brew_put_ingredient(),
             "brew_fuel" => self.game.brew_add_fuel(),
             "brew_take" => self.game.brew_take_bottle(slot).is_some(),
+            "anvil_put_left" => self.game.anvil_put(0),
+            "anvil_put_right" => self.game.anvil_put(1),
+            "anvil_take" => self.game.anvil_take().is_some(),
             "craft_clear" => { self.game.clear_crafting_grid(); true }
             "close" => {
                 if self.game.open_ui.is_some() { self.game.close_ui(); true } else { false }
