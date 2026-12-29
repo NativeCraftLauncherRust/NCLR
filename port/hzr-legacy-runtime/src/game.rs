@@ -527,6 +527,26 @@ impl LegacyGame {
                 }
             }
         }
+        // Two-block doors: place the upper half directly above the lower one.
+        let block_name = self.world.registry.block_name(block_id).unwrap_or("").to_string();
+        if block_name.ends_with("_door") && block_name != "iron_door" {
+            let upper_pos = place_pos.offset(0, 1, 0);
+            if upper_pos.y >= 256 {
+                return false;
+            }
+            let upper_existing = self.world.get_block(upper_pos);
+            if !self.is_replaceable(upper_existing) {
+                return false;
+            }
+            self.world.set_block(place_pos, new_state);
+            let upper_state = self.world.registry.state_for(block_id, meta | 8);
+            self.world.set_block(upper_pos, upper_state);
+            if !self.player.is_creative() {
+                self.inventory.consume_selected(1);
+            }
+            self.stats.blocks_placed += 1;
+            return true;
+        }
         self.world.set_block(place_pos, new_state);
         if let Some(tile) = self.tile_for_block(block_id) {
             self.tiles.insert(place_pos, tile);
@@ -599,7 +619,53 @@ impl LegacyGame {
                 self.open_ui = Some(OpenUi::Sign(pos));
                 true
             }
+            name if name.ends_with("_door") && name != "iron_door" => {
+                self.toggle_door(pos);
+                true
+            }
+            "trapdoor" | "iron_trapdoor" | "fence_gate" => {
+                let toggled = BlockStateId::from_parts(state.block_id(), state.meta() ^ 4);
+                self.world.set_block(pos, toggled);
+                true
+            }
+            "lever" => {
+                let toggled = BlockStateId::from_parts(state.block_id(), state.meta() ^ 8);
+                self.world.set_block(pos, toggled);
+                true
+            }
+            "bed" => {
+                self.sleep_in_bed(pos);
+                true
+            }
             _ => false,
+        }
+    }
+
+    /// Toggle both halves of a wooden door preserving facing/hinge bits.
+    fn toggle_door(&mut self, pos: BlockPos) {
+        let state = self.world.get_block(pos);
+        let toggled = BlockStateId::from_parts(state.block_id(), state.meta() ^ 4);
+        self.world.set_block(pos, toggled);
+        let other = if state.meta() & 8 != 0 { pos.offset(0, -1, 0) } else { pos.offset(0, 1, 0) };
+        let other_state = self.world.get_block(other);
+        if other_state.block_id() == state.block_id() {
+            let other_toggled = BlockStateId::from_parts(other_state.block_id(), other_state.meta() ^ 4);
+            self.world.set_block(other, other_toggled);
+        }
+    }
+
+    /// Sleep in a bed: update the respawn point and, at night with no hostile
+    /// mobs nearby, skip to dawn (1.12.2 bed behaviour).
+    fn sleep_in_bed(&mut self, pos: BlockPos) {
+        self.spawn_point = pos;
+        let day_time = self.world.world_time.rem_euclid(24000);
+        let hostile_near = self.entities.entities.iter().any(|entity| {
+            entity.ai == crate::entities::EntityAi::Hostile && entity.health > 0.0
+                && (entity.pos[0] - (pos.x as f64 + 0.5)).powi(2)
+                    + (entity.pos[2] - (pos.z as f64 + 0.5)).powi(2) < 64.0
+        });
+        if day_time >= 12541 && !hostile_near {
+            self.world.world_time += 24000 - day_time;
         }
     }
 
@@ -793,6 +859,12 @@ impl LegacyGame {
                 8
             };
             return species | axis;
+        }
+        if name.ends_with("_door") {
+            // 1.12.2 door metadata: 0 east, 1 south, 2 west, 3 north; player
+            // faces the same direction the door faces when placed.
+            let yaw = self.player.yaw.rem_euclid(360.0);
+            return ((((yaw + 45.0) / 90.0).floor() as u8) + 1) % 4;
         }
         if name.contains("stairs") {
             // Facing direction from player yaw; top half if clicked underside.
@@ -1306,6 +1378,36 @@ mod tests {
         let wheat_item = game.world.registry.item_id("wheat").unwrap();
         assert!(game.items.iter().any(|item| item.stack.item_id == wheat_item && item.stack.count >= 1));
         assert!(game.items.iter().any(|item| item.stack.item_id == seeds_id && item.stack.count >= 1));
+    }
+
+    #[test]
+    fn doors_toggle_both_halves_and_beds_skip_night() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 321).unwrap();
+        for z in -2..=2 { for x in -2..=2 {
+            let stone = game.world.registry.state_for(game.world.registry.block_id("stone").unwrap(), 0);
+            game.world.set_block(BlockPos::new(x, 119, z), stone);
+        }}
+        let door = game.world.registry.block_id("wooden_door").unwrap();
+        let lower_pos = BlockPos::new(0, 120, 0);
+        let upper_pos = BlockPos::new(0, 121, 0);
+        game.world.set_block(lower_pos, game.world.registry.state_for(door, 1));
+        game.world.set_block(upper_pos, game.world.registry.state_for(door, 1 | 8));
+        assert!(game.interact_block(lower_pos));
+        assert_eq!(game.world.get_block(lower_pos).meta(), 1 ^ 4);
+        assert_eq!(game.world.get_block(upper_pos).meta(), (1 | 8) ^ 4);
+        assert!(game.interact_block(upper_pos));
+        assert_eq!(game.world.get_block(lower_pos).meta(), 1);
+        assert_eq!(game.world.get_block(upper_pos).meta(), 1 | 8);
+
+        let bed = game.world.registry.block_id("bed").unwrap();
+        let bed_pos = BlockPos::new(1, 121, 0);
+        game.world.set_block(bed_pos, game.world.registry.state_for(bed, 0));
+        game.world.world_time = 18000;
+        game.entities.entities.clear();
+        assert!(game.interact_block(bed_pos));
+        assert_eq!(game.spawn_point, bed_pos);
+        assert!(game.world.world_time.rem_euclid(24000) < 13000, "sleeping skips to dawn");
     }
 
 }
