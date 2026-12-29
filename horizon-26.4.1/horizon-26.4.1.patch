@@ -57510,7 +57510,7 @@ index 20d81af2..95ec6ae9 100644
      m.head_pitch = pitch;
      // LivingEntity.readAdditionalSaveData: `setSharedFlag(7, getBooleanOr(FallFlying, false))`.
 diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
-index 72af4c8e..85fb53ae 100644
+index 72af4c8e..38f068f8 100644
 --- a/crates/horizon-client/src/entry.rs
 +++ b/crates/horizon-client/src/entry.rs
 @@ -1,11 +1,12 @@
@@ -57528,39 +57528,17 @@ index 72af4c8e..85fb53ae 100644
  static ARGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
  
  /// ios: use `args` (without the program name) as the game's command line.
-@@ -21,29 +22,143 @@ pub fn args() -> Vec<std::ffi::OsString> {
-     )
+@@ -46,6 +47,144 @@ pub(crate) fn failure_shown(error: &str) -> bool {
+     })
  }
  
--/// ios: shows a title, a message and one button over the game until the player taps it: `true` while
--/// it is up. The host's, since the game's own screens may be what failed.
--#[cfg(target_os = "ios")]
--pub type Notice = fn(title: &str, message: &str, button: &str) -> bool;
--#[cfg(target_os = "ios")]
--static NOTICE: std::sync::OnceLock<Notice> = std::sync::OnceLock::new();
- 
--/// ios: how the host shows why loading failed. Set once, before [`prepare`].
--#[cfg(target_os = "ios")]
--pub fn set_notice(notice: Notice) {
--    let _ = NOTICE.set(notice);
--}
 +// UIKit owns the launcher, winit owns the only game event loop. A request
 +// becomes visible to UIKit only after the event handler has finished parking.
 +#[cfg(any(target_os = "ios", test))]
 +pub mod ios_launcher {
 +    include!("parked_restart.rs");
 +    use std::sync::atomic::{AtomicU8, Ordering};
- 
--/// ios: whether the player is still reading why loading failed.
--#[cfg(target_os = "ios")]
--pub(crate) fn failure_shown(error: &str) -> bool {
--    NOTICE.get().is_some_and(|notice| {
--        notice(
--            "Horizon",
--            error,
--            &horizon_client::lang::get("horizon.no_resources.quit"),
--        )
--    })
++
 +    const PLAYING: u8 = 0;
 +    const RETURNING: u8 = 1;
 +    const PARKED: u8 = 2;
@@ -57690,10 +57668,12 @@ index 72af4c8e..85fb53ae 100644
 +        assert!(resume() && !wait_in_launcher(&mut title));
 +        assert!(playing());
 +    }
- }
- 
++}
++
  /// Validated startup state. No native hooks or workers may run before prepare returns.
-@@ -92,6 +207,411 @@ pub fn prepare() -> Startup {
+ pub struct Startup {
+     launch: LaunchArguments,
+@@ -92,6 +231,411 @@ pub fn prepare() -> Startup {
      }
  }
  
@@ -58105,7 +58085,7 @@ index 72af4c8e..85fb53ae 100644
  /// Refuse startup if any merged copy could not be installed, before loading any mod.
  /// Cells cannot roll back: each copy merges all requesting rows, so stopping the whole
  /// start is how we ensure none of a refused mod's rows run.
-@@ -139,13 +659,26 @@ pub(crate) fn code_refusal(id: &str) -> Option<String> {
+@@ -139,13 +683,26 @@ pub(crate) fn code_refusal(id: &str) -> Option<String> {
  
  /// Start the engine with dependency-ordered code supplied by the host.
  pub fn start<G>(
@@ -58133,7 +58113,7 @@ index 72af4c8e..85fb53ae 100644
  ) {
      // The startup spans count from here, before the allocator, hooks and languages are set up.
      let started = std::time::Instant::now();
-@@ -214,6 +747,7 @@ pub fn start<G>(
+@@ -214,6 +771,7 @@ pub fn start<G>(
      }
      // The log's first line names the build, so a bug report that carries the log says which one it was.
      log::info!("Horizon {}", crash::version());
@@ -58141,7 +58121,7 @@ index 72af4c8e..85fb53ae 100644
      // The machine's power state, on its own thread at 1 Hz and never in the frame loop: the
      // window's tick says in the log what changed, and the graphics page says what the OS is
      // reporting about the machine (its energy saver, or a CPU held below full speed;
-@@ -225,7 +759,9 @@ pub fn start<G>(
+@@ -225,7 +783,9 @@ pub fn start<G>(
      // Mods' startup bars and lines (`RegistrationContext::progress`), before they register.
      game::startup_progress::install(side == "server");
      // Mod loading emits refusals; both client and dedicated logs must exist first.
@@ -58152,7 +58132,7 @@ index 72af4c8e..85fb53ae 100644
      if !is_convert {
          crash::install(home.clone(), side);
      }
-@@ -291,6 +827,8 @@ pub fn start<G>(
+@@ -291,6 +851,8 @@ pub fn start<G>(
      // engine's fluid tag check asks here for the ids it may name (#22352).
      horizon_world::tag_layers::install_declared_fluids(mod_api::__private::declared_fluid_ids);
      install_client_hooks();
@@ -58161,7 +58141,7 @@ index 72af4c8e..85fb53ae 100644
      raise_open_file_limit();
      if let Err(error) = game::run_with(options, native, packages) {
          // A bad command line is the caller's mistake, not a crash: no report.
-@@ -611,6 +1149,66 @@ fn raise_open_file_limit() {
+@@ -611,6 +1173,66 @@ fn raise_open_file_limit() {
      }
  }
  
@@ -64188,7 +64168,7 @@ index 29153d5e..7b2a07ea 100644
              // `checkHotbarKeyPressed`: the keys the controls bind to the off
              // hand and the hotbar slots, so a rebound key swaps instead of
 diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
-index d750d2a8..cf58ab1a 100644
+index d750d2a8..686b809c 100644
 --- a/crates/horizon-client/src/game/interface/pointer_capture.rs
 +++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
 @@ -1,10 +1,227 @@
@@ -64467,7 +64447,7 @@ index d750d2a8..cf58ab1a 100644
 -    /// with the reload's `LoadingOverlay` up (`LoadingOverlay.isPauseScreen`).
 +    /// One finger on the on-screen controls: the joystick and buttons feed the
 +    /// virtual pad; a drag on the world turns the camera.
-+    pub(super) fn touch_event(&mut self, event_loop: &dyn EventLoopCtl, touch: &winit::event::Touch) {
++    pub(super) fn nclr_touch_event(&mut self, event_loop: &dyn EventLoopCtl, touch: &winit::event::Touch) {
 +        // The renderer, the HUD and the touch controls all use the surface
 +        // size. winit's `inner_size` is the safe area and is smaller than the
 +        // surface on a notched device, so it must not be used here.
@@ -65679,6 +65659,19 @@ index e81ee1e0..8d4556e6 100644
      };
      Mob::new(id, Arc::new(kind), Vec3::new(0.0, 64.0, 0.0), 0.0)
  }
+diff --git a/crates/horizon-client/src/game/interface/touch_input.rs b/crates/horizon-client/src/game/interface/touch_input.rs
+index aafce6bd..88944a9c 100644
+--- a/crates/horizon-client/src/game/interface/touch_input.rs
++++ b/crates/horizon-client/src/game/interface/touch_input.rs
+@@ -172,7 +172,7 @@ fn binding(control: Control) -> Option<&'static str> {
+         Control::Perspective => "key.togglePerspective",
+         Control::Shield => "key.use",
+         Control::Offhand => "key.swapOffhand",
+-        Control::Move | Control::Settings | Control::Debug => return None,
++        Control::Move | Control::Settings | Control::Debug | Control::Keyboard => return None,
+     })
+ }
+ 
 diff --git a/crates/horizon-client/src/game/interface/wind.rs b/crates/horizon-client/src/game/interface/wind.rs
 index a41cd1e0..9c4c76a4 100644
 --- a/crates/horizon-client/src/game/interface/wind.rs
@@ -78119,7 +78112,7 @@ index 2f96ae4b..eee21ee6 100644
      }
  
 diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
-index bb9ec997..2a9e5742 100644
+index bb9ec997..cac58ffb 100644
 --- a/crates/horizon-client/src/game/runtime/loading_screen.rs
 +++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
 @@ -7,6 +7,10 @@ pub(in crate::game) mod app_hook;
@@ -78991,7 +78984,7 @@ index bb9ec997..2a9e5742 100644
 +                    if touch.phase == winit::event::TouchPhase::Cancelled {
 +                        host.clear_pixel_touch();
 +                    }
-+                    host.touch_event(event_loop, touch);
++                    host.nclr_touch_event(event_loop, &touch);
 +                    host.capture_pixel_touch_tap();
 +                    return;
 +                }
