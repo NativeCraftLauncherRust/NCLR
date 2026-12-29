@@ -304,6 +304,11 @@ impl Player {
         let in_lava = feet_name == "lava" || feet_name == "flowing_lava" || head_name == "lava" || head_name == "flowing_lava";
         if in_lava {
             self.fire_ticks = 300;
+        } else if (feet_name == "fire" || head_name == "fire") && self.fire_ticks <= 0 {
+            self.fire_ticks = 160;
+        }
+        if self.in_water {
+            self.fire_ticks = 0;
         }
 
         if self.flying && self.game_mode == 1 {

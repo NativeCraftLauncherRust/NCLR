@@ -735,6 +735,38 @@ impl World {
                     }
                 }
             }
+            "fire" => {
+                // Fire ages every random tick and burns out at age 15. While
+                // young it has a chance to spread to flammable neighbours.
+                let age = state.meta();
+                let mut random = JavaRandom::new(position_random(pos.x, pos.y, pos.z) ^ self.world_time);
+                if age >= 15 {
+                    self.set_block(pos, BlockStateId::AIR);
+                } else if random.next_int_bound(3) == 0 {
+                    let next_age = (age + 1).min(15);
+                    self.set_block(pos, BlockStateId::from_parts(state.block_id(), next_age));
+                } else if random.next_int_bound(2) == 0 {
+                    for _ in 0..3 {
+                        let dy = random.next_int_bound(3) - 1;
+                        let dx = random.next_int_bound(5) - 2;
+                        let dz = random.next_int_bound(5) - 2;
+                        let target = pos.offset(dx, dy, dz);
+                        let target_state = self.get_block(target);
+                        if self.registry.is_air(target_state) {
+                            let below = self.get_block(target.offset(0, -1, 0));
+                            let below_name = self.registry.block_name(below.block_id()).unwrap_or("");
+                            if is_flammable_block_name(below_name) {
+                                self.set_block(target, state);
+                                break;
+                            }
+                        } else if is_flammable_block_name(self.registry.block_name(target_state.block_id()).unwrap_or("")) {
+                            // Burn the flammable block itself.
+                            self.set_block(target, state);
+                            break;
+                        }
+                    }
+                }
+            }
             "farmland" => {
                 // Dry farmland turns back to dirt when nothing grows on top
                 // and there is neither sky light nor water hydration.
@@ -850,6 +882,13 @@ fn ray_box_intersection(
     (true, tmin)
 }
 
+pub fn is_flammable_block_name(name: &str) -> bool {
+    matches!(name,
+        "planks" | "log" | "log2" | "leaves" | "leaves2" | "wool" | "bookshelf" | "tnt"
+            | "tallgrass" | "deadbush" | "yellow_flower" | "red_flower" | "vine" | "hay_block"
+            | "carpet" | "wooden_slab" | "double_wooden_slab" | "fence" | "fence_gate" | "coal_block")
+}
+
 pub fn is_liquid_name(name: &str) -> bool {
     matches!(name, "water" | "flowing_water" | "lava" | "flowing_lava")
 }
@@ -882,4 +921,39 @@ mod tests {
         assert_eq!(pos.chunk(), ChunkPos::new(-1, -2));
         assert_eq!(pos.local(), (15, 0, 15));
     }
+    #[test]
+    fn fire_ages_out_and_can_spread_to_planks() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let registry = Registry::load_from_dir(std::path::Path::new(&root)).unwrap();
+        let mut world = World::new(registry, 77, 0);
+        let stone = world.registry.block_id("stone").unwrap();
+        let planks = world.registry.block_id("planks").unwrap();
+        let fire = world.registry.block_id("fire").unwrap();
+        let fire_pos = BlockPos::new(0, 101, 0);
+        for dz in -3..=3 { for dx in -3..=3 {
+            world.set_block(BlockPos::new(dx, 100, dz), BlockStateId::from_parts(stone, 0));
+        }}
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            world.set_block(BlockPos::new(dx, 101, dz), BlockStateId::from_parts(planks, 0));
+        }
+        world.set_block(fire_pos, BlockStateId::from_parts(fire, 0));
+        let mut spread = false;
+        for tick in 0..400 {
+            world.world_time = tick;
+            let state = world.get_block(fire_pos);
+            if state.block_id() == fire {
+                world.random_tick_block(fire_pos, state);
+            }
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let neighbor = BlockPos::new(dx, 101, dz);
+                let st = world.get_block(neighbor);
+                if world.registry.block_name(st.block_id()) == Some("fire") { spread = true; }
+            }
+            if world.get_block(fire_pos) == BlockStateId::AIR { break; }
+        }
+        assert!(spread, "fire spreads to adjacent planks");
+        let end_state = world.get_block(fire_pos);
+        assert_eq!(world.registry.block_name(end_state.block_id()), Some("air"), "fire eventually burns out");
+    }
+
 }

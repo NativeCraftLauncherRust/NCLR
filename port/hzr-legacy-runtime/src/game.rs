@@ -3567,4 +3567,21 @@ mod tests {
         assert_eq!(block_name_at(&mut game, gpos), "redstone_lamp");
     }
 
+    #[test]
+    fn standing_in_fire_ignites_and_damages_player() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 9302).unwrap();
+        clear_arena(&mut game);
+        let fire = game.world.registry.block_id("fire").unwrap();
+        game.world.set_block(BlockPos::new(0, 102, 0), BlockStateId::from_parts(fire, 0));
+        let health = game.player.health;
+        game.tick(PlayerInput::default(), false);
+        assert!(game.player.fire_ticks > 0, "standing in fire sets the player alight");
+        for _ in 0..25 { game.tick(PlayerInput::default(), false); }
+        let feet_now = block_name_at(&mut game, BlockPos::new(0, 102, 0));
+        let hp = game.player.health;
+        let ticks = game.player.fire_ticks;
+        assert!(hp < health, "burning deals damage over time: health={hp} fire_ticks={ticks} feet={feet_now}");
+    }
+
 }
