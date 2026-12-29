@@ -203,6 +203,9 @@ crates/horizon-mod-wasm/src/calls.rs
 crates/horizon-mod-wasm/src/lib.rs
 crates/horizon-mod-wasm/src/link.rs
 crates/horizon-mod-wasm/src/runtime.rs
+crates/horizon-mod-wasm/src/runtime_tests.rs
+crates/horizon-mod-wasm/src/runtime_tests/calls.rs
+crates/horizon-mod-wasm/src/runtime_tests/legacy_exports.rs
 crates/horizon-mod-wasm/src/standard_library.rs
 crates/horizon-protocol/src/adapter/session.rs
 crates/horizon-protocol/src/adapter/translate.rs

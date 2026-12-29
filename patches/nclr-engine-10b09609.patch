@@ -2688,7 +2688,7 @@ index 00000000..70da4b36
 +}
 diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
 new file mode 100644
-index 00000000..22954e80
+index 00000000..423174be
 --- /dev/null
 +++ b/abi/nclr-wire-contract.json
 @@ -0,0 +1,20310 @@
@@ -2754,7 +2754,7 @@ index 00000000..22954e80
 +    "crates/horizon-mod-api-gen/src/wire/calls.rs": "6f665b5fa8a172372964df69e7025d4d5e066bda1ede753b26712cfdeabc590c",
 +    "crates/horizon-mod-api-gen/src/wire/host.rs": "8ec21d9963ca87cdd44f23baf04a97d4b1e63d01cf4a2cbcf0bdd1d81d08f386",
 +    "abi/nclr-call-adapters.json": "30c293fb450132417cd35946ce98937b3b9ee9a18603da3611458741df71096e",
-+    "crates/horizon-mod-wasm/src/calls.rs": "0ea2877cb5cc7a90b7b606e3a40527e5ece0a406e728a0d92913fe97a0adc4a4",
++    "crates/horizon-mod-wasm/src/calls.rs": "b47fa1474bd3248720903a3341279f6f52104cfef839c4d9208c9f43c23a22db",
 +    "crates/horizon-mod-vocab/src/legacy_codec.rs": "d328fcc84821bd9648f61f4e31fc9cd7774438e5529fa7e2a2242fa62c248381",
 +    "abi/nclr-legacy-codecs.json": "a2d4cfa9b67d636012099e2ae41c60ee92fe228995d83d7ae523087c43d84b04",
 +    "abi/nclr-legacy-hook-adapters.json": "778abdede817215694bbaacdcf2d65bbdc824ad6f2f7f8d079da0cbe1daeb1bd",
@@ -93215,10 +93215,32 @@ index 00000000..c2632938
 +    }
 +}
 diff --git a/crates/horizon-mod-wasm/src/calls.rs b/crates/horizon-mod-wasm/src/calls.rs
-index 80107033..409ea37b 100644
+index 80107033..b684a6dd 100644
 --- a/crates/horizon-mod-wasm/src/calls.rs
 +++ b/crates/horizon-mod-wasm/src/calls.rs
-@@ -202,6 +202,41 @@ fn shim_name(owner: &str, method: &str) -> &'static str {
+@@ -42,6 +42,12 @@ impl Calls {
+     fn same(&self, call: &str, theirs: (u64, bool)) -> bool {
+         match self.now.get_key_value(call) {
+             Some((_, now)) if *now == theirs => true,
++            // Frozen observer-only hooks from ddc3bce. Their payloads are
++            // unchanged; they predate including codecs in the call hash.
++            Some((_, (_, true))) if matches!((call, theirs),
++                ("Hooks::build_creative_mode_tab_contents", (10012313478963590167, true)) |
++                ("Hooks::client_packet", (6964789736317931793, true))
++            ) => true,
+             Some((key, (_, false))) => !theirs.1 && self.narrower.contains(&(*key, theirs.0)),
+             _ => false,
+         }
+@@ -66,7 +72,7 @@ pub(crate) enum Hashing {
+ 
+ impl Hashing {
+     /// The game's calls as mods built with `revision` of the wire form hash them.
+-    fn calls(self, revision: u32) -> &'static Calls {
++    pub(crate) fn calls(self, revision: u32) -> &'static Calls {
+         static OLDER: std::sync::Mutex<BTreeMap<(bool, u32), &'static Calls>> =
+             std::sync::Mutex::new(BTreeMap::new());
+         let codecs = self == Self::WithCodecs;
+@@ -202,6 +208,41 @@ fn shim_name(owner: &str, method: &str) -> &'static str {
          .unwrap_or_else(|| panic!("{owner}::{method} is no import"))
  }
  
@@ -93260,7 +93282,29 @@ index 80107033..409ea37b 100644
  /// How a mod answering core `layout` hashes its calls, or `None` when it reads and
  /// writes other bytes than this build: neither its own core nor a published one's whose transport
  /// is the same.
-@@ -269,6 +304,11 @@ pub(crate) fn check(
+@@ -247,13 +288,20 @@ pub(crate) fn check(
+     imported: &BTreeSet<String>,
+     unlinked: &BTreeMap<String, bool>,
+     uses: Option<&UsedCalls>,
++    sdk87: bool,
+ ) -> Result<Older, Refusal> {
+     let mine: HashMap<&str, (u64, bool)> = table
+         .iter()
+         .map(|(key, hash, export)| (key.as_str(), (*hash, *export)))
+         .collect();
++    // 87f37a links the entire SDK and predates uses.json. Defer mismatches
++    // only for linked, same-direction calls. The stale import trap and
++    // changed-subscription checks below still prevent incompatible dispatch.
+     let tolerate = |call: &str, changed| {
+-        if unused(call, uses) {
++        let deferred = sdk87 && uses.is_none() && changed && !unlinked.contains_key(call)
++            && mine.get(call).zip(game.now.get(call))
++                .is_some_and(|(guest, host)| guest.1 == host.1);
++        if deferred || unused(call, uses) {
+             Ok(())
+         } else {
+             Err(Refusal::Call {
+@@ -269,6 +317,11 @@ pub(crate) fn check(
      for call in imported {
          // Linking found the import under this name, so the game has it.
          if !(mine.get(call.as_str())).is_some_and(|mine| game.same(call, *mine)) {
@@ -93272,7 +93316,7 @@ index 80107033..409ea37b 100644
              tolerate(call, true)?;
              older.stale.insert(call.clone());
          }
-@@ -290,7 +330,7 @@ pub(crate) fn check(
+@@ -290,7 +343,7 @@ pub(crate) fn check(
      // By the mod's own word for what it exports: one the game dropped, its trait's last
      // included, would never run.
      for (key, hash, _) in table.iter().filter(|(.., export)| *export) {
@@ -113824,7 +113868,7 @@ index 00000000..7493def8
 + ]
 +}
 diff --git a/crates/horizon-mod-wasm/src/lib.rs b/crates/horizon-mod-wasm/src/lib.rs
-index f1383c94..3994a207 100644
+index f1383c94..75f61b04 100644
 --- a/crates/horizon-mod-wasm/src/lib.rs
 +++ b/crates/horizon-mod-wasm/src/lib.rs
 @@ -9,6 +9,7 @@ use mod_render as _;
@@ -113950,7 +113994,7 @@ index f1383c94..3994a207 100644
      }
  
 +    /// Dispatch entries sharing the loaded instances for the release registration test.
-+    #[cfg(feature = "release-verifier")]
++    #[cfg(any(test, feature = "release-verifier"))]
 +    pub fn verifier_entries(&self) -> Vec<mod_api::ModEntry> {
 +        self.members.iter().map(|member| {
 +            let id = isolated_dispatch_id(member.manifest.id.clone());
@@ -114496,6 +114540,38 @@ index f1383c94..3994a207 100644
      }
  
      fn ids(packages: &[WasmPackage], groups: &[Vec<usize>]) -> Vec<Vec<String>> {
+@@ -1896,6 +2038,7 @@ mod tests {
+                 &UsesById::new(),
+                 None,
+                 horizon_mod_package::manifest::MAX_WASM_MEMORY_MIB,
++                0,
+                 side,
+                 &running,
+                 &[],
+@@ -1972,6 +2115,7 @@ mod tests {
+                     &UsesById::new(),
+                     None,
+                     horizon_mod_package::manifest::MAX_WASM_MEMORY_MIB,
++                    0,
+                     horizon_mod_package::manifest::Side::Both,
+                     &[],
+                     failed,
+@@ -2017,6 +2161,7 @@ mod tests {
+                 &UsesById::new(),
+                 None,
+                 horizon_mod_package::manifest::MAX_WASM_MEMORY_MIB,
++                0,
+                 side,
+                 &running,
+                 &failed,
+@@ -2171,6 +2316,7 @@ mod tests {
+                     &UsesById::new(),
+                     None,
+                     horizon_mod_package::manifest::MAX_WASM_MEMORY_MIB,
++                    0,
+                     side,
+                     &[&chemlib],
+                     &[],
 diff --git a/crates/horizon-mod-wasm/src/link.rs b/crates/horizon-mod-wasm/src/link.rs
 index 45955e85..3546bc76 100644
 --- a/crates/horizon-mod-wasm/src/link.rs
@@ -114742,7 +114818,7 @@ index f18eedb7..64077939 100644
                  |_| {},
                  |_, _, _| None,
 diff --git a/crates/horizon-mod-wasm/src/runtime.rs b/crates/horizon-mod-wasm/src/runtime.rs
-index bb960606..8b5688cc 100644
+index bb960606..43625292 100644
 --- a/crates/horizon-mod-wasm/src/runtime.rs
 +++ b/crates/horizon-mod-wasm/src/runtime.rs
 @@ -41,8 +41,8 @@ pub enum CallClass {
@@ -115076,7 +115152,7 @@ index bb960606..8b5688cc 100644
              .map_err(|error| denied.take().unwrap_or_else(|| Refusal::from_link(error)))?;
          let _epoch_guard = epoch_guard;
          group.store.data_mut().memory = Some(group.memory);
-@@ -1415,27 +1562,101 @@ impl WasmMod {
+@@ -1415,27 +1562,113 @@ impl WasmMod {
                  continue;
              }
              let load = |e: wasmtime::Error| Refusal::Runtime(format!("{e:#}"));
@@ -115154,7 +115230,13 @@ index bb960606..8b5688cc 100644
 +            // Injection points and their `horizon_layout_ext` fingerprint were removed
 +            // upstream (#19576). A legacy NclRf guest may still export it; `link.rs`
 +            // tolerates that export, and there is no point layout left to compare it with.
-+            let hashing = crate::calls::of_core(layout).unwrap_or(crate::calls::Hashing::WithCodecs);
++            // 87f37a predates codec hashes and wire revisions.
++            let sdk87 = layout == 0x1f96_a794_ded1_4113;
++            let hashing = if sdk87 {
++                crate::calls::Hashing::BeforeCodecs
++            } else {
++                crate::calls::of_core(layout).unwrap_or(crate::calls::Hashing::WithCodecs)
++            };
              let input = instance
                  .get_typed_func(&mut group.store, "horizon_in")
                  .map_err(load)?;
@@ -115174,18 +115256,25 @@ index bb960606..8b5688cc 100644
 +                    .map_err(|e| Refusal::Runtime(format!("{name}: its calls: {e:#}")))?
 +            };
              table.sort();
-             let (revision, game) = hashing.revision_of(&table);
+-            let (revision, game) = hashing.revision_of(&table);
++            let (revision, older) = if legacy_profile.is_some() {
++                // Numeric SDKs predate #[wire(since)]. Their empty CALLS table
++                // would tie every revision and select the newest event shapes.
++                (0, crate::calls::Older::default())
++            } else {
++                let (revision, game) = if sdk87 {
++                    (0, hashing.calls(0))
++                } else {
++                    hashing.revision_of(&table)
++                };
++                (revision, crate::calls::check(game, &table, &calls, &unlinked, uses, sdk87)?)
++            };
              group.store.data_mut().revision = revision;
 -            let older = crate::calls::check(game, &table, &calls, &unlinked, uses)?;
-+            let older = if legacy_profile.is_some() {
-+                crate::calls::Older::default()
-+            } else {
-+                crate::calls::check(game, &table, &calls, &unlinked, uses)?
-+            };
              for call in &older.stale {
                  imported[call].store(true, Ordering::Relaxed);
              }
-@@ -1457,7 +1678,7 @@ impl WasmMod {
+@@ -1457,7 +1690,7 @@ impl WasmMod {
                      }
                  }
              }
@@ -115194,7 +115283,7 @@ index bb960606..8b5688cc 100644
          }
          let lending = group.store.data().lending.clone();
          let running = Arc::new(Running {
-@@ -1465,6 +1686,8 @@ impl WasmMod {
+@@ -1465,6 +1698,8 @@ impl WasmMod {
              group: Mutex::new(group),
              poisoned: AtomicBool::new(false),
              holder: Mutex::new(None),
@@ -115203,7 +115292,7 @@ index bb960606..8b5688cc 100644
          });
          running
              .group
-@@ -1475,7 +1698,8 @@ impl WasmMod {
+@@ -1475,7 +1710,8 @@ impl WasmMod {
              .group = Arc::as_ptr(&running) as usize;
          Ok(exports
              .into_iter()
@@ -115213,7 +115302,7 @@ index bb960606..8b5688cc 100644
                  id: name.into(),
                  running: running.clone(),
                  input,
-@@ -1579,6 +1803,19 @@ impl WasmMod {
+@@ -1579,6 +1815,19 @@ impl WasmMod {
          // A synchronous import can call any provider/handler, not just a named
          // callback trait. Such reentry shares the enclosing call's remaining budget.
          let mut resumed = Resumed::take(key);
@@ -115233,7 +115322,7 @@ index bb960606..8b5688cc 100644
          let mut locked = None;
          if resumed.is_none() {
              // Start the busy timeout on contention, not on the uncontended hot path.
-@@ -1619,6 +1856,7 @@ impl WasmMod {
+@@ -1619,6 +1868,7 @@ impl WasmMod {
                                      holder.as_ref(),
                                      start.map_or(Duration::ZERO, |start| start.elapsed()),
                                  );
@@ -115241,7 +115330,7 @@ index bb960606..8b5688cc 100644
                                  log::warn!("wasm mod {} export {id}: {why}", self.id);
                                  note(why);
                              }
-@@ -1627,6 +1865,7 @@ impl WasmMod {
+@@ -1627,6 +1877,7 @@ impl WasmMod {
                      }
                  }
                  if locked.is_some() {
@@ -115249,7 +115338,7 @@ index bb960606..8b5688cc 100644
                      *holder = Some(Holder {
                          module: self.id.clone(),
                          export: id,
-@@ -1639,8 +1878,15 @@ impl WasmMod {
+@@ -1639,8 +1890,15 @@ impl WasmMod {
                      });
                      break;
                  }
@@ -115267,7 +115356,7 @@ index bb960606..8b5688cc 100644
              }
          }
          // Deferred releases run only on a top-level call: a resumed nested call is still
-@@ -1653,8 +1899,12 @@ impl WasmMod {
+@@ -1653,8 +1911,12 @@ impl WasmMod {
                  let budget = if class == CallClass::Load {
                      horizon_mod_runtime::MAX_GUEST_CALL_BUDGET_MILLIS
                  } else {
@@ -115282,7 +115371,7 @@ index bb960606..8b5688cc 100644
                          budget => budget,
                      }
                  };
-@@ -1676,13 +1926,19 @@ impl WasmMod {
+@@ -1676,13 +1938,19 @@ impl WasmMod {
              return Ok(CallOutcome::Failed(why));
          }
          let budget = store.data().epoch_budget;
@@ -115305,7 +115394,7 @@ index bb960606..8b5688cc 100644
              note(why.clone());
              return Ok(CallOutcome::Failed(why));
          }
-@@ -1718,7 +1974,10 @@ impl WasmMod {
+@@ -1718,7 +1986,10 @@ impl WasmMod {
          // must already see the group stopped.
          let panic_stop = PoisonOnPanic(&self.running.poisoned);
          let epoch_guard = EPOCH_TICKER.enter();
@@ -115317,7 +115406,7 @@ index bb960606..8b5688cc 100644
              if top {
                  for (slot, generation) in self.resources.prepared_releases.take() {
                      w.clear();
-@@ -1766,7 +2025,17 @@ impl WasmMod {
+@@ -1766,7 +2037,17 @@ impl WasmMod {
                  return Err(CallError::Undecodable(WireError::Trailing));
              }
              Ok(value)
@@ -115336,7 +115425,7 @@ index bb960606..8b5688cc 100644
          drop(epoch_guard);
          store.data_mut().inputs[depth] = w;
          store.data_mut().outputs[depth] = output;
-@@ -1776,6 +2045,11 @@ impl WasmMod {
+@@ -1776,6 +2057,11 @@ impl WasmMod {
          } else {
              result
          };
@@ -115348,7 +115437,7 @@ index bb960606..8b5688cc 100644
          let fault = match &result {
              Err(CallError::Fault(e)) => Some(fault_reason(e, budget, &mut store.data_mut().limits)),
              // A top-level call that ended without a fault handled any refused growth itself: a
-@@ -1793,14 +2067,17 @@ impl WasmMod {
+@@ -1793,14 +2079,17 @@ impl WasmMod {
              drop(panic_stop);
              drop(resources);
              drop(scope);
@@ -115368,7 +115457,7 @@ index bb960606..8b5688cc 100644
              && !self.running.poisoned.swap(true, Ordering::Relaxed);
          let refused = match &result {
              Err(CallError::Refused(error)) => Some(format!("{error:#}")),
-@@ -1820,6 +2097,9 @@ impl WasmMod {
+@@ -1820,6 +2109,9 @@ impl WasmMod {
          drop(panic_stop);
          drop(resources);
          drop(scope);
@@ -115378,7 +115467,7 @@ index bb960606..8b5688cc 100644
          match result {
              Ok(value) => Ok(CallOutcome::Answered(value)),
              Err(CallError::Refused(e)) => {
-@@ -1833,7 +2113,12 @@ impl WasmMod {
+@@ -1833,7 +2125,12 @@ impl WasmMod {
              }
              Err(CallError::Fault(e)) => {
                  let reason = fault.unwrap_or_default();
@@ -115392,7 +115481,7 @@ index bb960606..8b5688cc 100644
                      log::error!(
                          "wasm mod {} stopped its group: {class:?}, depth {depth}, active epoch budget {budget}: {reason}: {e:#}",
                          self.id
-@@ -1864,15 +2149,22 @@ impl WasmMod {
+@@ -1864,15 +2161,22 @@ impl WasmMod {
              .data()
              .memory
              .ok_or_else(|| CallError::Fault(wasmtime::Error::msg("no memory")))?;
@@ -115420,7 +115509,7 @@ index bb960606..8b5688cc 100644
          let ptr = (result >> 32) as usize;
          let len = result as u32;
 diff --git a/crates/horizon-mod-wasm/src/runtime_tests.rs b/crates/horizon-mod-wasm/src/runtime_tests.rs
-index 80e05303..48b377ee 100644
+index 80e05303..9ba469bf 100644
 --- a/crates/horizon-mod-wasm/src/runtime_tests.rs
 +++ b/crates/horizon-mod-wasm/src/runtime_tests.rs
 @@ -11,6 +11,9 @@ mod nested_worker;
@@ -115433,7 +115522,11 @@ index 80e05303..48b377ee 100644
  #[test]
  fn wasm_clipboard_imports_are_denied_without_a_host() {
      use crate::boundary::{import_by_name, import_name};
-@@ -415,7 +418,12 @@ fn trap_and_deadline_stop_the_group() {
+@@ -412,10 +415,16 @@ fn trap_and_deadline_stop_the_group() {
+         assert_eq!(call(&module), None);
+         assert!(module.running.poisoned.load(Ordering::Relaxed));
+         let module = super::runtime_tests::module("(loop br 0) unreachable");
++        module.running.group.lock().unwrap().store.data_mut().call_budget_override = Some(50);
          let started = Instant::now();
          assert_eq!(call(&module), None);
          assert!(started.elapsed() < Duration::from_secs(5));
@@ -115447,7 +115540,7 @@ index 80e05303..48b377ee 100644
      })
  }
  #[test]
-@@ -879,22 +887,44 @@ fn invalid_import_input_is_a_trap_not_a_host_panic() {
+@@ -879,22 +888,44 @@ fn invalid_import_input_is_a_trap_not_a_host_panic() {
  fn layout_mismatch_is_a_mods_page_refusal() {
      crate::test_stack::on_guest_stack(|| {
          let engine = engine().unwrap();
@@ -115498,7 +115591,16 @@ index 80e05303..48b377ee 100644
  #[test]
  fn callback_borrows_only_the_lent_context_and_restores_depth() {
      crate::test_stack::on_guest_stack(|| {
-@@ -1138,7 +1168,57 @@ fn nested_load_calls_do_not_extend_the_outer_deadline() {
+@@ -1099,6 +1130,8 @@ fn nested_load_calls_do_not_extend_the_outer_deadline() {
+         let module = module(&format!(
+             "local.get 0 i32.const 1 i32.eq if (result i64) i64.const 0 else i32.const {id} i32.const 0 i32.const 0 i32.const 2048 i32.const 8 call $host drop i64.const 8796093022216 end"
+         ));
++        // Exhaust a known budget, independently of the player default.
++        module.running.group.lock().unwrap().store.data_mut().call_budget_override = Some(50);
+         let epoch = module.running.group.lock().unwrap().store.engine().clone();
+         let entered = Cell::new(false);
+         let mut random = Random(|| {
+@@ -1138,7 +1171,57 @@ fn nested_load_calls_do_not_extend_the_outer_deadline() {
          frame.set_structure_random_mut(&mut random);
          let _ = module.call(CallClass::Hook, frame, 0, None, |_| {}, |r| r.take::<i64>());
          assert!(entered.get());
@@ -115557,7 +115659,7 @@ index 80e05303..48b377ee 100644
      })
  }
  
-@@ -1299,8 +1379,10 @@ fn calling_module_borrow_is_cleared_after_success_and_trap() {
+@@ -1299,8 +1382,10 @@ fn calling_module_borrow_is_cleared_after_success_and_trap() {
  }
  
  #[test]
@@ -115569,7 +115671,7 @@ index 80e05303..48b377ee 100644
          let id = crate::boundary::import_id("StructureRandom", "next_long").unwrap();
          let module = module(&format!(
              "i32.const {id} i32.const 0 i32.const 0 i32.const 2048 i32.const 8 call $host drop i64.const 8796093022216"
-@@ -1312,9 +1394,16 @@ fn native_panic_stops_group_before_held_resources_drop() {
+@@ -1312,9 +1397,16 @@ fn native_panic_stops_group_before_held_resources_drop() {
          let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
              module.call(CallClass::Hook, frame, 0, None, |_| {}, |r| r.take::<i64>())
          }));
@@ -115587,7 +115689,7 @@ index 80e05303..48b377ee 100644
          let group = module
              .running
              .group
-@@ -1455,7 +1544,7 @@ fn released_dispatch_receiver_cannot_reenter_guest_while_unwinding() {
+@@ -1455,7 +1547,7 @@ fn released_dispatch_receiver_cannot_reenter_guest_while_unwinding() {
                  |r| r.take::<()>(),
              )
          }));
@@ -115596,11 +115698,88 @@ index 80e05303..48b377ee 100644
          assert!(refused.load(Ordering::Relaxed));
          assert!(module.is_stopped());
      })
+@@ -1532,8 +1624,8 @@ fn returned_builtin_proxy_does_not_keep_its_group_alive() {
+ fn growth_limits_return_failure_without_stopping_the_group() {
+     crate::test_stack::on_guest_stack(|| {
+         for body in [
+-            // Past the default 1 GiB (16,384 pages) on top of what the guest already has.
+-            "i32.const 16384 memory.grow",
++            // Past the default 2 GiB (32,768 pages) on top of what the guest already has.
++            "i32.const 32768 memory.grow",
+             "ref.null func i32.const 1048576 table.grow",
+         ] {
+             let module = module(&format!(
+@@ -1552,14 +1644,14 @@ fn growth_limits_return_failure_without_stopping_the_group() {
+ #[test]
+ fn a_handled_refused_growth_does_not_explain_a_later_trap() {
+     crate::test_stack::on_guest_stack(|| {
+-        // First call: memory.grow past 1 GiB answers -1, the guest drops it and replies 42.
++        // First call: memory.grow past 2 GiB answers -1, the guest drops it and replies 42.
+         // Second call: an unrelated trap.
+         let module = module(
+             r#"
+             i32.const 100 i32.const 100 i32.load i32.const 1 i32.add i32.store
+             i32.const 100 i32.load i32.const 1 i32.eq
+             if (result i64)
+-                i32.const 16384 memory.grow i32.const -1 i32.ne if unreachable end
++                i32.const 32768 memory.grow i32.const -1 i32.ne if unreachable end
+                 i64.const 2199023255556
+             else unreachable end"#,
+         );
+@@ -1635,7 +1727,7 @@ fn depth_refusal_survives() {
+         capture_logs();
+         let mut module = module("i64.const 2199023255556");
+         module.id = "depth_refusal_case".into();
+-        module.running.group.lock().unwrap().store.data_mut().depth = 64;
++        module.running.group.lock().unwrap().store.data_mut().depth = 128;
+         for _ in 0..2 {
+             assert_eq!(call(&module), None);
+             assert!(!module.is_stopped());
+@@ -1650,7 +1742,7 @@ fn depth_refusal_survives() {
+                 .iter()
+                 .filter(|m| m.starts_with("wasm depth refusal:")
+                     && m.contains("depth_refusal_case")
+-                    && m.contains("limit 64"))
++                    && m.contains("limit 128"))
+                 .count(),
+             1
+         );
+@@ -2287,8 +2379,8 @@ fn grow_until_refused(memory_mib: u32) -> i32 {
+ 
+ #[test]
+ fn a_group_grows_past_256_mib_to_its_default_limit_and_goes_on_there() {
+-    // 1 GiB of 64 KiB pages: four times the old 256 MiB.
+-    assert_eq!(grow_until_refused(DEFAULT_GROUP_MEMORY_MIB), 16_384);
++    // 2 GiB of 64 KiB pages: eight times the old 256 MiB.
++    assert_eq!(grow_until_refused(DEFAULT_GROUP_MEMORY_MIB), 32_768);
+ }
+ 
+ #[test]
 diff --git a/crates/horizon-mod-wasm/src/runtime_tests/calls.rs b/crates/horizon-mod-wasm/src/runtime_tests/calls.rs
-index 023d237e..3338d7b5 100644
+index 023d237e..6a3cb1d8 100644
 --- a/crates/horizon-mod-wasm/src/runtime_tests/calls.rs
 +++ b/crates/horizon-mod-wasm/src/runtime_tests/calls.rs
-@@ -93,6 +93,22 @@ fn import(call: (&str, &str)) -> &'static str {
+@@ -59,7 +59,7 @@ fn load(members: &[(&str, &[u8])]) -> Result<Vec<WasmMod>, Refusal> {
+ /// [`load`] of one mod whose `uses.json` lists the calls `uses`.
+ fn load_using(module: &[u8], uses: &[&str]) -> Result<WasmMod, Refusal> {
+     let uses = uses.iter().collect();
+-    WasmMod::instantiate_using(
++    WasmMod::instantiate_with_profiles(
+         &engine().unwrap(),
+         DEFAULT_GROUP_MEMORY_MIB,
+         &[Member {
+@@ -67,7 +67,10 @@ fn load_using(module: &[u8], uses: &[&str]) -> Result<WasmMod, Refusal> {
+             module,
+         }],
+         None,
++        false,
+         Some(&uses),
++        None,
++        0,
+     )
+     .map(|mut mods| mods.remove(0))
+ }
+@@ -93,6 +96,22 @@ fn import(call: (&str, &str)) -> &'static str {
      crate::calls::import_name(call.0, call.1).unwrap()
  }
  
@@ -115623,7 +115802,16 @@ index 023d237e..3338d7b5 100644
  #[test]
  fn a_call_linked_by_name_reaches_the_games_method() {
      crate::test_stack::on_guest_stack(|| {
-@@ -753,7 +769,14 @@ fn a_changed_transport_value_refuses_the_mod() {
+@@ -295,7 +314,7 @@ fn a_renamed_export_is_known_changed_or_missing_by_its_wire_name() {
+         let at = table.iter().position(|(call, ..)| *call == key).unwrap();
+         let older = |table: &[(String, u64, bool)]| {
+             let none = Default::default();
+-            let older = crate::calls::check(game, table, &none, &Default::default(), Some(&uses));
++            let older = crate::calls::check(game, table, &none, &Default::default(), Some(&uses), false);
+             let older = older.unwrap();
+             (older.changed, older.missing)
+         };
+@@ -753,7 +772,14 @@ fn a_changed_transport_value_refuses_the_mod() {
          for &(name, _) in mod_api::wire::PROTOCOL {
              assert_ne!(changed(name), *mod_api::wire::LAYOUT, "{name}");
          }
@@ -115641,10 +115829,10 @@ index 023d237e..3338d7b5 100644
              Refusal::Layout { .. }
 diff --git a/crates/horizon-mod-wasm/src/runtime_tests/legacy_exports.rs b/crates/horizon-mod-wasm/src/runtime_tests/legacy_exports.rs
 new file mode 100644
-index 00000000..f983b3a0
+index 00000000..780beeef
 --- /dev/null
 +++ b/crates/horizon-mod-wasm/src/runtime_tests/legacy_exports.rs
-@@ -0,0 +1,2613 @@
+@@ -0,0 +1,2677 @@
 +//! Runtime regression tests for the legacy ABI 1 payload projections on the changed exports.
 +//!
 +//! Each test drives the production generated wrapper with a hand-written old-layout guest. The
@@ -115698,7 +115886,16 @@ index 00000000..f983b3a0
 +/// other than the CALLS query, whose answer advertises the old signature hash.
 +fn legacy_guest(key: &str, old_hash: u64, reply: &[u8]) -> Vec<u8> {
 +    let mut table = Writer::new();
-+    table.put(&vec![(key.to_owned(), old_hash, true)]);
++    let mut calls = vec![(key.to_owned(), old_hash, true)];
++    // A part also exports its subscription query, even in a single-hook fixture.
++    for &(owner, query) in crate::boundary::SUBSCRIPTION_QUERIES {
++        if key.split_once("::").is_some_and(|(of, _)| of == owner) {
++            let (_, hash, export) = mod_api::call_layouts().into_iter()
++                .find(|(name, _, _)| *name == query).unwrap();
++            calls.push((query.to_owned(), hash, export));
++        }
++    }
++    table.put(&calls);
 +    let stores = |at: u32, bytes: &[u8]| -> String {
 +        bytes
 +            .iter()
@@ -116101,11 +116298,13 @@ index 00000000..f983b3a0
 +        use mod_api::Hooks as _;
 +        let controllers = vec![
 +            mod_api::__private::parts_installation::ControllerInfoInput {
++                footprint: mod_api::TicketFootprint::Vanilla,
 +                id: "example:first".into(),
 +                mod_id: "legacy",
 +                validates: true,
 +            },
 +            mod_api::__private::parts_installation::ControllerInfoInput {
++                footprint: mod_api::TicketFootprint::Vanilla,
 +                id: "example:second".into(),
 +                mod_id: "legacy",
 +                validates: false,
@@ -116632,8 +116831,8 @@ index 00000000..f983b3a0
 +        "the real 87f37a listener must load: {:?}",
 +        loaded.refused
 +    );
-+    assert_eq!(loaded.mods.len(), 1);
-+    assert_eq!(loaded.manifests[0].id, "nclr_legacy_listener");
++    assert_eq!(loaded.members.len(), 1);
++    assert_eq!(loaded.members[0].manifest.id, "nclr_legacy_listener");
 +    assert!(loaded.stopped_modules().is_empty());
 +    loaded
 +        .initialize(std::slice::from_ref(&info))
@@ -116672,7 +116871,7 @@ index 00000000..f983b3a0
 +            description: &mut description,
 +            cancelled: false,
 +        };
-+        let flow = loaded.modules[0].toast_add(&host, &mut event);
++        let flow = loaded.members[0].module.toast_add(&host, &mut event);
 +        assert_eq!(flow, mod_api::Flow::Cancel, "the old listener returned Flow::Cancel");
 +        assert_eq!(
 +            event.kind,
@@ -116700,12 +116899,12 @@ index 00000000..f983b3a0
 +
 +        // The old guest was loaded through the production subscription path; the engine-level
 +        // dispatch over `loaded.mods` must therefore reach it too, and Flow::Cancel must cancel.
-+        assert!(loaded.modules[0]
++        assert!(loaded.members[0].module
 +            .subscribed
 +            .iter()
 +            .flatten()
 +            .any(|hook| matches!(hook, mod_api::HookId::ToastAdd)));
-+        let mods: mod_api::Mods = loaded.mods.into();
++        let mods: mod_api::Mods = loaded.verifier_entries().into();
 +        let mut dispatch_title = mod_api::Text::literal("NCLR87 dispatch title");
 +        let mut dispatch_description = Some(mod_api::Text::literal("NCLR87 dispatch description"));
 +        let mut cancel = false;
@@ -116765,7 +116964,7 @@ index 00000000..f983b3a0
 +            original: &original,
 +            sound: &mut sound,
 +        };
-+        loaded.modules[0].play_sound(&loop_context, &mut event);
++        loaded.members[0].module.play_sound(&loop_context, &mut event);
 +
 +        let mut expected = original.clone();
 +        expected.identifier = format!("nclr87:echo/{}", original.identifier);
@@ -116799,12 +116998,12 @@ index 00000000..f983b3a0
 +
 +        // The loaded mod subscribed to PlaySound through its old SDK answer; the engine-level
 +        // dispatch over `loaded.mods` must reach the same listener and lift its reply again.
-+        assert!(loaded.modules[0]
++        assert!(loaded.members[0].module
 +            .subscribed
 +            .iter()
 +            .flatten()
 +            .any(|hook| matches!(hook, mod_api::HookId::PlaySound)));
-+        let mods: mod_api::Mods = loaded.mods.into();
++        let mods: mod_api::Mods = loaded.verifier_entries().into();
 +        let mut dispatch_sound = Some(original.clone());
 +        mod_api::testing::with_mods(mods, || {
 +            mod_api::dispatch_play_sound(
@@ -116839,7 +117038,7 @@ index 00000000..f983b3a0
 +            original: &original,
 +            sound: &mut sound,
 +        };
-+        loaded.modules[0].play_sound(&loop_context, &mut event);
++        loaded.members[0].module.play_sound(&loop_context, &mut event);
 +        assert_eq!(
 +            *event.sound,
 +            None,
@@ -117200,6 +117399,7 @@ index 00000000..f983b3a0
 +        assert!(module.layout_mismatch);
 +        assert!(module.legacy_wire(), "the 69ab layout must select the legacy profile path");
 +        assert_eq!(module.wire_layout, 7170628247135325645);
++        assert_eq!(module.running.group.lock().unwrap().store.data().revision, 0);
 +        // `Host::is_loaded` is a game-phase host read; with no dispatcher backend the vocabulary
 +        // reports the Packages phase. Install an empty mod list only to get that thread-local
 +        // backend, then scope the phase as the engine's resident world thread would.
@@ -117303,6 +117503,14 @@ index 00000000..f983b3a0
 +    }
 +
 +    impl mod_api::BlockEntitiesRegistrar for CaptureRegistrar {
++    fn discoverable_block_entity_capability(
++        &mut self,
++        _name: &'static str,
++        _kind: &mod_api::BlockEntityTypeKey,
++        _before_game: bool,
++        _provider: mod_api::BlockProviderOf,
++        _discovery: std::sync::Arc<dyn mod_api::BlockCapabilityDiscovery>,
++    ) { unreachable!("unexpected discoverable_block_entity_capability in fixture") }
 +        fn set_block_entity_transform(
 +            &mut self,
 +            _key: mod_api::BlockEntityTypeKey,
@@ -117356,6 +117564,12 @@ index 00000000..f983b3a0
 +    }
 +
 +    impl mod_api::MenusRegistrar for CaptureRegistrar {
++    fn inventory_slot(
++        &mut self,
++        _id: &str,
++        _slot: mod_api::InventorySlotDefinition,
++    ) -> Result<(), mod_api::InventorySlotRefusal> { unreachable!("unexpected inventory_slot in fixture") }
++    fn menu_screen_extras(&mut self, _menu: &str, _extras: mod_api::ScreenExtras) { unreachable!("unexpected menu_screen_extras in fixture") }
 +        fn menu_recipe_book(
 +            &mut self,
 +            _menu: &str,
@@ -117417,6 +117631,12 @@ index 00000000..f983b3a0
 +    ) -> Result<(), mod_api::AttributeRegistrationError> { unimplemented!() }
 +}
 +impl mod_api::BiomeModifiersRegistrar for CaptureRegistrar {
++    fn declare_biome_modifier_selecting(
++        &mut self,
++        _path: &str,
++        _selector: mod_api::BiomeSelector,
++        _operation: mod_api::BiomeModifierOperation,
++    ) -> Result<(), mod_api::BiomeModifierError> { unreachable!("unexpected declare_biome_modifier_selecting in fixture") }
 +    fn declare_biome_modifier(
 +        &mut self,
 +        path: &str,
@@ -117431,6 +117651,14 @@ index 00000000..f983b3a0
 +    ) -> Result<(), mod_api::BiomeRegionError> { unimplemented!() }
 +}
 +impl mod_api::BlocksRegistrar for CaptureRegistrar {
++    fn discoverable_block_capability(
++        &mut self,
++        _name: &'static str,
++        _block: &mod_api::BlockKey,
++        _before_game: bool,
++        _provider: mod_api::BlockProviderOf,
++        _discovery: std::sync::Arc<dyn mod_api::BlockCapabilityDiscovery>,
++    ) { unreachable!("unexpected discoverable_block_capability in fixture") }
 +    fn block_key(&mut self, id: &str) -> mod_api::BlockKey { unimplemented!() }
 +    fn attach_block_part(
 +        &mut self,
@@ -117496,6 +117724,8 @@ index 00000000..f983b3a0
 +    ) -> Result<(), DatapackRegistrationError> { unimplemented!() }
 +}
 +impl mod_api::DefaultCapabilitiesRegistrar for CaptureRegistrar {
++    fn block_container_facing(&mut self, _block: &mod_api::BlockKey, _property: &str) { unreachable!("unexpected block_container_facing in fixture") }
++    fn block_energy_facing(&mut self, _block: &mod_api::BlockKey, _property: &str) { unreachable!("unexpected block_energy_facing in fixture") }
 +    fn block_container(&mut self, block: &mod_api::BlockKey, container: mod_api::ModContainer) { unimplemented!() }
 +    fn block_fluids(&mut self, block: &mod_api::BlockKey, fluids: mod_api::ModFluidTanks) { unimplemented!() }
 +    fn block_energy(&mut self, block: &mod_api::BlockKey, energy: mod_api::ModEnergyBuffer) { unimplemented!() }
@@ -117507,6 +117737,7 @@ index 00000000..f983b3a0
 +    ) { unimplemented!() }
 +}
 +impl mod_api::DimensionsRegistrar for CaptureRegistrar {
++    fn dimension_fixed_time(&mut self, _name: &str, _ticks: i64) { unreachable!("unexpected dimension_fixed_time in fixture") }
 +    fn add_dimension(&mut self, name: &str, settings: mod_api::DimensionSettings) { unimplemented!() }
 +}
 +impl mod_api::EffectsRegistrar for CaptureRegistrar {
@@ -117545,6 +117776,11 @@ index 00000000..f983b3a0
 +    fn add_entity_selector(&mut self, name: &str, selector: Arc<dyn mod_api::EntitySelectorType>) { unimplemented!() }
 +}
 +impl mod_api::GeneralTypesRegistrar for CaptureRegistrar {
++    fn set_general_entity_pickable(
++        &mut self,
++        _path: &str,
++        _pickable: bool,
++    ) -> Result<(), mod_api::GeneralEntityRegistrationError> { unreachable!("unexpected set_general_entity_pickable in fixture") }
 +    fn declare_general_entity(
 +        &mut self,
 +        path: &str,
@@ -117681,6 +117917,12 @@ index 00000000..f983b3a0
 +    fn add_structure_type(&mut self, name: &str, ty: Arc<dyn mod_api::StructureType>) { unimplemented!() }
 +}
 +impl mod_api::TicketsRegistrar for CaptureRegistrar {
++    fn register_ticket_controller_with_footprint(
++        &mut self,
++        _name: &str,
++        _validates: bool,
++        _footprint: mod_api::TicketFootprint,
++    ) -> mod_api::TicketController { unreachable!("unexpected register_ticket_controller_with_footprint in fixture") }
 +    fn register_ticket_controller(&mut self, name: &str, validates: bool) -> TicketController { unimplemented!() }
 +}
 +impl mod_api::TouchButtonsRegistrar for CaptureRegistrar {
@@ -117719,7 +117961,7 @@ index 00000000..f983b3a0
 +        use mod_api::Hooks as _;
 +        use mod_api::__private::game::RegistrationContextNew as _;
 +        let loaded = real_87f37a_listener_v020();
-+        let module = &loaded.modules[0];
++        let module = &loaded.members[0].module;
 +        assert!(module
 +            .subscribed
 +            .iter()
@@ -117857,11 +118099,13 @@ index 00000000..f983b3a0
 +        // through the controller table to slot 1.
 +        let controllers = vec![
 +            mod_api::__private::parts_installation::ControllerInfoInput {
++                footprint: mod_api::TicketFootprint::Vanilla,
 +                id: "example:first".into(),
 +                mod_id: "legacy",
 +                validates: true,
 +            },
 +            mod_api::__private::parts_installation::ControllerInfoInput {
++                footprint: mod_api::TicketFootprint::Vanilla,
 +                id: "example:second".into(),
 +                mod_id: "legacy",
 +                validates: false,
@@ -117992,10 +118236,10 @@ index 00000000..f983b3a0
 +        use mod_api::MenuPart as _;
 +        use mod_api::CommandArgumentType as _;
 +        let loaded = real_87f37a_listener_v020();
-+        let module = &loaded.modules[0];
++        let module = &loaded.members[0].module;
 +        // Resolve this mod's declared block entity type in the host's key table: the generated
 +        // boundary validates a BlockEntityTypeKey slot when the guest sends it back.
-+        let installed = mod_api::__private::part_tests::install_parts_fixture(&loaded.mods);
++        let installed = mod_api::__private::part_tests::install_parts_fixture(&loaded.verifier_entries());
 +        assert!(installed.is_ok(), "real listener registration refused: {installed:?}");
 +        let context = mod_api::RegistrationContext::new();
 +        let mut registrar = capture_registrar::CaptureRegistrar::new();
@@ -118074,6 +118318,13 @@ index 00000000..f983b3a0
 +}
 +
 +impl mod_api::EntityLayers for RecordingLayers {
++    fn stock_layers(&self, _target: &mod_api::LayerTarget) -> Vec<mod_api::StockLayer> { unreachable!("unexpected stock_layers in fixture") }
++    fn hide(&mut self, _target: mod_api::LayerTarget, _layer: mod_api::StockLayer) -> Result<(), String> { unreachable!("unexpected hide in fixture") }
++    fn add_with_stock(
++        &mut self,
++        _target: mod_api::LayerTarget,
++        _layer: std::sync::Arc<dyn mod_api::StockEntityRenderLayer>,
++    ) -> Result<(), String> { unreachable!("unexpected add_with_stock in fixture") }
 +    fn entity_types(&self) -> Vec<String> {
 +        Vec::new()
 +    }
@@ -118119,7 +118370,7 @@ index 00000000..f983b3a0
 +        use mod_api::Hooks as _;
 +        use mod_api::__private::game::RegistrationContextNew as _;
 +        let loaded = real_87f37a_listener_v020();
-+        let module = &loaded.modules[0];
++        let module = &loaded.members[0].module;
 +        let context = mod_api::RegistrationContext::new();
 +        let state = render_state_with_item();
 +        assert!(state.item.is_some());
@@ -118202,9 +118453,10 @@ index 00000000..f983b3a0
 +            loaded.refused,
 +            inventory.diagnostics.join("\n")
 +        );
-+        assert_eq!(loaded.mods.len(), 1);
-+        let module = &loaded.modules[0];
++        assert_eq!(loaded.members.len(), 1);
++        let module = &loaded.members[0].module;
 +        assert_eq!(module.wire_layout, 7170628247135325645);
++        assert_eq!(module.running.group.lock().unwrap().store.data().revision, 0);
 +        assert!(module.legacy_wire());
 +        // The four hooks the real 69ab572 Keystrokes subscribes to.
 +        assert!(module
@@ -118233,7 +118485,7 @@ index 00000000..f983b3a0
 +            .initialize(std::slice::from_ref(&info))
 +            .unwrap_or_else(|errors| panic!("initializing real Keystrokes: {errors:?}"));
 +        assert!(loaded.stopped_modules().is_empty());
-+        let registered = mod_api::__private::part_tests::install_parts_fixture(&loaded.mods);
++        let registered = mod_api::__private::part_tests::install_parts_fixture(&loaded.verifier_entries());
 +        assert!(
 +            registered.is_ok(),
 +            "real Keystrokes registration refused: {registered:?}"
