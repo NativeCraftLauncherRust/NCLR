@@ -55,6 +55,10 @@ pub struct GameStats {
     pub ticks_played: u64,
 }
 
+fn world_player_floor(value: f64) -> i32 {
+    value.floor() as i32
+}
+
 pub struct LegacyGame {
     pub recipes: RecipeBook,
     pub entity_tables: EntityTables,
@@ -88,6 +92,10 @@ pub struct LegacyGame {
     pub projectiles: Vec<Projectile>,
     /// Pressed buttons with remaining pressed ticks.
     pub button_timers: Vec<(BlockPos, i32)>,
+    /// Ticks the player has stood inside a nether portal.
+    pub portal_ticks: u32,
+    /// Ticks before a portal can be used again after a dimension change.
+    pub portal_cooldown: u32,
 }
 
 impl LegacyGame {
@@ -136,6 +144,8 @@ impl LegacyGame {
             anvil_cost: 0,
             projectiles: Vec::new(),
             button_timers: Vec::new(),
+            portal_ticks: 0,
+            portal_cooldown: 0,
         }
     }
 
@@ -199,6 +209,7 @@ impl LegacyGame {
             tile.tick(&self.recipes, &self.world.registry);
         }
         self.player.tick(&mut self.world, input);
+        self.tick_portal();
         if self.attack_cooldown > 0 {
             self.attack_cooldown -= 1;
         }
@@ -222,6 +233,162 @@ impl LegacyGame {
         self.tick_natural_spawning();
         self.entities.reap_dead();
         self.stats.ticks_played += 1;
+    }
+
+    /// Try to light a 2x3 nether portal frame next to `clicked` (obsidian).
+    fn try_light_portal(&mut self, clicked: BlockPos) -> bool {
+        let Some(portal_id) = self.world.registry.block_id("portal") else { return false; };
+        let portal_state = self.world.registry.state_for(portal_id, 0);
+        for along_x in [true, false] {
+            let (ax, az) = if along_x { (1, 0) } else { (0, 1) };
+            for dy in -3..=1 {
+                for da in -2..=2 {
+                    for dn in -1..=1 {
+                        let (x0, z0) = if along_x {
+                            (clicked.x + da, clicked.z + dn)
+                        } else {
+                            (clicked.x + dn, clicked.z + da)
+                        };
+                        let y0 = clicked.y + dy;
+                        if y0 < 1 || y0 + 3 >= 256 {
+                            continue;
+                        }
+                        let mut valid = true;
+                        for j in 0..3 {
+                            for i in 0..2 {
+                                let pos = BlockPos::new(x0 + i * ax, y0 + j, z0 + i * az);
+                                let state = self.world.get_block(pos);
+                                if !(self.world.registry.is_air(state) || self.world.registry.block_name(state.block_id()) == Some("fire")) {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                            if !valid { break; }
+                        }
+                        if !valid { continue; }
+                        // Bottom row, top row, and both side columns.
+                        for a in -1..=2 {
+                            for &(j, aa) in &[(-1i32, a), (3, a)] {
+                                let pos = BlockPos::new(x0 + aa * ax, y0 + j, z0 + aa * az);
+                                let state = self.world.get_block(pos);
+                                if self.world.registry.block_name(state.block_id()) != Some("obsidian") { valid = false; }
+                            }
+                        }
+                        for j in 0..3 {
+                            for a in [-1, 2] {
+                                let pos = BlockPos::new(x0 + a * ax, y0 + j, z0 + a * az);
+                                let state = self.world.get_block(pos);
+                                if self.world.registry.block_name(state.block_id()) != Some("obsidian") { valid = false; }
+                            }
+                        }
+                        if !valid { continue; }
+                        for j in 0..3 {
+                            for i in 0..2 {
+                                self.world.set_block(BlockPos::new(x0 + i * ax, y0 + j, z0 + i * az), portal_state);
+                            }
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn tick_portal(&mut self) {
+        if self.portal_cooldown > 0 {
+            self.portal_cooldown -= 1;
+            return;
+        }
+        let fy = world_player_floor(self.player.pos[1]);
+        let mut inside = false;
+        for y in [fy, fy + 1] {
+            let pos = BlockPos::new(
+                world_player_floor(self.player.pos[0]),
+                y,
+                world_player_floor(self.player.pos[2]),
+            );
+            let state = self.world.get_block(pos);
+            if self.world.registry.block_name(state.block_id()) == Some("portal") {
+                inside = true;
+            }
+        }
+        if !inside {
+            self.portal_ticks = 0;
+            return;
+        }
+        self.portal_ticks += 1;
+        if self.portal_ticks >= 80 {
+            self.travel_portal();
+        }
+    }
+
+    /// Move the player between the Overworld and Nether, scaling X/Z by 8 and
+    /// building a matching return portal platform.
+    fn travel_portal(&mut self) {
+        let target = match self.world.dimension {
+            0 => -1,
+            -1 => 0,
+            _ => return,
+        };
+        let factor = if target == -1 { 0.125 } else { 8.0 };
+        let tx = (self.player.pos[0] * factor).floor() as i32;
+        let tz = (self.player.pos[2] * factor).floor() as i32;
+        let source_y = self.player.pos[1].floor() as i32;
+        self.world.switch_dimension(target);
+        let y0 = if target == 0 {
+            self.world.find_spawn_y(tx, tz).clamp(5, 240)
+        } else {
+            // Pick a safe floor near the source height, avoiding the lava sea.
+            let mut found = 64;
+            let low = (source_y - 16).clamp(34, 112);
+            let high = (source_y + 24).clamp(low, 116);
+            let mut best = None;
+            for y in low..=high {
+                let state = self.world.get_block(BlockPos::new(tx, y, tz));
+                let below = self.world.get_block(BlockPos::new(tx, y - 1, tz));
+                let solid_below = self.world.registry.collision_box(below).is_some();
+                if solid_below && self.world.registry.is_air(state) {
+                    best = Some(y);
+                    break;
+                }
+            }
+            if let Some(y) = best { found = y; }
+            found
+        };
+        let obsidian = self.world.registry.block_id("obsidian").unwrap_or(49);
+        let obsidian_state = self.world.registry.state_for(obsidian, 0);
+        let portal_id = self.world.registry.block_id("portal").unwrap_or(90);
+        let portal_state = self.world.registry.state_for(portal_id, 0);
+        // Platform and clearance.
+        for dz in -1..=1 {
+            for dx in -1..=2 {
+                self.world.set_block(BlockPos::new(tx + dx, y0 - 1, tz + dz), obsidian_state);
+                for dy in 0..=3 {
+                    self.world.set_block(BlockPos::new(tx + dx, y0 + dy, tz + dz), BlockStateId::AIR);
+                }
+            }
+        }
+        // Portal frame along X with interior [tx, tx+1] x [y0, y0+2] at z=tz.
+        for dx in -1..=2 {
+            self.world.set_block(BlockPos::new(tx + dx, y0 - 1, tz), obsidian_state);
+            self.world.set_block(BlockPos::new(tx + dx, y0 + 3, tz), obsidian_state);
+        }
+        for dy in 0..=2 {
+            self.world.set_block(BlockPos::new(tx - 1, y0 + dy, tz), obsidian_state);
+            self.world.set_block(BlockPos::new(tx + 2, y0 + dy, tz), obsidian_state);
+            self.world.set_block(BlockPos::new(tx, y0 + dy, tz), portal_state);
+            self.world.set_block(BlockPos::new(tx + 1, y0 + dy, tz), portal_state);
+        }
+        self.player.pos = [tx as f64 + 0.5, y0 as f64, tz as f64 + 0.5];
+        self.player.velocity = [0.0, 0.0, 0.0];
+        self.player.fall_distance = 0.0;
+        self.entities.entities.clear();
+        self.items.clear();
+        self.projectiles.clear();
+        self.primed_tnt.clear();
+        self.portal_ticks = 0;
+        self.portal_cooldown = 160;
     }
 
     fn count_entities_for_kind(&self, kind: SpawnKind) -> usize {
@@ -1668,6 +1835,12 @@ impl LegacyGame {
                 }
                 return true;
             }
+            if hit_name == "obsidian" && self.try_light_portal(hit.pos) {
+                if !self.player.is_creative() {
+                    self.inventory.damage_selected(&self.world.registry, 1);
+                }
+                return true;
+            }
             let fire_pos = hit.pos.offset(hit.face[0], hit.face[1], hit.face[2]);
             if fire_pos.y < 0 || fire_pos.y >= 256 {
                 return false;
@@ -2852,6 +3025,56 @@ mod tests {
         }
         assert!(skeleton_bones, "skeleton drop table includes bones");
         assert_eq!(crate::loot::mob_xp("creeper"), 5);
+    }
+
+    #[test]
+    fn flint_lights_nether_portal_and_dimension_travel_works() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 9001).unwrap();
+        clear_arena(&mut game);
+        // Frame is 4 wide x 5 tall with a 2x3 interior at x=0..1, y=101..103, z=0.
+        let obsidian = game.world.registry.block_id("obsidian").unwrap();
+        let obsidian_state = game.world.registry.state_for(obsidian, 0);
+        for x in -1..=2 {
+            for &y in &[100, 104] {
+                game.world.set_block(BlockPos::new(x, y, 0), obsidian_state);
+            }
+        }
+        for y in 101..=103 {
+            for x in [-1, 2] {
+                game.world.set_block(BlockPos::new(x, y, 0), obsidian_state);
+            }
+            for x in 0..=1 {
+                game.world.set_block(BlockPos::new(x, y, 0), BlockStateId::AIR);
+            }
+        }
+        let flint = game.world.registry.item_id("flint_and_steel").unwrap();
+        game.inventory.slots[0] = Some(ItemStack::new(flint, 1, 0));
+        game.inventory.set_selected(0);
+        game.player.pos = [0.5, 101.0, 3.5];
+        game.player.yaw = 180.0;
+        game.player.pitch = 0.0;
+        assert!(game.try_light_portal(BlockPos::new(0, 100, 0)), "flint lights a valid obsidian frame");
+        assert_eq!(block_name_at(&mut game, BlockPos::new(0, 101, 0)), "portal");
+        assert_eq!(block_name_at(&mut game, BlockPos::new(1, 103, 0)), "portal");
+        // Stand in the portal and travel to the Nether and back.
+        game.world.switch_dimension(0);
+        game.player.pos = [0.5, 101.0, 0.5];
+        game.travel_portal();
+        assert_eq!(game.world.dimension, -1);
+        let feet = BlockPos::new(game.player.pos[0].floor() as i32, game.player.pos[1].floor() as i32, game.player.pos[2].floor() as i32);
+        assert_eq!(block_name_at(&mut game, feet), "portal");
+        assert_eq!(block_name_at(&mut game, BlockPos::new(400, 127, 400)), "bedrock", "nether has a bedrock roof");
+        let mut netherrack = false;
+        for y in 32..120 {
+            if block_name_at(&mut game, BlockPos::new(400, y, 400)) == "netherrack" { netherrack = true; break; }
+        }
+        assert!(netherrack, "nether terrain uses netherrack");
+        game.portal_cooldown = 0;
+        game.travel_portal();
+        assert_eq!(game.world.dimension, 0);
+        let back = BlockPos::new(game.player.pos[0].floor() as i32, game.player.pos[1].floor() as i32, game.player.pos[2].floor() as i32);
+        assert_eq!(block_name_at(&mut game, back), "portal");
     }
 
 }

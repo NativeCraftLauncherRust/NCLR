@@ -662,6 +662,71 @@ impl LegacyChunkGenerator {
         let _ = (grass, dirt);
     }
 
+    /// Generate a Nether chunk (`dimension = -1`): bedrock floor/roof,
+    /// netherrack terrain, lava sea up to y=31, caves, soul sand, quartz and
+    /// glowstone clusters.
+    pub fn generate_nether(&self, registry: &Registry, pos: ChunkPos) -> Chunk {
+        let mut chunk = Chunk::new(pos);
+        let origin_x = pos.x << 4;
+        let origin_z = pos.z << 4;
+        let bedrock = registry.block_id("bedrock").unwrap_or(7);
+        let netherrack = registry.block_id("netherrack").unwrap_or(87);
+        let soul_sand = registry.block_id("soul_sand").unwrap_or(88);
+        let gravel = registry.block_id("gravel").unwrap_or(13);
+        let lava = registry.block_id("lava").unwrap_or(11);
+        let quartz = registry.block_id("quartz_ore").unwrap_or(153);
+        let glowstone = registry.block_id("glowstone").unwrap_or(89);
+        let air = BlockStateId::AIR;
+        for z in 0..16 {
+            for x in 0..16 {
+                let wx = (origin_x + x as i32) as f64;
+                let wz = (origin_z + z as i32) as f64;
+                let surface = (64.0 + self.detail_noise.fbm(wx * 0.018, wz * 0.018, 4) * 42.0).clamp(24.0, 108.0) as i32;
+                for y in 0..WORLD_HEIGHT as i32 {
+                    let state = if y == 0 || y == 127 {
+                        BlockStateId::from_parts(bedrock, 0)
+                    } else if y >= 122 {
+                        // Basalt-like roof layers are netherrack in 1.12.2.
+                        BlockStateId::from_parts(netherrack, 0)
+                    } else if y > surface {
+                        if y <= 31 {
+                            BlockStateId::from_parts(lava, 0)
+                        } else {
+                            air
+                        }
+                    } else {
+                        // Caves carved from 3D noise.
+                        let cave = self.cave_noise.fbm3(wx * 0.04, y as f64 * 0.06, wz * 0.04, 3);
+                        if cave > 0.42 && y > 4 && y < surface - 1 {
+                            air
+                        } else if y == surface && y > 33 && self.temperature_noise.noise2(wx * 0.06, wz * 0.06) > 0.32 {
+                            BlockStateId::from_parts(soul_sand, 0)
+                        } else if self.rainfall_noise.noise2(wx * 0.07, wz * 0.07) > 0.42 && y > surface - 4 {
+                            BlockStateId::from_parts(gravel, 0)
+                        } else if self.cave_noise.noise3(wx * 0.11, y as f64 * 0.11, wz * 0.11) > 0.52 && y < surface - 2 {
+                            BlockStateId::from_parts(quartz, 0)
+                        } else if y >= 88 && y <= 118 && self.detail_noise.noise3(wx * 0.09, y as f64 * 0.09, wz * 0.09) > 0.58 {
+                            BlockStateId::from_parts(glowstone, 0)
+                        } else {
+                            BlockStateId::from_parts(netherrack, 0)
+                        }
+                    };
+                    chunk.set(x, y as usize, z, state);
+                }
+                chunk.set_biome(x, z, 0);
+            }
+        }
+        chunk.recalculate_all_heights();
+        chunk
+    }
+
+    pub fn generate_for_dimension(&self, registry: &Registry, pos: ChunkPos, dimension: i32) -> Chunk {
+        match dimension {
+            -1 => self.generate_nether(registry, pos),
+            _ => self.generate(registry, pos),
+        }
+    }
+
     pub fn settings(&self) -> &WorldSettings {
         &self.settings
     }

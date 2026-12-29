@@ -209,6 +209,7 @@ pub struct World {
     pub seed: i64,
     pub dimension: i32,
     pub chunks: HashMap<ChunkPos, Chunk>,
+    archived_chunks: HashMap<i32, HashMap<ChunkPos, Chunk>>,
     pub generator: LegacyChunkGenerator,
     pub world_time: i64,
     scheduled_ticks: Vec<ScheduledTick>,
@@ -224,12 +225,29 @@ impl World {
             seed,
             dimension,
             chunks: HashMap::new(),
+            archived_chunks: HashMap::new(),
             generator,
             world_time: 0,
             scheduled_ticks: Vec::new(),
             random: JavaRandom::new(seed),
             tick_counter: 0,
         }
+    }
+
+    /// Switch to another dimension while keeping the previous dimension's
+    /// loaded chunks in memory so moving back restores edits made this session.
+    pub fn switch_dimension(&mut self, dimension: i32) {
+        if dimension == self.dimension {
+            return;
+        }
+        let old = self.dimension;
+        let old_chunks = std::mem::take(&mut self.chunks);
+        if !old_chunks.is_empty() {
+            self.archived_chunks.insert(old, old_chunks);
+        }
+        self.chunks = self.archived_chunks.remove(&dimension).unwrap_or_default();
+        self.dimension = dimension;
+        self.scheduled_ticks.clear();
     }
 
     pub fn load_region_chunk(&mut self, pos: ChunkPos, mut chunk: Chunk) {
@@ -245,7 +263,7 @@ impl World {
 
     pub fn ensure_chunk(&mut self, pos: ChunkPos) -> &mut Chunk {
         if !self.chunks.contains_key(&pos) {
-            let chunk = self.generator.generate(&self.registry, pos);
+            let chunk = self.generator.generate_for_dimension(&self.registry, pos, self.dimension);
             self.chunks.insert(pos, chunk);
             self.initialize_chunk_light(pos);
         }
