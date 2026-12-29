@@ -190,6 +190,8 @@ impl LegacyChunkGenerator {
         self.generate_structures(registry, &mut chunk, pos, sea_level);
         self.stamp_end_portal_room(registry, &mut chunk, pos);
         self.stamp_village(registry, &mut chunk, pos);
+        self.stamp_desert_temple(registry, &mut chunk, pos);
+        self.stamp_witch_hut(registry, &mut chunk, pos);
 
         // 7. Recompute heightmap and keep water columns consistent.
         chunk.recalculate_all_heights();
@@ -365,10 +367,13 @@ impl LegacyChunkGenerator {
     }
 
     fn pick_biome<'a>(&self, registry: &'a Registry, x: i32, z: i32) -> &'a crate::registry::BiomeDef {
-        let continental = self.biome_noise.fbm(x as f64 * 0.0025, z as f64 * 0.0025, 3);
-        let temp = self.temperature_noise.fbm(x as f64 * 0.0015, z as f64 * 0.0015, 2);
-        let rain = self.rainfall_noise.fbm(x as f64 * 0.0012, z as f64 * 0.0012, 2);
-        let detail = self.detail_noise.fbm(x as f64 * 0.02, z as f64 * 0.02, 2);
+        // The small Perlin implementation produces normalized amplitudes
+        // around ±0.3; scale them into the ±1 range the biome thresholds
+        // below expect so the world isn't almost entirely Plains.
+        let continental = self.biome_noise.fbm(x as f64 * 0.0025, z as f64 * 0.0025, 3) * 3.4;
+        let temp = self.temperature_noise.fbm(x as f64 * 0.0015, z as f64 * 0.0015, 2) * 4.0;
+        let rain = self.rainfall_noise.fbm(x as f64 * 0.0012, z as f64 * 0.0012, 2) * 4.0;
+        let detail = self.detail_noise.fbm(x as f64 * 0.02, z as f64 * 0.02, 2) * 4.0;
         let name = if continental < -0.35 {
             if temp < -0.45 { "FrozenOcean" } else if continental < -0.5 { "Deep Ocean" } else { "Ocean" }
         } else if continental > 0.52 {
@@ -977,6 +982,182 @@ impl LegacyChunkGenerator {
         }
     }
 
+    /// Deterministic desert temple anchor for a 32x32-chunk region.
+    pub fn desert_temple_anchor(&self, registry: &Registry, cell_x: i32, cell_z: i32) -> Option<(i32, i32, i32)> {
+        const CELL: i32 = 32;
+        let mut rng = JavaRandom::new(self.structure_seed(cell_x, cell_z, 0x54454D50));
+        if rng.next_float() >= 0.28 { return None; }
+        let span = CELL * 16;
+        let ox = cell_x * span + 96 + rng.next_int_bound(span - 192);
+        let oz = cell_z * span + 96 + rng.next_int_bound(span - 192);
+        let biome = self.pick_biome(registry, ox, oz);
+        if !matches!(biome.name.as_str(), "Desert" | "DesertHills" | "Desert M") { return None; }
+        let sea_level = self.settings.number("seaLevel").map(|v| v as i32).unwrap_or(SEA_LEVEL);
+        let y = self.terrain_height(ox, oz, biome, sea_level) + 1;
+        if y < sea_level + 4 || y > 180 { return None; }
+        Some((ox, y, oz))
+    }
+
+    /// Stamp a sandstone desert pyramid with orange/blue terracotta bands, a
+    /// hidden treasure room 12 blocks down (four chests, TNT under a stone
+    /// pressure plate) and a central 1x1 shaft from the top.
+    fn stamp_desert_temple(&self, registry: &Registry, chunk: &mut Chunk, pos: ChunkPos) {
+        let cell_x = pos.x.div_euclid(32);
+        let cell_z = pos.z.div_euclid(32);
+        let Some((ox, oy, oz)) = self.desert_temple_anchor(registry, cell_x, cell_z) else { return; };
+        let origin_x = pos.x * 16;
+        let origin_z = pos.z * 16;
+        if ox + 16 < origin_x || ox - 16 >= origin_x + 16 || oz + 16 < origin_z || oz - 16 >= origin_z + 16 { return; }
+        let sandstone = registry.block_id("sandstone").unwrap_or(24);
+        let clay = registry.block_id("hardened_clay").unwrap_or(172);
+        let stained = registry.block_id("stained_hardened_clay").unwrap_or(159);
+        let chest = registry.block_id("chest").unwrap_or(54);
+        let tnt = registry.block_id("tnt").unwrap_or(46);
+        let plate = registry.block_id("stone_pressure_plate").unwrap_or(70);
+        let sand_s = BlockStateId::from_parts(sandstone, 0);
+        let clay_s = BlockStateId::from_parts(clay, 0);
+        let orange_s = BlockStateId::from_parts(stained, 1);
+        let blue_s = BlockStateId::from_parts(stained, 11);
+        let chest_s = BlockStateId::from_parts(chest, 2);
+        let tnt_s = BlockStateId::from_parts(tnt, 0);
+        let plate_s = BlockStateId::from_parts(plate, 0);
+        let mut set = |wx: i32, wy: i32, wz: i32, state: BlockStateId| {
+            if wx >= origin_x && wx < origin_x + 16 && wz >= origin_z && wz < origin_z + 16 && (0..256).contains(&wy) {
+                chunk.set((wx - origin_x) as usize, wy as usize, (wz - origin_z) as usize, state);
+            }
+        };
+        // Pyramid tiers: half-width 10 at base, shrinking to 3 at level 7,
+        // with orange/blue terracotta decoration on every second ring.
+        for level in 0..8i32 {
+            let half = 10 - level;
+            for dz in -half..=half {
+                for dx in -half..=half {
+                    if dx.abs() != half && dz.abs() != half && level < 7 { continue; }
+                    let ring = dx.abs() == half || dz.abs() == half;
+                    let deco = ring && (level == 3 || level == 5) && ((dx + dz) & 1 == 0);
+                    let state = if deco { if (dx - dz).rem_euclid(4) == 0 { blue_s } else { orange_s } } else if ring && level == 2 { orange_s } else { sand_s };
+                    set(ox + dx, oy + level, oz + dz, state);
+                }
+            }
+        }
+        // Top cap tower 3x3 with orange band.
+        for dz in -1..=1i32 {
+            for dx in -1..=1i32 {
+                set(ox + dx, oy + 8, oz + dz, sand_s);
+                set(ox + dx, oy + 9, oz + dz, orange_s);
+                set(ox + dx, oy + 10, oz + dz, sand_s);
+            }
+        }
+        // Hidden room centered at (ox, oy-12, oz): floor y-13, interior
+        // y-12..y-8, ceiling y-7. Walls alternate blue/orange clay.
+        let room_y = oy - 12;
+        for dz in -5..=5i32 {
+            for dx in -5..=5i32 {
+                let perimeter = dx.abs() == 5 || dz.abs() == 5;
+                for wy in (room_y - 2)..=(room_y + 5) {
+                    let state = if wy == room_y - 1 {
+                        sand_s
+                    } else if wy == room_y + 5 || perimeter {
+                        if (dx + dz) & 1 == 0 { orange_s } else if perimeter && wy == room_y + 4 && (dx + dz) % 3 == 0 { blue_s } else { clay_s }
+                    } else {
+                        BlockStateId::AIR
+                    };
+                    set(ox + dx, wy, oz + dz, state);
+                }
+            }
+        }
+        // Treasure: four chests in the corners, TNT 3x3 under a pressure plate.
+        for (dx, dz) in [(-4, -4), (-4, 4), (4, -4), (4, 4)] {
+            set(ox + dx, room_y, oz + dz, chest_s);
+        }
+        for dz in -1..=1i32 {
+            for dx in -1..=1i32 {
+                set(ox + dx, room_y - 1, oz + dz, tnt_s);
+            }
+        }
+        set(ox, room_y, oz, plate_s);
+        // Central 1x1 shaft from the pyramid base down into the room ceiling.
+        for wy in (room_y + 4)..=(oy + 7) {
+            set(ox, wy, oz, BlockStateId::AIR);
+        }
+    }
+
+    /// Deterministic swamp witch-hut anchor for a 32x32-chunk region.
+    pub fn witch_hut_anchor(&self, registry: &Registry, cell_x: i32, cell_z: i32) -> Option<(i32, i32, i32)> {
+        const CELL: i32 = 32;
+        let mut rng = JavaRandom::new(self.structure_seed(cell_x, cell_z, 0x48555421));
+        if rng.next_float() >= 0.25 { return None; }
+        let span = CELL * 16;
+        let ox = cell_x * span + 96 + rng.next_int_bound(span - 192);
+        let oz = cell_z * span + 96 + rng.next_int_bound(span - 192);
+        let biome = self.pick_biome(registry, ox, oz);
+        if !matches!(biome.name.as_str(), "Swampland" | "Swampland M") { return None; }
+        let sea_level = self.settings.number("seaLevel").map(|v| v as i32).unwrap_or(SEA_LEVEL);
+        let ground = self.terrain_height(ox, oz, biome, sea_level);
+        let y = (ground + 1).max(sea_level + 2);
+        if y > 180 { return None; }
+        Some((ox, y, oz))
+    }
+
+    /// Stamp a witch hut: 7x7 oak plank platform on log stilts over swamp
+    /// water, log corners, plank walls with glass windows, stepped roof and a
+    /// cauldron in one corner.
+    fn stamp_witch_hut(&self, registry: &Registry, chunk: &mut Chunk, pos: ChunkPos) {
+        let cell_x = pos.x.div_euclid(32);
+        let cell_z = pos.z.div_euclid(32);
+        let Some((ox, oy, oz)) = self.witch_hut_anchor(registry, cell_x, cell_z) else { return; };
+        let origin_x = pos.x * 16;
+        let origin_z = pos.z * 16;
+        if ox + 10 < origin_x || ox - 10 >= origin_x + 16 || oz + 10 < origin_z || oz - 10 >= origin_z + 16 { return; }
+        let planks = registry.block_id("planks").unwrap_or(5);
+        let log = registry.block_id("log").unwrap_or(17);
+        let glass = registry.block_id("glass").unwrap_or(20);
+        let cauldron = registry.block_id("cauldron").unwrap_or(118);
+        let planks_s = BlockStateId::from_parts(planks, 1);
+        let log_s = BlockStateId::from_parts(log, 1);
+        let glass_s = BlockStateId::from_parts(glass, 0);
+        let cauldron_s = BlockStateId::from_parts(cauldron, 0);
+        let mut set = |wx: i32, wy: i32, wz: i32, state: BlockStateId| {
+            if wx >= origin_x && wx < origin_x + 16 && wz >= origin_z && wz < origin_z + 16 && (0..256).contains(&wy) {
+                chunk.set((wx - origin_x) as usize, wy as usize, (wz - origin_z) as usize, state);
+            }
+        };
+        // Stilts below the platform corners and platform floor.
+        for (dx, dz) in [(-3, -3), (-3, 3), (3, -3), (3, 3), (0, -3), (0, 3)] {
+            for wy in (oy - 8)..oy { set(ox + dx, wy, oz + dz, log_s); }
+        }
+        for dz in -3..=3i32 {
+            for dx in -3..=3i32 {
+                set(ox + dx, oy - 1, oz + dz, planks_s);
+                for wy in oy..=(oy + 5) { set(ox + dx, wy, oz + dz, BlockStateId::AIR); }
+            }
+        }
+        // Walls: log corners, plank walls, glass windows, doorway gap.
+        for dz in -3..=3i32 {
+            for dx in -3..=3i32 {
+                let edge = dx.abs() == 3 || dz.abs() == 3;
+                if !edge { continue; }
+                let corner = dx.abs() == 3 && dz.abs() == 3;
+                for wy in oy..=(oy + 3) {
+                    let state = if corner { log_s } else if wy == oy + 1 && (dx + dz) % 2 == 0 { glass_s } else { planks_s };
+                    set(ox + dx, wy, oz + dz, state);
+                }
+            }
+        }
+        // Doorway on +X side center.
+        set(ox + 3, oy, oz, BlockStateId::AIR);
+        set(ox + 3, oy + 1, oz, BlockStateId::AIR);
+        // Stepped roof: 7x7 at y+4, 5x5 at y+5, 3x3 at y+6, 1x1 cap.
+        for (half, wy) in [(3i32, oy + 4), (2, oy + 5), (1, oy + 6), (0, oy + 7)] {
+            for dz in -half..=half {
+                for dx in -half..=half {
+                    set(ox + dx, wy, oz + dz, planks_s);
+                }
+            }
+        }
+        set(ox - 2, oy, oz - 2, cauldron_s);
+    }
+
     /// Deterministic village anchor for a 16x16-chunk region, or `None`.
     /// Villages only generate in Plains, Savanna, Taiga and Desert biomes,
     /// mirroring 1.12.2's allowed village biomes.
@@ -1493,4 +1674,55 @@ mod tests {
         assert!(found, "End City tower contains purpur blocks at ({ox},{oy},{oz})");
     }
 
+    #[test]
+    fn desert_temple_and_witch_hut_generate() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let registry = Registry::load_from_dir(std::path::Path::new(&root)).unwrap();
+        let generator = LegacyChunkGenerator::new(777, &registry.world);
+        let mut temple = None;
+        'temple: for cz in -20..=20 {
+            for cx in -20..=20 {
+                if let Some(a) = generator.desert_temple_anchor(&registry, cx, cz) { temple = Some(a); break 'temple; }
+            }
+        }
+        let (ox, oy, oz) = temple.expect("a desert temple anchor exists near origin");
+            let sandstone = registry.block_id("sandstone").unwrap();
+            let chest = registry.block_id("chest").unwrap();
+            let mut found_sand = false;
+            let mut found_chest = false;
+            for cz in ((oz - 12) >> 4)..=((oz + 12) >> 4) {
+                for cx in ((ox - 12) >> 4)..=((ox + 12) >> 4) {
+                    let chunk = generator.generate(&registry, ChunkPos::new(cx, cz));
+                    for section in &chunk.sections {
+                        for state in &section.states {
+                            let block = BlockStateId(*state).block_id();
+                            if block == sandstone { found_sand = true; }
+                            if block == chest { found_chest = true; }
+                        }
+                    }
+                }
+            }
+        assert!(found_sand && found_chest, "desert temple has sandstone and treasure chests");
+        let _ = oy;
+        let mut hut = None;
+        'hut: for cz in -20..=20 {
+            for cx in -20..=20 {
+                if let Some(a) = generator.witch_hut_anchor(&registry, cx, cz) { hut = Some(a); break 'hut; }
+            }
+        }
+        let (ox, _oy, oz) = hut.expect("a swamp witch hut anchor exists near origin");
+            let cauldron = registry.block_id("cauldron").unwrap();
+            let mut found = false;
+            for cz in ((oz - 6) >> 4)..=((oz + 6) >> 4) {
+                for cx in ((ox - 6) >> 4)..=((ox + 6) >> 4) {
+                    let chunk = generator.generate(&registry, ChunkPos::new(cx, cz));
+                    if chunk.sections.iter().any(|section| section.states.iter().any(|state| BlockStateId(*state).block_id() == cauldron)) {
+                        found = true;
+                    }
+                }
+            }
+        assert!(found, "witch hut contains a cauldron");
+    }
+
 }
+

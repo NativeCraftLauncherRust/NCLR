@@ -643,13 +643,17 @@ impl LegacyGame {
             return false;
         }
         let mut random = JavaRandom::new(self.world.seed ^ (self.world.world_time.wrapping_mul(0x9E3779B9) as i64));
-        let angle = random.next_double() * std::f64::consts::TAU;
-        let radius = 24.0 + random.next_double() * 24.0;
-        let x = self.player.pos[0].floor() as i32 + (angle.cos() * radius) as i32;
-        let z = self.player.pos[2].floor() as i32 + (angle.sin() * radius) as i32;
-        let biome = self.world.get_biome_id(x, z);
-        let spawned = self.entities.spawn_natural_group(&mut self.world, &self.entity_tables, biome, kind, x, z);
-        !spawned.is_empty()
+        for _ in 0..12 {
+            let angle = random.next_double() * std::f64::consts::TAU;
+            let radius = 24.0 + random.next_double() * 24.0;
+            let x = self.player.pos[0].floor() as i32 + (angle.cos() * radius) as i32;
+            let z = self.player.pos[2].floor() as i32 + (angle.sin() * radius) as i32;
+            let biome = self.world.get_biome_id(x, z);
+            if !self.entities.spawn_natural_group(&mut self.world, &self.entity_tables, biome, kind, x, z).is_empty() {
+                return true;
+            }
+        }
+        false
     }
 
     fn tick_survival(&mut self) {
