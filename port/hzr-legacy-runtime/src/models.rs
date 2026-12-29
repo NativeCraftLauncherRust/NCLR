@@ -639,6 +639,10 @@ impl ChunkMesh {
                             if same_fluid || opaque {
                                 continue;
                             }
+                            let light_pos = world_pos.offset(dir[0], dir[1], dir[2]);
+                            let f_sky = world.sky_light(light_pos);
+                            let f_block = world.block_light(light_pos);
+                            let packed_light = (f_sky.clamp(0, 15) << 4) | f_block.clamp(0, 15);
                             let corners = face_corners(face, [0.0, 0.0, 0.0], [1.0, height, 1.0]);
                             let texture = if face == 1 { top_id } else if face == 0 { top_id } else { side_id };
                             let shade = match face {
@@ -705,9 +709,6 @@ impl ChunkMesh {
                         continue;
                     }
                     let world_pos = BlockPos::new(origin_x + x as i32, y as i32, origin_z + z as i32);
-                    let sky = world.sky_light(world_pos);
-                    let block_light = world.block_light(world_pos);
-                    let packed_light = (sky.clamp(0, 15) << 4) | block_light.clamp(0, 15);
                     for variant in &variant_models {
                         let Some(model) = library.models.get(&variant.model).cloned() else { continue; };
                         for element in &model.elements {
@@ -745,6 +746,18 @@ impl ChunkMesh {
                                     *corner = rotate_around_center(*corner, variant.x, variant.y);
                                 }
                                 let normal = FACE_DIRS[face_index as usize];
+                                // Sample light in the air cell in front of the face
+                                // (the block's own cell is opaque and has sky light 0).
+                                let light_pos = world_pos.offset(normal[0], normal[1], normal[2]);
+                                let neighbor_state = world.get_block(light_pos);
+                                let sample_pos = if world.registry.is_solid(neighbor_state) && world.registry.block(neighbor_state.block_id()).is_some_and(|b| b.full_block) {
+                                    world_pos
+                                } else {
+                                    light_pos
+                                };
+                                let sky = world.sky_light(sample_pos);
+                                let block_light = world.block_light(sample_pos);
+                                let packed_light = (sky.clamp(0, 15) << 4) | block_light.clamp(0, 15);
                                 let mut verts = Vec::with_capacity(4);
                                 for corner in corners {
                                     let mut uv = default_face_uv(face_index, corner);

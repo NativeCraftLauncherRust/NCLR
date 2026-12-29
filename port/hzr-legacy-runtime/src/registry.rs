@@ -867,7 +867,22 @@ impl Registry {
     }
 
     pub fn state_def(&self, state: BlockStateId) -> Option<&BlockStateDef> {
-        self.block(state.block_id())?.states.iter().find(|entry| entry.id == state)
+        let block = self.block(state.block_id())?;
+        // Legacy blockstate ids can collide for flattened property variants
+        // (for example grass meta 0 has both snowy=true and snowy=false with
+        // state id 2). Prefer the exporter's default state for that id.
+        let mut first = None;
+        for entry in &block.states {
+            if entry.id == state {
+                if entry.is_default {
+                    return Some(entry);
+                }
+                if first.is_none() {
+                    first = Some(entry);
+                }
+            }
+        }
+        first
     }
 
     pub fn state_behaviour(&self, state: BlockStateId) -> Option<&StateBehaviour> {

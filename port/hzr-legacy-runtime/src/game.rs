@@ -7,7 +7,7 @@
 //! and later by the Horizon iOS front end.
 
 use crate::containers::{take_from_chest, put_selected_into_chest, Chest, Furnace, Sign, TileEntity};
-use crate::entities::{AttackResult, EntityManager, EntityTables};
+use crate::entities::{AttackResult, EntityAi, EntityManager, EntityTables, SpawnKind};
 use crate::inventory::{Inventory, ItemStack};
 use crate::java_random::{JavaRandom, position_random};
 use crate::player::{Player, PlayerInput};
@@ -70,6 +70,8 @@ pub struct LegacyGame {
     /// Inventory backup used to restore creative/survival state on respawn.
     pub spawn_point: BlockPos,
     pub last_damage_cause: Option<String>,
+    pub hostile_spawn_timer: u32,
+    pub creature_spawn_timer: u32,
 }
 
 impl LegacyGame {
@@ -109,6 +111,8 @@ impl LegacyGame {
             stats: GameStats::default(),
             spawn_point: spawn,
             last_damage_cause: None,
+            hostile_spawn_timer: 0,
+            creature_spawn_timer: 0,
         }
     }
 
@@ -183,7 +187,56 @@ impl LegacyGame {
         self.tick_items();
         self.update_mining(attack_or_mine);
         self.tick_survival();
+        self.tick_natural_spawning();
         self.stats.ticks_played += 1;
+    }
+
+    fn count_entities_for_kind(&self, kind: SpawnKind) -> usize {
+        self.entities
+            .entities
+            .iter()
+            .filter(|entity| match kind {
+                SpawnKind::Monster => entity.ai == EntityAi::Hostile,
+                SpawnKind::Creature | SpawnKind::Ambient => entity.ai == EntityAi::Passive,
+                SpawnKind::WaterCreature => entity.ai == EntityAi::Water,
+            })
+            .count()
+    }
+
+    fn tick_natural_spawning(&mut self) {
+        if self.player.game_mode == 3 || self.player.dead {
+            return;
+        }
+        self.hostile_spawn_timer += 1;
+        self.creature_spawn_timer += 1;
+        let day_time = self.world.world_time.rem_euclid(24000);
+        let daylight = day_time < 13000;
+        if self.hostile_spawn_timer >= 20 {
+            self.hostile_spawn_timer = 0;
+            if !daylight {
+                self.try_natural_spawn(SpawnKind::Monster, 70);
+            }
+        }
+        if self.creature_spawn_timer >= 400 {
+            self.creature_spawn_timer = 0;
+            if daylight {
+                self.try_natural_spawn(SpawnKind::Creature, 10);
+            }
+        }
+    }
+
+    fn try_natural_spawn(&mut self, kind: SpawnKind, cap: usize) -> bool {
+        if self.count_entities_for_kind(kind) >= cap {
+            return false;
+        }
+        let mut random = JavaRandom::new(self.world.seed ^ (self.world.world_time.wrapping_mul(0x9E3779B9) as i64));
+        let angle = random.next_double() * std::f64::consts::TAU;
+        let radius = 24.0 + random.next_double() * 24.0;
+        let x = self.player.pos[0].floor() as i32 + (angle.cos() * radius) as i32;
+        let z = self.player.pos[2].floor() as i32 + (angle.sin() * radius) as i32;
+        let biome = self.world.get_biome_id(x, z);
+        let spawned = self.entities.spawn_natural_group(&mut self.world, &self.entity_tables, biome, kind, x, z);
+        !spawned.is_empty()
     }
 
     fn tick_survival(&mut self) {
@@ -1107,5 +1160,28 @@ mod tests {
         let wpick = break_ticks(&registry, wood_pick.as_ref(), stone, 0).unwrap();
         assert!(bare > wpick * 2.0);
         assert_eq!(registry.drops(1, 0)[0].item_id, registry.item_id("cobblestone").unwrap());
+    }
+
+    #[test]
+    fn natural_spawning_adds_mobs_at_night() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 1234).unwrap();
+        game.world.world_time = 18000;
+        for _ in 0..40 {
+            game.try_natural_spawn(SpawnKind::Monster, 70);
+            if game.count_entities_for_kind(SpawnKind::Monster) > 0 {
+                break;
+            }
+        }
+        assert!(game.count_entities_for_kind(SpawnKind::Monster) > 0, "night spawn attempts should add hostile mobs");
+        game.world.world_time = 6000;
+        game.entities.entities.clear();
+        for _ in 0..80 {
+            game.try_natural_spawn(SpawnKind::Creature, 10);
+            if game.count_entities_for_kind(SpawnKind::Creature) > 0 {
+                break;
+            }
+        }
+        assert!(game.count_entities_for_kind(SpawnKind::Creature) > 0, "day spawn attempts should add passive mobs");
     }
 }

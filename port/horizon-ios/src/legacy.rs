@@ -7,6 +7,7 @@
 
 use hzr_legacy_runtime::world::ChunkPos;
 use hzr_legacy_runtime::session::{LegacySession, SessionInput};
+use hzr_legacy_runtime::software::SoftwareRenderer;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
@@ -18,11 +19,16 @@ use std::sync::{Arc, Mutex, OnceLock};
 type SessionHandle = Arc<Mutex<LegacySession>>;
 
 static SESSIONS: OnceLock<Mutex<HashMap<i32, SessionHandle>>> = OnceLock::new();
+static RENDERERS: OnceLock<Mutex<HashMap<i32, SoftwareRenderer>>> = OnceLock::new();
 static NEXT_HANDLE: AtomicI32 = AtomicI32::new(1);
 static LAST_ERROR: OnceLock<Mutex<String>> = OnceLock::new();
 
 fn sessions() -> &'static Mutex<HashMap<i32, SessionHandle>> {
     SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn renderers() -> &'static Mutex<HashMap<i32, SoftwareRenderer>> {
+    RENDERERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn last_error() -> &'static Mutex<String> {
@@ -92,7 +98,11 @@ pub extern "C" fn hzr_legacy_open(
         Ok(session) => {
             let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
             if let Ok(mut map) = sessions().lock() {
+                let renderer = SoftwareRenderer::new(Path::new(&export_dir));
                 map.insert(handle, Arc::new(Mutex::new(session)));
+                if let Ok(mut table) = renderers().lock() {
+                    table.insert(handle, renderer);
+                }
                 return handle;
             }
             let _ = set_error("legacy open: session table unavailable");
@@ -117,6 +127,9 @@ pub extern "C" fn hzr_legacy_last_error() -> *mut c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn hzr_legacy_close(handle: i32) -> u8 {
     let removed = sessions().lock().ok().and_then(|mut map| map.remove(&handle)).is_some();
+    if let Ok(mut table) = renderers().lock() {
+        table.remove(&handle);
+    }
     u8::from(removed)
 }
 
@@ -192,6 +205,49 @@ pub extern "C" fn hzr_legacy_save(handle: i32) -> *mut c_char {
     })
 }
 
+/// Render the player's current view with the CPU software renderer into a
+/// caller-owned RGBA8 buffer (`width * height * 4` bytes, top-left origin).
+/// Returns 1 on success, 0 on failure (details in `hzr_legacy_last_error`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hzr_legacy_render_frame(
+    handle: i32,
+    width: u32,
+    height: u32,
+    chunk_radius: i32,
+    rgba: *mut u8,
+) -> i32 {
+    if rgba.is_null() || width == 0 || height == 0 || width > 1024 || height > 1024 {
+        let _ = set_error("legacy render_frame: invalid output buffer or size");
+        return 0;
+    }
+    let Some(session) = lookup(handle) else {
+        let _ = set_error(format!("unknown legacy session handle {handle}"));
+        return 0;
+    };
+    let mut table = match renderers().lock() {
+        Ok(table) => table,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let Some(renderer) = table.get_mut(&handle) else {
+        let _ = set_error(format!("legacy renderer missing for handle {handle}"));
+        return 0;
+    };
+    let mut guard = match session.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let frame = renderer.render_session(&mut guard, width, height, chunk_radius.clamp(1, 8));
+    let byte_len = (frame.width as usize) * (frame.height as usize) * 4;
+    if frame.pixels.len() != byte_len {
+        let _ = set_error("legacy render_frame: renderer returned an incomplete frame");
+        return 0;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(frame.pixels.as_ptr(), rgba, byte_len);
+    }
+    1
+}
+
 /// Build a chunk mesh and encode it as JSON vertex arrays.
 #[unsafe(no_mangle)]
 pub extern "C" fn hzr_legacy_render_chunk(handle: i32, chunk_x: i32, chunk_z: i32) -> *mut c_char {
@@ -250,4 +306,36 @@ pub extern "C" fn hzr_legacy_headless_smoke(
         Err(error) => json!({ "ok": false, "error": error }),
     };
     json_string(&status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_abi_opens_ticks_renders_and_saves() {
+        let Ok(export) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let world = std::env::temp_dir().join(format!("hzr-bridge-world-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&world);
+        let export_c = CString::new(export).unwrap();
+        let world_c = CString::new(world.to_string_lossy().as_bytes()).unwrap();
+        let handle = hzr_legacy_open(export_c.as_ptr(), world_c.as_ptr(), 777);
+        assert!(handle > 0, "open failed: {}", last_error().lock().unwrap());
+        let tick = hzr_legacy_tick(handle, 0.0, 0.0, 0, 0, 0, 0.0, 0.0, 0, -1);
+        assert!(!tick.is_null());
+        unsafe { hzr_legacy_free_string(tick); }
+        let width = 96u32;
+        let height = 54u32;
+        let mut rgba = vec![0u8; (width * height * 4) as usize];
+        let ok = unsafe { hzr_legacy_render_frame(handle, width, height, 1, rgba.as_mut_ptr()) };
+        assert_eq!(ok, 1, "render failed");
+        assert!(rgba.chunks_exact(4).any(|p| p[0] != rgba[0] || p[1] != rgba[1] || p[2] != rgba[2]));
+        let save = hzr_legacy_save(handle);
+        assert!(!save.is_null());
+        let saved = unsafe { CStr::from_ptr(save) }.to_str().unwrap().to_owned();
+        unsafe { hzr_legacy_free_string(save); }
+        assert!(saved.contains("\"ok\":true"), "save status: {saved}");
+        assert_eq!(hzr_legacy_close(handle), 1);
+        let _ = std::fs::remove_dir_all(&world);
+    }
 }

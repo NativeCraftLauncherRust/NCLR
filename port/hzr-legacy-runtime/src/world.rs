@@ -287,6 +287,17 @@ impl World {
         let old = chunk.set(lx, pos.y as usize, lz, state);
         if old != state {
             chunk.recalculate_height(lx, lz);
+            // Face culling and smooth lighting depend on the neighbouring
+            // chunk when a block sits on a chunk border.
+            let mut mark = |dx: i32, dz: i32| {
+                if let Some(neighbor) = self.chunks.get_mut(&ChunkPos::new((pos.x >> 4) + dx, (pos.z >> 4) + dz)) {
+                    neighbor.dirty = true;
+                }
+            };
+            if lx == 0 { mark(-1, 0); }
+            if lx == 15 { mark(1, 0); }
+            if lz == 0 { mark(0, -1); }
+            if lz == 15 { mark(0, 1); }
             self.recalculate_column_light(pos.x, pos.z);
             self.schedule_neighbor_updates(pos);
         }
@@ -335,7 +346,11 @@ impl World {
             let feet = self.get_block(BlockPos::new(x, y, z));
             let head = self.get_block(BlockPos::new(x, y + 1, z));
             let solid_below = self.registry.collision_box(below).is_some();
-            let free = self.registry.is_air(feet) && self.registry.is_air(head);
+            let free_state = |state| {
+                self.registry.collision_box(state).is_none()
+                    && !self.registry.block_name(state.block_id()).is_some_and(is_liquid_name)
+            };
+            let free = free_state(feet) && free_state(head);
             if solid_below && free {
                 return y;
             }

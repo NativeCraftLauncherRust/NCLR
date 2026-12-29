@@ -995,6 +995,41 @@ pub extern "C" fn horizon_ios_assemble(
     }
 }
 
+/// Export the full native Minecraft 1.12.2 resource tree from the player's
+/// own `client.jar` and asset index. Returns null on success, otherwise an
+/// error message owned by this library (free with `horizon_ios_free_string`).
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_assemble_legacy_1_12_2(
+    client_jar: *const c_char,
+    index: *const c_char,
+    store: *const c_char,
+    out: *const c_char,
+) -> *const c_char {
+    let text = |pointer: *const c_char| -> Option<String> {
+        if pointer.is_null() {
+            return None;
+        }
+        unsafe { CStr::from_ptr(pointer) }
+            .to_str()
+            .ok()
+            .map(str::to_owned)
+    };
+    let (Some(client_jar), Some(index), Some(store), Some(out)) =
+        (text(client_jar), text(index), text(store), text(out))
+    else {
+        return message("legacy assemble needs four UTF-8 paths");
+    };
+    match hzr_device::assemble_legacy_1_12_2_clean(
+        std::path::Path::new(&client_jar),
+        std::path::Path::new(&index),
+        Some(std::path::Path::new(&store)),
+        std::path::Path::new(&out),
+    ) {
+        Ok(_) => std::ptr::null(),
+        Err(error) => message(&error),
+    }
+}
+
 /// Assembles the resource tree from the player's own `client.jar` alone:
 /// every table is generated on device, so no Mojang-derived data ships in the
 /// bundle. Returns null on success, otherwise a message owned by the library.

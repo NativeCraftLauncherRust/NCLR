@@ -141,7 +141,7 @@ impl LegacyChunkGenerator {
                         } else {
                             None
                         }
-                    } else if y == height + 1 && cold && !ocean && height > sea_level && (x + z) % 3 == 0 {
+                    } else if y == height + 1 && cold && !ocean && !desert && height > sea_level && height + 1 < WORLD_HEIGHT as i32 {
                         Some(BlockStateId::from_parts(snow, 0))
                     } else {
                         None

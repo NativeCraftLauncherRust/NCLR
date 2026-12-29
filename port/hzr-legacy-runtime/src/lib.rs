@@ -19,5 +19,6 @@ pub mod recipes;
 pub mod registry;
 pub mod save;
 pub mod session;
+pub mod software;
 pub mod world;
 pub mod worldgen;
