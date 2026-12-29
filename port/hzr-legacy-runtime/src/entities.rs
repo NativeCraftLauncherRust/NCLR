@@ -343,6 +343,8 @@ pub struct Entity {
     pub ai: EntityAi,
     /// Creeper fuse ticks (0 = not fusing).
     pub fuse: i32,
+    /// Villager profession/career/offers (only for `name == "villager"`).
+    pub villager: Option<crate::villager::VillagerData>,
 }
 
 impl Entity {
@@ -374,6 +376,7 @@ impl Entity {
             armor: def.armor,
             ai: ai_for_name(&def.name),
             fuse: 0,
+            villager: None,
         }
     }
 

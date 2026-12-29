@@ -558,6 +558,8 @@ pub struct Registry {
     pub enchantments: Vec<crate::enchant::EnchantmentDef>,
     /// Exported 1.12.2 potion types, mob effects and brewing recipes.
     pub potion_tables: crate::potion::PotionTables,
+    /// Exported 1.12.2 villager professions/careers and trade tables.
+    pub villager_tables: crate::villager::VillagerTables,
 }
 
 impl Registry {
@@ -604,6 +606,7 @@ impl Registry {
         registry.structures = crate::structures::load_templates(root);
         registry.enchantments = crate::enchant::load_enchantments(root);
         registry.potion_tables = crate::potion::load_potion_tables(root);
+        registry.villager_tables = crate::villager::load_villager_tables(root);
         Ok(registry)
     }
 
@@ -821,6 +824,7 @@ impl Registry {
             structures: Vec::new(),
             enchantments: Vec::new(),
             potion_tables: crate::potion::PotionTables::default(),
+            villager_tables: crate::villager::VillagerTables::default(),
         })
     }
 

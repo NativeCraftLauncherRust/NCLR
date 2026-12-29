@@ -26,5 +26,6 @@ pub mod save;
 pub mod session;
 pub mod software;
 pub mod structures;
+pub mod villager;
 pub mod world;
 pub mod worldgen;

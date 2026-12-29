@@ -412,6 +412,15 @@ fn entities_to_nbt(game: &LegacyGame) -> Tag {
         tag.insert("Health", Tag::Float(entity.health));
         tag.insert("Yaw", Tag::Float(entity.yaw));
         tag.insert("Age", Tag::Int(entity.age.min(i32::MAX as u32) as i32));
+        if let Some(data) = &entity.villager {
+            let mut villager = Tag::compound();
+            villager.insert("Profession", Tag::Int(data.profession as i32));
+            villager.insert("Career", Tag::Int(data.career as i32));
+            villager.insert("Xp", Tag::Int(data.xp));
+            villager.insert("Seed", Tag::Long(data.seed));
+            villager.insert("Uses", Tag::List(data.uses.iter().map(|u| Tag::Int(*u)).collect()));
+            tag.insert("NCLRVillager", villager);
+        }
         list.push(tag);
     }
     Tag::List(list)
@@ -434,6 +443,24 @@ fn apply_entities_nbt(game: &mut LegacyGame, list: &[Tag]) {
             }
             if let Some(age) = tag.get("Age").and_then(|t| t.as_i32()) {
                 entity.age = age.max(0) as u32;
+            }
+        }
+        if name == "villager" {
+            if let Some(v) = tag.get("NCLRVillager") {
+                let profession = v.get("Profession").and_then(|t| t.as_i32()).unwrap_or(0).max(0) as usize;
+                let career = v.get("Career").and_then(|t| t.as_i32()).unwrap_or(0).max(0) as usize;
+                let xp = v.get("Xp").and_then(|t| t.as_i32()).unwrap_or(0).max(0);
+                let seed = v.get("Seed").and_then(|t| t.as_i64()).unwrap_or(game.world.seed ^ id as i64);
+                let offers = crate::villager::generate_offers(
+                    &game.world.registry.villager_tables, profession, career, &game.world.registry, seed,
+                );
+                let mut uses: Vec<i32> = v.get("Uses").and_then(|t| t.as_list())
+                    .map(|list| list.iter().map(|u| u.as_i32().unwrap_or(0)).collect())
+                    .unwrap_or_default();
+                uses.resize(offers.len(), 0);
+                if let Some(entity) = game.entities.find_mut(id) {
+                    entity.villager = Some(crate::villager::VillagerData { profession, career, xp, offers, uses, seed });
+                }
             }
         }
     }

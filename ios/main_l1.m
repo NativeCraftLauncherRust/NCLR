@@ -8046,7 +8046,7 @@ static __weak NCLRLegacyGameController *NCLRLegacyActiveGame = nil;
             if (!strong || !strong->_running) return;
             if (type.length == 0) {
                 UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"背包/界面"
-                    message:@"先对准箱子、熔炉、工作台、附魔台、酿造台或铁砧点“用”打开界面。" preferredStyle:UIAlertControllerStyleAlert];
+                    message:@"先对准箱子、熔炉、工作台、附魔台、酿造台、铁砧或村民点“用”打开界面。" preferredStyle:UIAlertControllerStyleAlert];
                 [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
                 [strong presentViewController:alert animated:YES completion:nil];
                 return;
@@ -8073,6 +8073,8 @@ static __weak NCLRLegacyGameController *NCLRLegacyActiveGame = nil;
                 [sheet addAction:[UIAlertAction actionWithTitle:@"放入选中物品到该格" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"craft_place"); }]];
                 [sheet addAction:[UIAlertAction actionWithTitle:@"取出合成结果" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"craft_take"); }]];
                 [sheet addAction:[UIAlertAction actionWithTitle:@"清空合成格" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"craft_clear"); }]];
+            } else if ([type isEqualToString:@"villager"]) {
+                [sheet addAction:[UIAlertAction actionWithTitle:@"按编号购买该交易(0起)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"villager_trade"); }]];
             } else if ([type isEqualToString:@"anvil"]) {
                 [sheet addAction:[UIAlertAction actionWithTitle:@"放入选中物品到左格" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"anvil_put_left"); }]];
                 [sheet addAction:[UIAlertAction actionWithTitle:@"放入选中物品到右格（材料/附魔书）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"anvil_put_right"); }]];

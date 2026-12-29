@@ -103,6 +103,12 @@ impl LegacySession {
     /// Use the held item / interact with the targeted block (right click).
     /// Returns true if something was consumed or opened.
     pub fn use_action(&mut self) -> bool {
+        if let Some(id) = self.game.current_villager_target() {
+            if self.game.open_villager(id) {
+                self.dirty = true;
+                return true;
+            }
+        }
         let Some(hit) = self.game.current_target() else {
             return self.game.use_item();
         };
@@ -263,6 +269,35 @@ impl LegacySession {
                     "brewTime": brew_time, "brewTotal": 400,
                 })
             }
+            Some(OpenUi::Villager(id)) => {
+                let entity = self.game.entities.entities.iter().find(|e| e.id == id);
+                match entity.and_then(|e| e.villager.as_ref()) {
+                    Some(data) => {
+                        let level = data.level();
+                        let offers: Vec<Value> = data.offers.iter().enumerate()
+                            .filter(|(_, slot)| slot.min_level <= level)
+                            .map(|(index, slot)| {
+                                let mut value = trade_offer_json(&slot.trade, &self.game);
+                                value["index"] = json!(index);
+                                value["level"] = json!(slot.min_level);
+                                value["uses"] = json!(data.uses.get(index).copied().unwrap_or(0));
+                                value["maxUses"] = json!(crate::villager::VillagerData::MAX_USES);
+                                value
+                            })
+                            .collect();
+                        let tables = &self.game.world.registry.villager_tables;
+                        json!({
+                            "type": "villager",
+                            "profession": tables.profession_name(data.profession),
+                            "career": data.career,
+                            "level": level,
+                            "xp": data.xp,
+                            "offers": offers,
+                        })
+                    }
+                    None => json!({"type": "villager", "offers": []}),
+                }
+            }
             Some(OpenUi::Anvil(_)) => {
                 json!({
                     "type": "anvil",
@@ -309,6 +344,7 @@ impl LegacySession {
             "anvil_put_left" => self.game.anvil_put(0),
             "anvil_put_right" => self.game.anvil_put(1),
             "anvil_take" => self.game.anvil_take().is_some(),
+            "villager_trade" => self.game.villager_trade(slot),
             "craft_clear" => { self.game.clear_crafting_grid(); true }
             "close" => {
                 if self.game.open_ui.is_some() { self.game.close_ui(); true } else { false }
@@ -561,6 +597,32 @@ mod tests {
             .find(|stack| crate::potion::potion_name(stack, &session.game.world.registry).as_deref() == Some("awkward"));
         assert!(potion.is_some(), "brewed awkward potion goes back into inventory");
         let _ = std::fs::remove_dir_all(&world_dir);
+    }
+}
+
+fn trade_offer_json(trade: &crate::villager::TradeOffer, game: &LegacyGame) -> Value {
+    use crate::villager::TradeOffer;
+    match trade {
+        TradeOffer::BuyItems { item, count } => json!({
+            "kind": "buy_items", "item": item, "count": count, "emeralds": 1,
+        }),
+        TradeOffer::SellForEmeralds { emeralds, item, count, meta, enchanted } => json!({
+            "kind": "sell", "item": item, "count": count, "meta": meta,
+            "emeralds": emeralds, "enchanted": enchanted,
+        }),
+        TradeOffer::SellBulkForEmerald { item, count, meta } => json!({
+            "kind": "sell_bulk", "item": item, "count": count, "meta": meta, "emeralds": 1,
+        }),
+        TradeOffer::ItemAndEmeralds { buy_item, buy_count, emeralds, sell_item, sell_count, sell_meta } => json!({
+            "kind": "item_and_emeralds", "buyItem": buy_item, "buyCount": buy_count,
+            "emeralds": emeralds, "item": sell_item, "count": sell_count, "meta": sell_meta,
+        }),
+        TradeOffer::EnchantedBook { emeralds } => json!({
+            "kind": "enchanted_book", "item": "enchanted_book", "count": 1, "emeralds": emeralds,
+        }),
+        TradeOffer::TreasureMap { emeralds, item } => json!({
+            "kind": "map", "item": item, "count": 1, "emeralds": emeralds,
+        }),
     }
 }
 

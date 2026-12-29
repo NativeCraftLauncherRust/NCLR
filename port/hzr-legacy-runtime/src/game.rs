@@ -44,6 +44,7 @@ pub enum OpenUi {
     EnchantingTable(BlockPos),
     BrewingStand(BlockPos),
     Anvil(BlockPos),
+    Villager(u32),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -467,7 +468,7 @@ impl LegacyGame {
         self.world.set_block(pos, BlockStateId::AIR);
         if self.open_ui.is_some_and(|ui| match ui {
             OpenUi::Chest(p) | OpenUi::Furnace(p) | OpenUi::Sign(p) | OpenUi::EnchantingTable(p) | OpenUi::BrewingStand(p) | OpenUi::Anvil(p) => p == pos,
-            OpenUi::CraftingTable => false,
+            OpenUi::CraftingTable | OpenUi::Villager(_) => false,
         }) {
             self.open_ui = None;
         }
@@ -553,6 +554,10 @@ impl LegacyGame {
                     }
                 }
             }
+        }
+        if let Some(id) = self.current_villager_target() {
+            self.open_villager(id);
+            return true;
         }
         self.use_item()
     }
@@ -991,6 +996,152 @@ impl LegacyGame {
                 None
             }
         }
+    }
+
+    /// Find the nearest villager in front of the player within interaction reach.
+    pub fn current_villager_target(&self) -> Option<u32> {
+        let look = self.player.look_vector();
+        let eye = self.player.eye_pos();
+        let mut best: Option<(f64, u32)> = None;
+        for entity in &self.entities.entities {
+            if entity.name != "villager" || entity.health <= 0.0 { continue; }
+            let dx = entity.pos[0] - eye[0];
+            let dy = entity.pos[1] + entity.height * 0.5 - eye[1];
+            let dz = entity.pos[2] - eye[2];
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            if dist > 4.5 || dist < 1e-6 { continue; }
+            let dot = (dx * look[0] + dy * look[1] + dz * look[2]) / dist;
+            if dot < 0.4 { continue; }
+            if best.is_none_or(|(best_dist, _)| dist < best_dist) {
+                best = Some((dist, entity.id));
+            }
+        }
+        best.map(|(_, id)| id)
+    }
+
+    fn ensure_villager_data(&mut self, id: u32) -> bool {
+        let Some(index) = self.entities.entities.iter().position(|e| e.id == id && e.name == "villager") else { return false; };
+        if self.entities.entities[index].villager.is_some() {
+            return true;
+        }
+        let tables = &self.world.registry.villager_tables;
+        let profession_count = tables.count().saturating_sub(1).max(1); // exclude nitwit when possible
+        let profession = (id as usize) % profession_count;
+        let career_count = tables.career_count(profession).max(1);
+        let career = ((id as usize) / 7) % career_count;
+        let seed = self.world.seed ^ ((id as i64 + 1).wrapping_mul(-7046029254386353131i64)) ^ self.stats.ticks_played as i64;
+        let data = crate::villager::init_villager(profession, career, tables, &self.world.registry, seed);
+        self.entities.entities[index].villager = Some(data);
+        true
+    }
+
+    /// Open the trading UI for villager entity `id`.
+    pub fn open_villager(&mut self, id: u32) -> bool {
+        if !self.ensure_villager_data(id) { return false; }
+        self.open_ui = Some(OpenUi::Villager(id));
+        true
+    }
+
+    fn count_inventory_item(&self, name: &str, meta: Option<u16>) -> u32 {
+        let Some(item_id) = self.world.registry.item_id(name) else { return 0; };
+        self.inventory.slots.iter().flatten()
+            .filter(|stack| stack.item_id == item_id && meta.is_none_or(|m| stack.meta == m))
+            .map(|stack| stack.count as u32)
+            .sum()
+    }
+
+    fn remove_inventory_item(&mut self, name: &str, meta: Option<u16>, count: u32) -> bool {
+        if self.count_inventory_item(name, meta) < count { return false; }
+        let Some(item_id) = self.world.registry.item_id(name) else { return false; };
+        let mut left = count;
+        for slot in self.inventory.slots.iter_mut() {
+            if left == 0 { break; }
+            let matches = slot.as_ref().is_some_and(|stack| stack.item_id == item_id && meta.is_none_or(|m| stack.meta == m));
+            if matches {
+                if let Some(stack) = slot.as_mut() {
+                    let take = (stack.count as u32).min(left);
+                    stack.count -= take as u8;
+                    left -= take;
+                    if stack.count == 0 { *slot = None; }
+                }
+            }
+        }
+        left == 0
+    }
+
+    fn give_inventory_item(&mut self, stack: ItemStack) {
+        if let Some(leftover) = self.inventory.add_item(stack, &self.world.registry) {
+            self.spawn_item(leftover, self.player.pos);
+        }
+    }
+
+    /// Execute the visible trade offer at raw offer index `index` with the
+    /// currently open villager.
+    pub fn villager_trade(&mut self, index: usize) -> bool {
+        let id = match self.open_ui { Some(OpenUi::Villager(id)) => id, _ => return false };
+        if !self.ensure_villager_data(id) { return false; }
+        let Some(entity_index) = self.entities.entities.iter().position(|e| e.id == id) else { return false; };
+        let Some(data) = self.entities.entities[entity_index].villager.as_ref() else { return false; };
+        let level = data.level();
+        let Some(slot) = data.offers.get(index) else { return false; };
+        if slot.min_level > level || data.uses.get(index).copied().unwrap_or(0) >= crate::villager::VillagerData::MAX_USES {
+            return false;
+        }
+        let trade = slot.trade.clone();
+        let tick = self.stats.ticks_played;
+        let seed = self.world.seed ^ ((id as i64 + 1).wrapping_mul(-7046029254386353131i64)) ^ tick as i64;
+        let mut random = JavaRandom::new(seed);
+        match trade {
+            crate::villager::TradeOffer::BuyItems { item, count } => {
+                if !self.remove_inventory_item(&item, None, count as u32) { return false; }
+                let emerald = self.world.registry.item_id("emerald").unwrap_or(0);
+                if emerald == 0 { return false; }
+                self.give_inventory_item(ItemStack::new(emerald, 1, 0));
+            }
+            crate::villager::TradeOffer::SellForEmeralds { emeralds, item, count, meta, enchanted } => {
+                if !self.remove_inventory_item("emerald", Some(0), emeralds as u32) { return false; }
+                let Some(item_id) = self.world.registry.item_id(&item) else { return false; };
+                let mut stack = ItemStack::new(item_id, count, meta);
+                if enchanted {
+                    if crate::enchant::enchant_random(&mut stack, &self.world.registry, 4, &mut random).is_none() {
+                        crate::villager::enchant_purchased(&mut stack, &self.world.registry, emeralds, &mut random);
+                    }
+                }
+                self.give_inventory_item(stack);
+            }
+            crate::villager::TradeOffer::SellBulkForEmerald { item, count, meta } => {
+                if !self.remove_inventory_item("emerald", Some(0), 1) { return false; }
+                let Some(item_id) = self.world.registry.item_id(&item) else { return false; };
+                self.give_inventory_item(ItemStack::new(item_id, count, meta));
+            }
+            crate::villager::TradeOffer::ItemAndEmeralds { buy_item, buy_count, emeralds, sell_item, sell_count, sell_meta } => {
+                if !self.remove_inventory_item(&buy_item, None, buy_count as u32) { return false; }
+                if !self.remove_inventory_item("emerald", Some(0), emeralds as u32) { return false; }
+                let Some(item_id) = self.world.registry.item_id(&sell_item) else { return false; };
+                self.give_inventory_item(ItemStack::new(item_id, sell_count, sell_meta));
+            }
+            crate::villager::TradeOffer::EnchantedBook { emeralds } => {
+                if !self.remove_inventory_item("emerald", Some(0), emeralds as u32) { return false; }
+                let Some(book_id) = self.world.registry.item_id("enchanted_book") else { return false; };
+                let mut stack = ItemStack::new(book_id, 1, 0);
+                crate::villager::enchant_purchased(&mut stack, &self.world.registry, emeralds + 16, &mut random);
+                self.give_inventory_item(stack);
+            }
+            crate::villager::TradeOffer::TreasureMap { emeralds, item } => {
+                if !self.remove_inventory_item("emerald", Some(0), emeralds as u32) { return false; }
+                let Some(item_id) = self.world.registry.item_id(&item) else { return false; };
+                self.give_inventory_item(ItemStack::new(item_id, 1, 0));
+            }
+        }
+        if let Some(entity) = self.entities.entities.get_mut(entity_index) {
+            if let Some(data) = entity.villager.as_mut() {
+                if let Some(use_count) = data.uses.get_mut(index) {
+                    *use_count += 1;
+                }
+                data.xp = data.xp.saturating_add(3);
+            }
+        }
+        true
     }
 
     fn refresh_anvil_output(&mut self) {
@@ -2251,6 +2402,84 @@ mod tests {
         for _ in 0..20 { game.tick(PlayerInput::default(), false); }
         assert!(game.player.health < health_before, "skeleton arrow hurts the player (health {} -> {})", health_before, game.player.health);
         assert_eq!(game.last_damage_cause.as_deref(), Some("arrow"));
+    }
+
+    #[test]
+    fn villager_trades_use_exported_offers_and_give_items() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 5001).unwrap();
+        clear_arena(&mut game);
+        assert!(game.world.registry.villager_tables.count() >= 5, "exported profession table loads");
+        let tables = game.entity_tables.clone();
+        let id = game.entities.spawn(&tables, "villager", [0.5, 102.0, 2.5]).unwrap();
+        assert_eq!(game.current_villager_target(), Some(id));
+        assert!(game.use_pressed(), "using a villager opens its trade UI");
+        assert!(matches!(game.open_ui, Some(OpenUi::Villager(open_id)) if open_id == id));
+        let data = game.entities.find(id).unwrap().villager.clone().unwrap();
+        assert!(!data.offers.is_empty(), "villager gets offers from the exported career table");
+        let (buy_index, item, count) = data.offers.iter().enumerate().find_map(|(index, slot)| match &slot.trade {
+            crate::villager::TradeOffer::BuyItems { item, count } => Some((index, item.clone(), *count)),
+            _ => None,
+        }).expect("every base profession has a buy-items offer");
+        let item_stack = ItemStack::new(game.world.registry.item_id(&item).unwrap(), count, 0);
+        game.inventory.slots[0] = Some(item_stack);
+        assert!(game.villager_trade(buy_index));
+        let emeralds: u32 = game.inventory.slots.iter().flatten()
+            .filter(|s| game.world.registry.item(s.item_id).map(|i| i.name.as_str()) == Some("emerald"))
+            .map(|s| s.count as u32).sum();
+        assert_eq!(emeralds, 1, "selling {count} {item} gives one emerald");
+        let after = game.entities.find(id).unwrap().villager.as_ref().unwrap();
+        assert_eq!(after.xp, 3);
+        assert_eq!(after.uses[buy_index], 1);
+
+        // Enough emeralds to buy any offer; test a sell/enchanted-book offer if present.
+        for slot in game.inventory.slots.iter_mut() { *slot = None; }
+        game.inventory.slots[0] = Some(ItemStack::new(game.world.registry.item_id("emerald").unwrap(), 64, 0));
+        let sell_offer = data.offers.iter().enumerate().find(|(_, slot)| matches!(slot.trade, crate::villager::TradeOffer::SellForEmeralds { .. } | crate::villager::TradeOffer::EnchantedBook { .. }));
+        if let Some((index, _)) = sell_offer {
+            assert!(game.villager_trade(index), "buying with emeralds succeeds");
+            let got_item = game.inventory.slots.iter().flatten().any(|s| game.world.registry.item(s.item_id).map(|i| i.name.as_str()) != Some("emerald"));
+            assert!(got_item, "purchased item goes into inventory");
+        }
+        // Villager levels unlock at exported-style XP thresholds.
+        let mut leveled = data.clone();
+        leveled.xp = 70;
+        assert_eq!(leveled.level(), 2);
+        assert!(leveled.offers.iter().any(|slot| slot.min_level <= 2));
+    }
+
+    #[test]
+    fn villager_ui_lists_offers_and_trades_via_session_action() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let world_dir = std::env::temp_dir().join(format!("hzr-legacy-villager-ui-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let mut session = crate::session::LegacySession::open(Path::new(&root), &world_dir, 9).unwrap();
+        let stone = session.game.world.registry.block_id("stone").unwrap();
+        let stone_state = session.game.world.registry.state_for(stone, 0);
+        let air_state = session.game.world.registry.state_for(session.game.world.registry.block_id("air").unwrap(), 0);
+        for z in -1..=3 { for x in -1..=1 {
+            session.game.world.set_block(BlockPos::new(x, 119, z), stone_state);
+            for y in 120..=122 { session.game.world.set_block(BlockPos::new(x, y, z), air_state); }
+        }}
+        session.game.player.pos = [0.5, 120.0, 0.5];
+        session.game.player.velocity = [0.0; 3];
+        session.game.player.look_at(0.0, 0.0);
+        session.game.entities.entities.clear();
+        let tables = session.game.entity_tables.clone();
+        let id = session.game.entities.spawn(&tables, "villager", [0.5, 120.0, 2.5]).unwrap();
+        assert!(session.use_action());
+        let status = session.status_json();
+        assert_eq!(status["ui"]["type"], "villager");
+        let offers = status["ui"]["offers"].as_array().unwrap();
+        assert!(!offers.is_empty());
+        let offer = offers.iter().find(|o| o["kind"] == "buy_items").unwrap();
+        let item = offer["item"].as_str().unwrap().to_string();
+        let count = offer["count"].as_u64().unwrap() as u8;
+        let index = offer["index"].as_u64().unwrap() as i32;
+        let item_id = session.game.world.registry.item_id(&item).unwrap();
+        session.game.inventory.slots[0] = Some(ItemStack::new(item_id, count, 0));
+        assert!(session.ui_action("villager_trade", index));
+        assert!(session.game.entities.find(id).unwrap().villager.as_ref().unwrap().uses[index as usize] == 1);
+        let _ = std::fs::remove_dir_all(&world_dir);
     }
 
 }
