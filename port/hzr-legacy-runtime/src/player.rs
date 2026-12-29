@@ -67,6 +67,14 @@ pub struct PlayerInput {
     pub sprint: bool,
 }
 
+/// An active vanilla mob effect (1.12.2 `PotionEffect` NBT fields).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActiveEffect {
+    pub id: i32,
+    pub duration: i32,
+    pub amplifier: i32,
+}
+
 #[derive(Debug, Clone)]
 pub struct Player {
     /// Feet centre in world coordinates.
@@ -96,6 +104,8 @@ pub struct Player {
     pub xp_level: i32,
     pub xp_progress: f32,
     pub xp_total: i32,
+    /// Active potion/mob effects, ticked down by the game loop.
+    pub effects: Vec<ActiveEffect>,
 }
 
 impl Player {
@@ -126,7 +136,48 @@ impl Player {
             xp_level: 0,
             xp_progress: 0.0,
             xp_total: 0,
+            effects: Vec::new(),
         }
+    }
+
+    pub fn has_effect(&self, id: i32) -> bool {
+        self.effects.iter().any(|effect| effect.id == id)
+    }
+
+    pub fn effect_amplifier(&self, id: i32) -> Option<i32> {
+        self.effects.iter().find(|effect| effect.id == id).map(|effect| effect.amplifier)
+    }
+
+    /// Add a timed effect following vanilla merge rules: a stronger effect
+    /// replaces the old one, an equal/lower level refreshes only when longer.
+    pub fn add_effect(&mut self, id: i32, duration: i32, amplifier: i32) {
+        if duration <= 0 { return; }
+        if let Some(existing) = self.effects.iter_mut().find(|effect| effect.id == id) {
+            if amplifier > existing.amplifier || (amplifier == existing.amplifier && duration > existing.duration) {
+                existing.amplifier = amplifier;
+                existing.duration = duration;
+            }
+        } else {
+            self.effects.push(ActiveEffect { id, duration, amplifier });
+        }
+    }
+
+    /// Movement speed multiplier from Speed/Slowness effects.
+    pub fn effect_speed_factor(&self) -> f64 {
+        let mut factor = 1.0;
+        if let Some(amplifier) = self.effect_amplifier(crate::potion::EFFECT_SPEED) {
+            factor += 0.2 * (amplifier + 1) as f64;
+        }
+        if let Some(amplifier) = self.effect_amplifier(crate::potion::EFFECT_SLOWNESS) {
+            factor = (factor - 0.15 * (amplifier + 1) as f64).max(0.0);
+        }
+        factor
+    }
+
+    /// Extra jump velocity from Jump Boost (0.1 per level in vanilla).
+    pub fn jump_boost(&self) -> f64 {
+        self.effect_amplifier(crate::potion::EFFECT_JUMP_BOOST)
+            .map_or(0.0, |amplifier| 0.1 * (amplifier + 1) as f64)
     }
 
     pub fn aabb(&self) -> Aabb {
@@ -163,7 +214,11 @@ impl Player {
         if self.dead || self.game_mode == 1 || self.game_mode == 3 || self.hurt_time > 0 {
             return;
         }
-        self.health = (self.health - amount.max(0.0)).max(0.0);
+        let mut amount = amount.max(0.0);
+        if let Some(amplifier) = self.effect_amplifier(crate::potion::EFFECT_RESISTANCE) {
+            amount *= (1.0 - 0.2 * (amplifier + 1) as f32).max(0.2);
+        }
+        self.health = (self.health - amount).max(0.0);
         self.hurt_time = 10;
         if self.health <= 0.0 {
             self.dead = true;
@@ -191,7 +246,7 @@ impl Player {
         self.hurt_time = (self.hurt_time - 1).max(0);
         if self.fire_ticks > 0 {
             self.fire_ticks -= 1;
-            if self.fire_ticks % 20 == 1 {
+            if self.fire_ticks % 20 == 1 && !self.has_effect(crate::potion::EFFECT_FIRE_RESISTANCE) {
                 let at = BlockPos::new(self.pos[0].floor() as i32, self.pos[1].floor() as i32, self.pos[2].floor() as i32);
                 let block = world.get_block(at);
                 if matches!(world.registry.block_name(block.block_id()), Some("lava") | Some("flowing_lava")) || self.fire_ticks > 0 {
@@ -269,8 +324,9 @@ impl Player {
         } else {
             0.02
         };
-        self.velocity[0] += motion_x * accel;
-        self.velocity[2] += motion_z * accel;
+        let speed_factor = self.effect_speed_factor();
+        self.velocity[0] += motion_x * accel * speed_factor;
+        self.velocity[2] += motion_z * accel * speed_factor;
 
         if self.in_web {
             // Cobwebs heavily damp movement and prevent fall damage.
@@ -305,7 +361,7 @@ impl Player {
             self.fall_distance = 0.0;
         } else {
             if input.jump && self.on_ground {
-                self.velocity[1] = 0.42 + if self.sprinting { 0.2 } else { 0.0 };
+                self.velocity[1] = 0.42 + if self.sprinting { 0.2 } else { 0.0 } + self.jump_boost();
                 self.on_ground = false;
                 // Sprint jump boost along look direction.
                 if self.sprinting {
@@ -338,7 +394,7 @@ impl Player {
         let _ = pre_velocity_y;
 
         // Basic drowning.
-        if head_name == "water" || head_name == "flowing_water" {
+        if (head_name == "water" || head_name == "flowing_water") && !self.has_effect(crate::potion::EFFECT_WATER_BREATHING) {
             self.air_supply -= 1;
             if self.air_supply <= -20 {
                 self.air_supply = 0;

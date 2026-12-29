@@ -344,6 +344,10 @@ impl SoftwareRenderer {
                 crate::containers::TileEntity::Furnace(_) => {
                     draw_box([x, y, z], [x + 1.0, y + 1.0, z + 1.0], [126, 126, 126]);
                 }
+                crate::containers::TileEntity::BrewingStand(_) => {
+                    draw_box([x + 0.35, y, z + 0.35], [x + 0.65, y + 0.125, z + 0.65], [120, 118, 122]);
+                    draw_box([x + 0.42, y + 0.125, z + 0.42], [x + 0.58, y + 0.9, z + 0.58], [188, 176, 108]);
+                }
                 crate::containers::TileEntity::Sign(_) => {
                     draw_box([x + 0.42, y, z + 0.42], [x + 0.58, y + 1.0, z + 0.58], [168, 130, 78]);
                 }

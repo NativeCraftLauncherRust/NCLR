@@ -126,6 +126,7 @@ fn player_to_nbt(game: &LegacyGame) -> Tag {
     tag.insert("XpLevel", Tag::Int(p.xp_level));
     tag.insert("XpP", Tag::Float(p.xp_progress));
     tag.insert("XpTotal", Tag::Int(p.xp_total));
+    tag.insert("ActiveEffects", crate::potion::effects_to_nbt(p));
     tag.insert("Score", Tag::Int(0));
     tag.insert("SpawnX", Tag::Int(game.spawn_point.x));
     tag.insert("SpawnY", Tag::Int(game.spawn_point.y));
@@ -176,6 +177,9 @@ fn apply_player_nbt(game: &mut LegacyGame, tag: &Tag) -> Result<(), String> {
     }
     if let Some(total) = tag.get("XpTotal").and_then(|t| t.as_i32()) {
         game.player.xp_total = total.max(0);
+    }
+    if let Some(effects) = tag.get("ActiveEffects") {
+        game.player.effects = crate::potion::effects_from_nbt(effects);
     }
     if let Some(slot) = tag.get("SelectedItemSlot").and_then(|t| t.as_i32()) {
         game.inventory.set_selected(slot.clamp(0, 8) as usize);
@@ -253,6 +257,17 @@ fn tile_to_nbt(pos: BlockPos, tile: &TileEntity, registry: &Registry) -> Tag {
             entry.insert("CookTime", Tag::Short(furnace.cook_ticks as i16));
             entry.insert("CookTimeTotal", Tag::Short(Furnace::COOK_TOTAL as i16));
             entry.insert("Experience", Tag::Float(furnace.experience));
+        }
+        TileEntity::BrewingStand(stand) => {
+            entry.insert("id", Tag::String("minecraft:brewing_stand".into()));
+            let mut entries = Vec::new();
+            for (index, bottle) in stand.bottles.iter().enumerate() {
+                if let Some(bottle) = bottle { entries.push((index as u8, bottle)); }
+            }
+            if let Some(ingredient) = &stand.ingredient { entries.push((3u8, ingredient)); }
+            entry.insert("Items", stack_list(&entries, registry));
+            entry.insert("Fuel", Tag::Short(stand.fuel.clamp(0, 32767) as i16));
+            entry.insert("BrewTime", Tag::Short(stand.brew_time.min(32767) as i16));
         }
         TileEntity::Sign(sign) => {
             entry.insert("id", Tag::String("minecraft:sign".into()));
@@ -334,6 +349,22 @@ fn tile_from_nbt(entry: &Tag, registry: &Registry) -> Option<(BlockPos, TileEnti
                 .and_then(|t| t.as_f64())
                 .unwrap_or(0.0) as f32;
             TileEntity::Furnace(furnace)
+        }
+        "brewing_stand" => {
+            let mut stand = crate::containers::BrewingStand::default();
+            if let Some(items) = entry.get("Items").and_then(|t| t.as_list()) {
+                for item in items {
+                    let Some(stack) = item_from_nbt(item, registry) else { continue; };
+                    match item.get("Slot").and_then(|t| t.as_i32()).unwrap_or(-1) {
+                        0..=2 => stand.bottles[item.get("Slot").unwrap().as_i32().unwrap_or(0) as usize] = Some(stack),
+                        3 => stand.ingredient = Some(stack),
+                        _ => {}
+                    }
+                }
+            }
+            stand.fuel = entry.get("Fuel").and_then(|t| t.as_i32()).unwrap_or(0).max(0);
+            stand.brew_time = entry.get("BrewTime").and_then(|t| t.as_i32()).unwrap_or(0).clamp(0, 400) as u16;
+            TileEntity::BrewingStand(stand)
         }
         "sign" | "standing_sign" | "wall_sign" => {
             let mut sign = Sign::default();

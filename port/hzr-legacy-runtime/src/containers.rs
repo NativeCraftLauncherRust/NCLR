@@ -141,6 +141,87 @@ impl Furnace {
     }
 }
 
+/// Brewing stand block entity: three bottle slots, one ingredient slot and
+/// blaze-powder fuel charges (20 brews per blaze powder, like 1.12.2).
+#[derive(Debug, Clone)]
+pub struct BrewingStand {
+    pub bottles: [Option<ItemStack>; 3],
+    pub ingredient: Option<ItemStack>,
+    pub fuel: i32,
+    pub brew_time: u16,
+}
+
+impl Default for BrewingStand {
+    fn default() -> Self {
+        Self { bottles: [None, None, None], ingredient: None, fuel: 0, brew_time: 0 }
+    }
+}
+
+impl BrewingStand {
+    pub const BREW_TOTAL: u16 = 400;
+
+    /// Resolve one bottle + the stand's ingredient into the brewed result.
+    fn brew_result(&self, bottle: &ItemStack, registry: &Registry) -> Option<(u16, String)> {
+        let ingredient = self.ingredient.as_ref()?;
+        if ingredient.count == 0 {
+            return None;
+        }
+        let ingredient_name = registry.item(ingredient.item_id)?.name.clone();
+        let item_name = registry.item(bottle.item_id)?.name.clone();
+        for conversion in &registry.potion_tables.conversions {
+            if conversion.ingredient == ingredient_name && conversion.input_item == item_name {
+                let output_id = registry.item_id(&conversion.output_item)?;
+                let potion = crate::potion::potion_name(bottle, registry)?;
+                return Some((output_id, potion));
+            }
+        }
+        let potion = crate::potion::potion_name(bottle, registry)?;
+        let mix = registry.potion_tables.mixes.iter().find(|mix| {
+            mix.ingredient == ingredient_name && mix.input == potion
+        })?;
+        // Preserve potion / splash_potion / lingering_potion item kind.
+        let output_id = registry.potion_tables.potion(&mix.output).and_then(|_| Some(bottle.item_id))?;
+        Some((output_id, mix.output.clone()))
+    }
+
+    pub fn can_brew(&self, registry: &Registry) -> bool {
+        self.fuel > 0 && self.bottles.iter().filter_map(|slot| slot.as_ref()).any(|bottle| self.brew_result(bottle, registry).is_some())
+            && self.bottles.iter().filter_map(|slot| slot.as_ref()).all(|bottle| self.brew_result(bottle, registry).is_some())
+    }
+
+    /// Advance one tick; returns true when the stand state changed.
+    pub fn tick(&mut self, registry: &Registry) -> bool {
+        if self.can_brew(registry) {
+            self.brew_time = self.brew_time.saturating_add(1);
+            if self.brew_time >= Self::BREW_TOTAL {
+                self.brew_time = 0;
+                let results: Vec<Option<(u16, String)>> = self.bottles.iter()
+                    .map(|slot| slot.as_ref().and_then(|bottle| self.brew_result(bottle, registry)))
+                    .collect();
+                for (slot, result) in self.bottles.iter_mut().zip(results) {
+                    if let (Some(stack), Some((item_id, potion))) = (slot.as_mut(), result) {
+                        stack.item_id = item_id;
+                        crate::potion::set_potion(stack, &potion);
+                    }
+                }
+                if let Some(ingredient) = self.ingredient.as_mut() {
+                    ingredient.count = ingredient.count.saturating_sub(1);
+                    if ingredient.count == 0 {
+                        self.ingredient = None;
+                    }
+                }
+                self.fuel = (self.fuel - 1).max(0);
+            }
+            true
+        } else if self.brew_time != 0 {
+            self.brew_time = 0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Sign {
     pub lines: [String; 4],
@@ -150,6 +231,7 @@ pub struct Sign {
 pub enum TileEntity {
     Chest(Chest),
     Furnace(Furnace),
+    BrewingStand(BrewingStand),
     Sign(Sign),
 }
 
@@ -157,6 +239,7 @@ impl TileEntity {
     pub fn tick(&mut self, recipes: &RecipeBook, registry: &Registry) -> bool {
         match self {
             TileEntity::Furnace(furnace) => furnace.tick_with_registry(recipes, registry),
+            TileEntity::BrewingStand(stand) => stand.tick(registry),
             _ => false,
         }
     }
@@ -185,6 +268,20 @@ impl TileEntity {
     pub fn furnace_mut(&mut self) -> Option<&mut Furnace> {
         match self {
             TileEntity::Furnace(furnace) => Some(furnace),
+            _ => None,
+        }
+    }
+
+    pub fn brewing_stand(&self) -> Option<&BrewingStand> {
+        match self {
+            TileEntity::BrewingStand(stand) => Some(stand),
+            _ => None,
+        }
+    }
+
+    pub fn brewing_stand_mut(&mut self) -> Option<&mut BrewingStand> {
+        match self {
+            TileEntity::BrewingStand(stand) => Some(stand),
             _ => None,
         }
     }

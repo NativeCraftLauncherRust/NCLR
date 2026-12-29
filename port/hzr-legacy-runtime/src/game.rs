@@ -6,7 +6,7 @@
 //! platform or renderer dependency, so it can be driven headlessly by tests
 //! and later by the Horizon iOS front end.
 
-use crate::containers::{take_from_chest, put_selected_into_chest, Chest, Furnace, Sign, TileEntity};
+use crate::containers::{take_from_chest, put_selected_into_chest, BrewingStand, Chest, Furnace, Sign, TileEntity};
 use crate::entities::{AttackResult, EntityAi, EntityManager, EntityTables, SpawnKind};
 use crate::inventory::{Inventory, ItemStack};
 use crate::java_random::{JavaRandom, position_random};
@@ -41,6 +41,7 @@ pub enum OpenUi {
     CraftingTable,
     Sign(BlockPos),
     EnchantingTable(BlockPos),
+    BrewingStand(BlockPos),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -195,6 +196,7 @@ impl LegacyGame {
         self.tick_items();
         self.update_mining(attack_or_mine);
         self.tick_survival();
+        self.tick_potion_effects();
         self.tick_natural_spawning();
         self.stats.ticks_played += 1;
     }
@@ -278,7 +280,7 @@ impl LegacyGame {
         let removed = crate::explosion::explode(&mut self.world, &mut self.player, &mut self.entities, center, power);
         for (pos, old) in removed {
             if let Some(ui_pos) = match self.open_ui {
-                Some(OpenUi::Chest(p) | OpenUi::Furnace(p) | OpenUi::Sign(p) | OpenUi::EnchantingTable(p)) => Some(p),
+                Some(OpenUi::Chest(p) | OpenUi::Furnace(p) | OpenUi::Sign(p) | OpenUi::EnchantingTable(p) | OpenUi::BrewingStand(p)) => Some(p),
                 _ => None,
             } {
                 if ui_pos == pos { self.close_ui(); }
@@ -620,6 +622,8 @@ impl LegacyGame {
             Some(TileEntity::Chest(Chest::single()))
         } else if name == "furnace" || name == "lit_furnace" {
             Some(TileEntity::Furnace(Furnace::default()))
+        } else if name == "brewing_stand" {
+            Some(TileEntity::BrewingStand(BrewingStand::default()))
         } else if name == "sign" || name == "wall_sign" {
             Some(TileEntity::Sign(Sign::default()))
         } else {
@@ -638,6 +642,11 @@ impl LegacyGame {
             }
             TileEntity::Furnace(furnace) => {
                 for stack in [furnace.input, furnace.fuel, furnace.output].into_iter().flatten() {
+                    self.spawn_item(stack, center);
+                }
+            }
+            TileEntity::BrewingStand(stand) => {
+                for stack in stand.bottles.into_iter().chain(std::iter::once(stand.ingredient)).flatten() {
                     self.spawn_item(stack, center);
                 }
             }
@@ -691,6 +700,11 @@ impl LegacyGame {
             }
             "enchanting_table" => {
                 self.open_ui = Some(OpenUi::EnchantingTable(pos));
+                true
+            }
+            "brewing_stand" => {
+                self.tiles.entry(pos).or_insert_with(|| TileEntity::BrewingStand(BrewingStand::default()));
+                self.open_ui = Some(OpenUi::BrewingStand(pos));
                 true
             }
             "bed" => {
@@ -950,6 +964,124 @@ impl LegacyGame {
         }
     }
 
+    /// Insert the selected bottle into brewing stand slot `slot` (0..3).
+    pub fn brew_place_bottle(&mut self, slot: usize) -> bool {
+        let pos = match self.open_ui { Some(OpenUi::BrewingStand(pos)) => pos, _ => return false };
+        if slot >= 3 { return false; }
+        let Some(stack) = self.inventory.selected().cloned() else { return false; };
+        let Some(name) = self.world.registry.item(stack.item_id).map(|item| item.name.clone()) else { return false; };
+        if !matches!(name.as_str(), "potion" | "splash_potion" | "lingering_potion" | "glass_bottle") {
+            return false;
+        }
+        let Some(tile) = self.tiles.get_mut(&pos) else { return false; };
+        let Some(stand) = tile.brewing_stand_mut() else { return false; };
+        if stand.bottles[slot].is_some() { return false; }
+        let mut single = stack;
+        single.count = 1;
+        stand.bottles[slot] = Some(single);
+        self.inventory.consume_selected(1);
+        true
+    }
+
+    /// Move the selected brewing ingredient (nether wart, redstone, ...) into
+    /// the stand's ingredient slot.
+    pub fn brew_put_ingredient(&mut self) -> bool {
+        let pos = match self.open_ui { Some(OpenUi::BrewingStand(pos)) => pos, _ => return false };
+        let Some(stack) = self.inventory.selected().cloned() else { return false; };
+        let Some(name) = self.world.registry.item(stack.item_id).map(|item| item.name.clone()) else { return false; };
+        if !self.world.registry.potion_tables.is_ingredient(&name) { return false; }
+        let Some(tile) = self.tiles.get_mut(&pos) else { return false; };
+        let Some(stand) = tile.brewing_stand_mut() else { return false; };
+        match stand.ingredient.as_mut() {
+            None => {
+                let mut single = stack;
+                single.count = 1;
+                stand.ingredient = Some(single);
+                self.inventory.consume_selected(1);
+                true
+            }
+            Some(existing) if existing.same_type(&stack) && existing.count < 64 => {
+                existing.count += 1;
+                self.inventory.consume_selected(1);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Consume one blaze powder from the selected stack to add 20 fuel charges.
+    pub fn brew_add_fuel(&mut self) -> bool {
+        let pos = match self.open_ui { Some(OpenUi::BrewingStand(pos)) => pos, _ => return false };
+        let Some(stack) = self.inventory.selected().cloned() else { return false; };
+        if self.world.registry.item(stack.item_id).map(|item| item.name.as_str()) != Some("blaze_powder") {
+            return false;
+        }
+        let Some(tile) = self.tiles.get_mut(&pos) else { return false; };
+        let Some(stand) = tile.brewing_stand_mut() else { return false; };
+        stand.fuel = (stand.fuel + 20).min(400);
+        self.inventory.consume_selected(1);
+        true
+    }
+
+    /// Take one brewed bottle from slot `slot` (0..3) into the inventory.
+    pub fn brew_take_bottle(&mut self, slot: usize) -> Option<ItemStack> {
+        let pos = match self.open_ui { Some(OpenUi::BrewingStand(pos)) => pos, _ => return None };
+        if slot >= 3 { return None; }
+        let Some(tile) = self.tiles.get_mut(&pos) else { return None; };
+        let Some(stand) = tile.brewing_stand_mut() else { return None; };
+        let stack = stand.bottles[slot].take()?;
+        let leftover = self.inventory.add_item(stack.clone(), &self.world.registry);
+        match leftover {
+            None => Some(stack),
+            Some(rest) => {
+                stand.bottles[slot] = Some(rest);
+                None
+            }
+        }
+    }
+
+    /// Tick active potion effects: regeneration heals, poison/wither damage
+    /// over time (poison cannot kill), and expired effects are removed.
+    pub fn tick_potion_effects(&mut self) {
+        if self.player.effects.is_empty() { return; }
+        let mut heal = 0.0f32;
+        let mut damage = 0.0f32;
+        let mut poison = false;
+        let ticks = self.stats.ticks_played;
+        for effect in &self.player.effects {
+            if effect.id == crate::potion::EFFECT_REGENERATION {
+                let interval = (50 >> effect.amplifier.clamp(0, 4)) as u64;
+                if interval > 0 && ticks % interval == 0 {
+                    heal += 1.0;
+                }
+            } else if effect.id == crate::potion::EFFECT_POISON {
+                let interval = (25 >> effect.amplifier.clamp(0, 4)) as u64;
+                if interval > 0 && ticks % interval == 0 {
+                    poison = true;
+                }
+            } else if effect.id == crate::potion::EFFECT_WITHER {
+                let interval = (40 >> effect.amplifier.clamp(0, 4)) as u64;
+                if interval > 0 && ticks % interval == 0 {
+                    damage += 1.0;
+                }
+            }
+        }
+        if heal > 0.0 && !self.player.dead {
+            self.player.health = (self.player.health + heal).min(self.player.max_health);
+        }
+        if poison && !self.player.dead && self.player.health > 1.0 && self.player.game_mode == 0 {
+            self.player.health = (self.player.health - 1.0).max(1.0);
+            self.player.hurt_time = 10;
+        }
+        if damage > 0.0 && !self.player.dead {
+            self.player.hurt(damage);
+        }
+        self.player.effects.retain_mut(|effect| {
+            effect.duration -= 1;
+            effect.duration > 0
+        });
+    }
+
     fn state_for_placement(&self, block_id: u16, item_meta: u16, hit: RaycastHit, place_pos: BlockPos) -> BlockStateId {
         let _ = place_pos;
         self.world.registry.state_for(block_id, self.placement_meta(block_id, &ItemStack::new(0, 1, item_meta), hit))
@@ -1154,6 +1286,59 @@ impl LegacyGame {
                 return true;
             }
             return false;
+        }
+        if item_name == "glass_bottle" {
+            let Some(hit) = self.current_target() else { return false; };
+            let state = self.world.get_block(hit.pos);
+            let target_name = self.world.registry.block_name(state.block_id()).unwrap_or("").to_string();
+            if target_name == "water" || target_name == "flowing_water" {
+                if let Some(water) = crate::potion::make_potion(&self.world.registry, "potion", "water", 1) {
+                    if self.player.is_creative() {
+                        let _ = self.inventory.add_item(water, &self.world.registry);
+                    } else {
+                        let index = self.inventory.selected_slot();
+                        self.inventory.slots[index] = Some(water);
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+        if matches!(item_name, "potion" | "splash_potion" | "lingering_potion") {
+            let potion = crate::potion::potion_name(&stack, &self.world.registry)
+                .unwrap_or_else(|| "water".to_string());
+            let is_splash = item_name != "potion";
+            if is_splash {
+                // Splash/lingering potions affect nearby entities within 4 blocks.
+                let potion_def = self.world.registry.potion_tables.potion(&potion).cloned();
+                if let Some(def) = potion_def {
+                    let center = self.player.pos;
+                    for entity in self.entities.entities.iter_mut() {
+                        let dx = entity.pos[0] - center[0];
+                        let dz = entity.pos[2] - center[2];
+                        if dx * dx + dz * dz <= 16.0 {
+                            for effect in &def.effects {
+                                let Some(id) = crate::potion::effect_id_from_def(effect) else { continue; };
+                                if id == crate::potion::EFFECT_INSTANT_HEALTH && entity.health > 0.0 {
+                                    entity.health = (entity.health + 4.0 * (1u32 << effect.amplifier.clamp(0, 4)) as f32).min(20.0);
+                                } else if id == crate::potion::EFFECT_INSTANT_DAMAGE && entity.health > 0.0 {
+                                    entity.hurt(6.0 * (1u32 << effect.amplifier.clamp(0, 4)) as f32);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let applied = crate::potion::apply_potion_to_player(&mut self.player, &self.world.registry, &potion);
+            if !is_splash && item_name == "potion" {
+                let glass = self.world.registry.item_id("glass_bottle").unwrap_or(stack.item_id);
+                self.replace_selected_after_use(ItemStack::new(glass, 1, 0));
+                return applied || potion != "empty";
+            }
+            if !self.player.is_creative() {
+                self.inventory.consume_selected(1);
+            }
+            return applied || potion != "empty";
         }
         if let Some(food) = item.food.as_ref() {
             if self.player.game_mode == 0 && (self.player.food_level < 20 || food.always_edible) {
@@ -1710,6 +1895,88 @@ mod tests {
         }
         assert!(game.player.health < health_before || game.entities.entities.iter().all(|e| e.name != "creeper"),
             "creeper explodes after its fuse");
+    }
+
+    #[test]
+    fn brewing_chain_uses_exported_recipes_and_conversions() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let registry = Registry::load_from_dir(Path::new(&root)).unwrap();
+        assert!(registry.potion_tables.potions.len() >= 30);
+        let mut stand = crate::containers::BrewingStand::default();
+        stand.bottles[0] = crate::potion::make_potion(&registry, "potion", "water", 1);
+        stand.ingredient = Some(ItemStack::new(registry.item_id("nether_wart").unwrap(), 1, 0));
+        stand.fuel = 20;
+        for _ in 0..400 { stand.tick(&registry); }
+        assert_eq!(crate::potion::potion_name(stand.bottles[0].as_ref().unwrap(), &registry).as_deref(), Some("awkward"));
+        assert!(stand.ingredient.is_none(), "one ingredient is consumed per brew");
+        assert_eq!(stand.fuel, 19, "one blaze powder charge is consumed per brew");
+
+        stand.ingredient = Some(ItemStack::new(registry.item_id("golden_carrot").unwrap(), 1, 0));
+        for _ in 0..400 { stand.tick(&registry); }
+        assert_eq!(crate::potion::potion_name(stand.bottles[0].as_ref().unwrap(), &registry).as_deref(), Some("night_vision"));
+
+        stand.ingredient = Some(ItemStack::new(registry.item_id("redstone").unwrap(), 1, 0));
+        for _ in 0..400 { stand.tick(&registry); }
+        assert_eq!(crate::potion::potion_name(stand.bottles[0].as_ref().unwrap(), &registry).as_deref(), Some("long_night_vision"));
+
+        stand.ingredient = Some(ItemStack::new(registry.item_id("gunpowder").unwrap(), 1, 0));
+        for _ in 0..400 { stand.tick(&registry); }
+        let bottle = stand.bottles[0].as_ref().unwrap();
+        assert_eq!(registry.item(bottle.item_id).unwrap().name, "splash_potion");
+        assert_eq!(crate::potion::potion_name(bottle, &registry).as_deref(), Some("long_night_vision"));
+    }
+
+    #[test]
+    fn drinking_potions_applies_effects_and_saves_nbt_shape() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 2001).unwrap();
+        let healing = crate::potion::make_potion(&game.world.registry, "potion", "healing", 1).unwrap();
+        game.inventory.slots[0] = Some(healing);
+        game.inventory.set_selected(0);
+        game.player.health = 10.0;
+        assert!(game.use_item());
+        assert_eq!(game.player.health, 14.0, "potion of healing restores 4 health");
+        assert_eq!(game.world.registry.item(game.inventory.slots[0].as_ref().unwrap().item_id).unwrap().name, "glass_bottle");
+
+        let swiftness = crate::potion::make_potion(&game.world.registry, "potion", "swiftness", 1).unwrap();
+        game.inventory.slots[1] = Some(swiftness);
+        game.inventory.set_selected(1);
+        assert!(game.use_item());
+        assert_eq!(game.player.effect_amplifier(crate::potion::EFFECT_SPEED), Some(0));
+        assert!((game.player.effect_speed_factor() - 1.2).abs() < 1e-9);
+        let duration_before = game.player.effects[0].duration;
+        for _ in 0..20 { game.tick(PlayerInput::default(), false); }
+        assert!(game.player.effects[0].duration <= duration_before - 20);
+        let tag = crate::potion::effects_to_nbt(&game.player);
+        let restored = crate::potion::effects_from_nbt(&tag);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].id, crate::potion::EFFECT_SPEED);
+        assert_eq!(restored[0].amplifier, 0);
+    }
+
+    #[test]
+    fn strength_and_weakness_modify_melee_damage() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 2002).unwrap();
+        let stone = game.world.registry.block_id("stone").unwrap();
+        let stone_state = game.world.registry.state_for(stone, 0);
+        for z in -2..=2 { for x in -2..=2 { for y in 100..=101 {
+            game.world.set_block(BlockPos::new(x, y, z), stone_state);
+        }}}
+        game.player.pos = [0.5, 102.0, 0.5];
+        game.player.velocity = [0.0; 3];
+        game.player.on_ground = true;
+        game.entities.entities.clear();
+        let tables = game.entity_tables.clone();
+        game.entities.spawn(&tables, "zombie", [0.5, 102.0, 2.5]).unwrap();
+        game.player.look_at(0.0, 0.0);
+        let base = game.entities.player_attack(&game.player, &game.world.registry, None).unwrap().damage;
+        game.player.add_effect(crate::potion::EFFECT_STRENGTH, 100, 0);
+        let strong = game.entities.player_attack(&game.player, &game.world.registry, None).unwrap().damage;
+        assert!((strong - base - 3.0).abs() < 1e-5, "strength I adds 3 melee damage");
+        game.player.add_effect(crate::potion::EFFECT_WEAKNESS, 100, 0);
+        let weak = game.entities.player_attack(&game.player, &game.world.registry, None).unwrap().damage;
+        assert!((weak - (strong - 4.0)).abs() < 1e-5, "weakness I removes 4 melee damage");
     }
 
 }

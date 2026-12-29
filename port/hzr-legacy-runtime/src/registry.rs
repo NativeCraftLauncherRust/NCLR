@@ -556,6 +556,8 @@ pub struct Registry {
     pub structures: Vec<crate::structures::StructureTemplate>,
     /// Exported 1.12.2 enchantment registry (enchantments.json).
     pub enchantments: Vec<crate::enchant::EnchantmentDef>,
+    /// Exported 1.12.2 potion types, mob effects and brewing recipes.
+    pub potion_tables: crate::potion::PotionTables,
 }
 
 impl Registry {
@@ -601,6 +603,7 @@ impl Registry {
         }
         registry.structures = crate::structures::load_templates(root);
         registry.enchantments = crate::enchant::load_enchantments(root);
+        registry.potion_tables = crate::potion::load_potion_tables(root);
         Ok(registry)
     }
 
@@ -817,6 +820,7 @@ impl Registry {
             blocks_requiring_tool: vec![false; 4096],
             structures: Vec::new(),
             enchantments: Vec::new(),
+            potion_tables: crate::potion::PotionTables::default(),
         })
     }
 

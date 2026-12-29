@@ -629,6 +629,12 @@ impl EntityManager {
                 }
             }
         }
+        if let Some(amplifier) = player.effect_amplifier(crate::potion::EFFECT_STRENGTH) {
+            damage += 3.0 * (amplifier + 1) as f32;
+        }
+        if let Some(amplifier) = player.effect_amplifier(crate::potion::EFFECT_WEAKNESS) {
+            damage = (damage - 4.0 * (amplifier + 1) as f32).max(0.0);
+        }
         let target_pos = self.entities[index].pos;
         let target_name = self.entities[index].name.clone();
         // Critical hit when falling (not on ground, downward motion).

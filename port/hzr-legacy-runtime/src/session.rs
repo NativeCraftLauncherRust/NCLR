@@ -5,7 +5,7 @@
 //! harness) can drive: open a world, apply per-tick input, render chunk
 //! meshes and save/load.
 
-use crate::containers::TileEntity;
+use crate::containers::{TileEntity};
 use crate::game::{LegacyGame, OpenUi};
 use crate::inventory::ItemStack;
 use crate::models::{ChunkMesh, ModelLibrary};
@@ -114,7 +114,7 @@ impl LegacySession {
             .block_name(state.block_id())
             .unwrap_or("")
             .to_string();
-        if matches!(name.as_str(), "chest" | "trapped_chest" | "ender_chest" | "furnace" | "lit_furnace" | "crafting_table" | "enchanting_table" | "sign" | "wall_sign") {
+        if matches!(name.as_str(), "chest" | "trapped_chest" | "ender_chest" | "furnace" | "lit_furnace" | "crafting_table" | "enchanting_table" | "sign" | "wall_sign" | "brewing_stand") {
             if self.game.interact_block(hit.pos) {
                 return true;
             }
@@ -181,6 +181,10 @@ impl LegacySession {
             "flying": p.flying,
             "xpLevel": p.xp_level,
             "xpProgress": p.xp_progress,
+            "effects": p.effects.iter().map(|e| json!({
+                "id": e.id, "name": crate::potion::id_to_name(e.id),
+                "duration": e.duration, "amplifier": e.amplifier,
+            })).collect::<Vec<_>>(),
         })
     }
 
@@ -235,6 +239,30 @@ impl LegacySession {
                     "item": item_json(&self.game.inventory.selected().cloned(), &self.game),
                 })
             }
+            Some(OpenUi::BrewingStand(pos)) => {
+                let (bottles, ingredient, fuel, brew_time) = match self.game.tiles.get(&pos) {
+                    Some(TileEntity::BrewingStand(stand)) => (
+                        stand.bottles.iter().map(|slot| {
+                            let mut value = item_json(slot, &self.game);
+                            if let Some(stack) = slot {
+                                if let Some(potion) = crate::potion::potion_name(stack, &self.game.world.registry) {
+                                    value["potion"] = Value::String(potion);
+                                }
+                            }
+                            value
+                        }).collect::<Vec<_>>(),
+                        item_json(&stand.ingredient, &self.game),
+                        stand.fuel,
+                        stand.brew_time,
+                    ),
+                    _ => (vec![Value::Null, Value::Null, Value::Null], Value::Null, 0, 0),
+                };
+                json!({
+                    "type": "brewing_stand", "pos": [pos.x, pos.y, pos.z],
+                    "bottles": bottles, "ingredient": ingredient, "fuel": fuel,
+                    "brewTime": brew_time, "brewTotal": 400,
+                })
+            }
             Some(OpenUi::Sign(pos)) => {
                 let lines = match self.game.tiles.get(&pos) {
                     Some(TileEntity::Sign(sign)) => sign.lines.to_vec(),
@@ -264,6 +292,10 @@ impl LegacySession {
             "craft_place" => self.game.place_selected_into_crafting(slot),
             "craft_take" => self.game.craft_current_grid().is_some(),
             "enchant" => self.game.enchant_selected(if arg <= 0 { 1 } else { arg }),
+            "brew_bottle_place" => self.game.brew_place_bottle(slot),
+            "brew_ingredient" => self.game.brew_put_ingredient(),
+            "brew_fuel" => self.game.brew_add_fuel(),
+            "brew_take" => self.game.brew_take_bottle(slot).is_some(),
             "craft_clear" => { self.game.clear_crafting_grid(); true }
             "close" => {
                 if self.game.open_ui.is_some() { self.game.close_ui(); true } else { false }
@@ -477,6 +509,44 @@ mod tests {
         assert!(session.ui_action("close", 0));
         let restored = session.game.inventory.slots.iter().flatten().any(|s| s.item_id == selected.item_id);
         assert!(restored, "closing the crafting table returns grid items");
+        let _ = std::fs::remove_dir_all(&world_dir);
+    }
+
+    #[test]
+    fn session_ui_actions_drive_brewing_stand() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let world_dir = temp_world_dir("brewing-ui");
+        let mut session = LegacySession::open(Path::new(&root), &world_dir, 8).unwrap();
+        let y = 120;
+        session.set_block_by_name(0, y, 0, "brewing_stand", 0);
+        let registry = &session.game.world.registry;
+        session.game.inventory.slots[0] = crate::potion::make_potion(registry, "potion", "water", 1);
+        session.game.inventory.slots[1] = Some(ItemStack::new(registry.item_id("blaze_powder").unwrap(), 1, 0));
+        session.game.inventory.slots[2] = Some(ItemStack::new(registry.item_id("nether_wart").unwrap(), 1, 0));
+        assert!(session.game.interact_block(BlockPos::new(0, y, 0)));
+        assert_eq!(session.status_json()["ui"]["type"], "brewing_stand");
+        assert!(session.ui_action("select", 0));
+        assert!(session.ui_action("brew_bottle_place", 0));
+        assert!(session.ui_action("select", 1));
+        assert!(session.ui_action("brew_fuel", 0));
+        assert!(session.ui_action("select", 2));
+        assert!(session.ui_action("brew_ingredient", 0));
+        let ui = session.status_json();
+        assert_eq!(ui["ui"]["fuel"], 20);
+        assert_eq!(ui["ui"]["bottles"][0]["potion"], "water");
+        session.game.stats.ticks_played = 0;
+        for _ in 0..400 {
+            session.game.tiles.values_mut().for_each(|tile| { tile.tick(&session.game.recipes, &session.game.world.registry); });
+        }
+        let ui = session.status_json();
+        assert_eq!(ui["ui"]["bottles"][0]["potion"], "awkward");
+        assert_eq!(ui["ui"]["fuel"], 19);
+        assert!(session.ui_action("brew_take", 0));
+        let taken = session.status_json();
+        assert!(taken["ui"]["bottles"][0].is_null());
+        let potion = session.game.inventory.slots.iter().flatten()
+            .find(|stack| crate::potion::potion_name(stack, &session.game.world.registry).as_deref() == Some("awkward"));
+        assert!(potion.is_some(), "brewed awkward potion goes back into inventory");
         let _ = std::fs::remove_dir_all(&world_dir);
     }
 }
