@@ -188,6 +188,7 @@ impl LegacyChunkGenerator {
         // underground in deserts/swamps). Stamping is clipped to this chunk so
         // chunk generation stays order independent.
         self.generate_structures(registry, &mut chunk, pos, sea_level);
+        self.stamp_end_portal_room(registry, &mut chunk, pos);
 
         // 7. Recompute heightmap and keep water columns consistent.
         chunk.recalculate_all_heights();
@@ -860,7 +861,112 @@ impl LegacyChunkGenerator {
     pub fn generate_for_dimension(&self, registry: &Registry, pos: ChunkPos, dimension: i32) -> Chunk {
         match dimension {
             -1 => self.generate_nether(registry, pos),
+            1 => self.generate_end(registry, pos),
             _ => self.generate(registry, pos),
+        }
+    }
+
+    /// Generate an End chunk (`dimension = 1`): the central end-stone island
+    /// around (0,0) at y≈60, ten obsidian pillars with bedrock caps, and
+    /// outer islands farther out.
+    pub fn generate_end(&self, registry: &Registry, pos: ChunkPos) -> Chunk {
+        let mut chunk = Chunk::new(pos);
+        let origin_x = pos.x * 16;
+        let origin_z = pos.z * 16;
+        let end_stone = registry.block_id("end_stone").unwrap_or(121);
+        let obsidian = registry.block_id("obsidian").unwrap_or(49);
+        let bedrock = registry.block_id("bedrock").unwrap_or(7);
+        let end_state = BlockStateId::from_parts(end_stone, 0);
+        let obsidian_state = BlockStateId::from_parts(obsidian, 0);
+        let bedrock_state = BlockStateId::from_parts(bedrock, 0);
+        for z in 0..16 {
+            for x in 0..16 {
+                let wx = origin_x + x as i32;
+                let wz = origin_z + z as i32;
+                let r = ((wx * wx + wz * wz) as f64).sqrt();
+                let noise = self.detail_noise.fbm(wx as f64 * 0.05, wz as f64 * 0.05, 3);
+                let top = if r < 104.0 {
+                    Some((60.0 + (1.0 - (r / 104.0).powi(2)).max(0.0).sqrt() * 8.0 + noise * 2.0) as i32)
+                } else if r > 1000.0 {
+                    let island = self.height_noise.fbm(wx as f64 * 0.004, wz as f64 * 0.004, 4);
+                    if island > 0.42 { Some((48.0 + island * 18.0 + noise * 3.0) as i32) } else { None }
+                } else {
+                    None
+                };
+                if let Some(top) = top {
+                    let top = top.clamp(12, 120);
+                    for y in (top - 22).max(1)..=top {
+                        chunk.set(x, y as usize, z, end_state);
+                    }
+                }
+                chunk.set_biome(x, z, 0);
+            }
+        }
+        // Ten obsidian pillars at vanilla heights 76..103 with bedrock caps.
+        let pillars: [(i32, i32, i32); 10] = [
+            (40, 0, 76), (32, 32, 79), (0, 40, 82), (-32, 32, 85), (-40, 0, 88),
+            (-32, -32, 91), (0, -40, 94), (32, -32, 97), (20, -34, 100), (-20, -34, 103),
+        ];
+        for (px, pz, top) in pillars {
+            if px < origin_x || px >= origin_x + 16 || pz < origin_z || pz >= origin_z + 16 { continue; }
+            let lx = (px - origin_x) as usize;
+            let lz = (pz - origin_z) as usize;
+            for y in 1..=top {
+                chunk.set(lx, y as usize, lz, obsidian_state);
+            }
+            chunk.set(lx, top as usize, lz, bedrock_state);
+        }
+        chunk.recalculate_all_heights();
+        chunk
+    }
+
+    /// Stamp a buried end-portal room centered at world (200, 32, 0):
+    /// 15x15 stone-brick chamber with a 5x5 ring of end portal frames around
+    /// a 3x3 portal opening (two frames pre-filled with eyes).
+    fn stamp_end_portal_room(&self, registry: &Registry, chunk: &mut Chunk, pos: ChunkPos) {
+        let origin_x = pos.x * 16;
+        let origin_z = pos.z * 16;
+        let center: (i32, i32, i32) = (200, 32, 0);
+        if origin_x + 16 <= center.0 - 8 || origin_x >= center.0 + 8 || origin_z + 16 <= center.2 - 8 || origin_z >= center.2 + 8 {
+            return;
+        }
+        let bricks = registry.block_id("stone_bricks").unwrap_or(98);
+        let mossy = registry.block_id("mossy_stone_bricks").unwrap_or(100);
+        let cracked = registry.block_id("cracked_stone_bricks").unwrap_or(99);
+        let frame = registry.block_id("end_portal_frame").unwrap_or(120);
+        let brick = BlockStateId::from_parts(bricks, 0);
+        let moss = BlockStateId::from_parts(mossy, 0);
+        let crack = BlockStateId::from_parts(cracked, 0);
+        let mut set = |wx: i32, wy: i32, wz: i32, state: BlockStateId| {
+            if wx >= origin_x && wx < origin_x + 16 && wz >= origin_z && wz < origin_z + 16 {
+                chunk.set((wx - origin_x) as usize, wy as usize, (wz - origin_z) as usize, state);
+            }
+        };
+        let (cx, cy, cz) = center;
+        for dz in -7i32..=7 {
+            for dx in -7i32..=7 {
+                for wy in (cy - 1)..=(cy + 6) {
+                    let wall = dx.abs() == 7 || dz.abs() == 7 || wy == cy - 1 || wy == cy + 6;
+                    let state = if wall {
+                        if (wx_hash(dx, wy, dz) % 7) == 0 { moss } else if (wx_hash(dx, wy, dz) % 11) == 0 { crack } else { brick }
+                    } else {
+                        BlockStateId::AIR
+                    };
+                    set(cx + dx, wy, cz + dz, state);
+                }
+            }
+        }
+        // End portal frame ring (5x5 outer ring) and 3x3 air interior.
+        for dz in -2i32..=2 {
+            for dx in -2i32..=2 {
+                if (dx.abs() == 2) != (dz.abs() == 2) {
+                    let eye = (dx == -2 && dz == 0) || (dx == 2 && dz == 0);
+                    let m = if eye { 4u8 } else { 0u8 };
+                    set(cx + dx, cy, cz + dz, BlockStateId::from_parts(frame, m));
+                } else {
+                    set(cx + dx, cy, cz + dz, BlockStateId::AIR);
+                }
+            }
         }
     }
 
@@ -870,6 +976,10 @@ impl LegacyChunkGenerator {
 }
 
 /// Classic improved Perlin gradient noise with the Java permutation shuffle.
+fn wx_hash(x: i32, y: i32, z: i32) -> u32 {
+    ((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) as u32
+}
+
 fn chunk_air() -> BlockStateId {
     BlockStateId::AIR
 }

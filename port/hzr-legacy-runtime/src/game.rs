@@ -302,6 +302,7 @@ impl LegacyGame {
         }
         let fy = world_player_floor(self.player.pos[1]);
         let mut inside = false;
+        let mut in_end_portal = false;
         for y in [fy, fy + 1] {
             let pos = BlockPos::new(
                 world_player_floor(self.player.pos[0]),
@@ -309,9 +310,15 @@ impl LegacyGame {
                 world_player_floor(self.player.pos[2]),
             );
             let state = self.world.get_block(pos);
-            if self.world.registry.block_name(state.block_id()) == Some("portal") {
-                inside = true;
+            match self.world.registry.block_name(state.block_id()) {
+                Some("portal") => inside = true,
+                Some("end_portal") => in_end_portal = true,
+                _ => {}
             }
+        }
+        if in_end_portal {
+            self.travel_end_portal();
+            return;
         }
         if !inside {
             self.portal_ticks = 0;
@@ -321,6 +328,92 @@ impl LegacyGame {
         if self.portal_ticks >= 80 {
             self.travel_portal();
         }
+    }
+
+    /// Fill the 3x3 portal opening when all twelve frame blocks around the
+    /// clicked frame contain eyes of ender.
+    fn check_end_portal(&mut self, clicked: BlockPos) {
+        let Some(portal_id) = self.world.registry.block_id("end_portal") else { return; };
+        let portal_state = self.world.registry.state_for(portal_id, 0);
+        for dz in -2i32..=2 {
+            for dx in -2i32..=2 {
+                let (cx, cy, cz) = (clicked.x + dx, clicked.y + dz * 0, clicked.z + dz);
+                let _ = cy;
+                let mut complete = true;
+                for fz in -2i32..=2 {
+                    for fx in -2i32..=2 {
+                        if (fx.abs() == 2) == (fz.abs() == 2) { continue; }
+                        let fpos = BlockPos::new(cx + fx, clicked.y, cz + fz);
+                        let state = self.world.get_block(fpos);
+                        let is_frame = self.world.registry.block_name(state.block_id()) == Some("end_portal_frame");
+                        if !is_frame || state.meta() & 4 == 0 {
+                            complete = false;
+                        }
+                    }
+                }
+                if !complete { continue; }
+                let mut interior_free = true;
+                for iz in -1i32..=1 {
+                    for ix in -1i32..=1 {
+                        let ipos = BlockPos::new(cx + ix, clicked.y, cz + iz);
+                        let state = self.world.get_block(ipos);
+                        let free = self.world.registry.is_air(state)
+                            || self.world.registry.block_name(state.block_id()) == Some("end_portal");
+                        if !free { interior_free = false; }
+                    }
+                }
+                if !interior_free { continue; }
+                for iz in -1i32..=1 {
+                    for ix in -1i32..=1 {
+                        self.world.set_block(BlockPos::new(cx + ix, clicked.y, cz + iz), portal_state);
+                    }
+                }
+                return;
+            }
+        }
+    }
+
+    /// Step through an activated End portal: Overworld -> End at the central
+    /// island, and End -> Overworld spawn point. The End arrival platform
+    /// includes a single return portal block on a bedrock pad at x+8.
+    fn travel_end_portal(&mut self) {
+        if self.world.dimension == 0 {
+            self.world.switch_dimension(1);
+            let top = self.world.get_top_solid_y(0, 0);
+            let bedrock = self.world.registry.block_id("bedrock").unwrap_or(7);
+            let portal = self.world.registry.block_id("end_portal").unwrap_or(119);
+            let bedrock_state = self.world.registry.state_for(bedrock, 0);
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    self.world.set_block(BlockPos::new(8 + dx, top, dz), bedrock_state);
+                    self.world.set_block(BlockPos::new(8 + dx, top + 1, dz), BlockStateId::AIR);
+                }
+            }
+            self.world.set_block(BlockPos::new(8, top + 1, 0), self.world.registry.state_for(portal, 0));
+            self.player.pos = [0.5, top as f64 + 1.0, 0.5];
+            self.player.velocity = [0.0; 3];
+            self.player.fall_distance = 0.0;
+            self.entities.entities.clear();
+            self.items.clear();
+            self.projectiles.clear();
+            self.primed_tnt.clear();
+        } else if self.world.dimension == 1 {
+            self.world.switch_dimension(0);
+            let sx = self.spawn_point.x;
+            let sz = self.spawn_point.z;
+            let sy = self.world.find_spawn_y(sx, sz);
+            self.player.pos = [sx as f64 + 0.5, sy as f64, sz as f64 + 0.5];
+            self.player.velocity = [0.0; 3];
+            self.player.fall_distance = 0.0;
+            self.entities.entities.clear();
+            self.items.clear();
+            self.projectiles.clear();
+            self.primed_tnt.clear();
+        } else {
+            return;
+        }
+        self.portal_ticks = 0;
+        self.portal_cooldown = 160;
     }
 
     /// Move the player between the Overworld and Nether, scaling X/Z by 8 and
@@ -416,6 +509,13 @@ impl LegacyGame {
             }
             return;
         }
+        if self.world.dimension == 1 {
+            if self.hostile_spawn_timer >= 20 {
+                self.hostile_spawn_timer = 0;
+                self.tick_end_spawning();
+            }
+            return;
+        }
         let day_time = self.world.world_time.rem_euclid(24000);
         let daylight = day_time < 13000;
         if self.hostile_spawn_timer >= 20 {
@@ -428,6 +528,32 @@ impl LegacyGame {
             self.creature_spawn_timer = 0;
             if daylight {
                 self.try_natural_spawn(SpawnKind::Creature, 10);
+            }
+        }
+    }
+
+    /// Spawn Endermen on the End island around the player.
+    fn tick_end_spawning(&mut self) {
+        if self.count_entities_for_kind(SpawnKind::Monster) >= 30 {
+            return;
+        }
+        let mut random = JavaRandom::new(self.world.seed ^ self.world.world_time.wrapping_mul(0x2545F4914F6CDD1D) as i64 ^ 0x454E44);
+        let angle = random.next_double() * std::f64::consts::TAU;
+        let radius = 8.0 + random.next_double() * 32.0;
+        let x = self.player.pos[0].floor() as i32 + (angle.cos() * radius) as i32;
+        let z = self.player.pos[2].floor() as i32 + (angle.sin() * radius) as i32;
+        if x * x + z * z > 104 * 104 { return; }
+        let py = self.player.pos[1].floor() as i32;
+        let low = (py - 20).clamp(30, 114);
+        let high = (py + 16).clamp(low, 118);
+        for y in low..=high {
+            let feet = self.world.get_block(BlockPos::new(x, y, z));
+            let head = self.world.get_block(BlockPos::new(x, y + 1, z));
+            let below = self.world.get_block(BlockPos::new(x, y - 1, z));
+            if self.world.registry.is_air(feet) && self.world.registry.is_air(head)
+                && self.world.registry.block_name(below.block_id()) == Some("end_stone") {
+                let _ = self.entities.spawn(&self.entity_tables, "enderman", [x as f64 + 0.5, y as f64, z as f64 + 0.5]);
+                break;
             }
         }
     }
@@ -1007,6 +1133,25 @@ impl LegacyGame {
                 let toggled = BlockStateId::from_parts(state.block_id(), state.meta() ^ 8);
                 self.world.set_block(pos, toggled);
                 crate::redstone::refresh(&mut self.world, pos);
+                true
+            }
+            "end_portal_frame" => {
+                if state.meta() & 4 != 0 {
+                    return false;
+                }
+                let eye_id = self.world.registry.item_id("ender_eye");
+                let has_eye = self.inventory.selected().is_some_and(|stack| {
+                    Some(stack.item_id) == eye_id
+                });
+                if !has_eye {
+                    return false;
+                }
+                let filled = BlockStateId::from_parts(state.block_id(), state.meta() | 4);
+                self.world.set_block(pos, filled);
+                if !self.player.is_creative() {
+                    self.inventory.consume_selected(1);
+                }
+                self.check_end_portal(pos);
                 true
             }
             "stone_button" | "wooden_button" => {
@@ -3195,6 +3340,65 @@ mod tests {
             }
             _ => panic!("chest tile should exist"),
         }
+    }
+
+    #[test]
+    fn end_portal_eyes_activate_and_travel_to_end_and_back() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 9101).unwrap();
+        // The buried end-portal room exists at (200, 32, 0) with frames.
+        let frame_pos = BlockPos::new(198, 32, 0);
+        let frame_state = game.world.get_block(frame_pos);
+        assert_eq!(game.world.registry.block_name(frame_state.block_id()), Some("end_portal_frame"));
+        assert!(frame_state.meta() & 4 != 0, "stronghold room has pre-filled eyes");
+        // End generator: end stone island and an obsidian pillar.
+        game.world.switch_dimension(1);
+        assert_eq!(block_name_at(&mut game, BlockPos::new(0, 60, 0)), "end_stone");
+        assert_eq!(block_name_at(&mut game, BlockPos::new(40, 70, 0)), "obsidian");
+        game.world.switch_dimension(0);
+
+        clear_arena(&mut game);
+        let frame_id = game.world.registry.block_id("end_portal_frame").unwrap();
+        let center = (0i32, 102i32, 2i32);
+        let mut frames = Vec::new();
+        for dz in -2i32..=2 {
+            for dx in -2i32..=2 {
+                let pos = BlockPos::new(center.0 + dx, center.1, center.2 + dz);
+                if (dx.abs() == 2) != (dz.abs() == 2) {
+                    let eye = dx == -2 && dz == 0;
+                    game.world.set_block(pos, BlockStateId::from_parts(frame_id, if eye { 4 } else { 0 }));
+                    if !eye { frames.push(pos); }
+                } else {
+                    game.world.set_block(pos, BlockStateId::AIR);
+                }
+            }
+        }
+        let eye_id = game.world.registry.item_id("ender_eye").unwrap();
+        game.inventory.slots[0] = Some(ItemStack::new(eye_id, 11, 0));
+        game.inventory.set_selected(0);
+        game.player.game_mode = 0;
+        for pos in frames {
+            let ok = game.interact_block(pos);
+            let st = game.world.get_block(pos);
+            assert!(ok, "placing an eye of ender on a frame at {:?}: block={:?} meta={} sel={:?}", pos, game.world.registry.block_name(st.block_id()), st.meta(), game.inventory.selected().map(|s| (s.item_id, s.count)));
+        }
+        assert_eq!(block_name_at(&mut game, BlockPos::new(center.0, center.1, center.2)), "end_portal");
+        game.player.pos = [center.0 as f64 + 0.5, center.1 as f64, center.2 as f64 + 0.5];
+        game.portal_cooldown = 0;
+        game.tick_portal();
+        assert_eq!(game.world.dimension, 1);
+        let py = game.player.pos[1].floor() as i32;
+        assert_eq!(block_name_at(&mut game, BlockPos::new(8, py, 0)), "end_portal", "End arrival platform has a return portal");
+        game.player.pos = [8.5, py as f64, 0.5];
+        game.portal_cooldown = 0;
+        game.tick_portal();
+        assert_eq!(game.world.dimension, 0);
+        let sx = game.spawn_point.x;
+        let sy = game.spawn_point.y;
+        let sz = game.spawn_point.z;
+        assert_eq!(game.player.pos[0], sx as f64 + 0.5);
+        assert_eq!(game.player.pos[2], sz as f64 + 0.5);
+        assert!(game.player.pos[1] >= sy as f64, "returns above the spawn ground");
     }
 
 }
