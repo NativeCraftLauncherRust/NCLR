@@ -233,7 +233,9 @@ impl LegacyChunkGenerator {
                         continue;
                     }
                     let surface = self.terrain_height(ox, oz, biome, sea_level);
-                    let top_y = surface - 4;
+                    // Template y=0 is the snow floor slab, so it sits one block
+                    // above the terrain height (with the basement below ground).
+                    let top_y = surface + 1;
                     if top_y < 12 || top_y > WORLD_HEIGHT as i32 - 12 {
                         continue;
                     }
