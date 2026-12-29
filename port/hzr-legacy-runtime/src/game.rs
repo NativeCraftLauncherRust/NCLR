@@ -11,6 +11,7 @@ use crate::entities::{AttackResult, EntityAi, EntityManager, EntityTables, Spawn
 use crate::inventory::{Inventory, ItemStack};
 use crate::java_random::{JavaRandom, position_random};
 use crate::player::{Player, PlayerInput};
+use crate::projectiles::{tick_projectile, Projectile, ProjectileKind, ProjectileStep};
 use crate::recipes::RecipeBook;
 use crate::registry::{BlockStateId, ItemDrop, Registry};
 use crate::world::{BlockPos, RaycastHit, World};
@@ -82,6 +83,8 @@ pub struct LegacyGame {
     pub anvil_second: Option<ItemStack>,
     pub anvil_output: Option<ItemStack>,
     pub anvil_cost: i32,
+    /// In-flight arrows/snowballs/eggs (arrows stick in blocks for 60 s).
+    pub projectiles: Vec<Projectile>,
 }
 
 impl LegacyGame {
@@ -128,6 +131,7 @@ impl LegacyGame {
             anvil_second: None,
             anvil_output: None,
             anvil_cost: 0,
+            projectiles: Vec::new(),
         }
     }
 
@@ -198,7 +202,9 @@ impl LegacyGame {
             self.explode_at(center, power);
         }
         self.tick_primed_tnt();
-        if self.player.health < health_before && !self.player.dead {
+        self.tick_skeleton_shooting();
+        self.tick_projectiles();
+        if self.player.health < health_before && !self.player.dead && self.last_damage_cause.as_deref() != Some("arrow") {
             self.last_damage_cause = Some("mob".into());
         } else if self.player.dead && self.last_damage_cause.is_none() {
             self.last_damage_cause = Some("mob".into());
@@ -1102,6 +1108,66 @@ impl LegacyGame {
         }
     }
 
+    /// Skeletons fire arrows at the player when they have line of sight.
+    fn tick_skeleton_shooting(&mut self) {
+        if self.player.dead || self.player.is_creative() || self.player.is_spectator() { return; }
+        let eye = self.player.eye_pos();
+        let shooters: Vec<(u32, [f64; 3])> = self.entities.entities.iter()
+            .filter(|entity| entity.name == "skeleton" && entity.health > 0.0 && entity.attack_cooldown == 0)
+            .map(|entity| (entity.id, entity.eye_pos()))
+            .collect();
+        for (id, origin) in shooters {
+            let dx = eye[0] - origin[0];
+            let dy = eye[1] - origin[1];
+            let dz = eye[2] - origin[2];
+            let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+            if distance > 16.0 || distance < 0.5 { continue; }
+            let dir = [dx / distance, dy / distance, dz / distance];
+            let clear = self.world.raycast(origin, dir, distance)
+                .map_or(true, |hit| hit.distance as f64 >= distance - 0.8);
+            if !clear { continue; }
+            let velocity = [dir[0] * 1.6, dir[1] * 1.6 + 0.12, dir[2] * 1.6];
+            let pos = [origin[0] + dir[0] * 0.5, origin[1] + dir[1] * 0.5, origin[2] + dir[2] * 0.5];
+            self.projectiles.push(Projectile::arrow(pos, velocity, 2.0, false, id));
+            if let Some(entity) = self.entities.find_mut(id) {
+                entity.attack_cooldown = 40;
+            }
+        }
+    }
+
+    /// Advance all in-flight projectiles one tick.
+    fn tick_projectiles(&mut self) {
+        if self.projectiles.is_empty() { return; }
+        let old = std::mem::take(&mut self.projectiles);
+        let mut alive = Vec::with_capacity(old.len());
+        for mut projectile in old {
+            match tick_projectile(&mut projectile, &mut self.world, &mut self.player, &mut self.entities) {
+                ProjectileStep::Alive => alive.push(projectile),
+                ProjectileStep::HitPlayer(_) => {
+                    self.last_damage_cause = Some("arrow".into());
+                }
+                ProjectileStep::HitEntity(..) | ProjectileStep::Gone => {}
+            }
+        }
+        self.projectiles = alive;
+    }
+
+    /// Consume one item matching `name` from anywhere in the player's inventory.
+    fn consume_inventory_item(&mut self, name: &str) -> bool {
+        let Some(item_id) = self.world.registry.item_id(name) else { return false; };
+        for slot in self.inventory.slots.iter_mut() {
+            let matches = slot.as_ref().is_some_and(|stack| stack.item_id == item_id);
+            if matches {
+                if let Some(stack) = slot.as_mut() {
+                    stack.count = stack.count.saturating_sub(1);
+                    if stack.count == 0 { *slot = None; }
+                }
+                return true;
+            }
+        }
+        false
+    }
+
     /// Tick active potion effects: regeneration heals, poison/wither damage
     /// over time (poison cannot kill), and expired effects are removed.
     pub fn tick_potion_effects(&mut self) {
@@ -1348,6 +1414,36 @@ impl LegacyGame {
                 return true;
             }
             return false;
+        }
+        if item_name == "bow" {
+            if !self.player.is_creative() && !self.consume_inventory_item("arrow") {
+                return false;
+            }
+            let look = self.player.look_vector();
+            let eye = self.player.eye_pos();
+            let pos = [eye[0] + look[0] * 0.5, eye[1] + look[1] * 0.5 - 0.1, eye[2] + look[2] * 0.5];
+            let velocity = [look[0] * 3.0, look[1] * 3.0, look[2] * 3.0];
+            self.projectiles.push(Projectile::arrow(pos, velocity, 6.0, true, 0));
+            if !self.player.is_creative() {
+                self.inventory.damage_selected(&self.world.registry, 1);
+            }
+            return true;
+        }
+        if item_name == "snowball" || item_name == "egg" {
+            let look = self.player.look_vector();
+            let eye = self.player.eye_pos();
+            let pos = [eye[0] + look[0] * 0.4, eye[1] + look[1] * 0.4 - 0.1, eye[2] + look[2] * 0.4];
+            let velocity = [look[0] * 1.6, look[1] * 1.6 + 0.1, look[2] * 1.6];
+            let projectile = if item_name == "snowball" {
+                Projectile::snowball(pos, velocity, true)
+            } else {
+                Projectile::egg(pos, velocity, true)
+            };
+            self.projectiles.push(projectile);
+            if !self.player.is_creative() {
+                self.inventory.consume_selected(1);
+            }
+            return true;
         }
         if item_name == "glass_bottle" {
             let Some(hit) = self.current_target() else { return false; };
@@ -2101,6 +2197,60 @@ mod tests {
         game.refresh_anvil_output();
         game.player.xp_level = 0;
         assert!(game.anvil_take().is_none());
+    }
+
+    fn clear_arena(game: &mut LegacyGame) {
+        let stone = game.world.registry.block_id("stone").unwrap();
+        let stone_state = game.world.registry.state_for(stone, 0);
+        let air_state = game.world.registry.state_for(game.world.registry.block_id("air").unwrap(), 0);
+        for z in -2..=10 { for x in -2..=2 {
+            game.world.set_block(BlockPos::new(x, 100, z), stone_state);
+            game.world.set_block(BlockPos::new(x, 101, z), stone_state);
+            for y in 102..=106 { game.world.set_block(BlockPos::new(x, y, z), air_state); }
+        }}
+        game.player.pos = [0.5, 102.0, 0.5];
+        game.player.velocity = [0.0; 3];
+        game.player.on_ground = true;
+        game.player.game_mode = 0;
+        game.player.look_at(0.0, 0.0);
+        game.entities.entities.clear();
+        game.projectiles.clear();
+    }
+
+    #[test]
+    fn bow_fires_arrow_that_damages_entity() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 4001).unwrap();
+        clear_arena(&mut game);
+        let bow = game.world.registry.item_id("bow").unwrap();
+        let arrow = game.world.registry.item_id("arrow").unwrap();
+        game.inventory.slots[0] = Some(ItemStack::new(bow, 1, 0));
+        game.inventory.slots[1] = Some(ItemStack::new(arrow, 5, 0));
+        game.inventory.set_selected(0);
+        let tables = game.entity_tables.clone();
+        let id = game.entities.spawn(&tables, "zombie", [0.5, 102.0, 3.5]).unwrap();
+        let health_before = game.entities.find(id).unwrap().health;
+        assert!(game.use_item());
+        assert_eq!(game.projectiles.len(), 1);
+        assert!(matches!(game.projectiles[0].kind, ProjectileKind::Arrow));
+        for _ in 0..5 { game.tick(PlayerInput::default(), false); }
+        let after = game.entities.find(id).map(|e| e.health).unwrap_or(0.0);
+        assert!(after < health_before, "arrow hits and damages the zombie (before {health_before}, after {after})");
+        let arrows_left = game.inventory.slots.iter().flatten().filter(|s| s.item_id == arrow).map(|s| s.count).sum::<u8>();
+        assert_eq!(arrows_left, 4, "firing a bow consumes one arrow");
+    }
+
+    #[test]
+    fn skeleton_shoots_arrows_from_range() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 4002).unwrap();
+        clear_arena(&mut game);
+        let tables = game.entity_tables.clone();
+        game.entities.spawn(&tables, "skeleton", [0.5, 102.0, 5.5]).unwrap();
+        let health_before = game.player.health;
+        for _ in 0..20 { game.tick(PlayerInput::default(), false); }
+        assert!(game.player.health < health_before, "skeleton arrow hurts the player (health {} -> {})", health_before, game.player.health);
+        assert_eq!(game.last_damage_cause.as_deref(), Some("arrow"));
     }
 
 }

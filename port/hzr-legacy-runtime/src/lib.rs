@@ -17,6 +17,7 @@ pub mod java_random;
 pub mod models;
 pub mod nbt;
 pub mod player;
+pub mod projectiles;
 pub mod potion;
 pub mod recipes;
 pub mod registry;

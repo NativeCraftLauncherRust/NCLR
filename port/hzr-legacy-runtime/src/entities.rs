@@ -499,7 +499,7 @@ impl EntityManager {
                                 let speed = (entity.movement_speed * 0.55) as f64;
                                 entity.velocity[0] = entity.velocity[0] * 0.7 + dx / horizontal * speed * 0.3;
                                 entity.velocity[2] = entity.velocity[2] * 0.7 + dz / horizontal * speed * 0.3;
-                            } else if entity.attack_cooldown == 0 && !player.dead {
+                            } else if entity.attack_cooldown == 0 && !player.dead && entity.name != "skeleton" {
                                 player.hurt(entity.attack_damage);
                                 player.velocity[0] += dx / horizontal.max(0.01) * 0.25;
                                 player.velocity[2] += dz / horizontal.max(0.01) * 0.25;
