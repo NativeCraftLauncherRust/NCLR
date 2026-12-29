@@ -185,6 +185,21 @@ pub extern "C" fn hzr_legacy_break(handle: i32) -> *mut c_char {
     })
 }
 
+/// Perform an inventory/container/crafting action (`select`,
+/// `chest_take`, `chest_take_one`, `chest_store`, `furnace_input`,
+/// `furnace_fuel`, `furnace_take`, `craft_place`, `craft_take`,
+/// `craft_clear`, `close`). `arg` is the slot index where applicable.
+#[unsafe(no_mangle)]
+pub extern "C" fn hzr_legacy_ui_action(handle: i32, action: *const c_char, arg: i32) -> *mut c_char {
+    with_session(handle, |session| {
+        let name = if action.is_null() { "" } else { unsafe { std::ffi::CStr::from_ptr(action) }.to_str().unwrap_or("") };
+        let ok = session.ui_action(name, arg);
+        let mut status = session.status_json();
+        status["uiActionOk"] = json!(ok);
+        status
+    })
+}
+
 /// Query the player/inventory/target status JSON.
 #[unsafe(no_mangle)]
 pub extern "C" fn hzr_legacy_status(handle: i32) -> *mut c_char {

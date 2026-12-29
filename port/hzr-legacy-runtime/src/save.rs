@@ -9,8 +9,9 @@ use crate::containers::{Chest, Furnace, Sign, TileEntity};
 use crate::game::LegacyGame;
 use crate::inventory::ItemStack;
 use crate::nbt::{self, Tag};
-use crate::registry::BlockStateId;
-use crate::world::BlockPos;
+use crate::registry::{BlockStateId, Registry};
+use crate::world::{BlockPos, ChunkPos};
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
@@ -23,9 +24,19 @@ pub struct SaveSummary {
     pub block_entities: usize,
 }
 
-fn item_to_nbt(stack: &ItemStack) -> Tag {
+fn item_to_nbt(stack: &ItemStack, registry: &Registry) -> Tag {
     let mut item = Tag::compound();
-    item.insert("id", Tag::Short(stack.item_id as i16));
+    // Vanilla 1.12.2 stores item ids as namespaced strings. The earlier
+    // numeric id form is still accepted by `item_from_nbt` for old saves.
+    let name = registry.item(stack.item_id).map(|def| def.name.as_str()).unwrap_or("");
+    let id = if name.is_empty() {
+        format!("minecraft:item_{}", stack.item_id)
+    } else if name.contains(':') {
+        name.to_string()
+    } else {
+        format!("minecraft:{name}")
+    };
+    item.insert("id", Tag::String(id));
     item.insert("Count", Tag::Byte(stack.count as i8));
     item.insert("Damage", Tag::Short(stack.meta as i16));
     if let Some(nbt_bytes) = &stack.nbt {
@@ -36,18 +47,27 @@ fn item_to_nbt(stack: &ItemStack) -> Tag {
     item
 }
 
-fn item_from_nbt(tag: &Tag) -> Option<ItemStack> {
-    let item_id = tag.get("id")?.as_i32()?;
-    if !(0..=4095).contains(&item_id) || item_id == 0 {
-        return None;
-    }
+fn item_from_nbt(tag: &Tag, registry: &Registry) -> Option<ItemStack> {
+    let item_id = match tag.get("id")? {
+        Tag::String(name) => {
+            let name = name.strip_prefix("minecraft:").unwrap_or(name);
+            registry.item_id(name)?
+        }
+        other => {
+            let id = other.as_i32()?;
+            if !(1..=4095).contains(&id) {
+                return None;
+            }
+            id as u16
+        }
+    };
     let count = tag.get("Count").and_then(|t| t.as_i32()).unwrap_or(1);
     if count <= 0 {
         return None;
     }
     let meta = tag.get("Damage").and_then(|t| t.as_i32()).unwrap_or(0).clamp(0, 65535) as u16;
     let nbt = tag.get("tag").map(|child| nbt::write_root("", child));
-    Some(ItemStack { item_id: item_id as u16, count: count.clamp(1, 127) as u8, meta, nbt })
+    Some(ItemStack { item_id, count: count.clamp(1, 127) as u8, meta, nbt })
 }
 
 fn inventory_list(game: &LegacyGame) -> Tag {
@@ -57,7 +77,7 @@ fn inventory_list(game: &LegacyGame) -> Tag {
             if stack.is_empty() {
                 continue;
             }
-            let mut entry = item_to_nbt(stack);
+            let mut entry = item_to_nbt(stack, &game.world.registry);
             entry.insert("Slot", Tag::Byte(slot as i8));
             items.push(entry);
         }
@@ -67,14 +87,14 @@ fn inventory_list(game: &LegacyGame) -> Tag {
             if stack.is_empty() {
                 continue;
             }
-            let mut entry = item_to_nbt(stack);
+            let mut entry = item_to_nbt(stack, &game.world.registry);
             entry.insert("Slot", Tag::Byte((80 + index) as i8));
             items.push(entry);
         }
     }
     if let Some(stack) = &game.inventory.offhand {
         if !stack.is_empty() {
-            let mut entry = item_to_nbt(stack);
+            let mut entry = item_to_nbt(stack, &game.world.registry);
             entry.insert("Slot", Tag::Byte(150u8 as i8));
             items.push(entry);
         }
@@ -164,7 +184,7 @@ fn apply_player_nbt(game: &mut LegacyGame, tag: &Tag) -> Result<(), String> {
     game.inventory = crate::inventory::Inventory::new();
     if let Some(list) = tag.get("Inventory").and_then(|t| t.as_list()) {
         for entry in list {
-            let Some(stack) = item_from_nbt(entry) else { continue; };
+            let Some(stack) = item_from_nbt(entry, &game.world.registry) else { continue; };
             let slot = entry.get("Slot").and_then(|t| t.as_i32()).unwrap_or(0);
             match slot {
                 0..=35 => game.inventory.slots[slot as usize] = Some(stack),
@@ -180,109 +200,203 @@ fn apply_player_nbt(game: &mut LegacyGame, tag: &Tag) -> Result<(), String> {
     Ok(())
 }
 
-fn tiles_to_nbt(game: &LegacyGame) -> Tag {
-    let mut list = Vec::new();
-    for (pos, tile) in &game.tiles {
-        let mut entry = Tag::compound();
-        entry.insert("X", Tag::Int(pos.x));
-        entry.insert("Y", Tag::Int(pos.y));
-        entry.insert("Z", Tag::Int(pos.z));
-        match tile {
-            TileEntity::Chest(chest) => {
-                entry.insert("Type", Tag::String("chest".into()));
-                let mut items = Vec::new();
-                for (slot, stack) in chest.slots.iter().enumerate() {
-                    if let Some(stack) = stack {
-                        if stack.is_empty() {
-                            continue;
-                        }
-                        let mut item = item_to_nbt(stack);
-                        item.insert("Slot", Tag::Byte(slot as i8));
-                        items.push(item);
-                    }
-                }
-                entry.insert("Items", Tag::List(items));
-            }
-            TileEntity::Furnace(furnace) => {
-                entry.insert("Type", Tag::String("furnace".into()));
-                if let Some(input) = &furnace.input {
-                    entry.insert("Input", item_to_nbt(input));
-                }
-                if let Some(fuel) = &furnace.fuel {
-                    entry.insert("Fuel", item_to_nbt(fuel));
-                }
-                if let Some(output) = &furnace.output {
-                    entry.insert("Output", item_to_nbt(output));
-                }
-                entry.insert("BurnTime", Tag::Short(furnace.burn_remaining.min(32767) as i16));
-                entry.insert("BurnTotal", Tag::Short(furnace.burn_total.min(32767) as i16));
-                entry.insert("CookTime", Tag::Short(furnace.cook_ticks as i16));
-                entry.insert("Experience", Tag::Float(furnace.experience));
-            }
-            TileEntity::Sign(sign) => {
-                entry.insert("Type", Tag::String("sign".into()));
-                for (i, line) in sign.lines.iter().enumerate() {
-                    entry.insert(&format!("Text{}", i + 1), Tag::String(line.clone()));
-                }
+fn stack_list(entries: &[(u8, &ItemStack)], registry: &Registry) -> Tag {
+    let mut items = Vec::new();
+    for (slot, stack) in entries {
+        if stack.is_empty() {
+            continue;
+        }
+        let mut item = item_to_nbt(stack, registry);
+        item.insert("Slot", Tag::Byte(*slot as i8));
+        items.push(item);
+    }
+    Tag::List(items)
+}
+
+/// Serialize one block entity in the vanilla 1.12.2 chunk `TileEntities`
+/// layout (`id` is a namespaced string, items use string ids and `Slot`
+/// indices: furnace 0=input, 1=fuel, 2=output).
+fn tile_to_nbt(pos: BlockPos, tile: &TileEntity, registry: &Registry) -> Tag {
+    let mut entry = Tag::compound();
+    entry.insert("x", Tag::Int(pos.x));
+    entry.insert("y", Tag::Int(pos.y));
+    entry.insert("z", Tag::Int(pos.z));
+    match tile {
+        TileEntity::Chest(chest) => {
+            entry.insert("id", Tag::String("minecraft:chest".into()));
+            let entries: Vec<(u8, &ItemStack)> = chest
+                .slots
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, stack)| stack.as_ref().map(|stack| (slot as u8, stack)))
+                .collect();
+            entry.insert("Items", stack_list(&entries, registry));
+        }
+        TileEntity::Furnace(furnace) => {
+            entry.insert("id", Tag::String("minecraft:furnace".into()));
+            let mut entries = Vec::new();
+            if let Some(input) = &furnace.input { entries.push((0u8, input)); }
+            if let Some(fuel) = &furnace.fuel { entries.push((1u8, fuel)); }
+            if let Some(output) = &furnace.output { entries.push((2u8, output)); }
+            entry.insert("Items", stack_list(&entries, registry));
+            entry.insert("BurnTime", Tag::Short(furnace.burn_remaining.min(32767) as i16));
+            entry.insert("BurnTotal", Tag::Short(furnace.burn_total.min(32767) as i16));
+            entry.insert("CookTime", Tag::Short(furnace.cook_ticks as i16));
+            entry.insert("CookTimeTotal", Tag::Short(Furnace::COOK_TOTAL as i16));
+            entry.insert("Experience", Tag::Float(furnace.experience));
+        }
+        TileEntity::Sign(sign) => {
+            entry.insert("id", Tag::String("minecraft:sign".into()));
+            for (i, line) in sign.lines.iter().enumerate() {
+                entry.insert(&format!("Text{}", i + 1), Tag::String(line.clone()));
             }
         }
-        list.push(entry);
+    }
+    entry
+}
+
+fn tile_from_nbt(entry: &Tag, registry: &Registry) -> Option<(BlockPos, TileEntity)> {
+    let (Some(x), Some(y), Some(z)) = (
+        entry.get("x").and_then(|t| t.as_i32()),
+        entry.get("y").and_then(|t| t.as_i32()),
+        entry.get("z").and_then(|t| t.as_i32()),
+    ) else {
+        return None;
+    };
+    let pos = BlockPos::new(x, y, z);
+    let raw_id = entry
+        .get("id")
+        .and_then(|t| t.as_str())
+        .or_else(|| entry.get("Type").and_then(|t| t.as_str()))
+        .unwrap_or("");
+    let kind = raw_id.strip_prefix("minecraft:").unwrap_or(raw_id);
+    let tile = match kind {
+        "chest" | "trapped_chest" => {
+            let max_slot = entry
+                .get("Items")
+                .and_then(|t| t.as_list())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.get("Slot").and_then(|t| t.as_i32()))
+                        .max()
+                        .unwrap_or(0)
+                })
+                .unwrap_or(0);
+            let mut chest = if max_slot >= 27 { Chest::double() } else { Chest::single() };
+            if let Some(items) = entry.get("Items").and_then(|t| t.as_list()) {
+                for item in items {
+                    let slot = item.get("Slot").and_then(|t| t.as_i32()).unwrap_or(0);
+                    if (0..chest.slots.len() as i32).contains(&slot) {
+                        if let Some(stack) = item_from_nbt(item, registry) {
+                            chest.slots[slot as usize] = Some(stack);
+                        }
+                    }
+                }
+            }
+            TileEntity::Chest(chest)
+        }
+        "furnace" | "lit_furnace" => {
+            let mut furnace = Furnace::default();
+            let mut loaded_items = false;
+            if let Some(items) = entry.get("Items").and_then(|t| t.as_list()) {
+                for item in items {
+                    let Some(stack) = item_from_nbt(item, registry) else { continue; };
+                    match item.get("Slot").and_then(|t| t.as_i32()).unwrap_or(-1) {
+                        0 => { furnace.input = Some(stack); loaded_items = true; }
+                        1 => { furnace.fuel = Some(stack); loaded_items = true; }
+                        2 => { furnace.output = Some(stack); loaded_items = true; }
+                        _ => {}
+                    }
+                }
+            }
+            if !loaded_items {
+                // Legacy NCLR-only layout.
+                furnace.input = entry.get("Input").and_then(|t| item_from_nbt(t, registry));
+                furnace.fuel = entry.get("Fuel").and_then(|t| item_from_nbt(t, registry));
+                furnace.output = entry.get("Output").and_then(|t| item_from_nbt(t, registry));
+            }
+            furnace.burn_remaining = entry.get("BurnTime").and_then(|t| t.as_i32()).unwrap_or(0).max(0) as u32;
+            furnace.burn_total = entry.get("BurnTotal").and_then(|t| t.as_i32()).unwrap_or(0).max(0) as u32;
+            furnace.cook_ticks = entry.get("CookTime").and_then(|t| t.as_i32()).unwrap_or(0).clamp(0, 200) as u16;
+            furnace.experience = entry
+                .get("Experience")
+                .or_else(|| entry.get("NCLRExperience"))
+                .and_then(|t| t.as_f64())
+                .unwrap_or(0.0) as f32;
+            TileEntity::Furnace(furnace)
+        }
+        "sign" | "standing_sign" | "wall_sign" => {
+            let mut sign = Sign::default();
+            for i in 0..4 {
+                if let Some(line) = entry.get(&format!("Text{}", i + 1)).and_then(|t| t.as_str()) {
+                    sign.lines[i] = line.to_string();
+                }
+            }
+            TileEntity::Sign(sign)
+        }
+        _ => return None,
+    };
+    Some((pos, tile))
+}
+
+fn tiles_to_nbt(game: &LegacyGame) -> Tag {
+    let list = game
+        .tiles
+        .iter()
+        .map(|(pos, tile)| tile_to_nbt(*pos, tile, &game.world.registry))
+        .collect();
+    Tag::List(list)
+}
+
+fn tiles_from_nbt(list: &[Tag], registry: &Registry) -> Vec<(BlockPos, TileEntity)> {
+    list.iter().filter_map(|entry| tile_from_nbt(entry, registry)).collect()
+}
+
+/// Mobs and other living entities stored with this runtime's save data.
+/// Vanilla chunk `Level.Entities` would need full 1.12.2 entity NBT (UUID,
+/// equipment, AI state); this list keeps the runtime's mobs across reloads.
+fn entities_to_nbt(game: &LegacyGame) -> Tag {
+    let mut list = Vec::new();
+    for entity in &game.entities.entities {
+        if entity.health <= 0.0 {
+            continue;
+        }
+        let mut tag = Tag::compound();
+        tag.insert("name", Tag::String(entity.name.clone()));
+        tag.insert("Pos", Tag::List(vec![
+            Tag::Double(entity.pos[0]),
+            Tag::Double(entity.pos[1]),
+            Tag::Double(entity.pos[2]),
+        ]));
+        tag.insert("Health", Tag::Float(entity.health));
+        tag.insert("Yaw", Tag::Float(entity.yaw));
+        tag.insert("Age", Tag::Int(entity.age.min(i32::MAX as u32) as i32));
+        list.push(tag);
     }
     Tag::List(list)
 }
 
-fn tiles_from_nbt(list: &[Tag]) -> Vec<(BlockPos, TileEntity)> {
-    let mut out = Vec::new();
-    for entry in list {
-        let (Some(x), Some(y), Some(z)) = (
-            entry.get("X").and_then(|t| t.as_i32()),
-            entry.get("Y").and_then(|t| t.as_i32()),
-            entry.get("Z").and_then(|t| t.as_i32()),
-        ) else {
-            continue;
-        };
-        let pos = BlockPos::new(x, y, z);
-        let kind = entry.get("Type").and_then(|t| t.as_str()).unwrap_or("");
-        let tile = match kind {
-            "chest" => {
-                let mut chest = Chest::single();
-                if let Some(items) = entry.get("Items").and_then(|t| t.as_list()) {
-                    for item in items {
-                        let slot = item.get("Slot").and_then(|t| t.as_i32()).unwrap_or(0);
-                        if (0..27).contains(&slot) {
-                            if let Some(stack) = item_from_nbt(item) {
-                                chest.slots[slot as usize] = Some(stack);
-                            }
-                        }
-                    }
-                }
-                TileEntity::Chest(chest)
+fn apply_entities_nbt(game: &mut LegacyGame, list: &[Tag]) {
+    game.entities.entities.clear();
+    for tag in list {
+        let Some(name) = tag.get("name").and_then(|t| t.as_str()) else { continue; };
+        let Some(pos) = tag.get("Pos").and_then(|t| t.as_list()) else { continue; };
+        if pos.len() < 3 { continue; }
+        let (Some(x), Some(y), Some(z)) = (pos[0].as_f64(), pos[1].as_f64(), pos[2].as_f64()) else { continue; };
+        let Some(id) = game.entities.spawn(&game.entity_tables, name, [x, y, z]) else { continue; };
+        if let Some(entity) = game.entities.find_mut(id) {
+            if let Some(health) = tag.get("Health").and_then(|t| t.as_f64()).map(|v| v as f32) {
+                entity.health = health.max(0.0);
             }
-            "furnace" => {
-                let mut furnace = Furnace::default();
-                furnace.input = entry.get("Input").and_then(item_from_nbt);
-                furnace.fuel = entry.get("Fuel").and_then(item_from_nbt);
-                furnace.output = entry.get("Output").and_then(item_from_nbt);
-                furnace.burn_remaining = entry.get("BurnTime").and_then(|t| t.as_i32()).unwrap_or(0).max(0) as u32;
-                furnace.burn_total = entry.get("BurnTotal").and_then(|t| t.as_i32()).unwrap_or(0).max(0) as u32;
-                furnace.cook_ticks = entry.get("CookTime").and_then(|t| t.as_i32()).unwrap_or(0).clamp(0, 200) as u16;
-                furnace.experience = entry.get("Experience").and_then(|t| t.as_f64()).unwrap_or(0.0) as f32;
-                TileEntity::Furnace(furnace)
+            if let Some(yaw) = tag.get("Yaw").and_then(|t| t.as_f64()).map(|v| v as f32) {
+                entity.yaw = yaw;
             }
-            "sign" => {
-                let mut sign = Sign::default();
-                for i in 0..4 {
-                    if let Some(line) = entry.get(&format!("Text{}", i + 1)).and_then(|t| t.as_str()) {
-                        sign.lines[i] = line.to_string();
-                    }
-                }
-                TileEntity::Sign(sign)
+            if let Some(age) = tag.get("Age").and_then(|t| t.as_i32()) {
+                entity.age = age.max(0) as u32;
             }
-            _ => continue,
-        };
-        out.push((pos, tile));
+        }
     }
-    out
 }
 
 fn level_data_to_nbt(game: &LegacyGame) -> Tag {
@@ -306,6 +420,7 @@ fn level_data_to_nbt(game: &LegacyGame) -> Tag {
     let mut nclr = Tag::compound();
     nclr.insert("format", Tag::String("nclr-native-1.12.2".into()));
     nclr.insert("Tiles", tiles_to_nbt(game));
+    nclr.insert("Entities", entities_to_nbt(game));
     nclr.insert("Ticks", Tag::Long(game.stats.ticks_played as i64));
     data.insert("NCLR", nclr);
     let mut root = Tag::compound();
@@ -319,7 +434,14 @@ pub fn save_game(game: &LegacyGame, dir: &Path) -> Result<SaveSummary, String> {
     let root = level_data_to_nbt(game);
     let compressed = nbt::write_gzip_root("", &root)?;
     fs::write(dir.join("level.dat"), compressed).map_err(|e| format!("write level.dat: {e}"))?;
-    let chunks_saved = anvil::save_world_chunks(&dir.join("region"), &game.world.chunks)?;
+    let mut chunk_tiles: HashMap<ChunkPos, Vec<Tag>> = HashMap::new();
+    for (pos, tile) in &game.tiles {
+        chunk_tiles
+            .entry(pos.chunk())
+            .or_default()
+            .push(tile_to_nbt(*pos, tile, &game.world.registry));
+    }
+    let chunks_saved = anvil::save_world_chunks_with_tiles(&dir.join("region"), &game.world.chunks, &chunk_tiles)?;
     let player_items = game.inventory.slots.iter().flatten().count()
         + game.inventory.armor.iter().flatten().count()
         + usize::from(game.inventory.offhand.is_some());
@@ -343,9 +465,14 @@ pub fn load_game(export_dir: &Path, dir: &Path) -> Result<LegacyGame, String> {
             .collect();
         paths.sort();
         for path in paths {
-            for chunk in anvil::read_region_file(&path)? {
+            for (chunk, tile_tags) in anvil::read_region_file_with_tiles(&path)? {
                 let pos = chunk.pos;
                 game.world.load_region_chunk(pos, chunk);
+                for tag in &tile_tags {
+                    if let Some((tile_pos, tile)) = tile_from_nbt(tag, &game.world.registry) {
+                        game.tiles.insert(tile_pos, tile);
+                    }
+                }
             }
         }
     }
@@ -371,12 +498,16 @@ pub fn load_game(export_dir: &Path, dir: &Path) -> Result<LegacyGame, String> {
     }
     if let Some(nclr) = data.get("NCLR") {
         if let Some(tiles) = nclr.get("Tiles").and_then(|t| t.as_list()) {
-            for (pos, tile) in tiles_from_nbt(tiles) {
-                game.tiles.insert(pos, tile);
+            for (pos, tile) in tiles_from_nbt(tiles, &game.world.registry) {
+                // Canonical region TileEntities win over the legacy NCLR copy.
+                game.tiles.entry(pos).or_insert(tile);
             }
         }
         if let Some(ticks) = nclr.get("Ticks").and_then(|t| t.as_i64()) {
             game.stats.ticks_played = ticks.max(0) as u64;
+        }
+        if let Some(entities) = nclr.get("Entities").and_then(|t| t.as_list()) {
+            apply_entities_nbt(&mut game, entities);
         }
     }
     // Ensure the player's chunk is loaded and the player is not stuck inside
@@ -451,6 +582,9 @@ mod tests {
         game.tick(PlayerInput::default(), false);
         let expected_time = game.world.world_time;
 
+        let tables = game.entity_tables.clone();
+        let zombie_id = game.entities.spawn(&tables, "zombie", [1.5, 80.0, 1.5]).expect("zombie table");
+        if let Some(zombie) = game.entities.find_mut(zombie_id) { zombie.health = 7.5; zombie.yaw = 90.0; }
         let dir = std::env::temp_dir().join(format!("hzr-save-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let summary = save_game(&game, &dir).unwrap();
@@ -463,6 +597,27 @@ mod tests {
         assert_eq!(seed, 42);
         assert_eq!(version, 1343);
         assert_eq!(tiles, 2);
+        // Block entities are also stored canonically in region chunk NBT.
+        let mut region_tiles = 0usize;
+        let mut saw_string_item_id = false;
+        for entry in fs::read_dir(dir.join("region")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|ext| ext != "mca") { continue; }
+            for (_, tile_tags) in anvil::read_region_file_with_tiles(&path).unwrap() {
+                region_tiles += tile_tags.len();
+                for tag in &tile_tags {
+                    if tag.get("x").and_then(|t| t.as_i32()).is_some() {
+                        for item in tag.get("Items").and_then(|t| t.as_list()).unwrap_or(&[]) {
+                            if item.get("id").and_then(|t| t.as_str()).is_some() {
+                                saw_string_item_id = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(region_tiles, 2);
+        assert!(saw_string_item_id, "vanilla 1.12.2 items use string ids");
 
         // Also verify the raw level.dat is gzip NBT with vanilla-like keys.
         let raw = fs::read(dir.join("level.dat")).unwrap();
@@ -488,6 +643,10 @@ mod tests {
         assert_eq!(furnace.burn_remaining, 123);
         assert_eq!(furnace.cook_ticks, 77);
         assert!((furnace.experience - 0.7).abs() < 0.001);
+        let zombie = loaded.entities.entities.iter().find(|e| e.name == "zombie").expect("saved zombie");
+        assert!((zombie.pos[0] - 1.5).abs() < 0.001 && (zombie.pos[1] - 80.0).abs() < 0.001);
+        assert!((zombie.health - 7.5).abs() < 0.01);
+        assert!((zombie.yaw - 90.0).abs() < 0.01);
         let _ = summary;
         let _ = fs::remove_dir_all(&dir);
     }

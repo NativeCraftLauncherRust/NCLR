@@ -193,6 +193,7 @@ extern char *hzr_legacy_tick(int handle, float forward, float strafe, uint8_t ju
                              uint8_t sprint, float yaw_delta, float pitch_delta, uint8_t primary,
                              int hotbar_slot);
 extern char *hzr_legacy_use(int handle);
+extern char *hzr_legacy_ui_action(int handle, const char *action, int arg);
 extern char *hzr_legacy_break(int handle);
 extern char *hzr_legacy_save(int handle);
 extern uint8_t hzr_legacy_close(int handle);
@@ -7812,7 +7813,7 @@ static __weak NCLRLegacyGameController *NCLRLegacyActiveGame = nil;
     UILabel *_statusLabel;
     UIView *_movePad;
     UIView *_moveKnob;
-    UIButton *_exitButton, *_jumpButton, *_sneakButton, *_sprintButton;
+    UIButton *_exitButton, *_packButton, *_jumpButton, *_sneakButton, *_sprintButton;
     UIButton *_breakButton, *_useButton, *_hotbarButton;
     NSMutableData *_rgba;
     uint32_t _width, _height;
@@ -7920,6 +7921,7 @@ static __weak NCLRLegacyGameController *NCLRLegacyActiveGame = nil;
     [self.view addSubview:_statusLabel];
 
     _exitButton = [self makeButton:@"退出" action:@selector(exitTapped) event:UIControlEventTouchUpInside];
+    _packButton = [self makeButton:@"包" action:@selector(packTapped) event:UIControlEventTouchUpInside];
     _jumpButton = [self makeButton:@"跳" action:nil event:0];
     [_jumpButton addTarget:self action:@selector(jumpDown) forControlEvents:UIControlEventTouchDown];
     [self addReleaseEvents:_jumpButton action:@selector(jumpUp)];
@@ -7992,6 +7994,7 @@ static __weak NCLRLegacyGameController *NCLRLegacyActiveGame = nil;
     CGFloat bottom = bounds.size.height - safe.bottom;
     _statusLabel.frame = CGRectMake(bounds.size.width * 0.2, safe.top + 4, bounds.size.width * 0.6, 22);
     _exitButton.frame = CGRectMake(safe.left + 10, safe.top + 6, 56, 34);
+    _packButton.frame = CGRectMake(safe.left + 72, safe.top + 6, 48, 34);
     _sneakButton.frame = CGRectMake(right - 58, safe.top + 6, 48, 40);
     _sprintButton.frame = CGRectMake(right - 112, safe.top + 6, 48, 40);
     _breakButton.frame = CGRectMake(right - 92, bottom - 92, 80, 80);
@@ -8010,6 +8013,72 @@ static __weak NCLRLegacyGameController *NCLRLegacyActiveGame = nil;
         view = view.superview;
     }
     return YES;
+}
+
+- (void)performLegacyUiAction:(NSString *)action arg:(int)arg {
+    int handle = _handle;
+    if (handle <= 0 || action.length == 0) return;
+    dispatch_async(_queue, ^{
+        char *result = hzr_legacy_ui_action(handle, action.UTF8String, arg);
+        if (result) hzr_legacy_free_string(result);
+    });
+}
+
+- (void)packTapped {
+    int handle = _handle;
+    if (handle <= 0) return;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(_queue, ^{
+        char *raw = hzr_legacy_status(handle);
+        NSDictionary *ui = nil;
+        if (raw) {
+            NSData *data = [NSData dataWithBytes:raw length:strlen(raw)];
+            id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if ([parsed isKindOfClass:NSDictionary.class]) {
+                id value = ((NSDictionary *)parsed)[@"ui"];
+                if ([value isKindOfClass:NSDictionary.class]) ui = value;
+            }
+            hzr_legacy_free_string(raw);
+        }
+        NSString *type = ui[@"type"];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NCLRLegacyGameController *strong = weakSelf;
+            if (!strong || !strong->_running) return;
+            if (type.length == 0) {
+                UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"背包/界面"
+                    message:@"先对准箱子、熔炉或工作台点“用”打开界面。" preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+                [strong presentViewController:alert animated:YES completion:nil];
+                return;
+            }
+            UIAlertController *sheet = [UIAlertController alertControllerWithTitle:type
+                message:@"输入格子编号（0-26 / 0-8），再选择操作" preferredStyle:UIAlertControllerStyleAlert];
+            [sheet addTextFieldWithConfigurationHandler:^(UITextField *field) {
+                field.text = @"0";
+                field.keyboardType = UIKeyboardTypeNumberPad;
+            }];
+            void (^run)(NSString *) = ^(NSString *action) {
+                int arg = [sheet.textFields.firstObject.text intValue];
+                [strong performLegacyUiAction:action arg:arg];
+            };
+            if ([type isEqualToString:@"chest"]) {
+                [sheet addAction:[UIAlertAction actionWithTitle:@"取出该格全部" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"chest_take"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"取出该格1个" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"chest_take_one"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"存入选中物品" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"chest_store"); }]];
+            } else if ([type isEqualToString:@"furnace"]) {
+                [sheet addAction:[UIAlertAction actionWithTitle:@"放入选中原料" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"furnace_input"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"放入选中燃料" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"furnace_fuel"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"取出产物" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"furnace_take"); }]];
+            } else if ([type isEqualToString:@"crafting_table"]) {
+                [sheet addAction:[UIAlertAction actionWithTitle:@"放入选中物品到该格" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"craft_place"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"取出合成结果" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"craft_take"); }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"清空合成格" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"craft_clear"); }]];
+            }
+            [sheet addAction:[UIAlertAction actionWithTitle:@"关闭界面" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { run(@"close"); }]];
+            [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [strong presentViewController:sheet animated:YES completion:nil];
+        });
+    });
 }
 
 - (void)handleMovePan:(UIPanGestureRecognizer *)gesture {

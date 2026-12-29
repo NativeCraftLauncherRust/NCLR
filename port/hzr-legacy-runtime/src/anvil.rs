@@ -94,8 +94,14 @@ fn section_from_nbt(tag: &Tag) -> Option<(usize, ChunkSection)> {
     Some((y as usize, section))
 }
 
-/// Build the 1.12.2 chunk NBT root (`Level` compound).
+/// Build the 1.12.2 chunk NBT root (`Level` compound) without tile entities.
 pub fn chunk_to_nbt(chunk: &Chunk) -> Tag {
+    chunk_to_nbt_with_tiles(chunk, Vec::new())
+}
+
+/// Build the 1.12.2 chunk NBT root with canonical `Level.TileEntities`
+/// compounds (chests, furnaces, signs) attached to this chunk.
+pub fn chunk_to_nbt_with_tiles(chunk: &Chunk, tile_entities: Vec<Tag>) -> Tag {
     let mut level = Tag::compound();
     level.insert("xPos", Tag::Int(chunk.pos.x));
     level.insert("zPos", Tag::Int(chunk.pos.z));
@@ -117,7 +123,7 @@ pub fn chunk_to_nbt(chunk: &Chunk) -> Tag {
     }
     level.insert("Sections", Tag::List(sections));
     level.insert("Entities", Tag::List(Vec::new()));
-    level.insert("TileEntities", Tag::List(Vec::new()));
+    level.insert("TileEntities", Tag::List(tile_entities));
     level.insert("TileTicks", Tag::List(Vec::new()));
     let mut root = Tag::compound();
     root.insert("Level", level);
@@ -151,7 +157,11 @@ pub fn chunk_from_nbt(root: &Tag) -> Result<Chunk, String> {
 }
 
 pub fn chunk_nbt_bytes(chunk: &Chunk) -> Result<Vec<u8>, String> {
-    let root = chunk_to_nbt(chunk);
+    chunk_nbt_bytes_with_tiles(chunk, Vec::new())
+}
+
+pub fn chunk_nbt_bytes_with_tiles(chunk: &Chunk, tile_entities: Vec<Tag>) -> Result<Vec<u8>, String> {
+    let root = chunk_to_nbt_with_tiles(chunk, tile_entities);
     let raw = nbt::write_root("", &root);
     zlib_compress(&raw)
 }
@@ -186,6 +196,15 @@ pub fn region_coords(chunk: ChunkPos) -> (i32, i32) {
 /// Write all given chunks into `region_dir`, one `.mca` per 32x32 region.
 /// Returns the number of chunks written.
 pub fn save_world_chunks(region_dir: &Path, chunks: &HashMap<ChunkPos, Chunk>) -> Result<usize, String> {
+    save_world_chunks_with_tiles(region_dir, chunks, &HashMap::new())
+}
+
+/// Write chunks plus their per-chunk tile entity NBT lists into `region_dir`.
+pub fn save_world_chunks_with_tiles(
+    region_dir: &Path,
+    chunks: &HashMap<ChunkPos, Chunk>,
+    tiles: &HashMap<ChunkPos, Vec<Tag>>,
+) -> Result<usize, String> {
     fs::create_dir_all(region_dir).map_err(|e| format!("create region dir: {e}"))?;
     let mut regions: HashMap<(i32, i32), HashMap<ChunkPos, &Chunk>> = HashMap::new();
     for (pos, chunk) in chunks {
@@ -193,7 +212,7 @@ pub fn save_world_chunks(region_dir: &Path, chunks: &HashMap<ChunkPos, Chunk>) -
     }
     let mut count = 0;
     for ((rx, rz), region_chunks) in regions {
-        let bytes = build_region_file(&region_chunks)?;
+        let bytes = build_region_file_with_tiles(&region_chunks, tiles)?;
         let path = region_dir.join(format!("r.{rx}.{rz}.mca"));
         fs::write(&path, &bytes).map_err(|e| format!("write {}: {e}", path.display()))?;
         count += region_chunks.len();
@@ -203,6 +222,13 @@ pub fn save_world_chunks(region_dir: &Path, chunks: &HashMap<ChunkPos, Chunk>) -
 
 /// Assemble a complete region file from chunks belonging to one region.
 pub fn build_region_file(chunks: &HashMap<ChunkPos, &Chunk>) -> Result<Vec<u8>, String> {
+    build_region_file_with_tiles(chunks, &HashMap::new())
+}
+
+pub fn build_region_file_with_tiles(
+    chunks: &HashMap<ChunkPos, &Chunk>,
+    tiles: &HashMap<ChunkPos, Vec<Tag>>,
+) -> Result<Vec<u8>, String> {
     let mut locations = [0u8; SECTOR_BYTES];
     let mut timestamps = [0u8; SECTOR_BYTES];
     let mut body: Vec<u8> = Vec::new();
@@ -215,7 +241,8 @@ pub fn build_region_file(chunks: &HashMap<ChunkPos, &Chunk>) -> Result<Vec<u8>, 
             continue;
         }
         let index = (local_x + local_z * 32) as usize;
-        let compressed_nbt = chunk_nbt_bytes(chunk)?;
+        let chunk_tiles = tiles.get(pos).cloned().unwrap_or_default();
+        let compressed_nbt = chunk_nbt_bytes_with_tiles(chunk, chunk_tiles)?;
         let payload_len = 1 + compressed_nbt.len();
         let record_len = 4 + payload_len;
         let sectors_needed = (record_len + SECTOR_BYTES - 1) / SECTOR_BYTES;
@@ -250,11 +277,20 @@ pub fn build_region_file(chunks: &HashMap<ChunkPos, &Chunk>) -> Result<Vec<u8>, 
 
 /// Read every chunk record in a `.mca` file.
 pub fn read_region_file(path: &Path) -> Result<Vec<Chunk>, String> {
+    read_region_file_with_tiles(path).map(|records| records.into_iter().map(|(chunk, _)| chunk).collect())
+}
+
+pub fn read_region_file_with_tiles(path: &Path) -> Result<Vec<(Chunk, Vec<Tag>)>, String> {
     let data = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    read_region_bytes(&data)
+    read_region_bytes_with_tiles(&data)
 }
 
 pub fn read_region_bytes(data: &[u8]) -> Result<Vec<Chunk>, String> {
+    read_region_bytes_with_tiles(data).map(|records| records.into_iter().map(|(chunk, _)| chunk).collect())
+}
+
+/// Read chunks together with their raw `Level.TileEntities` compounds.
+pub fn read_region_bytes_with_tiles(data: &[u8]) -> Result<Vec<(Chunk, Vec<Tag>)>, String> {
     if data.len() < HEADER_BYTES {
         return Err("region file shorter than 8 KiB header".into());
     }
@@ -282,8 +318,15 @@ pub fn read_region_bytes(data: &[u8]) -> Result<Vec<Chunk>, String> {
             3 => payload.to_vec(),
             other => return Err(format!("chunk record {index} unknown compression {other}")),
         };
-        let chunk = chunk_from_nbt_bytes(&raw)?;
-        chunks.push(chunk);
+        let (_, root) = nbt::read_root(&raw)?;
+        let chunk = chunk_from_nbt(&root)?;
+        let tiles = root
+            .get("Level")
+            .and_then(|level| level.get("TileEntities"))
+            .and_then(|tag| tag.as_list())
+            .map(|list| list.to_vec())
+            .unwrap_or_default();
+        chunks.push((chunk, tiles));
     }
     Ok(chunks)
 }
