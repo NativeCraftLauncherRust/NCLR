@@ -220,6 +220,7 @@ impl LegacyGame {
         self.tick_survival();
         self.tick_potion_effects();
         self.tick_natural_spawning();
+        self.entities.reap_dead();
         self.stats.ticks_played += 1;
     }
 
@@ -415,8 +416,12 @@ impl LegacyGame {
         // sword swing cooldown is 10 ticks (0.5 s).
         if self.attack_cooldown == 0 {
             let held_stack = self.inventory.selected().cloned();
+            let looting = held_stack.as_ref().map_or(0, |held| crate::enchant::enchantment_level(held, &self.world.registry, "looting"));
             let attack = self.entities.player_attack(&self.player, &self.world.registry, held_stack.as_ref());
             if let Some(result) = attack {
+                if result.killed {
+                    self.drop_mob_loot(result.entity_id, looting);
+                }
                 self.last_attack = Some(result);
                 self.attack_cooldown = 10;
                 self.mining = None;
@@ -1047,6 +1052,26 @@ impl LegacyGame {
         }
     }
 
+    /// Drop a dead mob's loot at its position and award its experience.
+    fn drop_mob_loot(&mut self, entity_id: u32, looting: i32) {
+        let Some(entity) = self.entities.find(entity_id) else { return; };
+        let name = entity.name.clone();
+        let pos = [entity.pos[0], entity.pos[1] + 0.5, entity.pos[2]];
+        let seed = self.world.seed ^ ((entity_id as i64 + 1).wrapping_mul(-7046029254386353131i64)) ^ self.stats.ticks_played as i64;
+        let mut random = JavaRandom::new(seed);
+        let drops = crate::loot::mob_drops(&name, &mut random, looting);
+        let center = [pos[0], pos[1], pos[2]];
+        for (item_name, count) in drops {
+            if let Some(item_id) = self.world.registry.item_id(item_name) {
+                self.spawn_item(ItemStack::new(item_id, count, 0), center);
+            }
+        }
+        let xp = crate::loot::mob_xp(&name);
+        if xp > 0 {
+            self.add_xp(xp + random.next_int_bound(3));
+        }
+    }
+
     fn tick_buttons(&mut self) {
         if self.button_timers.is_empty() { return; }
         let timers = std::mem::take(&mut self.button_timers);
@@ -1404,7 +1429,12 @@ impl LegacyGame {
                 ProjectileStep::HitPlayer(_) => {
                     self.last_damage_cause = Some("arrow".into());
                 }
-                ProjectileStep::HitEntity(..) | ProjectileStep::Gone => {}
+                ProjectileStep::HitEntity(id, ..) => {
+                    if self.entities.find(id).is_some_and(|entity| entity.health <= 0.0) {
+                        self.drop_mob_loot(id, 0);
+                    }
+                }
+                ProjectileStep::Gone => {}
             }
         }
         self.projectiles = alive;
@@ -2794,6 +2824,34 @@ mod tests {
         for slot in game.inventory.slots.iter_mut() { if slot.as_ref().is_some_and(|s| game.world.registry.item(s.item_id).map(|i| i.name.as_str()) == Some("arrow")) { *slot = None; } }
         assert!(game.use_item(), "infinity bow fires without consuming arrows");
         assert_eq!(game.projectiles.len(), 1);
+    }
+
+    #[test]
+    fn killing_mob_drops_loot_xp_and_reaps_entity() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 8001).unwrap();
+        clear_arena(&mut game);
+        let sword = game.world.registry.item_id("diamond_sword").unwrap();
+        game.inventory.slots[0] = Some(ItemStack::new(sword, 1, 0));
+        game.inventory.set_selected(0);
+        let tables = game.entity_tables.clone();
+        let id = game.entities.spawn(&tables, "zombie", [0.5, 102.0, 2.0]).unwrap();
+        game.entities.find_mut(id).unwrap().health = 1.0;
+        game.tick(PlayerInput::default(), true);
+        assert!(game.entities.find(id).is_none(), "dead mob is reaped after loot drops");
+        let flesh = game.world.registry.item_id("rotten_flesh").unwrap();
+        assert!(game.items.iter().any(|item| item.stack.item_id == flesh), "zombie drops rotten flesh");
+        assert!(game.player.xp_total > 0, "killing hostile mob awards XP");
+        // Drop table also covers passive animals and other hostiles.
+        let mut random = JavaRandom::new(42);
+        assert!(crate::loot::mob_drops("cow", &mut random, 0).iter().any(|(name, _)| *name == "beef"));
+        let mut skeleton_bones = false;
+        for seed in 0..20 {
+            let mut r = JavaRandom::new(seed);
+            if crate::loot::mob_drops("skeleton", &mut r, 0).iter().any(|(name, _)| *name == "bone") { skeleton_bones = true; break; }
+        }
+        assert!(skeleton_bones, "skeleton drop table includes bones");
+        assert_eq!(crate::loot::mob_xp("creeper"), 5);
     }
 
 }

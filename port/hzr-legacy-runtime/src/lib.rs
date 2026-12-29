@@ -14,6 +14,7 @@ pub mod explosion;
 pub mod game;
 pub mod inventory;
 pub mod java_random;
+pub mod loot;
 pub mod models;
 pub mod nbt;
 pub mod player;
