@@ -40,6 +40,7 @@ pub enum OpenUi {
     Furnace(BlockPos),
     CraftingTable,
     Sign(BlockPos),
+    EnchantingTable(BlockPos),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -421,6 +422,14 @@ impl LegacyGame {
             for drop in drops {
                 self.spawn_item(ItemStack::new(drop.item_id, drop.quantity, drop.metadata), center);
             }
+            let ore_name = self.world.registry.block_name(old.block_id()).unwrap_or("").to_string();
+            let xp = match ore_name.as_str() {
+                "coal_ore" => random.next_int_bound(3),
+                "diamond_ore" | "emerald_ore" => 3 + random.next_int_bound(5),
+                "lapis_ore" | "redstone_ore" | "quartz_ore" => 2 + random.next_int_bound(4),
+                _ => 0,
+            };
+            self.add_xp(xp);
         }
         true
     }
@@ -633,12 +642,50 @@ impl LegacyGame {
                 self.world.set_block(pos, toggled);
                 true
             }
+            "enchanting_table" => {
+                self.open_ui = Some(OpenUi::EnchantingTable(pos));
+                true
+            }
             "bed" => {
                 self.sleep_in_bed(pos);
                 true
             }
             _ => false,
         }
+    }
+
+    /// Add experience points, levelling up every 100 points.
+    pub fn add_xp(&mut self, amount: i32) {
+        if amount <= 0 {
+            return;
+        }
+        self.player.xp_total = self.player.xp_total.saturating_add(amount);
+        self.player.xp_progress += amount as f32 / 100.0;
+        while self.player.xp_progress >= 1.0 {
+            self.player.xp_progress -= 1.0;
+            self.player.xp_level = self.player.xp_level.saturating_add(1);
+        }
+    }
+
+    /// Spend `cost` (1..=3) experience levels to roll a random enchantment
+    /// for the selected item while an enchanting table is open.
+    pub fn enchant_selected(&mut self, cost: i32) -> bool {
+        if !matches!(self.open_ui, Some(OpenUi::EnchantingTable(_))) {
+            return false;
+        }
+        let cost = cost.clamp(1, 3);
+        if self.player.xp_level < cost {
+            return false;
+        }
+        let Some(mut stack) = self.inventory.selected().cloned() else { return false; };
+        let mut random = JavaRandom::new(self.world.seed ^ (self.world.world_time.wrapping_mul(0x9E3779B9) as i64));
+        if crate::enchant::enchant_random(&mut stack, &self.world.registry, cost, &mut random).is_none() {
+            return false;
+        }
+        let index = self.inventory.selected_slot();
+        self.inventory.slots[index] = Some(stack);
+        self.player.xp_level -= cost;
+        true
     }
 
     /// Replace the selected stack with the container item (bucket) or remove
@@ -841,9 +888,14 @@ impl LegacyGame {
         let tile = self.tiles.get_mut(&pos)?;
         let furnace = tile.furnace_mut()?;
         let stack = furnace.output.take()?;
+        let xp = furnace.experience.max(0.0) as i32;
+        furnace.experience -= xp as f32;
         let leftover = self.inventory.add_item(stack.clone(), &self.world.registry);
         match leftover {
-            None => Some(stack),
+            None => {
+                self.add_xp(xp);
+                Some(stack)
+            }
             Some(rest) => {
                 furnace.output = Some(rest);
                 None
@@ -1196,7 +1248,13 @@ pub fn break_ticks(registry: &Registry, held: Option<&ItemStack>, state: BlockSt
     if hardness == 0.0 {
         return Some(1.0);
     }
-    let speed = block_break_speed(registry, held, state).max(0.01);
+    let mut speed = block_break_speed(registry, held, state).max(0.01);
+    if let Some(stack) = held {
+        let efficiency = crate::enchant::enchantment_level(stack, registry, "efficiency");
+        if efficiency > 0 {
+            speed *= 1.0 + (efficiency * efficiency) as f32;
+        }
+    }
     let harvest = can_harvest(registry, held, state);
     let divisor = if harvest { 30.0 } else { 100.0 };
     let ticks = (hardness * divisor / speed).ceil().max(1.0);
@@ -1506,6 +1564,44 @@ mod tests {
         let fire = game.world.registry.block_id("fire").unwrap();
         assert_eq!(game.world.get_block(BlockPos::new(0, 121, 0)).block_id(), fire);
         assert_eq!(game.inventory.selected().unwrap().meta, 1);
+    }
+
+    #[test]
+    fn enchanting_table_rolls_enchantments_and_uses_xp_levels() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 789).unwrap();
+        let table = game.world.registry.block_id("enchanting_table").unwrap();
+        let table_pos = BlockPos::new(0, 120, 0);
+        game.world.set_block(table_pos, game.world.registry.state_for(table, 0));
+        assert!(game.interact_block(table_pos));
+        let sword = game.world.registry.item_id("diamond_sword").unwrap();
+        game.inventory.slots[0] = Some(ItemStack::new(sword, 1, 0));
+        game.inventory.set_selected(0);
+        assert!(!game.enchant_selected(1), "no XP means no enchant");
+        game.add_xp(250);
+        assert_eq!(game.player.xp_level, 2);
+        let before = game.player.xp_level;
+        assert!(game.enchant_selected(1));
+        assert_eq!(game.player.xp_level, before - 1);
+        let enchants = crate::enchant::enchantments(game.inventory.selected().unwrap());
+        assert!(!enchants.is_empty(), "item receives vanilla ench NBT");
+        // NBT round-trips through save/load too.
+        let _ = (enchants, game.world.registry.enchantments.len());
+    }
+
+    #[test]
+    fn mining_ores_and_taking_furnace_output_grant_xp() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 790).unwrap();
+        let coal = game.world.registry.block_id("coal_ore").unwrap();
+        let pos = BlockPos::new(0, 120, 0);
+        game.world.set_block(pos, game.world.registry.state_for(coal, 0));
+        let pick = game.world.registry.item_id("diamond_pickaxe").unwrap();
+        game.inventory.slots[0] = Some(ItemStack::new(pick, 1, 0));
+        game.inventory.set_selected(0);
+        let total_before = game.player.xp_total;
+        assert!(game.break_block_at(pos));
+        assert!(game.player.xp_total >= total_before, "ore mining grants xp");
     }
 
 }

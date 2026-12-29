@@ -603,6 +603,10 @@ impl EntityManager {
                 if let Some(sword) = &item.sword {
                     damage = 4.0 + sword.attack_damage;
                 }
+                let sharpness = crate::enchant::enchantment_level(stack, registry, "sharpness");
+                if sharpness > 0 {
+                    damage += 0.5 * sharpness as f32 + 0.5;
+                }
             }
         }
         let target_pos = self.entities[index].pos;

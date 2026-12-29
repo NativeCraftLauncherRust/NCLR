@@ -8,6 +8,7 @@
 
 pub mod anvil;
 pub mod containers;
+pub mod enchant;
 pub mod entities;
 pub mod game;
 pub mod inventory;

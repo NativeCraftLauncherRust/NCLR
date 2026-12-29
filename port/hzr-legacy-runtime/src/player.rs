@@ -93,6 +93,9 @@ pub struct Player {
     /// Game mode: 0 survival, 1 creative, 2 adventure, 3 spectator.
     pub game_mode: u8,
     pub flying: bool,
+    pub xp_level: i32,
+    pub xp_progress: f32,
+    pub xp_total: i32,
 }
 
 impl Player {
@@ -120,6 +123,9 @@ impl Player {
             dead: false,
             game_mode: 0,
             flying: false,
+            xp_level: 0,
+            xp_progress: 0.0,
+            xp_total: 0,
         }
     }
 

@@ -114,7 +114,7 @@ impl LegacySession {
             .block_name(state.block_id())
             .unwrap_or("")
             .to_string();
-        if matches!(name.as_str(), "chest" | "trapped_chest" | "ender_chest" | "furnace" | "lit_furnace" | "crafting_table" | "sign" | "wall_sign") {
+        if matches!(name.as_str(), "chest" | "trapped_chest" | "ender_chest" | "furnace" | "lit_furnace" | "crafting_table" | "enchanting_table" | "sign" | "wall_sign") {
             if self.game.interact_block(hit.pos) {
                 return true;
             }
@@ -179,6 +179,8 @@ impl LegacySession {
             "gameMode": p.game_mode,
             "dead": p.dead,
             "flying": p.flying,
+            "xpLevel": p.xp_level,
+            "xpProgress": p.xp_progress,
         })
     }
 
@@ -226,6 +228,13 @@ impl LegacySession {
                     .collect();
                 json!({"type": "crafting_table", "size": self.game.crafting_size, "grid": grid})
             }
+            Some(OpenUi::EnchantingTable(_)) => {
+                json!({
+                    "type": "enchanting_table",
+                    "xpLevel": self.game.player.xp_level,
+                    "item": item_json(&self.game.inventory.selected().cloned(), &self.game),
+                })
+            }
             Some(OpenUi::Sign(pos)) => {
                 let lines = match self.game.tiles.get(&pos) {
                     Some(TileEntity::Sign(sign)) => sign.lines.to_vec(),
@@ -254,6 +263,7 @@ impl LegacySession {
             "furnace_take" => self.game.take_furnace_output().is_some(),
             "craft_place" => self.game.place_selected_into_crafting(slot),
             "craft_take" => self.game.craft_current_grid().is_some(),
+            "enchant" => self.game.enchant_selected(if arg <= 0 { 1 } else { arg }),
             "craft_clear" => { self.game.clear_crafting_grid(); true }
             "close" => {
                 if self.game.open_ui.is_some() { self.game.close_ui(); true } else { false }

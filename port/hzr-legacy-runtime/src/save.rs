@@ -123,9 +123,9 @@ fn player_to_nbt(game: &LegacyGame) -> Tag {
     tag.insert("FallDistance", Tag::Float(p.fall_distance as f32));
     tag.insert("Air", Tag::Short(p.air_supply.clamp(0, 32767) as i16));
     tag.insert("Fire", Tag::Short(p.fire_ticks as i16));
-    tag.insert("XpLevel", Tag::Int(0));
-    tag.insert("XpP", Tag::Float(0.0));
-    tag.insert("XpTotal", Tag::Int(0));
+    tag.insert("XpLevel", Tag::Int(p.xp_level));
+    tag.insert("XpP", Tag::Float(p.xp_progress));
+    tag.insert("XpTotal", Tag::Int(p.xp_total));
     tag.insert("Score", Tag::Int(0));
     tag.insert("SpawnX", Tag::Int(game.spawn_point.x));
     tag.insert("SpawnY", Tag::Int(game.spawn_point.y));
@@ -167,6 +167,15 @@ fn apply_player_nbt(game: &mut LegacyGame, tag: &Tag) -> Result<(), String> {
     }
     if let Some(mode) = tag.get("playerGameType").and_then(|t| t.as_i32()) {
         game.player.game_mode = mode.clamp(0, 3) as u8;
+    }
+    if let Some(level) = tag.get("XpLevel").and_then(|t| t.as_i32()) {
+        game.player.xp_level = level.max(0);
+    }
+    if let Some(progress) = tag.get("XpP").and_then(|t| t.as_f64()) {
+        game.player.xp_progress = progress.clamp(0.0, 1.0) as f32;
+    }
+    if let Some(total) = tag.get("XpTotal").and_then(|t| t.as_i32()) {
+        game.player.xp_total = total.max(0);
     }
     if let Some(slot) = tag.get("SelectedItemSlot").and_then(|t| t.as_i32()) {
         game.inventory.set_selected(slot.clamp(0, 8) as usize);

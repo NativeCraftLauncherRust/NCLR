@@ -8073,6 +8073,10 @@ static __weak NCLRLegacyGameController *NCLRLegacyActiveGame = nil;
                 [sheet addAction:[UIAlertAction actionWithTitle:@"放入选中物品到该格" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"craft_place"); }]];
                 [sheet addAction:[UIAlertAction actionWithTitle:@"取出合成结果" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"craft_take"); }]];
                 [sheet addAction:[UIAlertAction actionWithTitle:@"清空合成格" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { run(@"craft_clear"); }]];
+            } else if ([type isEqualToString:@"enchanting_table"]) {
+                [sheet addAction:[UIAlertAction actionWithTitle:@"附魔（消耗1级）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [strong performLegacyUiAction:@"enchant" arg:1]; }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"附魔（消耗2级）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [strong performLegacyUiAction:@"enchant" arg:2]; }]];
+                [sheet addAction:[UIAlertAction actionWithTitle:@"附魔（消耗3级）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [strong performLegacyUiAction:@"enchant" arg:3]; }]];
             }
             [sheet addAction:[UIAlertAction actionWithTitle:@"关闭界面" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { run(@"close"); }]];
             [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];

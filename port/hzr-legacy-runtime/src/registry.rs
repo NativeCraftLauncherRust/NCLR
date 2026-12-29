@@ -554,6 +554,8 @@ pub struct Registry {
     pub blocks_requiring_tool: Vec<bool>,
     /// Exported 1.12.2 structure templates (igloo, fossils, end city, mansion).
     pub structures: Vec<crate::structures::StructureTemplate>,
+    /// Exported 1.12.2 enchantment registry (enchantments.json).
+    pub enchantments: Vec<crate::enchant::EnchantmentDef>,
 }
 
 impl Registry {
@@ -598,6 +600,7 @@ impl Registry {
             }
         }
         registry.structures = crate::structures::load_templates(root);
+        registry.enchantments = crate::enchant::load_enchantments(root);
         Ok(registry)
     }
 
@@ -813,6 +816,7 @@ impl Registry {
             tool_rules: HashMap::new(),
             blocks_requiring_tool: vec![false; 4096],
             structures: Vec::new(),
+            enchantments: Vec::new(),
         })
     }
 
