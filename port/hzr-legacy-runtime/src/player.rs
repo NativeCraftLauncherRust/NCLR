@@ -78,6 +78,7 @@ pub struct Player {
     pub sneaking: bool,
     pub sprinting: bool,
     pub in_water: bool,
+    pub in_web: bool,
     pub width: f64,
     pub height: f64,
     pub health: f32,
@@ -105,6 +106,7 @@ impl Player {
             sneaking: false,
             sprinting: false,
             in_water: false,
+            in_web: false,
             width: PLAYER_WIDTH,
             height: PLAYER_HEIGHT,
             health: 20.0,
@@ -200,6 +202,8 @@ impl Player {
         let feet_name = world.registry.block_name(feet.block_id()).unwrap_or("").to_string();
         let head_name = world.registry.block_name(head.block_id()).unwrap_or("").to_string();
         self.in_water = feet_name == "water" || feet_name == "flowing_water" || head_name == "water" || head_name == "flowing_water";
+        self.in_web = feet_name == "web" || head_name == "web";
+        let climbing = matches!(feet_name.as_str(), "ladder" | "vine") || matches!(head_name.as_str(), "ladder" | "vine");
         let in_lava = feet_name == "lava" || feet_name == "flowing_lava" || head_name == "lava" || head_name == "flowing_lava";
         if in_lava {
             self.fire_ticks = 300;
@@ -262,7 +266,25 @@ impl Player {
         self.velocity[0] += motion_x * accel;
         self.velocity[2] += motion_z * accel;
 
-        if self.in_water {
+        if self.in_web {
+            // Cobwebs heavily damp movement and prevent fall damage.
+            self.velocity[0] *= 0.25;
+            self.velocity[2] *= 0.25;
+            self.velocity[1] *= 0.05;
+            self.fall_distance = 0.0;
+        } else if climbing {
+            // Ladders and vines: jump climbs, sneak holds, otherwise slow slide.
+            self.fall_distance = 0.0;
+            self.velocity[0] *= 0.7;
+            self.velocity[2] *= 0.7;
+            if input.jump {
+                self.velocity[1] = 0.2;
+            } else if input.sneak {
+                self.velocity[1] = if self.on_ground { 0.0 } else { -0.05 };
+            } else if !self.on_ground {
+                self.velocity[1] = -0.15;
+            }
+        } else if self.in_water {
             let old_y = self.velocity[1];
             if input.jump {
                 self.velocity[1] += 0.04;
@@ -358,21 +380,33 @@ impl Player {
         let delta_x = self.velocity[0];
         if delta_x != 0.0 {
             let clipped = clip_axis(world, &self.aabb(), 0, delta_x);
-            if clipped.abs() < delta_x.abs() - 1e-9 {
-                horizontal_blocked = true;
+            let would_leave_ledge = self.sneaking && self.on_ground
+                && !self.has_support_at(world, self.pos[0] + clipped, self.pos[2]);
+            if would_leave_ledge {
                 self.velocity[0] = 0.0;
+            } else {
+                if clipped.abs() < delta_x.abs() - 1e-9 {
+                    horizontal_blocked = true;
+                    self.velocity[0] = 0.0;
+                }
+                self.pos[0] += clipped;
             }
-            self.pos[0] += clipped;
         }
         // Z axis
         let delta_z = self.velocity[2];
         if delta_z != 0.0 {
             let clipped = clip_axis(world, &self.aabb(), 2, delta_z);
-            if clipped.abs() < delta_z.abs() - 1e-9 {
-                horizontal_blocked = true;
+            let would_leave_ledge = self.sneaking && self.on_ground
+                && !self.has_support_at(world, self.pos[0], self.pos[2] + clipped);
+            if would_leave_ledge {
                 self.velocity[2] = 0.0;
+            } else {
+                if clipped.abs() < delta_z.abs() - 1e-9 {
+                    horizontal_blocked = true;
+                    self.velocity[2] = 0.0;
+                }
+                self.pos[2] += clipped;
             }
-            self.pos[2] += clipped;
         }
         // Y axis
         let delta_y = self.velocity[1];
@@ -399,6 +433,11 @@ impl Player {
             // jumped
         }
         horizontal_blocked
+    }
+
+    fn has_support_at(&self, world: &mut World, x: f64, z: f64) -> bool {
+        let probe = Aabb::from_entity([x, self.pos[1], z], self.width, self.height).offset([0.0, -0.08, 0.0]);
+        self.collides_at(world, probe)
     }
 
     fn try_step(&mut self, world: &mut World, motion_x: f64, motion_z: f64) {
@@ -561,4 +600,48 @@ mod tests {
         assert!(player.on_ground, "player should land, pos={:?}", player.pos);
         assert!((player.pos[1] - y as f64).abs() < 0.1, "landed at {} expected {}", player.pos[1], y);
     }
+    #[test]
+    fn ladders_climb_and_cobwebs_slow_movement() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let registry = Registry::load_from_dir(std::path::Path::new(&root)).expect("registry");
+        let mut world = crate::world::World::new(registry, 42, 0);
+        let stone = world.registry.block_id("stone").unwrap();
+        let stone_state = world.registry.state_for(stone, 0);
+        for z in 0..3 { for x in 0..3 { world.set_block(crate::world::BlockPos::new(x, 119, z), stone_state); } }
+        let ladder = world.registry.block_id("ladder").unwrap();
+        let ladder_state = world.registry.state_for(ladder, 2);
+        for y in 120..125 { world.set_block(crate::world::BlockPos::new(0, y, 0), ladder_state); }
+        let mut player = Player::new([0.5, 120.0, 0.5]);
+        let start_y = player.pos[1];
+        for _ in 0..8 {
+            player.tick(&mut world, PlayerInput { jump: true, ..Default::default() });
+        }
+        assert!(player.pos[1] > start_y + 0.8, "jumping on a ladder climbs, y={}", player.pos[1]);
+
+        // Cobweb at feet slows horizontal velocity to a fraction.
+        let web = world.registry.block_id("web").unwrap();
+        world.set_block(crate::world::BlockPos::new(1, 120, 1), world.registry.state_for(web, 0));
+        let mut stuck = Player::new([1.5, 120.0, 1.5]);
+        stuck.velocity[0] = 1.0;
+        stuck.tick(&mut world, PlayerInput::default());
+        assert!(stuck.in_web);
+        assert!(stuck.velocity[0].abs() < 0.35 && stuck.velocity[0].abs() < 1.0, "cobweb damps velocity, got {}", stuck.velocity[0]);
+    }
+
+    #[test]
+    fn sneaking_prevents_walking_off_edges() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let registry = Registry::load_from_dir(std::path::Path::new(&root)).expect("registry");
+        let mut world = crate::world::World::new(registry, 42, 0);
+        let stone = world.registry.block_id("stone").unwrap();
+        world.set_block(crate::world::BlockPos::new(0, 119, 0), world.registry.state_for(stone, 0));
+        let mut player = Player::new([0.5, 120.0, 0.5]);
+        for _ in 0..40 {
+            player.tick(&mut world, PlayerInput { forward: 1.0, sneak: true, ..Default::default() });
+        }
+        assert!(player.on_ground, "sneaking player stays on the ledge");
+        assert!(player.pos[1] > 119.9, "did not fall off, pos={:?}", player.pos);
+        assert!(player.pos[2] <= 1.35, "clamped at the edge, z={}", player.pos[2]);
+    }
+
 }
