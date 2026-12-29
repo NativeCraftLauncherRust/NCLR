@@ -23,7 +23,7 @@ jobs:
           toolchain: 1.100.0
           components: llvm-tools-preview
           targets: aarch64-apple-ios, wasm32-unknown-unknown
-      - name: Prepare Horizon f3ccbed8 (Minecraft 26.4.1)
+      - name: Prepare Horizon baa366a2 (Minecraft 26.4.1)
         env:
           HORIZON_DIR: ${{ runner.temp }}/horizon
         run: |
@@ -31,14 +31,14 @@ jobs:
           echo "HORIZON_DIR=$HORIZON_DIR" >> "$GITHUB_ENV"
           xcodebuild -version
           git init "$HORIZON_DIR"
-          git -C "$HORIZON_DIR" fetch --depth=1 https://github.com/horizon-rust/horizon.git f3ccbed8a74da516cb7b3d8941d1e643541cec67
+          git -C "$HORIZON_DIR" fetch --depth=1 https://github.com/horizon-rust/horizon.git baa366a26a7e1ce0263555c1901e6d1538376844
           git -C "$HORIZON_DIR" checkout --detach FETCH_HEAD
           python3 horizon-26.4.1/prepare.py "$PWD" "$HORIZON_DIR"
       - uses: actions/cache/restore@v4
         id: engine
         with:
           path: ${{ runner.temp }}/horizon/target/aarch64-apple-ios/fast/libhorizon_ios.a
-          key: ios-fast-1.100-f3ccbed8-${{ hashFiles('horizon-26.4.1/**', 'port/**', 'assets/**', 'patches/**') }}
+          key: ios-fast-1.100-baa366a2-${{ hashFiles('horizon-26.4.1/**', 'port/**', 'assets/**', 'patches/**') }}
       - name: Compile arm64 iOS engine
         if: steps.engine.outputs.cache-hit != 'true' 
         run: |
