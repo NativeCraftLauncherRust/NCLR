@@ -73,6 +73,8 @@ pub struct LegacyGame {
     pub last_damage_cause: Option<String>,
     pub hostile_spawn_timer: u32,
     pub creature_spawn_timer: u32,
+    /// Primed TNT blocks: position and remaining fuse ticks (80 = 4 seconds).
+    pub primed_tnt: Vec<(BlockPos, i32)>,
 }
 
 impl LegacyGame {
@@ -114,6 +116,7 @@ impl LegacyGame {
             last_damage_cause: None,
             hostile_spawn_timer: 0,
             creature_spawn_timer: 0,
+            primed_tnt: Vec::new(),
         }
     }
 
@@ -179,7 +182,11 @@ impl LegacyGame {
             self.attack_cooldown -= 1;
         }
         let health_before = self.player.health;
-        self.entities.tick(&mut self.world, &mut self.player);
+        let entity_explosions = self.entities.tick(&mut self.world, &mut self.player);
+        for (center, power) in entity_explosions {
+            self.explode_at(center, power);
+        }
+        self.tick_primed_tnt();
         if self.player.health < health_before && !self.player.dead {
             self.last_damage_cause = Some("mob".into());
         } else if self.player.dead && self.last_damage_cause.is_none() {
@@ -263,6 +270,46 @@ impl LegacyGame {
         }
         // Pick up nearby items even if the player isn't moving.
         self.collect_nearby_items();
+    }
+
+    /// Detonate an explosion at `center`: destroy blocks, drop their items,
+    /// remove affected block entities, and damage entities/player.
+    pub fn explode_at(&mut self, center: [f64; 3], power: f32) {
+        let removed = crate::explosion::explode(&mut self.world, &mut self.player, &mut self.entities, center, power);
+        for (pos, old) in removed {
+            if let Some(ui_pos) = match self.open_ui {
+                Some(OpenUi::Chest(p) | OpenUi::Furnace(p) | OpenUi::Sign(p) | OpenUi::EnchantingTable(p)) => Some(p),
+                _ => None,
+            } {
+                if ui_pos == pos { self.close_ui(); }
+            }
+            self.tiles.remove(&pos);
+            if !self.player.is_creative() {
+                let mut random = JavaRandom::new(position_random(pos.x, pos.y, pos.z) ^ self.world.seed);
+                let drops = self.world.registry.drops_with_random(old.block_id(), old.meta(), &mut random);
+                for drop in drops {
+                    self.spawn_item(ItemStack::new(drop.item_id, drop.quantity, drop.metadata), [pos.x as f64 + 0.5, pos.y as f64 + 0.5, pos.z as f64 + 0.5]);
+                }
+            }
+        }
+    }
+
+    fn tick_primed_tnt(&mut self) {
+        if self.primed_tnt.is_empty() {
+            return;
+        }
+        let mut still = Vec::new();
+        let primed = std::mem::take(&mut self.primed_tnt);
+        for (pos, fuse) in primed {
+            let next = fuse - 1;
+            if next > 0 {
+                still.push((pos, next));
+            } else {
+                self.explode_at([pos.x as f64 + 0.5, pos.y as f64 + 0.5, pos.z as f64 + 0.5], 4.0);
+            }
+        }
+        // Keep chain reactions queued by earlier primed entries.
+        for item in still { self.primed_tnt.push(item); }
     }
 
     fn tick_items(&mut self) {
@@ -1063,6 +1110,16 @@ impl LegacyGame {
         }
         if item_name == "flint_and_steel" {
             let Some(hit) = self.current_target() else { return false; };
+            let hit_state = self.world.get_block(hit.pos);
+            let hit_name = self.world.registry.block_name(hit_state.block_id()).unwrap_or("").to_string();
+            if hit_name == "tnt" {
+                self.world.set_block(hit.pos, BlockStateId::AIR);
+                self.primed_tnt.push((hit.pos, 80));
+                if !self.player.is_creative() {
+                    self.inventory.damage_selected(&self.world.registry, 1);
+                }
+                return true;
+            }
             let fire_pos = hit.pos.offset(hit.face[0], hit.face[1], hit.face[2]);
             if fire_pos.y < 0 || fire_pos.y >= 256 {
                 return false;
@@ -1602,6 +1659,57 @@ mod tests {
         let total_before = game.player.xp_total;
         assert!(game.break_block_at(pos));
         assert!(game.player.xp_total >= total_before, "ore mining grants xp");
+    }
+
+    #[test]
+    fn primed_tnt_explodes_and_breaks_nearby_blocks() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 999).unwrap();
+        let stone = game.world.registry.block_id("stone").unwrap();
+        let tnt = game.world.registry.block_id("tnt").unwrap();
+        let stone_state = game.world.registry.state_for(stone, 0);
+        for z in -2..=2 { for x in -2..=2 { for y in 118..=119 {
+            game.world.set_block(BlockPos::new(x, y, z), stone_state);
+        }}}
+        let tnt_pos = BlockPos::new(0, 120, 0);
+        game.world.set_block(tnt_pos, game.world.registry.state_for(tnt, 0));
+        game.world.set_block(BlockPos::new(1, 120, 0), stone_state);
+        game.world.set_block(BlockPos::new(0, 121, 0), stone_state);
+        game.primed_tnt.push((tnt_pos, 1));
+        game.tick(crate::player::PlayerInput::default(), false);
+        let tnt_after = game.world.get_block(tnt_pos);
+        assert!(game.world.registry.is_air(tnt_after), "TNT blocks are consumed");
+        let a = game.world.get_block(BlockPos::new(1, 120, 0));
+        let b = game.world.get_block(BlockPos::new(0, 121, 0));
+        let c = game.world.get_block(BlockPos::new(0, 119, 0));
+        let broken_any = game.world.registry.is_air(a) || game.world.registry.is_air(b) || game.world.registry.is_air(c);
+        assert!(broken_any, "explosion destroys blocks near the blast");
+    }
+
+    #[test]
+    fn creeper_fuses_and_explodes_near_player() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 1000).unwrap();
+        let stone = game.world.registry.block_id("stone").unwrap();
+        let stone_state = game.world.registry.state_for(stone, 0);
+        for z in -2..=2 { for x in -2..=2 { for y in 100..=101 {
+            game.world.set_block(BlockPos::new(x, y, z), stone_state);
+        }}}
+        game.player.pos = [0.5, 102.0, 0.5];
+        game.player.velocity = [0.0; 3];
+        game.player.on_ground = true;
+        game.player.game_mode = 0;
+        game.entities.entities.clear();
+        let tables = game.entity_tables.clone();
+        let id = game.entities.spawn(&tables, "creeper", [1.5, 102.0, 0.5]).expect("creeper table");
+        let _ = id;
+        let health_before = game.player.health;
+        for _ in 0..40 {
+            game.tick(crate::player::PlayerInput::default(), false);
+            if game.player.health < health_before { break; }
+        }
+        assert!(game.player.health < health_before || game.entities.entities.iter().all(|e| e.name != "creeper"),
+            "creeper explodes after its fuse");
     }
 
 }

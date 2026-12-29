@@ -341,6 +341,8 @@ pub struct Entity {
     pub knockback_resistance: f32,
     pub armor: f32,
     pub ai: EntityAi,
+    /// Creeper fuse ticks (0 = not fusing).
+    pub fuse: i32,
 }
 
 impl Entity {
@@ -371,6 +373,7 @@ impl Entity {
             knockback_resistance: def.knockback_resistance,
             armor: def.armor,
             ai: ai_for_name(&def.name),
+            fuse: 0,
         }
     }
 
@@ -457,7 +460,8 @@ impl EntityManager {
 
     /// Tick every entity. Hostile mobs chase and melee-attack `player`;
     /// passive mobs wander. Returns how many entities were removed.
-    pub fn tick(&mut self, world: &mut World, player: &mut Player) -> usize {
+    pub fn tick(&mut self, world: &mut World, player: &mut Player) -> Vec<([f64; 3], f32)> {
+        let mut explosions: Vec<([f64; 3], f32)> = Vec::new();
         let player_targetable = !player.dead && !player.is_creative() && !player.is_spectator();
         for entity in self.entities.iter_mut() {
             entity.age = entity.age.saturating_add(1);
@@ -469,7 +473,22 @@ impl EntityManager {
             }
             match entity.ai {
                 EntityAi::Hostile => {
-                    if player_targetable {
+                    if entity.name == "creeper" && player_targetable {
+                        let dx = player.pos[0] - entity.pos[0];
+                        let dy = player.pos[1] - entity.pos[1];
+                        let dz = player.pos[2] - entity.pos[2];
+                        let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+                        if distance <= 3.0 {
+                            entity.fuse += 1;
+                            if entity.fuse >= 30 {
+                                explosions.push(([entity.pos[0], entity.pos[1] + 0.5, entity.pos[2]], 3.0));
+                                entity.health = 0.0;
+                            }
+                        } else if entity.fuse > 0 {
+                            entity.fuse -= 1;
+                        }
+                    }
+                    if player_targetable && entity.health > 0.0 {
                         let dx = player.pos[0] - entity.pos[0];
                         let dy = player.pos[1] - entity.pos[1];
                         let dz = player.pos[2] - entity.pos[2];
@@ -518,7 +537,8 @@ impl EntityManager {
         }
         let before = self.entities.len();
         self.entities.retain(|entity| entity.health > 0.0);
-        before - self.entities.len()
+        let _removed = before - self.entities.len();
+        explosions
     }
 
     /// Spawn a small natural group near the player at the given world position

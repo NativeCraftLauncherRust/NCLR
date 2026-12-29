@@ -10,6 +10,7 @@ pub mod anvil;
 pub mod containers;
 pub mod enchant;
 pub mod entities;
+pub mod explosion;
 pub mod game;
 pub mod inventory;
 pub mod java_random;
