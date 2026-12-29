@@ -641,6 +641,21 @@ impl LegacyGame {
         }
     }
 
+    /// Replace the selected stack with the container item (bucket) or remove
+    /// one item in survival; creative keeps the stack.
+    fn replace_selected_after_use(&mut self, replacement: ItemStack) {
+        if self.player.is_creative() {
+            return;
+        }
+        let index = self.inventory.selected_slot();
+        let count = self.inventory.slots[index].as_ref().map_or(0, |stack| stack.count);
+        if count <= 1 {
+            self.inventory.slots[index] = Some(replacement);
+        } else if let Some(stack) = self.inventory.slots[index].as_mut() {
+            stack.count -= 1;
+        }
+    }
+
     /// Toggle both halves of a wooden door preserving facing/hinge bits.
     fn toggle_door(&mut self, pos: BlockPos) {
         let state = self.world.get_block(pos);
@@ -962,6 +977,54 @@ impl LegacyGame {
                 }
             }
             return false;
+        }
+        // Buckets place/pick up liquid sources; flint and steel lights fire.
+        if item_name == "water_bucket" || item_name == "lava_bucket" {
+            let Some(hit) = self.current_target() else { return false; };
+            let target_pos = hit.pos.offset(hit.face[0], hit.face[1], hit.face[2]);
+            if target_pos.y < 0 || target_pos.y >= 256 {
+                return false;
+            }
+            let existing = self.world.get_block(target_pos);
+            if !self.is_replaceable(existing) {
+                return false;
+            }
+            let liquid = if item_name == "water_bucket" { "water" } else { "lava" };
+            let Some(block_id) = self.world.registry.block_id(liquid) else { return false; };
+            self.world.set_block(target_pos, self.world.registry.state_for(block_id, 0));
+            self.replace_selected_after_use(ItemStack::new(self.world.registry.item_id("bucket").unwrap_or(stack.item_id), 1, 0));
+            return true;
+        }
+        if item_name == "bucket" {
+            let Some(hit) = self.current_target() else { return false; };
+            let sample_pos = hit.pos.offset(hit.face[0], hit.face[1], hit.face[2]);
+            let sample = self.world.get_block(sample_pos);
+            let sample_name = self.world.registry.block_name(sample.block_id()).unwrap_or("").to_string();
+            if sample.meta() == 0 && matches!(sample_name.as_str(), "water" | "flowing_water" | "lava" | "flowing_lava") {
+                let filled = if sample_name.contains("lava") { "lava_bucket" } else { "water_bucket" };
+                let filled_id = self.world.registry.item_id(filled).unwrap_or(stack.item_id);
+                self.world.set_block(sample_pos, BlockStateId::AIR);
+                self.replace_selected_after_use(ItemStack::new(filled_id, 1, 0));
+                return true;
+            }
+            return false;
+        }
+        if item_name == "flint_and_steel" {
+            let Some(hit) = self.current_target() else { return false; };
+            let fire_pos = hit.pos.offset(hit.face[0], hit.face[1], hit.face[2]);
+            if fire_pos.y < 0 || fire_pos.y >= 256 {
+                return false;
+            }
+            let existing = self.world.get_block(fire_pos);
+            if !self.world.registry.is_air(existing) {
+                return false;
+            }
+            let Some(fire_id) = self.world.registry.block_id("fire") else { return false; };
+            self.world.set_block(fire_pos, self.world.registry.state_for(fire_id, 0));
+            if !self.player.is_creative() {
+                self.inventory.damage_selected(&self.world.registry, 1);
+            }
+            return true;
         }
         if item.name == "spawn_egg" {
             let Some(entity_name) = self.entity_tables.entity_for_spawn_egg(stack.meta).map(|s| s.to_string()) else { return false; };
@@ -1408,6 +1471,41 @@ mod tests {
         assert!(game.interact_block(bed_pos));
         assert_eq!(game.spawn_point, bed_pos);
         assert!(game.world.world_time.rem_euclid(24000) < 13000, "sleeping skips to dawn");
+    }
+
+    #[test]
+    fn buckets_pick_up_and_place_liquid_and_flint_lights_fire() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 456).unwrap();
+        for z in -1..=1 { for x in -1..=1 {
+            let stone = game.world.registry.state_for(game.world.registry.block_id("stone").unwrap(), 0);
+            game.world.set_block(BlockPos::new(x, 120, z), stone);
+        }}
+        game.player.pos = [0.5, 121.0, 0.5];
+        game.player.velocity = [0.0; 3];
+        game.player.on_ground = true;
+        game.player.game_mode = 0;
+        game.look(0.0, 90.0);
+        let water_bucket = game.world.registry.item_id("water_bucket").unwrap();
+        game.inventory.slots[0] = Some(ItemStack::new(water_bucket, 1, 0));
+        game.inventory.set_selected(0);
+        assert!(game.use_item(), "water bucket places water");
+        let water = game.world.registry.block_id("water").unwrap();
+        assert_eq!(game.world.get_block(BlockPos::new(0, 121, 0)).block_id(), water);
+        let bucket_id = game.world.registry.item_id("bucket").unwrap();
+        assert_eq!(game.inventory.selected().unwrap().item_id, bucket_id);
+
+        assert!(game.use_item(), "empty bucket picks up the source");
+        assert_eq!(game.world.get_block(BlockPos::new(0, 121, 0)), BlockStateId::AIR);
+        assert_eq!(game.inventory.selected().unwrap().item_id, water_bucket);
+
+        let flint = game.world.registry.item_id("flint_and_steel").unwrap();
+        game.inventory.slots[0] = Some(ItemStack::new(flint, 1, 0));
+        game.inventory.set_selected(0);
+        assert!(game.use_item(), "flint and steel lights fire");
+        let fire = game.world.registry.block_id("fire").unwrap();
+        assert_eq!(game.world.get_block(BlockPos::new(0, 121, 0)).block_id(), fire);
+        assert_eq!(game.inventory.selected().unwrap().meta, 1);
     }
 
 }
