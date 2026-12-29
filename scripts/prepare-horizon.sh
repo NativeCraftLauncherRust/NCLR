@@ -36,7 +36,7 @@ for crate in hzr-p2p hzr-pack hzr-fetch hzr-device hzr-download hzr-community hz
     hzr-export-behaviour hzr-export-blocks hzr-export-commands hzr-export-creative \
     hzr-export-entity hzr-export-gameplay hzr-export-items hzr-export-legacy hzr-export-mob \
     hzr-export-models hzr-export-registries hzr-export-render hzr-export-shapes \
-    hzr-export-structure hzr-export-world; do
+    hzr-export-structure hzr-export-world hzr-legacy-runtime; do
     rm -rf "$HORIZON_DIR/crates/$crate"
     # Do not embed a developer's Cargo build cache in a prepared source tree.
     mkdir -p "$HORIZON_DIR/crates/$crate"
@@ -58,7 +58,7 @@ members = ["horizon-ios", "hzr-p2p", "hzr-pack", "hzr-fetch", "hzr-device", "hzr
            "hzr-export-commands", "hzr-export-creative", "hzr-export-entity",
            "hzr-export-gameplay", "hzr-export-items", "hzr-export-legacy", "hzr-export-mob",
            "hzr-export-models", "hzr-export-registries", "hzr-export-render",
-           "hzr-export-shapes", "hzr-export-structure", "hzr-export-world"]
+           "hzr-export-shapes", "hzr-export-structure", "hzr-export-world", "hzr-legacy-runtime"]
 
 # Each crate ships with a standalone `[workspace]` so it can be tested on its
 # own; inside Horizon it has to join the parent workspace instead.

@@ -1,0 +1,1111 @@
+//! Gameplay loop for native Minecraft 1.12.2.
+//!
+//! `LegacyGame` owns the registry, world, player and inventory and exposes the
+//! same actions a client/renderer front end needs: look/move input, mining,
+//! block placement, item use, dropped-item pickup and world ticks. It has no
+//! platform or renderer dependency, so it can be driven headlessly by tests
+//! and later by the Horizon iOS front end.
+
+use crate::containers::{take_from_chest, put_selected_into_chest, Chest, Furnace, Sign, TileEntity};
+use crate::entities::{AttackResult, EntityManager, EntityTables};
+use crate::inventory::{Inventory, ItemStack};
+use crate::java_random::{JavaRandom, position_random};
+use crate::player::{Player, PlayerInput};
+use crate::recipes::RecipeBook;
+use crate::registry::{BlockStateId, ItemDrop, Registry};
+use crate::world::{BlockPos, RaycastHit, World};
+use std::collections::HashMap;
+use std::path::Path;
+
+#[derive(Debug, Clone)]
+pub struct DroppedItem {
+    pub stack: ItemStack,
+    pub pos: [f64; 3],
+    pub velocity: [f64; 3],
+    pub age: u32,
+    pub pickup_delay: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct MiningState {
+    pub pos: BlockPos,
+    pub state: BlockStateId,
+    pub progress_ticks: f32,
+    pub total_ticks: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenUi {
+    Chest(BlockPos),
+    Furnace(BlockPos),
+    CraftingTable,
+    Sign(BlockPos),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GameStats {
+    pub blocks_mined: u64,
+    pub blocks_placed: u64,
+    pub items_picked_up: u64,
+    pub ticks_played: u64,
+}
+
+pub struct LegacyGame {
+    pub recipes: RecipeBook,
+    pub entity_tables: EntityTables,
+    pub entities: EntityManager,
+    pub attack_cooldown: u16,
+    pub last_attack: Option<AttackResult>,
+    pub world: World,
+    pub player: Player,
+    pub inventory: Inventory,
+    pub items: Vec<DroppedItem>,
+    pub mining: Option<MiningState>,
+    pub tiles: HashMap<BlockPos, TileEntity>,
+    pub open_ui: Option<OpenUi>,
+    /// Crafting grid used by the inventory (2x2) or crafting table (3x3).
+    pub crafting_grid: Vec<Option<ItemStack>>,
+    pub crafting_size: usize,
+    pub stats: GameStats,
+    /// Inventory backup used to restore creative/survival state on respawn.
+    pub spawn_point: BlockPos,
+    pub last_damage_cause: Option<String>,
+}
+
+impl LegacyGame {
+    /// Load the exported 1.12.2 tables and create a fresh world.
+    pub fn new(export_dir: &Path, seed: i64) -> Result<Self, String> {
+        let registry = Registry::load_from_dir(export_dir)?;
+        let recipes = RecipeBook::load_from_dir(export_dir, &registry)?;
+        let entity_tables = EntityTables::load_from_dir(export_dir).unwrap_or_default();
+        let mut game = Self::with_registry(registry, seed);
+        game.recipes = recipes;
+        game.entity_tables = entity_tables;
+        game.entities = EntityManager::new(seed);
+        Ok(game)
+    }
+
+    pub fn with_registry(registry: Registry, seed: i64) -> Self {
+        let mut world = World::new(registry, seed, 0);
+        let spawn = find_spawn(&mut world, 0, 0);
+        let mut player = Player::new([spawn.x as f64 + 0.5, spawn.y as f64, spawn.z as f64 + 0.5]);
+        player.yaw = 0.0;
+        let inventory = Inventory::new();
+        Self {
+            recipes: RecipeBook::default(),
+            entity_tables: EntityTables::default(),
+            entities: EntityManager::new(seed),
+            attack_cooldown: 0,
+            last_attack: None,
+            world,
+            player,
+            inventory,
+            items: Vec::new(),
+            mining: None,
+            tiles: HashMap::new(),
+            open_ui: None,
+            crafting_grid: vec![None; 9],
+            crafting_size: 2,
+            stats: GameStats::default(),
+            spawn_point: spawn,
+            last_damage_cause: None,
+        }
+    }
+
+    pub fn give_starter_items(&mut self) {
+        let names: &[(&str, u8, u16)] = &[
+            ("stone", 64, 0),
+            ("dirt", 64, 0),
+            ("planks", 64, 0),
+            ("cobblestone", 64, 0),
+            ("torch", 32, 0),
+            ("wooden_pickaxe", 1, 0),
+            ("stone_pickaxe", 1, 0),
+            ("iron_pickaxe", 1, 0),
+            ("stone_sword", 1, 0),
+            ("iron_sword", 1, 0),
+            ("bread", 16, 0),
+            ("apple", 16, 0),
+        ];
+        for &(name, count, meta) in names {
+            if let Some(item_id) = self.world.registry.item_id(name) {
+                let leftover = self.inventory.add_item(ItemStack::new(item_id, count, meta), &self.world.registry);
+                if let Some(leftover) = leftover {
+                    self.spawn_item(leftover, self.player.pos);
+                }
+            }
+        }
+    }
+
+    pub fn select_slot(&mut self, slot: usize) {
+        self.inventory.set_selected(slot);
+    }
+
+    pub fn look(&mut self, yaw: f32, pitch: f32) {
+        self.player.look_at(yaw, pitch);
+    }
+
+    pub fn set_game_mode(&mut self, mode: u8) {
+        self.player.game_mode = mode;
+        if mode != 1 {
+            self.player.flying = false;
+        }
+    }
+
+    pub fn current_target(&mut self) -> Option<RaycastHit> {
+        let eye = self.player.eye_pos();
+        let look = self.player.look_vector();
+        self.world.raycast(eye, look, 5.0)
+    }
+
+    /// Advance one game tick with movement input. `attack_or_mine` is the
+    /// primary held input (left mouse / touch attack button).
+    pub fn tick(&mut self, input: PlayerInput, attack_or_mine: bool) {
+        if self.player.dead {
+            self.stats.ticks_played += 1;
+            return;
+        }
+        self.world.tick();
+        for tile in self.tiles.values_mut() {
+            tile.tick(&self.recipes, &self.world.registry);
+        }
+        self.player.tick(&mut self.world, input);
+        if self.attack_cooldown > 0 {
+            self.attack_cooldown -= 1;
+        }
+        let health_before = self.player.health;
+        self.entities.tick(&mut self.world, &mut self.player);
+        if self.player.health < health_before && !self.player.dead {
+            self.last_damage_cause = Some("mob".into());
+        } else if self.player.dead && self.last_damage_cause.is_none() {
+            self.last_damage_cause = Some("mob".into());
+        }
+        self.tick_items();
+        self.update_mining(attack_or_mine);
+        self.tick_survival();
+        self.stats.ticks_played += 1;
+    }
+
+    fn tick_survival(&mut self) {
+        if self.player.game_mode != 0 || self.player.dead {
+            return;
+        }
+        // Hunger exhaustion is intentionally simple here: sprinting and
+        // mining drain saturation/food slowly, and food 0 damages health.
+        if self.stats.ticks_played % 80 == 0 && self.player.sprinting {
+            self.player.saturation = (self.player.saturation - 0.1).max(0.0);
+            if self.player.saturation <= 0.0 {
+                self.player.food_level = (self.player.food_level - 1).max(0);
+            }
+        }
+        if self.player.food_level <= 0 && self.stats.ticks_played % 80 == 0 {
+            self.player.hurt(1.0);
+            self.last_damage_cause = Some("starve".into());
+        }
+        // Regeneration when food is high.
+        if self.player.food_level >= 18 && self.player.health < self.player.max_health && self.stats.ticks_played % 80 == 0 {
+            self.player.health = (self.player.health + 1.0).min(self.player.max_health);
+            self.player.food_level = (self.player.food_level - 1).max(0);
+        }
+        // Pick up nearby items even if the player isn't moving.
+        self.collect_nearby_items();
+    }
+
+    fn tick_items(&mut self) {
+        let mut index = 0;
+        while index < self.items.len() {
+            let mut item = self.items[index].clone();
+            item.age = item.age.saturating_add(1);
+            if item.pickup_delay > 0 {
+                item.pickup_delay -= 1;
+            }
+            // Do not simulate items in unloaded chunks.
+            let chunk = BlockPos::new(item.pos[0].floor() as i32, item.pos[1].floor() as i32, item.pos[2].floor() as i32).chunk();
+            if self.world.is_chunk_loaded(chunk) {
+                crate::player::tick_item_motion(&mut self.world, &mut item.pos, &mut item.velocity);
+            }
+            if item.pos[1] < -64.0 || item.age > 6000 {
+                self.items.remove(index);
+                continue;
+            }
+            self.items[index] = item;
+            index += 1;
+        }
+        self.collect_nearby_items();
+    }
+
+    fn collect_nearby_items(&mut self) {
+        let p = self.player.pos;
+        let mut index = 0;
+        while index < self.items.len() {
+            let item = &self.items[index];
+            let dx = item.pos[0] - p[0];
+            let dy = item.pos[1] - (p[1] + 0.9);
+            let dz = item.pos[2] - p[2];
+            let close = dx * dx + dy * dy + dz * dz <= 2.25;
+            if close && item.pickup_delay == 0 && !self.player.dead && item.age > 5 {
+                let stack = item.stack.clone();
+                let leftover = self.inventory.add_item(stack, &self.world.registry);
+                match leftover {
+                    None => {
+                        self.items.remove(index);
+                        self.stats.items_picked_up += 1;
+                        continue;
+                    }
+                    Some(rest) => {
+                        if rest.count != item.stack.count {
+                            self.items[index].stack = rest;
+                        }
+                    }
+                }
+            }
+            index += 1;
+        }
+    }
+
+    fn spawn_item(&mut self, stack: ItemStack, pos: [f64; 3]) {
+        if stack.is_empty() {
+            return;
+        }
+        let mut random = JavaRandom::new((pos[0].to_bits() ^ pos[1].to_bits() ^ pos[2].to_bits()) as i64);
+        self.items.push(DroppedItem {
+            stack,
+            pos: [pos[0], pos[1] + 0.25, pos[2]],
+            velocity: [
+                random.next_f64_range(-0.1, 0.1),
+                0.2,
+                random.next_f64_range(-0.1, 0.1),
+            ],
+            age: 0,
+            pickup_delay: 10,
+        });
+    }
+
+    fn update_mining(&mut self, held: bool) {
+        if !held || self.player.game_mode == 3 {
+            self.mining = None;
+            return;
+        }
+        // Attack entities in front of the player before mining blocks. The
+        // sword swing cooldown is 10 ticks (0.5 s).
+        if self.attack_cooldown == 0 {
+            let held_stack = self.inventory.selected().cloned();
+            let attack = self.entities.player_attack(&self.player, &self.world.registry, held_stack.as_ref());
+            if let Some(result) = attack {
+                self.last_attack = Some(result);
+                self.attack_cooldown = 10;
+                self.mining = None;
+                return;
+            }
+        }
+        let Some(hit) = self.current_target() else {
+            self.mining = None;
+            return;
+        };
+        let state = self.world.get_block(hit.pos);
+        if self.world.registry.is_air(state) || self.world.registry.is_unbreakable(state) && !self.player.is_creative() {
+            self.mining = None;
+            return;
+        }
+        let held_stack = self.inventory.selected().cloned();
+        let total = break_ticks(&self.world.registry, held_stack.as_ref(), state, self.player.game_mode);
+        let Some(total) = total else {
+            self.mining = None;
+            return;
+        };
+        if self.player.is_creative() {
+            self.break_block_at(hit.pos);
+            return;
+        }
+        let entry = match self.mining.as_mut() {
+            Some(entry) if entry.pos == hit.pos && entry.state == state => entry,
+            _ => {
+                self.mining = Some(MiningState { pos: hit.pos, state, progress_ticks: 0.0, total_ticks: total });
+                self.mining.as_mut().unwrap()
+            }
+        };
+        entry.total_ticks = total;
+        entry.progress_ticks += 1.0;
+        if entry.progress_ticks >= total {
+            self.mining = None;
+            self.break_block_at(hit.pos);
+        }
+    }
+
+    pub fn mining_progress(&self) -> Option<f32> {
+        self.mining.map(|mining| (mining.progress_ticks / mining.total_ticks.max(1.0)).clamp(0.0, 1.0))
+    }
+
+    /// Break a block immediately (creative or survival after mining elapsed).
+    pub fn break_block_at(&mut self, pos: BlockPos) -> bool {
+        let old = self.world.get_block(pos);
+        if self.world.registry.is_air(old) {
+            return false;
+        }
+        if self.world.registry.is_unbreakable(old) && !self.player.is_creative() {
+            return false;
+        }
+        self.world.set_block(pos, BlockStateId::AIR);
+        if self.open_ui.is_some_and(|ui| matches!(ui, OpenUi::Chest(p) | OpenUi::Furnace(p) | OpenUi::Sign(p) if p == pos)) {
+            self.open_ui = None;
+        }
+        let removed_tile = self.tiles.remove(&pos);
+        self.stats.blocks_mined += 1;
+        if !self.player.is_creative() {
+            self.drop_tile_contents(pos, removed_tile);
+            let stack = self.inventory.selected().cloned();
+            if let Some(stack) = stack {
+                if stack.item_id != 0 && self.inventory.damage_selected(&self.world.registry, 1) {
+                    self.spawn_item(ItemStack::new(stack.item_id, 1, stack.meta), self.player.pos);
+                }
+            }
+            // Drops: randomized blocks use the position-seeded Java RNG.
+            let mut random = JavaRandom::new(position_random(pos.x, pos.y, pos.z) ^ self.world.seed);
+            let drops = self.world.registry.drops_with_random(old.block_id(), old.meta(), &mut random);
+            let center = [pos.x as f64 + 0.5, pos.y as f64 + 0.5, pos.z as f64 + 0.5];
+            for drop in drops {
+                self.spawn_item(ItemStack::new(drop.item_id, drop.quantity, drop.metadata), center);
+            }
+        }
+        true
+    }
+
+    /// Handle the use/place button (right click / touch place). If the held
+    /// item is a block it places it; otherwise it uses the item (food, etc.).
+    /// Returns true if anything happened.
+    pub fn use_pressed(&mut self) -> bool {
+        if self.player.dead {
+            return false;
+        }
+        let held_stack = self.inventory.selected().cloned();
+        if let Some(hit) = self.current_target() {
+            if !self.player.sneaking && self.interact_block(hit.pos) {
+                return true;
+            }
+            if let Some(stack) = held_stack.as_ref() {
+                if let Some(item) = self.world.registry.item(stack.item_id).cloned() {
+                    if item.block.is_some() {
+                        return self.try_place_block(hit);
+                    }
+                }
+            }
+        }
+        self.use_item()
+    }
+
+    /// Place the currently selected block at the target block face.
+    pub fn try_place_block(&mut self, hit: RaycastHit) -> bool {
+        let Some(stack) = self.inventory.selected().cloned() else { return false; };
+        let Some(item) = self.world.registry.item(stack.item_id).cloned() else { return false; };
+        let Some(block_id) = item.block else { return false; };
+        let place_pos = hit.pos.offset(hit.face[0], hit.face[1], hit.face[2]);
+        if place_pos.y < 0 || place_pos.y >= 256 {
+            return false;
+        }
+        let existing = self.world.get_block(place_pos);
+        let replaceable = self.is_replaceable(existing);
+        if !replaceable {
+            return false;
+        }
+        // Prevent placing solid blocks inside the player.
+        if let Some(bounds) = self.world.registry.collision_box(self.state_for_placement(block_id, stack.meta, hit, place_pos)) {
+            let _ = bounds;
+        }
+        let meta = self.placement_meta(block_id, &stack, hit);
+        let new_state = self.world.registry.state_for(block_id, meta);
+        // Collision check against player AABB for solid blocks.
+        if self.world.registry.collision_box(new_state).is_some() && self.player.aabb().overlaps(&block_aabb(place_pos, self.world.registry.collision_box(new_state).unwrap())) {
+            return false;
+        }
+        // Special case: double slab merge.
+        if let Some(name) = self.world.registry.block_name(block_id) {
+            if name.ends_with("slab") {
+                if let Some(existing_name) = self.world.registry.block_name(existing.block_id()) {
+                    if existing_name == name && ((existing.meta() & 7) == (meta & 7)) && ((existing.meta() ^ meta) & 8) != 0 {
+                        let double_name = match name {
+                            "stone_slab" => "double_stone_slab",
+                            "wooden_slab" => "double_wooden_slab",
+                            _ => "",
+                        };
+                        if let Some(double_id) = self.world.registry.block_id(double_name) {
+                            let double_state = BlockStateId::from_parts(double_id, meta & 7);
+                            self.world.set_block(place_pos, double_state);
+                            if !self.player.is_creative() {
+                                self.inventory.consume_selected(1);
+                            }
+                            self.stats.blocks_placed += 1;
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        self.world.set_block(place_pos, new_state);
+        if let Some(tile) = self.tile_for_block(block_id) {
+            self.tiles.insert(place_pos, tile);
+        }
+        if !self.player.is_creative() {
+            self.inventory.consume_selected(1);
+        }
+        self.stats.blocks_placed += 1;
+        true
+    }
+
+    fn tile_for_block(&self, block_id: u16) -> Option<TileEntity> {
+        let name = self.world.registry.block_name(block_id)?;
+        if name == "chest" || name == "trapped_chest" || name == "ender_chest" {
+            Some(TileEntity::Chest(Chest::single()))
+        } else if name == "furnace" || name == "lit_furnace" {
+            Some(TileEntity::Furnace(Furnace::default()))
+        } else if name == "sign" || name == "wall_sign" {
+            Some(TileEntity::Sign(Sign::default()))
+        } else {
+            None
+        }
+    }
+
+    fn drop_tile_contents(&mut self, pos: BlockPos, tile: Option<TileEntity>) {
+        let Some(tile) = tile else { return; };
+        let center = [pos.x as f64 + 0.5, pos.y as f64 + 0.5, pos.z as f64 + 0.5];
+        match tile {
+            TileEntity::Chest(chest) => {
+                for stack in chest.slots.into_iter().flatten() {
+                    self.spawn_item(stack, center);
+                }
+            }
+            TileEntity::Furnace(furnace) => {
+                for stack in [furnace.input, furnace.fuel, furnace.output].into_iter().flatten() {
+                    self.spawn_item(stack, center);
+                }
+            }
+            TileEntity::Sign(_) => {}
+        }
+    }
+
+    /// Interact with a block at `pos` (right click / tap): opens chest,
+    /// furnace, crafting table or sign. Returns false if the block has no
+    /// interactive behaviour (caller may then place a block).
+    pub fn interact_block(&mut self, pos: BlockPos) -> bool {
+        let state = self.world.get_block(pos);
+        if self.world.registry.is_air(state) {
+            return false;
+        }
+        let name = self.world.registry.block_name(state.block_id()).unwrap_or("").to_string();
+        match name.as_str() {
+            "chest" | "trapped_chest" | "ender_chest" => {
+                self.tiles.entry(pos).or_insert_with(|| TileEntity::Chest(Chest::single()));
+                self.open_ui = Some(OpenUi::Chest(pos));
+                true
+            }
+            "furnace" | "lit_furnace" => {
+                self.tiles.entry(pos).or_insert_with(|| TileEntity::Furnace(Furnace::default()));
+                self.open_ui = Some(OpenUi::Furnace(pos));
+                true
+            }
+            "crafting_table" => {
+                self.open_crafting_grid(3);
+                self.open_ui = Some(OpenUi::CraftingTable);
+                true
+            }
+            "sign" | "wall_sign" => {
+                self.tiles.entry(pos).or_insert_with(|| TileEntity::Sign(Sign::default()));
+                self.open_ui = Some(OpenUi::Sign(pos));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn close_ui(&mut self) {
+        // Return crafting grid contents to the player when closing.
+        let grid = std::mem::replace(&mut self.crafting_grid, vec![None; 9]);
+        for stack in grid.into_iter().flatten() {
+            if let Some(leftover) = self.inventory.add_item(stack, &self.world.registry) {
+                self.spawn_item(leftover, self.player.pos);
+            }
+        }
+        self.open_ui = None;
+        self.crafting_size = 2;
+    }
+
+    pub fn open_crafting_grid(&mut self, size: usize) {
+        // Move any items currently sitting on the grid back to inventory
+        // before resizing.
+        let size = if size >= 3 { 3 } else { 2 };
+        if size != self.crafting_size || self.crafting_grid.len() != size * size {
+            let old = std::mem::replace(&mut self.crafting_grid, vec![None; size * size]);
+            for stack in old.into_iter().flatten() {
+                if let Some(leftover) = self.inventory.add_item(stack, &self.world.registry) {
+                    self.spawn_item(leftover, self.player.pos);
+                }
+            }
+            self.crafting_size = size;
+        }
+    }
+
+    /// Set a crafting grid slot (0..size*size) from the player's selected stack
+    /// (one item per click, like vanilla left click).
+    pub fn place_selected_into_crafting(&mut self, grid_slot: usize) -> bool {
+        let size = self.crafting_size;
+        if grid_slot >= size * size {
+            return false;
+        }
+        let Some(stack) = self.inventory.selected().cloned() else { return false; };
+        // If the slot already holds the same item, add one item up to 64.
+        if let Some(existing) = self.crafting_grid[grid_slot].as_mut() {
+            if existing.same_type(&stack) && existing.count < 64 {
+                existing.count += 1;
+                self.inventory.consume_selected(1);
+                return true;
+            }
+            return false;
+        }
+        let mut single = stack;
+        single.count = 1;
+        self.crafting_grid[grid_slot] = Some(single);
+        self.inventory.consume_selected(1);
+        true
+    }
+
+    pub fn clear_crafting_grid(&mut self) {
+        let size = self.crafting_size;
+        for slot in 0..size * size {
+            if let Some(stack) = self.crafting_grid.get_mut(slot).and_then(|s| s.take()) {
+                if let Some(leftover) = self.inventory.add_item(stack, &self.world.registry) {
+                    self.spawn_item(leftover, self.player.pos);
+                }
+            }
+        }
+    }
+
+    /// Match and craft the current grid, returning the crafted stack (which
+    /// the UI may place on the cursor or shift-click into the inventory).
+    pub fn craft_current_grid(&mut self) -> Option<ItemStack> {
+        let size = self.crafting_size;
+        let width = size;
+        let height = size;
+        let mut grid = std::mem::take(&mut self.crafting_grid);
+        grid.resize(width * height, None);
+        let out = self.recipes.craft(&mut grid, width, height);
+        self.crafting_grid = grid;
+        self.crafting_grid.resize(9, None);
+        if let Some(stack) = out.clone() {
+            if let Some(leftover) = self.inventory.add_item(stack, &self.world.registry) {
+                self.spawn_item(leftover, self.player.pos);
+            }
+        }
+        out
+    }
+
+    pub fn take_from_open_chest(&mut self, slot: usize, count: u8) -> Option<ItemStack> {
+        let pos = match self.open_ui {
+            Some(OpenUi::Chest(pos)) => pos,
+            _ => return None,
+        };
+        let tile = self.tiles.get_mut(&pos)?;
+        let chest = tile.chest_mut()?;
+        let registry = &self.world.registry;
+        take_from_chest(chest, slot, &mut self.inventory, registry, count)
+    }
+
+    pub fn store_selected_in_open_chest(&mut self) -> bool {
+        let pos = match self.open_ui {
+            Some(OpenUi::Chest(pos)) => pos,
+            _ => return false,
+        };
+        let Some(tile) = self.tiles.get_mut(&pos) else { return false; };
+        let Some(chest) = tile.chest_mut() else { return false; };
+        put_selected_into_chest(chest, &mut self.inventory, &self.world.registry)
+    }
+
+    pub fn insert_furnace_input(&mut self) -> bool {
+        let pos = match self.open_ui { Some(OpenUi::Furnace(pos)) => pos, _ => return false };
+        let Some(tile) = self.tiles.get_mut(&pos) else { return false; };
+        let Some(furnace) = tile.furnace_mut() else { return false; };
+        let Some(stack) = self.inventory.selected().cloned() else { return false; };
+        if self.recipes.smelting_for(&stack).is_none() {
+            return false;
+        }
+        match furnace.input.as_mut() {
+            None => {
+                let mut placed = stack;
+                placed.count = 1;
+                furnace.input = Some(placed);
+                self.inventory.consume_selected(1);
+                true
+            }
+            Some(existing) if existing.same_type(&stack) && existing.count < 64 => {
+                existing.count += 1;
+                self.inventory.consume_selected(1);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn insert_furnace_fuel(&mut self) -> bool {
+        let pos = match self.open_ui { Some(OpenUi::Furnace(pos)) => pos, _ => return false };
+        let Some(tile) = self.tiles.get_mut(&pos) else { return false; };
+        let Some(furnace) = tile.furnace_mut() else { return false; };
+        let Some(stack) = self.inventory.selected().cloned() else { return false; };
+        if self.recipes.fuel_for(stack.item_id, stack.meta) == 0 {
+            return false;
+        }
+        match furnace.fuel.as_mut() {
+            None => {
+                let mut placed = stack;
+                placed.count = 1;
+                furnace.fuel = Some(placed);
+                self.inventory.consume_selected(1);
+                true
+            }
+            Some(existing) if existing.same_type(&stack) && existing.count < 64 => {
+                existing.count += 1;
+                self.inventory.consume_selected(1);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn take_furnace_output(&mut self) -> Option<ItemStack> {
+        let pos = match self.open_ui { Some(OpenUi::Furnace(pos)) => pos, _ => return None };
+        let tile = self.tiles.get_mut(&pos)?;
+        let furnace = tile.furnace_mut()?;
+        let stack = furnace.output.take()?;
+        let leftover = self.inventory.add_item(stack.clone(), &self.world.registry);
+        match leftover {
+            None => Some(stack),
+            Some(rest) => {
+                furnace.output = Some(rest);
+                None
+            }
+        }
+    }
+
+    fn state_for_placement(&self, block_id: u16, item_meta: u16, hit: RaycastHit, place_pos: BlockPos) -> BlockStateId {
+        let _ = place_pos;
+        self.world.registry.state_for(block_id, self.placement_meta(block_id, &ItemStack::new(0, 1, item_meta), hit))
+    }
+
+    fn placement_meta(&self, block_id: u16, stack: &ItemStack, hit: RaycastHit) -> u8 {
+        let name = self.world.registry.block_name(block_id).unwrap_or("").to_string();
+        let item_meta = (stack.meta & 15) as u8;
+        // Logs: item metadata stores species (low bits) while placement adds
+        // axis (0 vertical, 4 x, 8 z).
+        if matches!(name.as_str(), "log" | "log2") {
+            let species = match name.as_str() {
+                "log" => item_meta & 3,
+                _ => item_meta & 1,
+            };
+            let axis = if hit.face[1] != 0 {
+                0
+            } else if hit.face[0] != 0 {
+                4
+            } else {
+                8
+            };
+            return species | axis;
+        }
+        if name.contains("stairs") {
+            // Facing direction from player yaw; top half if clicked underside.
+            let yaw = self.player.yaw.rem_euclid(360.0);
+            let facing = if yaw >= 315.0 || yaw < 45.0 { 2 } else if yaw < 135.0 { 3 } else if yaw < 225.0 { 0 } else { 1 };
+            let top = if hit.face[1] < 0 { 4 } else { 0 };
+            return facing | top | (item_meta & 8);
+        }
+        if name.ends_with("slab") {
+            let top = if hit.face[1] < 0 || (hit.face[1] == 0 && (hit.point[1] - hit.pos.y as f32) > 0.5) { 8 } else { 0 };
+            return (item_meta & 7) | top;
+        }
+        if name == "torch" || name == "redstone_torch" || name == "unlit_redstone_torch" {
+            return match (hit.face[0], hit.face[1], hit.face[2]) {
+                (0, 1, 0) => 5,
+                (-1, 0, 0) => 1, // placed while clicking east face -> attached west
+                (1, 0, 0) => 2,
+                (0, 0, -1) => 3,
+                (0, 0, 1) => 4,
+                _ => 5,
+            };
+        }
+        if name == "cactus" || name == "sapling" || name == "flower_pot" {
+            return item_meta & 15;
+        }
+        if matches!(name.as_str(), "wool" | "carpet" | "stained_glass" | "stained_hardened_clay" | "terracotta") {
+            return item_meta & 15;
+        }
+        if name == "tallgrass" || name == "yellow_flower" || name == "red_flower" || name == "double_plant" {
+            return item_meta & 15;
+        }
+        0
+    }
+
+    fn is_replaceable(&self, state: BlockStateId) -> bool {
+        if self.world.registry.is_air(state) {
+            return true;
+        }
+        matches!(
+            self.world.registry.block_name(state.block_id()).unwrap_or(""),
+            "tallgrass" | "deadbush" | "yellow_flower" | "red_flower" | "double_plant" | "snow_layer" | "fire" | "water" | "flowing_water"
+        )
+    }
+
+    /// Use the held item without placing a block: eat food, use buckets, etc.
+    pub fn use_item(&mut self) -> bool {
+        let Some(stack) = self.inventory.selected().cloned() else { return false; };
+        let Some(item) = self.world.registry.item(stack.item_id).cloned() else { return false; };
+        if item.name == "spawn_egg" {
+            let Some(entity_name) = self.entity_tables.entity_for_spawn_egg(stack.meta).map(|s| s.to_string()) else { return false; };
+            let pos = if let Some(hit) = self.current_target() {
+                let target = hit.pos.offset(hit.face[0], hit.face[1], hit.face[2]);
+                [target.x as f64 + 0.5, target.y as f64, target.z as f64 + 0.5]
+            } else {
+                let look = self.player.look_vector();
+                let x = self.player.pos[0] + look[0] * 2.0;
+                let z = self.player.pos[2] + look[2] * 2.0;
+                let y = self.world.find_spawn_y(x.floor() as i32, z.floor() as i32) as f64;
+                [x, y, z]
+            };
+            if self.entities.spawn(&self.entity_tables, &entity_name, pos).is_some() {
+                if !self.player.is_creative() {
+                    self.inventory.consume_selected(1);
+                }
+                return true;
+            }
+            return false;
+        }
+        if let Some(food) = item.food.as_ref() {
+            if self.player.game_mode == 0 && (self.player.food_level < 20 || food.always_edible) {
+                let heal = food.heal;
+                let saturation = food.saturation;
+                self.player.food_level = (self.player.food_level + heal).min(20);
+                self.player.saturation = (self.player.saturation + saturation).min(20.0);
+                // Food also restores a little health when hungry; vanilla
+                // regeneration is handled by the food tick above.
+                self.inventory.consume_selected(1);
+                return true;
+            }
+            return false;
+        }
+        // Bucket-like container items: replace the used item with its
+        // container when it has a meaningful non-empty result.
+        if let Some(container) = item.container_item {
+            if container != stack.item_id && self.player.game_mode == 0 {
+                self.inventory.consume_selected(1);
+                let leftover = self.inventory.add_item(ItemStack::new(container, 1, 0), &self.world.registry);
+                if let Some(leftover) = leftover {
+                    self.spawn_item(leftover, self.player.pos);
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Drop the selected item stack (or one item when `single` is true).
+    pub fn drop_selected(&mut self, single: bool) -> bool {
+        let Some(stack) = self.inventory.selected().cloned() else { return false; };
+        let count = if single { 1 } else { stack.count };
+        let mut dropped = stack.clone();
+        dropped.count = count;
+        if single {
+            self.inventory.consume_selected(1);
+        } else {
+            let index = self.inventory.selected_slot();
+            self.inventory.slots[index] = None;
+        }
+        let look = self.player.look_vector();
+        let item = DroppedItem {
+            stack: dropped,
+            pos: [self.player.pos[0], self.player.eye_pos()[1] - 0.3, self.player.pos[2]],
+            velocity: [look[0] * 0.3, look[1].max(0.0) * 0.3 + 0.1, look[2] * 0.3],
+            age: 0,
+            pickup_delay: 40,
+        };
+        if item.stack.is_empty() {
+            return false;
+        }
+        self.items.push(item);
+        true
+    }
+
+    /// Take all drops from a block without spawning entities (used by tests and
+    /// container interactions).
+    pub fn block_drops_for(&mut self, pos: BlockPos) -> Vec<ItemDrop> {
+        let state = self.world.get_block(pos);
+        let mut random = JavaRandom::new(position_random(pos.x, pos.y, pos.z) ^ self.world.seed);
+        self.world.registry.drops_with_random(state.block_id(), state.meta(), &mut random)
+    }
+
+    /// Respawn at the stored spawn point after death.
+    pub fn respawn(&mut self) {
+        let spawn = self.spawn_point;
+        let y = self.world.find_spawn_y(spawn.x, spawn.z);
+        self.player.respawn([spawn.x as f64 + 0.5, y as f64, spawn.z as f64 + 0.5]);
+        self.mining = None;
+    }
+
+    /// Debug: counts of the loaded chunks and dropped items.
+    pub fn loaded_chunk_count(&self) -> usize {
+        self.world.chunks.len()
+    }
+
+    /// Item entity count keyed by item id (for tests / renderer HUD).
+    pub fn dropped_item_summary(&self) -> HashMap<u16, u32> {
+        let mut summary = HashMap::new();
+        for item in &self.items {
+            *summary.entry(item.stack.item_id).or_insert(0) += item.stack.count as u32;
+        }
+        summary
+    }
+}
+
+fn find_spawn(world: &mut World, x: i32, z: i32) -> BlockPos {
+    // Spiral search for a land column above sea level.
+    for radius in 0..64i32 {
+        for dz in -radius..=radius {
+            for dx in -radius..=radius {
+                if dx.abs() != radius && dz.abs() != radius {
+                    continue;
+                }
+                let bx = x + dx;
+                let bz = z + dz;
+                let height = world.get_height(bx, bz);
+                if height > crate::world::SEA_LEVEL + 1 {
+                    let y = world.find_spawn_y(bx, bz);
+                    if y > crate::world::SEA_LEVEL + 1 {
+                        return BlockPos::new(bx, y, bz);
+                    }
+                }
+            }
+        }
+    }
+    let y = world.find_spawn_y(x, z);
+    BlockPos::new(x, y, z)
+}
+
+fn block_aabb(pos: BlockPos, bounds: [f32; 6]) -> crate::player::Aabb {
+    crate::player::Aabb {
+        min: [pos.x as f64 + bounds[0] as f64, pos.y as f64 + bounds[1] as f64, pos.z as f64 + bounds[2] as f64],
+        max: [pos.x as f64 + bounds[3] as f64, pos.y as f64 + bounds[4] as f64, pos.z as f64 + bounds[5] as f64],
+    }
+}
+
+/// Whether the held item can harvest the block (affects drops and speed).
+/// Uses the exported 1.12.2 tool-rules table; blocks that require a tool
+/// return false with a bare hand or the wrong tool.
+pub fn can_harvest(registry: &Registry, held: Option<&ItemStack>, state: BlockStateId) -> bool {
+    let block_id = state.block_id();
+    if !registry.block_requires_tool(block_id) {
+        return true;
+    }
+    let Some(stack) = held else { return false; };
+    registry.tool_rule(block_id, stack.item_id).is_some_and(|rule| rule.harvest)
+}
+
+/// The 1.12.2 block breaking speed (1.0 = bare hand), straight from the
+/// exported tool-rules table. Ineffective tools already have speed 1.0 in the
+/// table; the harvest penalty (divisor 100 instead of 30) is applied in
+/// `break_ticks`.
+pub fn block_break_speed(registry: &Registry, held: Option<&ItemStack>, state: BlockStateId) -> f32 {
+    let Some(stack) = held else { return 1.0; };
+    registry.tool_rule(state.block_id(), stack.item_id).map_or(1.0, |rule| rule.speed)
+}
+
+/// Ticks needed to break a block (20 ticks/second), or None if unbreakable.
+pub fn break_ticks(registry: &Registry, held: Option<&ItemStack>, state: BlockStateId, game_mode: u8) -> Option<f32> {
+    if game_mode == 1 {
+        return Some(1.0);
+    }
+    let hardness = registry.hardness(state);
+    if hardness < 0.0 {
+        return None;
+    }
+    if hardness == 0.0 {
+        return Some(1.0);
+    }
+    let speed = block_break_speed(registry, held, state).max(0.01);
+    let harvest = can_harvest(registry, held, state);
+    let divisor = if harvest { 30.0 } else { 100.0 };
+    let ticks = (hardness * divisor / speed).ceil().max(1.0);
+    Some(ticks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn game_loop_mines_places_and_ticks_items() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 42).expect("game");
+        game.give_starter_items();
+        assert!(!game.inventory.is_empty());
+        assert!(game.player.pos[1] > 0.0);
+        let pos = game.spawn_point;
+        // Ensure a known stone block above ground and break it with a valid tool.
+        let stone = game.world.registry.block_id("stone").unwrap();
+        let target_pos = BlockPos::new(pos.x, pos.y + 3, pos.z);
+        game.world.set_block(target_pos, BlockStateId::from_parts(stone, 0));
+        let before = game.inventory.selected().cloned();
+        game.look(0.0, 0.0);
+        assert!(game.break_block_at(target_pos));
+        let after = game.world.get_block(target_pos);
+        assert!(game.world.registry.is_air(after));
+        assert!(game.stats.blocks_mined >= 1);
+        assert_ne!(before.map(|s| s.item_id), Some(0));
+
+        // Place a dirt block back using the placement path against a solid top.
+        let dirt_item = game.world.registry.item_id("dirt").unwrap();
+        let dirt_block = game.world.registry.block_id("dirt").unwrap();
+        game.inventory.slots[0] = Some(ItemStack::new(dirt_item, 16, 0));
+        game.inventory.set_selected(0);
+        let support = game.spawn_point.offset(0, -1, 0);
+        let hit = RaycastHit {
+            pos: support,
+            face: [0, 1, 0],
+            state: game.world.get_block(support),
+            distance: 1.0,
+            point: [pos.x as f32 + 0.5, pos.y as f32, pos.z as f32 + 0.5],
+        };
+        let place_pos = support.offset(0, 1, 0);
+        // Avoid overlapping the player by using a block beside the player.
+        let side_support = BlockPos::new(pos.x + 2, pos.y - 1, pos.z);
+        game.world.set_block(side_support, BlockStateId::from_parts(stone, 0));
+        let side_hit = RaycastHit { pos: side_support, face: [0, 1, 0], state: game.world.get_block(side_support), distance: 1.0, point: [0.0; 3] };
+        let side_place = side_support.offset(0, 1, 0);
+        assert!(game.try_place_block(side_hit), "place dirt at {:?}", side_place);
+        assert_eq!(game.world.get_block(side_place).block_id(), dirt_block);
+        assert_eq!(game.inventory.slots[0].as_ref().unwrap().count, 15);
+        assert!(game.stats.blocks_placed >= 1);
+        let _ = (hit, place_pos);
+
+        // Run a few ticks with movement and item pickup simulation.
+        for _ in 0..5 {
+            game.tick(PlayerInput { forward: 1.0, ..PlayerInput::default() }, false);
+        }
+        assert!(game.stats.ticks_played >= 5);
+    }
+
+    #[test]
+    fn containers_crafting_and_furnace_work_in_game() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 42).expect("game");
+        // Chest round trip.
+        let chest_id = game.world.registry.item_id("chest").unwrap();
+        let chest_block = game.world.registry.block_id("chest").unwrap();
+        let chest_pos = BlockPos::new(4, 80, 4);
+        game.world.set_block(chest_pos, BlockStateId::from_parts(chest_block, 0));
+        game.tiles.insert(chest_pos, TileEntity::Chest(Chest::single()));
+        for slot in game.inventory.slots.iter_mut() { *slot = None; }
+        game.inventory.slots[0] = Some(ItemStack::new(chest_id, 8, 0));
+        game.inventory.set_selected(0);
+        assert!(game.interact_block(chest_pos));
+        assert!(matches!(game.open_ui, Some(OpenUi::Chest(p)) if p == chest_pos));
+        assert!(game.store_selected_in_open_chest());
+        assert!(game.inventory.selected().is_none());
+        let taken = game.take_from_open_chest(0, 3).expect("take");
+        assert_eq!(taken.count, 3);
+        let carried: u32 = game.inventory.slots.iter().flatten().filter(|s| s.item_id == chest_id).map(|s| s.count as u32).sum();
+        assert_eq!(carried, 3);
+        assert!(game.tiles.get(&chest_pos).unwrap().chest().is_some());
+
+        // Crafting table 3x3: iron block from 9 iron ingots.
+        let iron = game.world.registry.item_id("iron_ingot").unwrap();
+        let iron_block_item = game.world.registry.item_id("iron_block").unwrap();
+        let table_pos = BlockPos::new(6, 80, 6);
+        let table_block = game.world.registry.block_id("crafting_table").unwrap();
+        game.world.set_block(table_pos, BlockStateId::from_parts(table_block, 0));
+        assert!(game.interact_block(table_pos));
+        assert_eq!(game.crafting_size, 3);
+        game.inventory.slots[0] = Some(ItemStack::new(iron, 9, 0));
+        game.inventory.set_selected(0);
+        for slot in 0..9 {
+            assert!(game.place_selected_into_crafting(slot));
+        }
+        let crafted = game.craft_current_grid().expect("iron block");
+        assert_eq!(crafted.item_id, iron_block_item);
+        assert!(game.crafting_grid.iter().all(|slot| slot.is_none()));
+
+        // Furnace: 1 iron ore + 1 coal smelts into 1 iron ingot.
+        let furnace_pos = BlockPos::new(8, 80, 8);
+        let furnace_block = game.world.registry.block_id("furnace").unwrap();
+        game.world.set_block(furnace_pos, BlockStateId::from_parts(furnace_block, 0));
+        game.tiles.insert(furnace_pos, TileEntity::Furnace(Furnace::default()));
+        assert!(game.interact_block(furnace_pos));
+        let iron_ore = game.world.registry.item_id("iron_ore").unwrap();
+        let coal = game.world.registry.item_id("coal").unwrap();
+        game.inventory.slots[0] = Some(ItemStack::new(iron_ore, 2, 0));
+        game.inventory.set_selected(0);
+        assert!(game.insert_furnace_input());
+        game.inventory.slots[0] = Some(ItemStack::new(coal, 1, 0));
+        assert!(game.insert_furnace_fuel());
+        for _ in 0..205 {
+            game.tick(PlayerInput::default(), false);
+        }
+        let out = game.take_furnace_output().expect("smelted output");
+        assert_eq!(out.item_id, game.world.registry.item_id("iron_ingot").unwrap());
+        assert_eq!(out.count, 1);
+    }
+
+    #[test]
+    fn spawn_egg_and_melee_work_through_game_loop() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 42).expect("game");
+        let pos = game.spawn_point;
+        let stone = game.world.registry.block_id("stone").unwrap();
+        for x in pos.x - 4..=pos.x + 4 {
+            for z in pos.z - 4..=pos.z + 4 {
+                for y in pos.y - 1..pos.y + 4 {
+                    let state = if y < pos.y { BlockStateId::from_parts(stone, 0) } else { BlockStateId::AIR };
+                    game.world.set_block(BlockPos::new(x, y, z), state);
+                }
+            }
+        }
+        game.player.pos = [pos.x as f64 + 0.5, pos.y as f64, pos.z as f64 + 0.5];
+        game.player.velocity = [0.0; 3];
+        game.player.on_ground = true;
+        let egg = game.world.registry.item_id("spawn_egg").unwrap();
+        let zombie_id = game.entity_tables.egg_by_meta.get(&54).cloned().unwrap();
+        assert_eq!(zombie_id, "zombie");
+        game.inventory.slots[0] = Some(ItemStack::new(egg, 1, 54));
+        game.inventory.set_selected(0);
+        game.look(0.0, 0.0);
+        assert!(game.use_item());
+        assert_eq!(game.entities.entities.len(), 1);
+        assert_eq!(game.entities.entities[0].name, "zombie");
+        assert!(game.inventory.selected().is_none());
+        // Place zombie in front and hit it with the game attack tick.
+        let zid = game.entities.entities[0].id;
+        let zpos = game.entities.entities[0].pos;
+        if let Some(zombie) = game.entities.find_mut(zid) {
+            zombie.pos = [game.player.pos[0] + 2.0, game.player.pos[1], game.player.pos[2]];
+        }
+        game.player.yaw = -90.0;
+        let sword = game.world.registry.item_id("iron_sword").unwrap();
+        game.inventory.slots[0] = Some(ItemStack::new(sword, 1, 0));
+        game.tick(PlayerInput::default(), true);
+        let attack = game.last_attack.clone().expect("attack result");
+        assert_eq!(attack.entity_name, "zombie");
+        assert!(attack.damage >= 6.0);
+        let _ = zpos;
+    }
+
+    #[test]
+    fn harvest_and_break_time_rules() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let registry = Registry::load_from_dir(Path::new(&root)).unwrap();
+        let stone = registry.block_by_name("stone").unwrap().default_state;
+        let dirt = registry.block_by_name("dirt").unwrap().default_state;
+        let wood_pick = registry.item_id("wooden_pickaxe").map(|id| ItemStack::new(id, 1, 0));
+        let diamond_pick = registry.item_id("diamond_pickaxe").map(|id| ItemStack::new(id, 1, 0));
+        assert!(!can_harvest(&registry, None, stone));
+        assert!(can_harvest(&registry, wood_pick.as_ref(), stone));
+        assert!(can_harvest(&registry, diamond_pick.as_ref(), stone));
+        assert!(can_harvest(&registry, None, dirt));
+        let bare = break_ticks(&registry, None, stone, 0).unwrap();
+        let wpick = break_ticks(&registry, wood_pick.as_ref(), stone, 0).unwrap();
+        assert!(bare > wpick * 2.0);
+        assert_eq!(registry.drops(1, 0)[0].item_id, registry.item_id("cobblestone").unwrap());
+    }
+}

@@ -3,6 +3,8 @@
 //! This first milestone only reports what was compiled and linked. The game
 //! entry point will replace it once the client library builds for iOS.
 
+mod legacy;
+
 pub use hzr_community::{
     nclr_community_asset_redirect, nclr_community_call, nclr_community_free, nclr_community_link,
     nclr_community_open, nclr_community_validate_archive,
