@@ -716,8 +716,145 @@ impl LegacyChunkGenerator {
                 chunk.set_biome(x, z, 0);
             }
         }
+        self.stamp_nether_fortress(registry, &mut chunk, pos);
         chunk.recalculate_all_heights();
         chunk
+    }
+
+    /// Deterministically stamp pieces of a procedural Nether fortress: a long
+    /// nether-brick bridge along X with parapets and support pillars, two
+    /// crossing bridges, two walled keeps with windows/roofs and nether wart
+    /// farms, and chests in the keeps. Region (0,0) always contains one;
+    /// other 8x8-chunk regions have a 35% chance.
+    fn stamp_nether_fortress(&self, registry: &Registry, chunk: &mut Chunk, pos: ChunkPos) {
+        let nether_brick = registry.block_id("nether_brick").unwrap_or(112);
+        let fence = registry.block_id("nether_brick_fence").unwrap_or(113);
+        let soul_sand = registry.block_id("soul_sand").unwrap_or(88);
+        let wart = registry.block_id("nether_wart").unwrap_or(115);
+        let chest = registry.block_id("chest").unwrap_or(54);
+        let brick = registry.state_for(nether_brick, 0);
+        let fence_state = registry.state_for(fence, 0);
+        let soul = registry.state_for(soul_sand, 0);
+        let chest_state = registry.state_for(chest, 2);
+        const CELL: i32 = 8;
+        const DECK_Y: i32 = 70;
+        let origin_x = pos.x * 16;
+        let origin_z = pos.z * 16;
+        let cell_x = pos.x.div_euclid(CELL);
+        let cell_z = pos.z.div_euclid(CELL);
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let cx = cell_x + dx;
+                let cz = cell_z + dz;
+                let mut rng = JavaRandom::new(self.structure_seed(cx, cz, 0x464F_5254));
+                let guaranteed = cx == 0 && cz == 0;
+                if !guaranteed && rng.next_float() >= 0.35 {
+                    continue;
+                }
+                let base_x = if guaranteed { 32 } else { cx * CELL * 16 + 24 + rng.next_int_bound(48) };
+                let base_z = if guaranteed { 32 } else { cz * CELL * 16 + 24 + rng.next_int_bound(48) };
+                let mut set = |wx: i32, wy: i32, wz: i32, state: BlockStateId| {
+                    if wy < 1 || wy > 126 { return; }
+                    if wx >= origin_x && wx < origin_x + 16 && wz >= origin_z && wz < origin_z + 16 {
+                        chunk.set((wx - origin_x) as usize, wy as usize, (wz - origin_z) as usize, state);
+                    }
+                };
+                let terrain_at = |wx: i32, wz: i32| -> i32 {
+                    (64.0 + self.detail_noise.fbm(wx as f64 * 0.018, wz as f64 * 0.018, 4) * 42.0).clamp(24.0, 108.0) as i32
+                };
+                // Main bridge along X.
+                let x_start = base_x - 8;
+                let x_end = base_x + 104;
+                for wx in x_start..=x_end {
+                    for wz in (base_z - 2)..=(base_z + 2) {
+                        set(wx, DECK_Y, wz, brick);
+                        let parapet = wz == base_z - 2 || wz == base_z + 2;
+                        if parapet {
+                            set(wx, DECK_Y + 1, wz, fence_state);
+                        } else {
+                            for dy in 1..=3 { set(wx, DECK_Y + dy, wz, chunk_air()); }
+                        }
+                    }
+                    if (wx - base_x).rem_euclid(16) == 0 && wx > x_start {
+                        for wz in [base_z - 2, base_z + 2] {
+                            let bottom = terrain_at(wx, wz).min(DECK_Y - 1);
+                            for y in bottom..DECK_Y { set(wx, y, wz, brick); }
+                        }
+                    }
+                }
+                // Cross bridges along Z at two positions.
+                for cross_x in [base_x + 32, base_x + 72] {
+                    for wz in (base_z - 40)..=(base_z + 40) {
+                        for wx in (cross_x - 2)..=(cross_x + 2) {
+                            set(wx, DECK_Y, wz, brick);
+                            let parapet = wx == cross_x - 2 || wx == cross_x + 2;
+                            if parapet {
+                                set(wx, DECK_Y + 1, wz, fence_state);
+                            } else {
+                                for dy in 1..=3 { set(wx, DECK_Y + dy, wz, chunk_air()); }
+                            }
+                        }
+                        if (wz - base_z).rem_euclid(16) == 0 {
+                            for wx in [cross_x - 2, cross_x + 2] {
+                                let bottom = terrain_at(wx, wz).min(DECK_Y - 1);
+                                for y in bottom..DECK_Y { set(wx, y, wz, brick); }
+                            }
+                        }
+                    }
+                }
+                // Two keeps centered on the bridge: (x0..x1, z0..z1), height.
+                for &(center_x, half_w, height) in &[(base_x + 18, 6, 5), (base_x + 56, 5, 8)] {
+                    let (x0, x1) = (center_x - half_w, center_x + half_w);
+                    let (z0, z1) = (base_z - half_w, base_z + half_w);
+                    for wx in x0..=x1 {
+                        for wz in z0..=z1 {
+                            for y in (DECK_Y - 1)..=DECK_Y { set(wx, y, wz, brick); }
+                            for wy in (DECK_Y + 1)..=(DECK_Y + height) {
+                                set(wx, wy, wz, brick);
+                            }
+                            set(wx, DECK_Y + height + 1, wz, brick);
+                        }
+                    }
+                    // Carve a cross-shaped interior with windows in every wall.
+                    for wx in (x0 + 1)..x1 {
+                        for wz in (z0 + 1)..z1 {
+                            for wy in (DECK_Y + 1)..=(DECK_Y + height) { set(wx, wy, wz, chunk_air()); }
+                        }
+                    }
+                    for wx in (x0 + 1)..x1 {
+                        for &wz in &[z0, z1] {
+                            if (wx - x0) % 3 == 0 {
+                                for wy in (DECK_Y + 2)..=(DECK_Y + 3) { set(wx, wy, wz, chunk_air()); }
+                            }
+                        }
+                    }
+                    for wz in (z0 + 1)..z1 {
+                        for &wx in &[x0, x1] {
+                            if (wz - z0) % 3 == 0 {
+                                for wy in (DECK_Y + 2)..=(DECK_Y + 3) { set(wx, wy, wz, chunk_air()); }
+                            }
+                        }
+                    }
+                    // Nether wart garden: two soul-sand strips with wart plants.
+                    let mut strip = 0;
+                    let mut wx = x0 + 2;
+                    while wx + 1 < x1 && strip < 2 {
+                        for wz in (z0 + 2)..=(z1 - 2) {
+                            if wz >= base_z - 1 && wz <= base_z + 1 { continue; }
+                            set(wx, DECK_Y, wz, soul);
+                            let age = ((wx * 7 + wz * 13).rem_euclid(4)) as u8;
+                            let wart_state = registry.state_for(wart, age);
+                            set(wx, DECK_Y + 1, wz, wart_state);
+                        }
+                        strip += 1;
+                        wx += half_w + 1;
+                    }
+                    // Loot chests in diagonal corners of the keep.
+                    set(x0 + 1, DECK_Y + 1, z0 + 1, chest_state);
+                    set(x1 - 1, DECK_Y + 1, z1 - 1, chest_state);
+                }
+            }
+        }
     }
 
     pub fn generate_for_dimension(&self, registry: &Registry, pos: ChunkPos, dimension: i32) -> Chunk {
@@ -733,6 +870,10 @@ impl LegacyChunkGenerator {
 }
 
 /// Classic improved Perlin gradient noise with the Java permutation shuffle.
+fn chunk_air() -> BlockStateId {
+    BlockStateId::AIR
+}
+
 struct PerlinNoise {
     perm: [u8; 512],
 }
@@ -992,4 +1133,23 @@ mod tests {
         });
         assert!(has_bone, "generated fossil chunk contains bone blocks");
     }
+    #[test]
+    fn nether_fortress_has_bridges_keeps_wart_and_chests() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let registry = Registry::load_from_dir(std::path::Path::new(&root)).unwrap();
+        let generator = LegacyChunkGenerator::new(4242, &registry.world);
+        let chunk = generator.generate_nether(&registry, ChunkPos::new(3, 2));
+        let name = |lx: usize, y: usize, lz: usize| registry.block_name(chunk.get(lx, y, lz).block_id()).unwrap_or("");
+        // World (50,70,32) -> local (2,70,0) on the main bridge deck.
+        assert_eq!(name(2, 70, 0), "nether_brick");
+        // Keep interior nether wart strip at world (53,70,34) -> local (5,70,2).
+        assert_eq!(name(5, 70, 2), "soul_sand");
+        assert_eq!(name(5, 71, 2), "nether_wart");
+        // Keep wall and roof.
+        assert_eq!(name(8, 71, 0), "nether_brick");
+        assert_eq!(name(8, 76, 0), "nether_brick");
+        // Keep corner chest at world (55,71,37) -> local (7,71,5).
+        assert_eq!(name(7, 71, 5), "chest");
+    }
+
 }

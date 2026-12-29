@@ -892,6 +892,34 @@ impl LegacyGame {
         true
     }
 
+    /// Fill a naturally generated chest (no saved tile entity) with loot from
+    /// the Nether fortress / igloo chest pool, deterministically from position.
+    fn fill_generated_chest(&self, chest: &mut Chest, pos: BlockPos) {
+        let mut random = JavaRandom::new(position_random(pos.x, pos.y, pos.z) ^ self.world.seed ^ 0x4348455354);
+        let pool: &[(&str, i32, i32)] = &[
+            ("iron_ingot", 1, 5), ("gold_ingot", 1, 3), ("diamond", 1, 3),
+            ("golden_apple", 1, 2), ("bread", 1, 3), ("saddle", 1, 1),
+            ("iron_horse_armor", 1, 1), ("golden_horse_armor", 1, 1),
+            ("flint_and_steel", 1, 1), ("nether_wart", 1, 3), ("obsidian", 1, 2),
+            ("arrow", 1, 7), ("string", 1, 5), ("gunpowder", 1, 4),
+            ("iron_sword", 1, 1), ("iron_pickaxe", 1, 1),
+        ];
+        let count = 4 + random.next_int_bound(4);
+        let mut placed = 0;
+        let mut guard = 0;
+        while placed < count && guard < 64 {
+            guard += 1;
+            let slot = random.next_int_bound(chest.slots.len() as i32) as usize;
+            if chest.slots[slot].is_some() { continue; }
+            let index = random.next_int_bound(pool.len() as i32) as usize;
+            let (name, min, max) = pool[index];
+            let Some(item_id) = self.world.registry.item_id(name) else { continue; };
+            let amount = min + random.next_int_bound(max - min + 1);
+            chest.slots[slot] = Some(ItemStack::new(item_id, amount as u8, 0));
+            placed += 1;
+        }
+    }
+
     fn tile_for_block(&self, block_id: u16) -> Option<TileEntity> {
         let name = self.world.registry.block_name(block_id)?;
         if name == "chest" || name == "trapped_chest" || name == "ender_chest" {
@@ -941,7 +969,13 @@ impl LegacyGame {
         let name = self.world.registry.block_name(state.block_id()).unwrap_or("").to_string();
         match name.as_str() {
             "chest" | "trapped_chest" | "ender_chest" => {
-                self.tiles.entry(pos).or_insert_with(|| TileEntity::Chest(Chest::single()));
+                if !self.tiles.contains_key(&pos) {
+                    let mut chest = Chest::single();
+                    if name != "ender_chest" {
+                        self.fill_generated_chest(&mut chest, pos);
+                    }
+                    self.tiles.insert(pos, TileEntity::Chest(chest));
+                }
                 self.open_ui = Some(OpenUi::Chest(pos));
                 true
             }
@@ -3142,6 +3176,25 @@ mod tests {
         let mut random = JavaRandom::new(7);
         let drops = crate::loot::mob_drops("zombie_pigman", &mut random, 5);
         assert!(drops.iter().any(|(name, _)| *name == "rotten_flesh"));
+    }
+
+    #[test]
+    fn naturally_generated_chest_gets_loot() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 9003).unwrap();
+        clear_arena(&mut game);
+        let chest_id = game.world.registry.block_id("chest").unwrap();
+        let pos = BlockPos::new(1, 102, 1);
+        game.world.set_block(pos, game.world.registry.state_for(chest_id, 2));
+        game.tiles.remove(&pos);
+        assert!(game.interact_block(pos));
+        match game.tiles.get(&pos) {
+            Some(TileEntity::Chest(chest)) => {
+                let stacks: usize = chest.slots.iter().flatten().count();
+                assert!((4..=7).contains(&stacks), "world chest loot count: {stacks}");
+            }
+            _ => panic!("chest tile should exist"),
+        }
     }
 
 }
