@@ -30,6 +30,14 @@ fn is_wire_name(name: &str) -> bool {
     name == "redstone_wire"
 }
 
+fn is_relay_name(name: &str) -> bool {
+    matches!(name, "unpowered_repeater" | "powered_repeater" | "unpowered_comparator" | "powered_comparator")
+}
+
+fn is_conductor_name(name: &str) -> bool {
+    is_wire_name(name) || is_relay_name(name)
+}
+
 fn is_mechanism_name(name: &str) -> bool {
     matches!(name,
         "piston" | "sticky_piston" | "redstone_lamp" | "lit_redstone_lamp" | "wooden_door" | "iron_door"
@@ -186,12 +194,12 @@ pub fn refresh(world: &mut World, origin: BlockPos) {
     let mut visited: HashMap<BlockPos, bool> = HashMap::new();
     let mut queue: VecDeque<BlockPos> = VecDeque::new();
     let mut seeds: Vec<BlockPos> = Vec::new();
-    if is_wire_name(&origin_name) {
+    if is_conductor_name(&origin_name) {
         seeds.push(origin);
     } else {
         for delta in NEIGHBORS_6 {
             let n = offset(origin, delta);
-            if is_wire_name(&block_name(world, n)) {
+            if is_conductor_name(&block_name(world, n)) {
                 seeds.push(n);
             }
         }
@@ -207,49 +215,73 @@ pub fn refresh(world: &mut World, origin: BlockPos) {
         for delta in NEIGHBORS_4 {
             let n = offset(pos, delta);
             if visited.contains_key(&n) { continue; }
-            if is_wire_name(&block_name(world, n)) {
+            if is_conductor_name(&block_name(world, n)) {
                 visited.insert(n, true);
                 queue.push_back(n);
             }
         }
     }
 
-    // Multi-source BFS on the wire graph: sources give 15, each wire step -1.
+    // Redstone wire and repeater/comparator relays. Repeaters and comparators
+    // are treated as diodes that restore any input to strength 15 (direction
+    // and comparator subtraction are simplified). Relaxation runs until the
+    // network stabilizes.
     let mut power: HashMap<BlockPos, i32> = HashMap::new();
-    let mut power_queue: VecDeque<(BlockPos, i32)> = VecDeque::new();
-    for &pos in &wire_nodes {
-        let mut sourced = false;
-        for delta in NEIGHBORS_6 {
-            if is_power_source(world, offset(pos, delta)) {
-                sourced = true;
-                break;
+    for &pos in &wire_nodes { power.insert(pos, 0); }
+    for _ in 0..256 {
+        let mut changed = false;
+        for &pos in &wire_nodes {
+            let name = block_name(world, pos);
+            let current = power.get(&pos).copied().unwrap_or(0);
+            let candidate = if is_relay_name(&name) {
+                let mut input = false;
+                for delta in NEIGHBORS_6 {
+                    if is_power_source(world, offset(pos, delta)) { input = true; break; }
+                }
+                if !input {
+                    for delta in NEIGHBORS_4 {
+                        if power.get(&offset(pos, delta)).copied().unwrap_or(0) > 0 { input = true; break; }
+                    }
+                }
+                if input { 15 } else { 0 }
+            } else {
+                let mut best = 0;
+                for delta in NEIGHBORS_6 {
+                    if is_power_source(world, offset(pos, delta)) { best = 15; break; }
+                }
+                for delta in NEIGHBORS_4 {
+                    let neighbor = power.get(&offset(pos, delta)).copied().unwrap_or(0);
+                    if neighbor > 1 { best = best.max(neighbor - 1); }
+                }
+                best
+            };
+            if candidate > current {
+                power.insert(pos, candidate);
+                changed = true;
             }
         }
-        if sourced {
-            power.insert(pos, 15);
-            power_queue.push_back((pos, 15));
-        } else {
-            power.insert(pos, 0);
-        }
+        if !changed { break; }
     }
-    while let Some((pos, level)) = power_queue.pop_front() {
-        if level <= 1 { continue; }
-        for delta in NEIGHBORS_4 {
-            let n = offset(pos, delta);
-            if !visited.contains_key(&n) { continue; }
-            let next_level = level - 1;
-            if power.get(&n).copied().unwrap_or(0) < next_level {
-                power.insert(n, next_level);
-                power_queue.push_back((n, next_level));
-            }
-        }
-    }
-    // Write wire metadata (0..15 = signal strength).
+    // Write wire metadata (0..15) and swap relay block ids powered/unpowered.
     for (&pos, &level) in &power {
         let state = world.get_block(pos);
-        let meta = level.clamp(0, 15) as u8;
-        if state.meta() != meta {
-            world.set_block(pos, BlockStateId::from_parts(state.block_id(), meta));
+        let Some(name) = world.registry.block_name(state.block_id()).map(|s| s.to_string()) else { continue; };
+        if is_wire_name(&name) {
+            let meta = level.clamp(0, 15) as u8;
+            if state.meta() != meta {
+                world.set_block(pos, BlockStateId::from_parts(state.block_id(), meta));
+            }
+        } else if is_relay_name(&name) {
+            let want = match (name.as_str(), level > 0) {
+                ("unpowered_repeater", true) => "powered_repeater",
+                ("powered_repeater", false) => "unpowered_repeater",
+                ("unpowered_comparator", true) => "powered_comparator",
+                ("powered_comparator", false) => "unpowered_comparator",
+                _ => continue,
+            };
+            if let Some(id) = world.registry.block_id(want) {
+                world.set_block(pos, BlockStateId::from_parts(id, state.meta()));
+            }
         }
     }
 

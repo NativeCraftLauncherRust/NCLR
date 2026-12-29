@@ -3539,4 +3539,32 @@ mod tests {
         assert_eq!(villagers, villagers_again, "village villagers spawn only once");
     }
 
+    #[test]
+    fn lever_drives_repeater_wire_and_lamp() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 9301).unwrap();
+        clear_arena(&mut game);
+        let lever = game.world.registry.block_id("lever").unwrap();
+        let repeater = game.world.registry.block_id("unpowered_repeater").unwrap();
+        let wire = game.world.registry.block_id("redstone_wire").unwrap();
+        let lamp = game.world.registry.block_id("redstone_lamp").unwrap();
+        let lpos = BlockPos::new(0, 102, 0);
+        let rpos = BlockPos::new(1, 102, 0);
+        let wpos = BlockPos::new(2, 102, 0);
+        let gpos = BlockPos::new(3, 102, 0);
+        game.world.set_block(lpos, BlockStateId::from_parts(lever, 8));
+        game.world.set_block(rpos, BlockStateId::from_parts(repeater, 0));
+        game.world.set_block(wpos, BlockStateId::from_parts(wire, 0));
+        game.world.set_block(gpos, BlockStateId::from_parts(lamp, 0));
+        crate::redstone::refresh(&mut game.world, lpos);
+        assert_eq!(block_name_at(&mut game, rpos), "powered_repeater", "repeater turns on from lever");
+        assert!(game.world.get_block(wpos).meta() > 0, "wire after repeater is powered");
+        assert_eq!(block_name_at(&mut game, gpos), "lit_redstone_lamp", "lamp lights through repeater and wire");
+        game.world.set_block(lpos, BlockStateId::from_parts(lever, 0));
+        crate::redstone::refresh(&mut game.world, lpos);
+        assert_eq!(block_name_at(&mut game, rpos), "unpowered_repeater");
+        assert_eq!(game.world.get_block(wpos).meta(), 0);
+        assert_eq!(block_name_at(&mut game, gpos), "redstone_lamp");
+    }
+
 }
