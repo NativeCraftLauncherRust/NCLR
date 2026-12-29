@@ -414,13 +414,47 @@ impl LegacyGame {
             }
             // Drops: randomized blocks use the position-seeded Java RNG.
             let mut random = JavaRandom::new(position_random(pos.x, pos.y, pos.z) ^ self.world.seed);
-            let drops = self.world.registry.drops_with_random(old.block_id(), old.meta(), &mut random);
+            let drops = self.crop_drops(old, &mut random).unwrap_or_else(|| {
+                self.world.registry.drops_with_random(old.block_id(), old.meta(), &mut random)
+            });
             let center = [pos.x as f64 + 0.5, pos.y as f64 + 0.5, pos.z as f64 + 0.5];
             for drop in drops {
                 self.spawn_item(ItemStack::new(drop.item_id, drop.quantity, drop.metadata), center);
             }
         }
         true
+    }
+
+    /// Mature crop harvest drops (1.12.2: wheat + seeds, carrots/potatoes,
+    /// beetroot + seeds). Returns None for non-crop or immature blocks so the
+    /// normal registry drops apply.
+    fn crop_drops(&self, state: BlockStateId, random: &mut JavaRandom) -> Option<Vec<crate::registry::ItemDrop>> {
+        let name = self.world.registry.block_name(state.block_id())?.to_string();
+        let age = state.meta();
+        let item = |item_name: &str| self.world.registry.item_id(item_name);
+        let mut drops = Vec::new();
+        let mut push = |item_name: &str, quantity: u8| {
+            if let Some(item_id) = item(item_name) {
+                drops.push(crate::registry::ItemDrop { item_id, metadata: 0, quantity });
+            }
+        };
+        match name.as_str() {
+            "wheat" if age >= 7 => {
+                push("wheat", 1);
+                push("wheat_seeds", 1 + random.next_int_bound(3) as u8);
+            }
+            "carrots" if age >= 7 => push("carrot", 1 + random.next_int_bound(4) as u8),
+            "potatoes" if age >= 7 => {
+                push("potato", 1 + random.next_int_bound(4) as u8);
+                if random.next_float() < 0.02 { push("poisonous_potato", 1); }
+            }
+            "beetroots" if age >= 3 => {
+                push("beetroot", 1);
+                push("beetroot_seeds", 1 + random.next_int_bound(3) as u8);
+            }
+            _ => return None,
+        }
+        Some(drops)
     }
 
     /// Handle the use/place button (right click / touch place). If the held
@@ -807,6 +841,56 @@ impl LegacyGame {
     pub fn use_item(&mut self) -> bool {
         let Some(stack) = self.inventory.selected().cloned() else { return false; };
         let Some(item) = self.world.registry.item(stack.item_id).cloned() else { return false; };
+        // Farming: hoes till grass/dirt into farmland, seeds plant crops on
+        // farmland when the clicked face is the top face.
+        let item_name = item.name.as_str();
+        if item_name.ends_with("_hoe") {
+            let Some(hit) = self.current_target() else { return false; };
+            if hit.face[1] == 1 {
+                let target = self.world.get_block(hit.pos);
+                let target_name = self.world.registry.block_name(target.block_id()).unwrap_or("").to_string();
+                if matches!(target_name.as_str(), "grass" | "dirt") {
+                    if let Some(farmland) = self.world.registry.block_id("farmland") {
+                        self.world.set_block(hit.pos, self.world.registry.state_for(farmland, 0));
+                        if !self.player.is_creative() {
+                            self.inventory.damage_selected(&self.world.registry, 1);
+                        }
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        let seed_target = match item_name {
+            "wheat_seeds" => Some("wheat"),
+            "beetroot_seeds" => Some("beetroots"),
+            "carrot" => Some("carrots"),
+            "potato" => Some("potatoes"),
+            "pumpkin_seeds" => Some("pumpkin_stem"),
+            "melon_seeds" => Some("melon_stem"),
+            _ => None,
+        };
+        if let Some(crop_name) = seed_target {
+            let Some(hit) = self.current_target() else { return false; };
+            if hit.face[1] == 1 {
+                let soil = self.world.get_block(hit.pos);
+                let plant_pos = hit.pos.offset(0, 1, 0);
+                let soil_name = self.world.registry.block_name(soil.block_id()).unwrap_or("").to_string();
+                let plant_state = self.world.get_block(plant_pos);
+                let plant_empty = self.world.registry.is_air(plant_state);
+                if soil_name == "farmland" && plant_empty {
+                    if let Some(crop_id) = self.world.registry.block_id(crop_name) {
+                        let crop_state = self.world.registry.state_for(crop_id, 0);
+                        self.world.set_block(plant_pos, crop_state);
+                        if !self.player.is_creative() {
+                            self.inventory.consume_selected(1);
+                        }
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
         if item.name == "spawn_egg" {
             let Some(entity_name) = self.entity_tables.entity_for_spawn_egg(stack.meta).map(|s| s.to_string()) else { return false; };
             let pos = if let Some(hit) = self.current_target() {
@@ -1184,4 +1268,44 @@ mod tests {
         }
         assert!(game.count_entities_for_kind(SpawnKind::Creature) > 0, "day spawn attempts should add passive mobs");
     }
+    #[test]
+    fn farming_hoe_seeds_growth_and_harvest() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 123).unwrap();
+        for z in -1..=1 { for x in -1..=1 {
+            let state = game.world.registry.state_for(game.world.registry.block_id("stone").unwrap(), 0);
+            game.world.set_block(BlockPos::new(x, 119, z), state);
+        }}
+        let grass = game.world.registry.block_id("grass").unwrap();
+        game.world.set_block(BlockPos::new(0, 120, 0), game.world.registry.state_for(grass, 0));
+        game.player.pos = [0.5, 121.0, 0.5];
+        game.player.velocity = [0.0; 3];
+        game.player.on_ground = true;
+        game.player.game_mode = 0;
+        game.look(0.0, 90.0);
+        let hoe_id = game.world.registry.item_id("iron_hoe").unwrap();
+        game.inventory.slots[0] = Some(ItemStack::new(hoe_id, 1, 0));
+        game.inventory.set_selected(0);
+        assert!(game.use_item(), "hoe tills grass");
+        let farmland = game.world.registry.block_id("farmland").unwrap();
+        assert_eq!(game.world.get_block(BlockPos::new(0, 120, 0)).block_id(), farmland);
+
+        let seeds_id = game.world.registry.item_id("wheat_seeds").unwrap();
+        game.inventory.slots[0] = Some(ItemStack::new(seeds_id, 2, 0));
+        game.inventory.set_selected(0);
+        assert!(game.use_item(), "wheat seeds plant on farmland");
+        let wheat = game.world.registry.block_id("wheat").unwrap();
+        let planted = game.world.get_block(BlockPos::new(0, 121, 0));
+        assert_eq!(planted.block_id(), wheat);
+        assert_eq!(planted.meta(), 0);
+        assert_eq!(game.inventory.selected().unwrap().count, 1);
+
+        // Force mature age and harvest through the normal break path.
+        game.world.set_block(BlockPos::new(0, 121, 0), game.world.registry.state_for(wheat, 7));
+        assert!(game.break_block_at(BlockPos::new(0, 121, 0)));
+        let wheat_item = game.world.registry.item_id("wheat").unwrap();
+        assert!(game.items.iter().any(|item| item.stack.item_id == wheat_item && item.stack.count >= 1));
+        assert!(game.items.iter().any(|item| item.stack.item_id == seeds_id && item.stack.count >= 1));
+    }
+
 }

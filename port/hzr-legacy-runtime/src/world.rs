@@ -701,6 +701,22 @@ impl World {
                     }
                 }
             }
+            "wheat" | "carrots" | "potatoes" | "beetroots" | "pumpkin_stem" | "melon_stem" => {
+                // Crop growth: needs light >= 9; hydrated farmland grows
+                // faster (1/2 vs 1/5 per random tick here).
+                let max_age = if block_name == "beetroots" { 3 } else { 7 };
+                let age = state.meta() & 7;
+                if age < max_age && self.sky_light(pos.offset(0, 1, 0)) >= 9 {
+                    let below = self.get_block(pos.offset(0, -1, 0));
+                    let hydrated = self.registry.block_name(below.block_id()) == Some("farmland") && below.meta() >= 7;
+                    let bound = if hydrated { 2 } else { 5 };
+                    let mut random = JavaRandom::new(position_random(pos.x, pos.y, pos.z));
+                    if random.next_int_bound(bound) == 0 {
+                        let next = BlockStateId::from_parts(state.block_id(), age + 1);
+                        self.set_block(pos, next);
+                    }
+                }
+            }
             "farmland" => {
                 // Dry farmland turns back to dirt when nothing grows on top
                 // and there is neither sky light nor water hydration.
