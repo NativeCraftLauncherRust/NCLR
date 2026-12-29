@@ -409,6 +409,13 @@ impl LegacyGame {
         }
         self.hostile_spawn_timer += 1;
         self.creature_spawn_timer += 1;
+        if self.world.dimension == -1 {
+            if self.hostile_spawn_timer >= 20 {
+                self.hostile_spawn_timer = 0;
+                self.tick_nether_spawning();
+            }
+            return;
+        }
         let day_time = self.world.world_time.rem_euclid(24000);
         let daylight = day_time < 13000;
         if self.hostile_spawn_timer >= 20 {
@@ -422,6 +429,41 @@ impl LegacyGame {
             if daylight {
                 self.try_natural_spawn(SpawnKind::Creature, 10);
             }
+        }
+    }
+
+    /// Spawn Nether mobs (blaze, ghast, zombie pigman, magma cube,
+    /// wither skeleton, skeleton) around the player in the Nether.
+    fn tick_nether_spawning(&mut self) {
+        if self.count_entities_for_kind(SpawnKind::Monster) >= 50 {
+            return;
+        }
+        let mut random = JavaRandom::new(self.world.seed ^ self.world.world_time.wrapping_mul(0x2545F4914F6CDD1D) as i64 ^ 0x4E4554484552);
+        let angle = random.next_double() * std::f64::consts::TAU;
+        let radius = 8.0 + random.next_double() * 24.0;
+        let x = self.player.pos[0].floor() as i32 + (angle.cos() * radius) as i32;
+        let z = self.player.pos[2].floor() as i32 + (angle.sin() * radius) as i32;
+        let py = self.player.pos[1].floor() as i32;
+        let low = (py - 20).clamp(34, 112);
+        let high = (py + 16).clamp(low, 114);
+        let mut spot = None;
+        for y in low..=high {
+            let feet = self.world.get_block(BlockPos::new(x, y, z));
+            let head = self.world.get_block(BlockPos::new(x, y + 1, z));
+            let below = self.world.get_block(BlockPos::new(x, y - 1, z));
+            if self.world.registry.is_air(feet) && self.world.registry.is_air(head) && self.world.registry.collision_box(below).is_some() {
+                spot = Some(y);
+                break;
+            }
+        }
+        let Some(y) = spot else { return; };
+        let table = ["zombie_pigman", "zombie_pigman", "magma_cube", "blaze", "ghast", "wither_skeleton", "skeleton"];
+        let name = table[random.next_int_bound(table.len() as i32) as usize];
+        let count = if name == "zombie_pigman" { 1 + random.next_int_bound(2) } else { 1 };
+        for i in 0..count {
+            let ox = if i == 0 { 0 } else { random.next_int_bound(3) - 1 };
+            let oz = if i == 0 { 0 } else { random.next_int_bound(3) - 1 };
+            let _ = self.entities.spawn(&self.entity_tables, name, [x as f64 + ox as f64 + 0.5, y as f64, z as f64 + oz as f64 + 0.5]);
         }
     }
 
@@ -3075,6 +3117,31 @@ mod tests {
         assert_eq!(game.world.dimension, 0);
         let back = BlockPos::new(game.player.pos[0].floor() as i32, game.player.pos[1].floor() as i32, game.player.pos[2].floor() as i32);
         assert_eq!(block_name_at(&mut game, back), "portal");
+    }
+
+    #[test]
+    fn nether_spawns_nether_mobs() {
+        let Ok(root) = std::env::var("MC_1122_EXPORT_DIR") else { return; };
+        let mut game = LegacyGame::new(Path::new(&root), 9002).unwrap();
+        game.world.switch_dimension(-1);
+        let mut spot = None;
+        for y in 34..110 {
+            let feet = game.world.get_block(BlockPos::new(0, y, 0));
+            let below = game.world.get_block(BlockPos::new(0, y - 1, 0));
+            if game.world.registry.is_air(feet) && game.world.registry.collision_box(below).is_some() { spot = Some(y); break; }
+        }
+        let y = spot.expect("nether floor");
+        game.player.pos = [0.5, y as f64, 0.5];
+        game.entities.entities.clear();
+        for _ in 0..60 { game.world.world_time += 20; game.tick_nether_spawning(); }
+        assert!(!game.entities.entities.is_empty(), "nether spawning creates mobs");
+        let allowed = ["zombie_pigman", "magma_cube", "blaze", "ghast", "wither_skeleton", "skeleton"];
+        for entity in &game.entities.entities {
+            assert!(allowed.contains(&entity.name.as_str()), "unexpected nether mob: {}", entity.name);
+        }
+        let mut random = JavaRandom::new(7);
+        let drops = crate::loot::mob_drops("zombie_pigman", &mut random, 5);
+        assert!(drops.iter().any(|(name, _)| *name == "rotten_flesh"));
     }
 
 }

@@ -38,6 +38,10 @@ pub fn mob_drops(name: &str, random: &mut JavaRandom, looting: i32) -> Vec<(&'st
         "enderman" => {
             push_drop(&mut drops, random, "ender_pearl", 0, 1 + looting_bonus);
         }
+        "zombie_pigman" => {
+            push_drop(&mut drops, random, "rotten_flesh", 0, 2 + looting_bonus);
+            push_drop(&mut drops, random, "gold_nugget", 0, 1 + looting_bonus);
+        }
         "blaze" => {
             push_drop(&mut drops, random, "blaze_rod", 0, 1 + looting_bonus);
         }
@@ -99,7 +103,7 @@ pub fn mob_drops(name: &str, random: &mut JavaRandom, looting: i32) -> Vec<(&'st
 pub fn mob_xp(name: &str) -> i32 {
     match name {
         "zombie" | "zombie_villager" | "husk" | "skeleton" | "stray" | "creeper" | "spider" | "cave_spider" | "enderman" => 5,
-        "wither_skeleton" | "blaze" | "witch" | "ghast" | "magma_cube" => 10,
+        "wither_skeleton" | "blaze" | "witch" | "ghast" | "magma_cube" | "zombie_pigman" => 10,
         "slime" => 4,
         "guardian" => 10,
         "elder_guardian" => 10,
