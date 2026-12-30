@@ -279,7 +279,7 @@ diff --git a/crates/horizon-mod-wasm/src/runtime.rs b/crates/horizon-mod-wasm/sr
 +            let mut old_callbacks = match legacy_profile {
 +                Some(profile) if profile.layout() == layout => 1u64 << 39,
 +                _ => 0,
-+            };
++            } | if numeric { 2 } else { 0 }; // numeric ABI1: render_hand keeps its v1 reply codec
              let old_gui = named && table.iter().any(|(key, hash, export)| {
                  !*export && key == "ClientHost::gui_options" && *hash == 7089299674563024397
              });
