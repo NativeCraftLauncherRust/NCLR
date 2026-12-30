@@ -1,0 +1,417 @@
+diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+--- a/abi/nclr-wire-contract.json
++++ b/abi/nclr-wire-contract.json
+@@ -58,7 +58,7 @@
+     "crates/horizon-mod-api-gen/src/surface/wire_forms.rs": "c657e56ec23889c4d1ecdcfd4aa2dbcf7a3319d140cca2b4482787056c062ae6",
+     "crates/horizon-mod-api-gen/src/wire/append.rs": "699b60fbf2231b7a182f0ee27b6a17ac7a1854d07403e321ef5aad1c0423d2d0",
+     "crates/horizon-mod-api-gen/src/wire/borrowed.rs": "886d570ad909aad2e890d4d52c82147e63919aeda2a0e142ac7b29bc0578fcca",
+-    "crates/horizon-mod-api-gen/src/wire/calls.rs": "9a937c654979d730fa014f6c67c5c08064beee63bb773e9a6020716230df4a2d",
++    "crates/horizon-mod-api-gen/src/wire/calls.rs": "8ec39faa332a07be2243e1fc51cf15e8fe1fd2443b5c825f5cd5bb4cb935e473",
+     "crates/horizon-mod-api-gen/src/wire/host.rs": "fd6fb60befe682c5b31743396c633e551ee8d7806a46bf3dda5a25679197ddde",
+     "abi/nclr-call-adapters.json": "30c293fb450132417cd35946ce98937b3b9ee9a18603da3611458741df71096e",
+     "crates/horizon-mod-wasm/src/calls.rs": "404649ff71e58c90d49179f3ce8d8735af12c50f8363e07c5a355ec82aede2ed",
+@@ -1456,7 +1456,7 @@
+     "crates/horizon-mod-vocab/src/host/client_render.rs": "4e7a1f273394ef142589b3286ef94700095528c4d8c56e291d9088975da67c21",
+     "crates/horizon-mod-vocab/src/host/client_text.rs": "aeca454244499160e58aa8ae02a2f23178ac490c71063b9446e36c2d94739ad2",
+     "crates/horizon-mod-vocab/src/host/client_view.rs": "cc5e618eb66508be7b68f98dd0bc10ff3aa34e233fb5e83adecb55143034bee4",
+-    "crates/horizon-mod-vocab/src/host/config.rs": "4e9051c154c2a9271e4dc6fad0f3ffcab765a80cc1dd8963553132ddcb3a2728",
++    "crates/horizon-mod-vocab/src/host/config.rs": "7d73093febdaa943cc048acc1f021a81837ff80ce02255614b06484f7706ce27",
+     "crates/horizon-mod-vocab/src/host/data_maps.rs": "c201c051b1e7fac305248a461b6600b0d061e24d9714fdf40aa7e9450e502afa",
+     "crates/horizon-mod-vocab/src/host/diagnostics.rs": "87ffa5d9bc175e62bb9f7852c046f13e07342a62613ea8a8a5b228c15a28987f",
+     "crates/horizon-mod-vocab/src/host/displays.rs": "bee84c3189a807ee5a630517d6a5254cd5d1b2a373640ad1a92bfd360c1f12c7",
+@@ -1497,7 +1497,7 @@
+     "crates/horizon-mod-vocab/src/host/replay.rs": "041d359f93416214f6b1b815413b3f7004c2c462149c64ccb35d3adf9969ef66",
+     "crates/horizon-mod-vocab/src/host/resources.rs": "3eabf9fe13bb0e0b8392ef1e7f40febe90f39e42ab959a8e554037ee4627bbb3",
+     "crates/horizon-mod-vocab/src/host/scoreboard.rs": "e842f800a1f278ac597c4bfaf3635ef1b391f88f0a56fc1c6eddf5ff7f3d0c13",
+-    "crates/horizon-mod-vocab/src/host/screens.rs": "0010d61ade566c909a4fd5bd943ac05eb8e21008baccfac14f69fa5c291fe648",
++    "crates/horizon-mod-vocab/src/host/screens.rs": "011548358a06f166b93458654134e4a7b803d6aacfefdae965e4aa9d346d3829",
+     "crates/horizon-mod-vocab/src/host/services.rs": "cfd4a69a34469747cea12bc284f043023ff8cbe2dcd3daad1af923c9f4c72335",
+     "crates/horizon-mod-vocab/src/host/tags.rs": "ced5a7a0dea694f7729f5e70ab1ff1b42aa3c7dcdef5400cabd047eb31232921",
+     "crates/horizon-mod-vocab/src/host/text.rs": "872f01d1cf8929bb8aa9958d185563cd3c34289f70e8caf2e30ed848b3893e3b",
+@@ -1754,7 +1754,7 @@
+     "crates/horizon-mod-vocab/src/hooks/placement_input.rs": "064f21b385718ab146b588cec7354832302c08dd57c15c7979bfa3a77098b977",
+     "crates/horizon-mod-vocab/src/hooks/placement_target_input.rs": "7cc28ecabd237eba52fbabbdfeccabda9f8b0abb15755f9c599106215a5c60bb",
+     "crates/horizon-mod-vocab/src/hooks/mod_event.rs": "a025c07fca4c8aaef0860b9a5dbe86e550d2043309bf26c781e0c001ada94863",
+-    "crates/horizon-client/src/game/modding/native_config_files.rs": "9d35310e197c02348581c3f8066ce9c65760e0b6937368a127123052831c8002",
++    "crates/horizon-client/src/game/modding/native_config_files.rs": "f3308877933e30e4a676441bbe9e2ec3abfab409346800bba0a13fe2e17e1329",
+     "crates/horizon-client/src/game/modding/native_mod_events.rs": "1949d6ac28ff67b4f32186a7bf20dbe0afc56429abcfa9ea07bff4a46cdb819d",
+     "crates/horizon-client/src/game/modding/native_client_session.rs": "0fee8ce765e5cc5713936276f12eb2366041b53b706ef8c426f58fdc4a8ee33c",
+     "crates/horizon-client/src/game/native_hooks/mod_event.rs": "5a4271eb7212d69987672dad5e602c2cd7d9ced286c68a1f0af83ba8523d0243",
+@@ -1768,7 +1768,7 @@
+     "crates/horizon-mod-vocab/src/hooks/screen_action_pre.rs": "c7999fc6a76547bde3d051dc3efe21213e9afed7bb87a810a110f732fdae7556",
+     "crates/horizon-mod-vocab/src/hooks/supports_enchantment.rs": "2f3f60ecba82da0070eca61b647fc3d9d163f22355f5442ce97a7981dfcf1f47"
+   },
+-  "generated_host_sha256": "403486dcf3bd6502858a7fca1eb5fb8c535bd2aa085468a973fdefa770c9de2a",
++  "generated_host_sha256": "2bb7cfb0e209d7fbca862f6ef852f47277f1cfe1b535d015d400c912f78f51de",
+   "imports": [
+     {
+       "id": 0,
+@@ -12344,6 +12344,36 @@
+       "id": 2114,
+       "owner": "ServerHost",
+       "method": "spawn_projectile_with_options"
++    },
++    {
++      "id": 2115,
++      "owner": "ClientHost",
++      "method": "mod_screen_set_keyboard_button"
++    },
++    {
++      "id": 2116,
++      "owner": "ClientHost",
++      "method": "client_save_data_read"
++    },
++    {
++      "id": 2117,
++      "owner": "ClientHost",
++      "method": "client_save_data_write"
++    },
++    {
++      "id": 2118,
++      "owner": "ClientHost",
++      "method": "client_save_data_list"
++    },
++    {
++      "id": 2119,
++      "owner": "ClientHost",
++      "method": "client_save_data_stat"
++    },
++    {
++      "id": 2120,
++      "owner": "ClientHost",
++      "method": "client_save_data_delete"
+     }
+   ],
+   "exports": [
+diff --git a/crates/horizon-client/src/game/interface/pointer_capture.rs b/crates/horizon-client/src/game/interface/pointer_capture.rs
+--- a/crates/horizon-client/src/game/interface/pointer_capture.rs
++++ b/crates/horizon-client/src/game/interface/pointer_capture.rs
+@@ -170,6 +170,11 @@
+     /// Its saved `keyboard` placement comes from the launcher's touch editor.
+     pub(crate) fn keyboard_button_rect(&self, width: f32, height: f32) -> Option<[f32; 4]> {
+         use horizon_client_render::touch::Control;
++        // An owning mod can hide this button only while its own screen is open.
++        // The same rectangle is used by drawing and touch hit testing.
++        if self.screen == Screen::Mod && self.native_screen_pointer.hide_keyboard_button {
++            return None;
++        }
+         // Hide the live keyboard and its hit target together during the preview.
+         if self.screen == Screen::Options && self.ui.options.keybinds_touch_preview() {
+             return None;
+diff --git a/crates/horizon-client/src/game/modding/native_config_files.rs b/crates/horizon-client/src/game/modding/native_config_files.rs
+--- a/crates/horizon-client/src/game/modding/native_config_files.rs
++++ b/crates/horizon-client/src/game/modding/native_config_files.rs
+@@ -55,6 +55,8 @@
+     /// `path` already names the storage directory (`config/` or `serverconfig/`),
+     /// as passed by `read_config`/`write_config`.
+     direct_storage: bool,
++    /// Bulk client data under a verified integrated local save.
++    client_save: bool,
+ }
+ 
+ impl FileRoot {
+@@ -71,7 +73,9 @@
+     }
+ 
+     fn storage(&self) -> &'static str {
+-        if self.bulk {
++        if self.client_save {
++            "horizon-mod-client-data"
++        } else if self.bulk {
+             "horizon-mod-data"
+         } else {
+             "config"
+@@ -79,6 +83,16 @@
+     }
+ 
+     fn open(&self) -> Result<Dir, ConfigFileError> {
++        if self.client_save {
++            let (Some(parent), Some(name)) = (self.path.parent(), self.path.file_name()) else {
++                return Err(ConfigFileError::NoWorld);
++            };
++            let name = name.to_str().ok_or(ConfigFileError::NoWorld)?;
++            let parent = Dir::open_ambient_dir(parent, cap_std::ambient_authority()).map_err(io)?;
++            // Do not follow a symlink at the save directory and never recreate
++            // a deleted world. All operations remain below the opened handle.
++            return open_child(&parent, name)?.ok_or(ConfigFileError::NoWorld);
++        }
+         Dir::open_ambient_dir(&self.path, cap_std::ambient_authority()).map_err(io)
+     }
+ 
+@@ -227,12 +241,55 @@
+     pub(super) fn world_data_files(&self) -> &dyn ConfigFiles {
+         self
+     }
++
++    fn client_save_root(&self, expected: &str) -> Result<FileRoot, ConfigFileError> {
++        let session = self.native_client_server().ok_or(ConfigFileError::NoWorld)?;
++        if !session.integrated_local || session.address.is_some() || session.save_folder.as_deref() != Some(expected) {
++            return Err(ConfigFileError::NoWorld);
++        }
++        local_client_root(Game::game_dir().join("saves"), expected)
++    }
++    pub(super) fn client_save_data_read(&self, save_folder: &str, file: &ConfigPath) -> Result<Vec<u8>, ConfigFileError> {
++        read(&self.client_save_root(save_folder)?, file)
++    }
++    pub(super) fn client_save_data_write(&self, save_folder: &str, file: &ConfigPath, bytes: &[u8]) -> Result<(), ConfigFileError> {
++        write(&self.client_save_root(save_folder)?, file, bytes)
++    }
++    pub(super) fn client_save_data_list(&self, save_folder: &str, folder: &ConfigPath, after: Option<&str>, limit: u32) -> Result<Vec<ConfigEntry>, ConfigFileError> {
++        list(&self.client_save_root(save_folder)?, folder, after, limit)
++    }
++    pub(super) fn client_save_data_stat(&self, save_folder: &str, path: &ConfigPath) -> Result<Option<ConfigStat>, ConfigFileError> {
++        stat(&self.client_save_root(save_folder)?, path)
++    }
++    pub(super) fn client_save_data_delete(&self, save_folder: &str, file: &ConfigPath) -> Result<(), ConfigFileError> {
++        delete(&self.client_save_root(save_folder)?, file)
++    }
+     /// Whether a mod with the `horizon-mod.toml` id `id` is installed: a
+     /// native, wasm or content package (Fabric's `FabricLoader.isModLoaded`,
+     /// NeoForge's `ModList.isLoaded`). The list is fixed at startup.
+     pub(super) fn is_loaded(id: &str) -> bool {
+         mod_api::__private::loaded_mods().get(id).is_some()
+     }
++}
++
++/// Build only a one-component save identity under the game's trusted saves
++/// directory. The actual client caller is verified against its live session
++/// above. This also refuses absolute/relative traversal and Windows prefixes.
++fn local_client_root(saves: PathBuf, folder: &str) -> Result<FileRoot, ConfigFileError> {
++    use std::path::{Component, Path};
++    let mut components = Path::new(folder).components();
++    if folder.is_empty() || folder.contains('/') || folder.contains('\\')
++        || folder.contains(':') || !matches!(components.next(), Some(Component::Normal(_)))
++        || components.next().is_some() {
++        return Err(ConfigFileError::NoWorld);
++    }
++    Ok(FileRoot {
++        path: saves.join(folder),
++        bulk: true,
++        unlinked: false,
++        direct_storage: false,
++        client_save: true,
++    })
+ }
+ 
+ fn io(error: std::io::Error) -> ConfigFileError {
+@@ -798,6 +855,7 @@
+             bulk: self.bulk,
+             unlinked: false,
+             direct_storage: false,
++            client_save: false,
+         }
+     }
+ }
+@@ -811,6 +869,7 @@
+         bulk: true,
+         unlinked: false,
+         direct_storage: false,
++        client_save: false,
+     })
+ }
+ 
+@@ -865,6 +924,7 @@
+         bulk: false,
+         unlinked: in_world,
+         direct_storage: true,
++        client_save: false,
+     };
+     read_for(&root, file, mod_id)
+ }
+@@ -882,6 +942,7 @@
+         bulk: false,
+         unlinked: false,
+         direct_storage: true,
++        client_save: false,
+     };
+     write_for(&root, file, bytes, mod_id)
+ }
+@@ -905,6 +966,7 @@
+                 bulk: false,
+                 unlinked: false,
+                 direct_storage: false,
++                client_save: false,
+             })
+         }
+     }
+@@ -912,6 +974,40 @@
+         fn drop(&mut self) {
+             let _ = fs::remove_dir_all(&self.0.path);
+         }
++    }
++
++    #[test]
++    fn client_save_bulk_data_is_owned_and_lives_inside_only_that_save() {
++        let saves = Root::new("local-client-save-bulk");
++        let a = saves.0.path.join("world-a");
++        let b = saves.0.path.join("world-b");
++        fs::create_dir(&a).unwrap();
++        fs::create_dir(&b).unwrap();
++        for bad in ["", ".", "..", "../world-a", "world-a/../world-b", "C:world-a", "world-a\\world-b"] {
++            assert!(matches!(local_client_root(saves.0.path.clone(), bad), Err(ConfigFileError::NoWorld)));
++        }
++        let ra = local_client_root(saves.0.path.clone(), "world-a").unwrap();
++        let rb = local_client_root(saves.0.path.clone(), "world-b").unwrap();
++        as_mod("map", || {
++            write(&ra, &path("tiles/a.bin"), b"a").unwrap();
++            write(&rb, &path("tiles/a.bin"), b"b").unwrap();
++            assert_eq!(read(&ra, &path("tiles/a.bin")).unwrap(), b"a");
++            assert_eq!(read(&rb, &path("tiles/a.bin")).unwrap(), b"b");
++            assert_eq!(list(&ra, &path("tiles"), None, 4).unwrap()[0].name, "a.bin");
++            assert!(stat(&ra, &path("tiles/a.bin")).unwrap().is_some());
++        });
++        as_mod("another", || assert!(read(&ra, &path("tiles/a.bin")).is_err()));
++        assert!(a.join("horizon-mod-client-data/map/tiles/a.bin").is_file());
++        // Simulate removal of this isolated fixture's world folder, as the
++        // save manager does. No mod operation may bring it back.
++        fs::remove_dir_all(&a).unwrap();
++        as_mod("map", || {
++            assert_eq!(write(&ra, &path("tiles/a.bin"), b"old"), Err(ConfigFileError::NoWorld));
++            assert_eq!(read(&rb, &path("tiles/a.bin")).unwrap(), b"b");
++            delete(&rb, &path("tiles/a.bin")).unwrap();
++            assert!(stat(&rb, &path("tiles/a.bin")).unwrap().is_none());
++        });
++        assert!(!a.exists());
+     }
+ 
+     fn path(path: &str) -> ConfigPath {
+diff --git a/crates/horizon-client/src/game/native_hooks/base.rs b/crates/horizon-client/src/game/native_hooks/base.rs
+--- a/crates/horizon-client/src/game/native_hooks/base.rs
++++ b/crates/horizon-client/src/game/native_hooks/base.rs
+@@ -5053,6 +5053,21 @@
+             self.regrab_on_refocus = true;
+         }
+         grab && self.captured
++    }
++    /// Opt in for the calling mod's own current screen only. Screen ids may
++    /// be the mod id itself or a namespaced screen id such as minimap:map.
++    pub(in crate::game) fn mod_screen_set_keyboard_button(&mut self, visible: bool) -> bool {
++        let Some(screen) = self.mod_screen() else {
++            return false;
++        };
++        let Some(owner) = mod_api::content::crash::current_native_mod() else {
++            return false;
++        };
++        if !owns_mod_screen(owner, screen) {
++            return false;
++        }
++        self.native_screen_pointer.hide_keyboard_button = !visible;
++        true
+     }
+     /// The motion of the grabbed pointer over mod `mod_id`'s own screen since
+     /// it opened, summed, in the raw device units the world's mouse look turns
+@@ -5576,3 +5591,29 @@
+         assert_eq!(game.offhand.as_ref().unwrap().damage, 0);
+     }
+ }
++
++
++/// Ownership is exact, or the namespace of a mod screen, never a prefix match.
++fn owns_mod_screen(owner: &str, screen: &str) -> bool {
++    !owner.is_empty()
++        && (screen == owner
++            || screen.split_once(':').is_some_and(|(namespace, name)| namespace == owner && !name.is_empty()))
++}
++
++#[cfg(test)]
++#[test]
++fn mod_screen_keyboard_visibility_does_not_leak_to_other_screens() {
++    assert!(owns_mod_screen("minimap", "minimap"));
++    assert!(owns_mod_screen("minimap", "minimap:map"));
++    assert!(!owns_mod_screen("mini", "minimap:map"));
++    assert!(!owns_mod_screen("other", "minimap:map"));
++    assert!(!owns_mod_screen("", ":map"));
++    let mut pointer = crate::game::native_hooks::ModScreenPointer::default();
++    assert!(!pointer.hide_keyboard_button);
++    pointer.hide_keyboard_button = true;
++    pointer.screen_changed(Screen::Playing);
++    assert!(!pointer.hide_keyboard_button);
++    pointer.hide_keyboard_button = true;
++    pointer.screen_changed(Screen::Mod);
++    assert!(!pointer.hide_keyboard_button);
++}
+diff --git a/crates/horizon-client/src/game/native_hooks/shared.rs b/crates/horizon-client/src/game/native_hooks/shared.rs
+--- a/crates/horizon-client/src/game/native_hooks/shared.rs
++++ b/crates/horizon-client/src/game/native_hooks/shared.rs
+@@ -4557,6 +4557,7 @@
+ #[derive(Default)]
+ pub(in crate::game) struct ModScreenPointer {
+     pub(in crate::game) grab: bool,
++    pub(in crate::game) hide_keyboard_button: bool,
+     motion: [f64; 2],
+ }
+ 
+@@ -4565,6 +4566,7 @@
+     /// pointer and no motion, and any other screen ends the grab.
+     pub(in crate::game) fn screen_changed(&mut self, screen: Screen) {
+         self.grab = false;
++        self.hide_keyboard_button = false;
+         if screen == Screen::Mod {
+             self.motion = [0.0; 2];
+         }
+diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
+--- a/crates/horizon-mod-api-gen/src/wire/calls.rs
++++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
+@@ -1666,6 +1666,12 @@
+     ("Host", "register_enchanting_fuel"),
+     ("Host", "register_declarative_feature_type"),
+     ("ServerHost", "spawn_projectile_with_options"),
++    ("ClientHost", "mod_screen_set_keyboard_button"),
++    ("ClientHost", "client_save_data_read"),
++    ("ClientHost", "client_save_data_write"),
++    ("ClientHost", "client_save_data_list"),
++    ("ClientHost", "client_save_data_stat"),
++    ("ClientHost", "client_save_data_delete"),
+ ];
+ 
+ // Upstream appends new host calls into the method list; NCLR's numeric wire contract
+diff --git a/crates/horizon-mod-vocab/src/host/config.rs b/crates/horizon-mod-vocab/src/host/config.rs
+--- a/crates/horizon-mod-vocab/src/host/config.rs
++++ b/crates/horizon-mod-vocab/src/host/config.rs
+@@ -272,6 +272,28 @@
+ /// The client host's methods of the `config` area, implemented by the game and reached through [`crate::ClientHost`].
+ #[horizon_mod_api_macros::host_area]
+ pub trait ConfigClientHost {
++    /// Side: client. Bulk files in the active local single-player save's
++    /// `horizon-mod-client-data/<calling mod>/`, not the global mod data
++    /// directory. The save folder must exactly match the current integrated
++    /// session. Refuses with NoWorld for remote servers, a closed/replaced
++    /// save, or an identity mismatch. The world directory is never created
++    /// by these calls; normal world backup/deletion includes these files.
++    #[access(WorldOnly)]
++    fn client_save_data_read(&self, save_folder: &str, file: &ConfigPath) -> Result<Vec<u8>, ConfigFileError>;
++    /// Side: client. Atomically writes one bulk file in the current local save
++    /// as in client_save_data_read; the usual owned-path and bulk quotas apply.
++    #[access(WorldOnly)]
++    fn client_save_data_write(&self, save_folder: &str, file: &ConfigPath, bytes: &[u8]) -> Result<(), ConfigFileError>;
++    /// Side: client. Paged listing of this mod's files in the active local save.
++    #[access(WorldOnly)]
++    fn client_save_data_list(&self, save_folder: &str, folder: &ConfigPath, after: Option<&str>, limit: u32) -> Result<Vec<ConfigEntry>, ConfigFileError>;
++    /// Side: client. Stat a file owned by this mod in the active local save.
++    #[access(WorldOnly)]
++    fn client_save_data_stat(&self, save_folder: &str, path: &ConfigPath) -> Result<Option<ConfigStat>, ConfigFileError>;
++    /// Side: client. Remove only a regular file owned by this mod in its
++    /// active local save data directory; never deletes a world or a directory.
++    #[access(WorldOnly)]
++    fn client_save_data_delete(&self, save_folder: &str, file: &ConfigPath) -> Result<(), ConfigFileError>;
+     /// Side: client.
+     /// The selected language's text for a translation key (`Component.translatable`'s lookup), `None`
+     /// when no language layer defines it.
+diff --git a/crates/horizon-mod-vocab/src/host/screens.rs b/crates/horizon-mod-vocab/src/host/screens.rs
+--- a/crates/horizon-mod-vocab/src/host/screens.rs
++++ b/crates/horizon-mod-vocab/src/host/screens.rs
+@@ -144,6 +144,14 @@
+     /// `mod_screen_close` back to the world grabs it for the world as before.
+     #[access(WorldOnly)]
+     fn mod_screen_grab_pointer(&mut self, mod_id: &str, grab: bool) -> bool;
++    /// Side: client. Changes only the native on-screen keyboard button of the
++    /// calling mod's currently open screen (drawing AND hit testing).
++    /// Escape, physical keyboard input, and other screens are unchanged.
++    /// The default is visible at every new screen; enable it again before
++    /// opening the mod's own text editor so users can summon the keyboard.
++    /// Returns false outside that screen or when the caller does not own it.
++    #[access(WorldOnly)]
++    fn mod_screen_set_keyboard_button(&mut self, visible: bool) -> bool;
+     /// Side: client.
+     /// The motion the grabbed pointer made over mod `mod_id`'s own screen
+     /// since that screen opened, summed: `[x, y]` in the raw device units the

@@ -218,6 +218,7 @@ def check_preparation():
             paths.extend(p for p in (horizon / relative).rglob('*') if p.is_file())
         # Compare every patched integration point as well as the copied modules.
         reverse_patches = (
+            'nclr-map-client-api',
             'nclr-wasm-precompile',
             'nclr-named-abi',
             'nclr-menu-backgrounds',

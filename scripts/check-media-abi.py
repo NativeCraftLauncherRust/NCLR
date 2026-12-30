@@ -58,6 +58,16 @@ def check(engine):
     ):
         if len(contract["imports"]) > i:
             checks.append((f"appended call {i}", contract["imports"][i], dict(id=i, owner=owner, method=method)))
+    # The map API extends the exact V2.4.1 prefix without renumbering old calls.
+    if len(contract["imports"]) >= 2115:
+        checks.append(("V2.4.1 imports", digest(contract["imports"][:2115]), "c1ab99625e2a6721a992b44f10e769525d059f50abee85368652b0c0b16ce59e"))
+        checks.append(("V2.4.1 callbacks", digest(contract["exports"][:1052]), "5c10c60a0c555e198cb2ea587b08fbd4d00d3f61f2f2fa235c5eb396686443a8"))
+    if len(contract["imports"]) > 2115:
+        for i, method in enumerate(
+            ("mod_screen_set_keyboard_button", "client_save_data_read", "client_save_data_write",
+             "client_save_data_list", "client_save_data_stat", "client_save_data_delete"), 2115):
+            checks.append((f"map client API {i}", contract["imports"][i:i+1],
+                           [dict(id=i, owner="ClientHost", method=method)]))
     # These imports are required on current builds, including reused SDK trees.
     for i, method in enumerate(("panel_search_rect", "recipe_catalysts", "recipe_fluids"), 2094):
         checks.append((f"recipe viewer call {i}", contract["imports"][i:i+1],
@@ -91,7 +101,7 @@ def check(engine):
     for label, actual, expected in checks:
         if actual != expected:
             raise SystemExit(f"NCLR media compatibility mismatch in {label}")
-    print("ABI 1: legacy profile, 2109 imports and 1050 callbacks verified")
+    print(f"ABI 1: legacy profile, {len(contract['imports'])} imports and {len(contract['exports'])} callbacks verified")
 
 
 if __name__ == "__main__":

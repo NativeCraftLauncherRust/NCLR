@@ -130,6 +130,7 @@ overlays=(
     nclr-menu-backgrounds
     nclr-named-abi
     nclr-wasm-precompile
+    nclr-map-client-api
 )
 
 exec python3 "$ROOT/scripts/prepare_horizon.py" "$@" --pin "$PIN" \
