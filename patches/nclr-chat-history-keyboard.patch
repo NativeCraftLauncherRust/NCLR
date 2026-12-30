@@ -1,0 +1,175 @@
+diff --git a/crates/horizon-client-render/src/chat.rs b/crates/horizon-client-render/src/chat.rs
+index 29a28ca..7d2a368 100644
+--- a/crates/horizon-client-render/src/chat.rs
++++ b/crates/horizon-client-render/src/chat.rs
+@@ -330,6 +330,8 @@ fn time_alpha(ticks: f32, added: u64) -> f32 {
+ }
+ #[derive(Default)]
+ pub struct Chat {
++    // GUI units, before chat scaling. Shared by rendering and pointer/controller hits.
++    pub keyboard_shift: i32,
+     messages: VecDeque<Message>,
+     /// Wrapped lines, newest first.
+     lines: VecDeque<Line>,
+@@ -1007,7 +1009,7 @@ impl Chat {
+         let o = &self.options;
+         let scale = o.scale as f32;
+         let max_width = hud_layout::ceil(o.width_px() as f32 / scale);
+-        let chat_bottom = hud_layout::floor((height - 40) as f32 / scale);
++        let chat_bottom = hud_layout::floor((height - 40 + self.keyboard_shift) as f32 / scale);
+         let text_opacity = o.opacity as f32 * 0.9 + 0.1;
+         let background_opacity = o.background_opacity as f32;
+         let entry_height = o.line_height();
+@@ -1160,7 +1162,7 @@ impl Chat {
+         }
+         let o = &self.options;
+         let scale = o.scale as f32;
+-        let chat_bottom = hud_layout::floor((height - 40) as f32 / scale);
++        let chat_bottom = hud_layout::floor((height - 40 + self.keyboard_shift) as f32 / scale);
+         let (mouse_x, mouse_y) = (x / f64::from(scale) - 4.0, y / f64::from(scale));
+         if mouse_y < f64::from(chat_bottom + 1) || mouse_y >= f64::from(chat_bottom + 10) {
+             return None;
+@@ -1248,7 +1250,7 @@ impl Chat {
+         let o = &self.options;
+         let scale = o.scale as f32;
+         let max_width = hud_layout::ceil(o.width_px() as f32 / scale);
+-        let chat_bottom = hud_layout::floor((height - 40) as f32 / scale);
++        let chat_bottom = hud_layout::floor((height - 40 + self.keyboard_shift) as f32 / scale);
+         let entry_height = o.line_height();
+         let bottom_to_text =
+             (8.0 * (o.line_spacing + 1.0) - 4.0 * o.line_spacing + 0.5).floor() as i32;
+@@ -1331,7 +1333,7 @@ impl Chat {
+     fn line_at(&self, height: i32, x: f64, y: f64) -> Option<(&Line, f64)> {
+         let scale = self.options.scale as f32;
+         let x = x / f64::from(scale) - 4.0;
+-        let bottom = hud_layout::floor((height - 40) as f32 / scale);
++        let bottom = hud_layout::floor((height - 40 + self.keyboard_shift) as f32 / scale);
+         let from_bottom = f64::from(bottom) - y / f64::from(scale);
+         if x >= f64::from(self.max_width()) || from_bottom <= 0.0 {
+             return None;
+@@ -1383,7 +1385,7 @@ impl Chat {
+         copy: bool,
+     ) -> Vec<PressTarget> {
+         let scale = self.options.scale as f32;
+-        let chat_bottom = hud_layout::floor((height - 40) as f32 / scale);
++        let chat_bottom = hud_layout::floor((height - 40 + self.keyboard_shift) as f32 / scale);
+         let entry_height = self.options.line_height();
+         let max_width = self.max_width() as f32;
+         let mut out = Vec::new();
+@@ -1438,7 +1440,7 @@ impl Chat {
+     ) -> (Option<Text>, Vec<GuiDraw>) {
+         let o = &self.options;
+         let scale = o.scale as f32;
+-        let chat_bottom = hud_layout::floor((height - 40) as f32 / scale);
++        let chat_bottom = hud_layout::floor((height - 40 + self.keyboard_shift) as f32 / scale);
+         let entry_height = o.line_height();
+         let bottom_to_text =
+             (8.0 * (o.line_spacing + 1.0) - 4.0 * o.line_spacing + 0.5).floor() as i32;
+@@ -2612,14 +2614,29 @@ impl ChatScreen {
+         blink_ms: u64,
+         background: i32,
+     ) -> Vec<Draw> {
++        let (frame, sides) = Self::keyboard_snapshot();
++        self.draw_with_keyboard(m, mouse, blink_ms, background, frame, sides)
++    }
++
++    pub fn keyboard_snapshot() -> ([f64; 4], [f64; 2]) {
+         #[cfg(target_os = "ios")]
+         let (frame, sides) = *IOS_KEYBOARD_FRAME.lock().unwrap_or_else(|e| e.into_inner());
+         #[cfg(not(target_os = "ios"))]
+         let (frame, sides) = ([0.0; 4], [0.0; 2]);
+-        self.draw_with_keyboard(m, mouse, blink_ms, background, frame, sides)
++        (frame, sides)
++    }
++
++    // The log is painted before the editor. Resolve its position from the same
++    // snapshot, including the last valid position during transient iOS frames.
++    pub fn history_shift(&mut self, frame: [f64; 4]) -> i32 {
++        if self.layout != SuggestLayout::CHAT {
++            return 0;
++        }
++        self.position_above_keyboard(frame);
++        self.input.y + self.input.height - self.height
+     }
+ 
+-    fn draw_with_keyboard(
++    pub fn draw_with_keyboard(
+         &mut self,
+         m: &Measure,
+         mouse: (i32, i32),
+diff --git a/crates/horizon-client-render/src/chat_tests.rs b/crates/horizon-client-render/src/chat_tests.rs
+index 2245448..31aace7 100644
+--- a/crates/horizon-client-render/src/chat_tests.rs
++++ b/crates/horizon-client-render/src/chat_tests.rs
+@@ -207,6 +207,7 @@ fn keyboard_moves_chat_and_completion_hits_without_replacing_the_editor() {
+         assert_eq!(screen.input.highlight, 2);
+         assert_eq!(screen.value(), "hi st");
+         assert_eq!(screen.input.y, target);
++        assert_eq!(screen.history_shift(frame), target - 348);
+         assert_eq!(screen.suggestions.as_ref().unwrap().rect[1] + h, screen.input.y - 3);
+     }
+     assert!(screen.takes_click(f64::from(x + 1), f64::from(y + 179)));
+@@ -1448,6 +1449,27 @@ fn middle([x, y, w, h]: [f32; 4]) -> (f64, f64) {
+     (f64::from(x + w / 2.0), f64::from(y + h / 2.0))
+ }
+ 
++#[test]
++fn keyboard_moves_chat_links_and_copy_targets_with_the_log() {
++    let font = font();
++    let run = ClickEvent::RunCommand("/say hi".into());
++    for scale in [0.5, 1.0] {
++        let mut chat = Chat::default();
++        chat.options.scale = scale;
++        add(&mut chat, &font, link("test", &run, None));
++        let original = chat.press_targets(&font, 360, false)[0].rect;
++        let (x, y) = middle(original);
++        chat.keyboard_shift = -178;
++        let moved = chat.press_targets(&font, 360, false)[0].rect;
++        assert_eq!(moved[1], original[1] - 178.0);
++        assert_eq!(chat.click_at(&font, 360, x, y - 178.0).as_ref(), Some(&run));
++        assert!(chat.message_at(360, x, y - 178.0).is_some());
++        assert!(chat.click_at(&font, 360, x, y).is_none());
++        chat.keyboard_shift = 0;
++        assert_eq!(chat.press_targets(&font, 360, false)[0].rect, original);
++    }
++}
++
+ /// What a controller's focus lands on in the open chat: each link, as wide as its text and as tall
+ /// as its line, and a press at its middle is that link's click.
+ #[test]
+diff --git a/crates/horizon-client/src/game/interface/chat.rs b/crates/horizon-client/src/game/interface/chat.rs
+index e3392f0..f2d1323 100644
+--- a/crates/horizon-client/src/game/interface/chat.rs
++++ b/crates/horizon-client/src/game/interface/chat.rs
+@@ -1824,6 +1824,9 @@ impl Game<'_> {
+     /// Chat lines over the HUD (focused while the chat screen is open).
+     pub(super) fn draw_chat(&mut self, batch: &mut HudBatch) {
+         let focused = self.screen == Screen::Chat;
++        if !focused {
++            self.ui.chat.keyboard_shift = 0;
++        }
+         let options = self.pvp_chat();
+         // Through `pvp_chat()` (a mod point), so a replacement's timestamps/compact apply too.
+         self.ui.chat.set_qol(
+@@ -1948,6 +1951,12 @@ impl Game<'_> {
+         // on a draft) reaches mods by the next frame.
+         self.ask_chat_suggestions();
+         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
++        let (frame, sides) = ChatScreen::keyboard_snapshot();
++        self.ui.chat.keyboard_shift = self
++            .ui
++            .chat_screen
++            .as_mut()
++            .map_or(0, |screen| screen.history_shift(frame));
+         // A mod that hid the chat's layer hid its links with it.
+         if self
+             .gui_layer("minecraft:chat", batch, |g, batch| g.draw_chat(batch))
+@@ -1983,7 +1992,7 @@ impl Game<'_> {
+             .ui
+             .chat_opened
+             .map_or(0, |t| t.elapsed().as_millis() as u64);
+-        let draws = screen.draw(&m, mouse, blink, background);
++        let draws = screen.draw_with_keyboard(&m, mouse, blink, background, frame, sides);
+         self.ui.chat_screen = Some(screen);
+         let tooltip = horizon_client::screen_draw::paint(batch, &self.gui.atlas, &draws);
+         if in_bed {

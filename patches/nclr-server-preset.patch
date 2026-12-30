@@ -1,0 +1,94 @@
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -12641,6 +12641,80 @@
+ 
+ pub use launch_api::{UsageError, exit_code};
+ 
++// Offer once per player directory. The marker survives edits, removal and an empty list.
++fn offer_nclr_server(dir: &std::path::Path) -> std::io::Result<()> {
++    use horizon_protocol::servers::{self, ServerEntry};
++    const HOST: &str = "mc.nclauncher.top";
++    let marker = dir.join(".nclr-server-offered");
++    let _guard = servers::lock();
++    if marker.try_exists()? {
++        return Ok(());
++    }
++    let file = dir.join("servers.dat");
++    let (shown, hidden) = servers::load_all(&file);
++    let exists = shown.iter().chain(&hidden).any(|entry| {
++        servers::parse_address(entry.ip.trim()).is_some_and(|(host, port)| {
++            port == 25565 && host.trim_end_matches('.').eq_ignore_ascii_case(HOST)
++        })
++    });
++    if !exists {
++        servers::prepend(&file, &ServerEntry::new("[NCLR]官方服务器", HOST))?;
++    }
++    std::fs::File::create_new(marker)?;
++    Ok(())
++}
++
++#[test]
++fn nclr_server_is_a_one_time_editable_entry() {
++    use horizon_protocol::servers::{self, ServerEntry};
++    let dir = std::env::temp_dir().join(format!("nclr-offer-{}", std::process::id()));
++    std::fs::create_dir(&dir).unwrap();
++    let file = dir.join("servers.dat");
++    let other = ServerEntry::new("other", "example.org");
++    let hidden = ServerEntry::new("hidden", "example.net");
++    servers::save_all(&file, &[other.clone()], &[hidden.clone()]).unwrap();
++    offer_nclr_server(&dir).unwrap();
++    let official = ServerEntry::new("[NCLR]官方服务器", "mc.nclauncher.top");
++    assert_eq!(
++        servers::load_all(&file),
++        (vec![official, other], vec![hidden])
++    );
++    let edited = ServerEntry::new("edited", "example.com");
++    servers::save_all(&file, &[edited.clone()], &[]).unwrap();
++    offer_nclr_server(&dir).unwrap();
++    assert_eq!(servers::load(&file), vec![edited]);
++    servers::save_all(&file, &[], &[]).unwrap();
++    offer_nclr_server(&dir).unwrap();
++    assert!(servers::load(&file).is_empty());
++    std::fs::remove_file(dir.join(".nclr-server-offered")).unwrap();
++    let custom = ServerEntry::new("custom", "MC.NCLAUNCHER.TOP:25565");
++    servers::save_all(&file, &[custom.clone()], &[]).unwrap();
++    offer_nclr_server(&dir).unwrap();
++    assert_eq!(servers::load(&file), vec![custom]);
++    std::fs::remove_file(file).unwrap();
++    std::fs::remove_file(dir.join(".nclr-server-offered")).unwrap();
++    std::fs::remove_dir(dir).unwrap();
++}
++
++#[test]
++fn nclr_offer_retries_without_overwriting_invalid_data() {
++    let dir = std::env::temp_dir().join(format!("nclr-retry-{}", std::process::id()));
++    std::fs::create_dir(&dir).unwrap();
++    let file = dir.join("servers.dat");
++    std::fs::write(&file, b"invalid").unwrap();
++    assert!(offer_nclr_server(&dir).is_err());
++    assert_eq!(std::fs::read(&file).unwrap(), b"invalid");
++    std::fs::remove_file(&file).unwrap();
++    offer_nclr_server(&dir).unwrap();
++    offer_nclr_server(&dir).unwrap();
++    let list = horizon_protocol::servers::load(&file);
++    assert_eq!(list.len(), 1);
++    assert_eq!(list[0].ip, "mc.nclauncher.top");
++    std::fs::remove_file(file).unwrap();
++    std::fs::remove_file(dir.join(".nclr-server-offered")).unwrap();
++    std::fs::remove_dir(dir).unwrap();
++}
++
+ fn register_session(
+     options: &mut Options,
+     early_settings: &Settings,
+@@ -12904,6 +12978,9 @@
+     if !options.offscreen && !synchronous_startup(&options) {
+         let version = horizon_client::telemetry::version();
+         let game_dir = horizon_client::logging::player_dir();
++        if let Err(error) = offer_nclr_server(&game_dir) {
++            log::warn!("Could not offer the NCLR server: {error}");
++        }
+         horizon_hooks::engine::started(&horizon_hooks::Started::new(&version, &game_dir));
+     }
+     // A game window's hooks (Discord's presence): never for a server.

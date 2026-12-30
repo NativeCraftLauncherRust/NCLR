@@ -1,0 +1,464 @@
+diff --git a/crates/horizon-shaders/src/discover.rs b/crates/horizon-shaders/src/discover.rs
+index a03381c..6d18cc8 100644
+--- a/crates/horizon-shaders/src/discover.rs
++++ b/crates/horizon-shaders/src/discover.rs
+@@ -94,7 +94,7 @@ mod tests {
+         );
+         assert_eq!(
+             found[2].problem.as_deref(),
+-            Some("no shaders folder at the root of the pack")
++            Some("no usable shaders folder in the pack")
+         );
+         assert!(discover(&dir.join("missing")).is_empty());
+         fs::remove_dir_all(&dir).unwrap();
+diff --git a/crates/horizon-shaders/src/macros.rs b/crates/horizon-shaders/src/macros.rs
+index 4ea44f1..a6a4264 100644
+--- a/crates/horizon-shaders/src/macros.rs
++++ b/crates/horizon-shaders/src/macros.rs
+@@ -5,13 +5,10 @@ use std::cell::Cell;
+ use std::collections::BTreeMap;
+ 
+ /// The feature flags of `iris.features.*` (spec 3.2) Horizon has. A pack that requires one of
+-/// them loads; one it lacks is noted. For most of them Horizon defines no `IRIS_FEATURE_<name>`
+-/// macro (spec OQ-2, docs/cleanroom/README.md): that macro family names another loader, so packs
+-/// take the path they take without it. `CUSTOM_IMAGES` is the exception (#23888): Horizon makes
+-/// a pack's `image.<name>` textures, and packs that gate a whole feature on that one macro
+-/// (Complementary's colored lighting and world-space reflections) would otherwise silently lose
+-/// it, so `Macros::standard` defines it; the identity macros (`IS_IRIS`, `IRIS_VERSION`,
+-/// `IRIS_HAS_*`) stay undefined. `BLOCK_EMISSION_ATTRIBUTE`: terrain's
++/// them loads; one it lacks is noted. Properties see the capabilities below.
++/// Programs opt in via iris.features.optional. CUSTOM_IMAGES remains enabled
++/// by default for packs that use it without declaring it. Loader identity
++/// macros stay undefined. `BLOCK_EMISSION_ATTRIBUTE`: terrain's
+ /// `at_midBlock.w` is the light its block gives. `SEPARATE_HARDWARE_SAMPLERS` (ShaderDoc,
+ /// "Separate Hardware Shadow Samplers"): `shadowtex0`/`shadowtex1` stay plain depth samplers when
+ /// hardware filtering is on, `shadowtex0HW`/`shadowtex1HW` compare; Horizon picks a comparison
+@@ -19,7 +16,7 @@ use std::collections::BTreeMap;
+ /// `shadowcolor2` to `shadowcolor7` beside the first two. `FADE_VARIABLE`: terrain vertex
+ /// programs can read the section's visibility transition as `mc_chunkFade`.
+ // Device-dependent support is checked by the renderer before it builds pack pipelines.
+-const FEATURES: [&str; 10] = [
++pub(crate) const FEATURES: [&str; 10] = [
+     "BLOCK_EMISSION_ATTRIBUTE",
+     "COMPUTE_SHADERS",
+     "CUSTOM_IMAGES",
+@@ -193,7 +190,7 @@ impl Macros {
+     }
+ 
+     /// A note for each feature `iris.features.required` names that Horizon lacks; a name matches
+-    /// in any case. Optional features need nothing (see `FEATURES` for the one macro defined).
++    /// in any case.
+     pub fn feature_notes(properties: &crate::Properties) -> Vec<String> {
+         properties
+             .get("iris.features.required")
+diff --git a/crates/horizon-shaders/src/options.rs b/crates/horizon-shaders/src/options.rs
+index 31c2445..9e774a4 100644
+--- a/crates/horizon-shaders/src/options.rs
++++ b/crates/horizon-shaders/src/options.rs
+@@ -86,11 +86,13 @@ pub fn with_options(pack: &Pack, macros: &crate::Macros) -> crate::Macros {
+     out
+ }
+ 
+-/// The macros `shaders.properties` is read with: the pack's options over `macros`. Of the
+-/// `IRIS_FEATURE_<name>` capability macros only `CUSTOM_IMAGES` is among them (see
+-/// `Macros::standard`); what a pack puts behind another one is not read.
++/// Properties may guard optional feature declarations with capability checks.
+ pub fn properties_macros(pack: &Pack, macros: &crate::Macros) -> crate::Macros {
+-    with_options(pack, macros)
++    let mut out = with_options(pack, macros);
++    for feature in crate::macros::FEATURES {
++        out.define(format!("IRIS_FEATURE_{feature}"), "");
++    }
++    out
+ }
+ 
+ /// A pack's `shaders.properties` as the game reads it before the programs: parsed with
+@@ -104,6 +106,20 @@ pub fn read_properties(
+     let text = pack.read_text("shaders.properties").unwrap_or_default();
+     let properties = crate::Properties::parse(&text, &properties_macros(pack, macros));
+     let notes = crate::Macros::feature_notes(&properties);
++    let optional = properties.get("iris.features.optional").unwrap_or_default();
++    for feature in crate::macros::FEATURES {
++        let name = format!("IRIS_FEATURE_{feature}");
++        if feature == "CUSTOM_IMAGES"
++            || optional
++                .split_whitespace()
++                .any(|f| feature.eq_ignore_ascii_case(f))
++        {
++            macros.define(name, "");
++        } else {
++            // A caller can reuse the macro environment across pack changes.
++            macros.undef(&name);
++        }
++    }
+     (properties, notes)
+ }
+ 
+@@ -423,19 +439,51 @@ iris.features.required = NOT_A_FEATURE
+         let (properties, notes) = read_properties(&pack, &mut macros);
+         assert_eq!(properties.get("screen"), Some("x"));
+         assert_eq!(properties.get("vendor"), Some("other"));
+-        assert!(!macros.is_defined("IRIS_FEATURE_SSBO"));
++        assert!(macros.is_defined("IRIS_FEATURE_SSBO"));
+         assert_eq!(
+             notes,
+             ["the pack requires `NOT_A_FEATURE`, which is not supported yet"]
+         );
+     }
+ 
+-    /// `shaders.properties` and the programs see the `IRIS_FEATURE_CUSTOM_IMAGES` capability
+-    /// (#23888) and no other `IRIS_FEATURE_<name>` (spec OQ-2): what a pack puts behind another
+-    /// one is skipped, for a required, an unlisted and an unknown feature alike, and a required
+-    /// feature Horizon has gets no note.
+     #[test]
+-    fn properties_and_programs_see_only_the_custom_images_feature_macro() {
++    fn optional_macros_follow_the_active_pack() {
++        let pack = |text: &str| {
++            Pack::from_zip_bytes(
++                "test.zip",
++                crate::pack::tests::zip(&[
++                    ("shaders/shaders.properties", text),
++                    (
++                        "shaders/final.fsh",
++                        "#ifdef IRIS_FEATURE_SSBO\nfloat enabled;\n#endif",
++                    ),
++                ]),
++            )
++            .unwrap()
++        };
++        let active = pack(
++            "#ifdef IRIS_FEATURE_SSBO\niris.features.optional = ssbo UNKNOWN COMPUTE_SHADERS\n#endif",
++        );
++        let mut env = crate::Macros::standard();
++        read_properties(&active, &mut env);
++        assert!(env.is_defined("IRIS_FEATURE_COMPUTE_SHADERS"));
++        assert!(!env.is_defined("IRIS_FEATURE_UNKNOWN") && !env.is_defined("IS_IRIS"));
++        assert!(
++            crate::preprocess(&active, "final.fsh", &env)
++                .code
++                .contains("enabled")
++        );
++        let plain = pack("");
++        read_properties(&plain, &mut env);
++        assert!(
++            !crate::preprocess(&plain, "final.fsh", &env)
++                .code
++                .contains("enabled")
++        );
++    }
++
++    #[test]
++    fn properties_see_capabilities_and_programs_see_opt_ins() {
+         let bytes = crate::pack::tests::zip(&[(
+             "shaders/shaders.properties",
+             "iris.features.required = COMPUTE_SHADERS\n\
+@@ -449,9 +497,11 @@ iris.features.required = NOT_A_FEATURE
+         let mut macros = crate::Macros::standard();
+         let (properties, notes) = read_properties(&pack, &mut macros);
+         let read = |name: &str| properties.get(&format!("uniform.float.{name}")).is_some();
+-        assert!(read("optional") && !read("required") && !read("unlisted") && !read("unknown"));
++        assert!(read("optional") && read("required") && read("unlisted") && !read("unknown"));
+         assert!(notes.is_empty());
+         assert!(macros.is_defined("IRIS_FEATURE_CUSTOM_IMAGES"));
++        assert!(!macros.is_defined("IRIS_FEATURE_COMPUTE_SHADERS"));
++        assert!(!macros.is_defined("IRIS_FEATURE_SSBO"));
+     }
+ 
+     #[test]
+diff --git a/crates/horizon-shaders/src/pack.rs b/crates/horizon-shaders/src/pack.rs
+index a851be6..25e7eb6 100644
+--- a/crates/horizon-shaders/src/pack.rs
++++ b/crates/horizon-shaders/src/pack.rs
+@@ -1,5 +1,5 @@
+-//! A pack is a folder or a `.zip` whose root holds a folder named `shaders`; everything else at
+-//! the root (licences, readmes, decoy folders) is ignored (spec 1.1). Every path a pack uses is
++//! A folder pack uses its root `shaders`; a ZIP can also wrap it in a release directory. Files at
++//! the root (licences, readmes, decoy folders) are ignored (spec 1.1). Every path a pack uses is
+ //! relative to that `shaders` folder, written with `/`.
+ 
+ use std::collections::BTreeMap;
+@@ -39,7 +39,7 @@ enum Files {
+ pub enum PackError {
+     Io(io::Error),
+     Zip(String),
+-    /// A readable folder or archive with no `shaders` folder at its root.
++    /// A readable folder or archive with no usable `shaders` folder.
+     NoShadersFolder,
+ }
+ 
+@@ -48,7 +48,7 @@ impl fmt::Display for PackError {
+         match self {
+             Self::Io(e) => write!(f, "{e}"),
+             Self::Zip(e) => write!(f, "not a readable zip: {e}"),
+-            Self::NoShadersFolder => f.write_str("no shaders folder at the root of the pack"),
++            Self::NoShadersFolder => f.write_str("no usable shaders folder in the pack"),
+         }
+     }
+ }
+@@ -117,6 +117,8 @@ impl Pack {
+         archive: &ZipArchive<R>,
+         mut visit: impl FnMut(&str, usize),
+     ) -> Result<(), PackError> {
++        // Prefer the root regardless of ZIP order. Only rescan wrapped releases.
++        let mut nested: Option<(usize, String)> = None;
+         let mut found = false;
+         for i in 0..archive.len() {
+             let Some(name) = archive.name_for_index(i) else {
+@@ -131,6 +133,43 @@ impl Pack {
+             {
+                 found = true;
+                 visit(inner, i);
++            } else if !found && !name.ends_with('/') {
++                let Some((outer, inner)) = name.split_once("/shaders/") else {
++                    continue;
++                };
++                if inner.is_empty()
++                    || outer.split('/').any(|s| {
++                        s.is_empty() || s.starts_with('.') || s == "__MACOSX" || s.contains(':')
++                    })
++                {
++                    continue;
++                }
++                // Never combine two packs. Break equal-depth ties by name.
++                let depth = outer.matches('/').count();
++                if nested
++                    .as_ref()
++                    .is_none_or(|(d, path)| (depth, outer) < (*d, path.as_str()))
++                {
++                    nested = Some((depth, outer.to_owned()));
++                }
++            }
++        }
++        if !found && let Some((_, outer)) = nested {
++            let prefix = format!("{outer}/shaders/");
++            for i in 0..archive.len() {
++                let Some(name) = archive.name_for_index(i) else {
++                    continue;
++                };
++                let name = name
++                    .map_err(|e| PackError::Zip(e.to_string()))?
++                    .replace('\\', "/");
++                if let Some(inner) = name.strip_prefix(&prefix)
++                    && !inner.is_empty()
++                    && !inner.ends_with('/')
++                {
++                    found = true;
++                    visit(inner, i);
++                }
+             }
+         }
+         found.then_some(()).ok_or(PackError::NoShadersFolder)
+@@ -371,9 +410,36 @@ pub(crate) mod tests {
+         assert_eq!(pack.list(""), ["shaders.properties"]);
+     }
+ 
++    #[test]
++    fn wrapped_release_chooses_one_root_and_ignores_metadata() {
++        let pack = Pack::from_zip_bytes(
++            "P.zip",
++            zip(&[
++                ("__MACOSX/shaders/final.fsh", "metadata"),
++                ("A/deep/shaders/other.fsh", "deep"),
++                ("Z/shaders/z.fsh", "sibling"),
++                ("Pack/shaders/final.fsh", "ok"),
++                ("Pack/shaders/lib/header.glsl", "shared"),
++            ]),
++        )
++        .unwrap();
++        assert_eq!(pack.read_text("final.fsh").as_deref(), Some("ok"));
++        assert_eq!(pack.list("lib"), ["header.glsl"]);
++        assert!(!pack.exists("other.fsh") && !pack.exists("z.fsh"));
++        let root = Pack::from_zip_bytes(
++            "P.zip",
++            zip(&[
++                ("A/shaders/wrong.fsh", "wrong"),
++                ("shaders/final.fsh", "root"),
++            ]),
++        )
++        .unwrap();
++        assert_eq!(root.list(""), ["final.fsh"]);
++    }
++
+     #[test]
+     fn archives_without_a_shaders_folder_are_not_packs() {
+-        let bytes = zip(&[("Pack/shaders/final.fsh", ""), ("readme.txt", "")]);
++        let bytes = zip(&[("../Pack/shaders/final.fsh", ""), ("readme.txt", "")]);
+         assert!(matches!(
+             Pack::from_zip_bytes("P.zip", bytes),
+             Err(PackError::NoShadersFolder)
+diff --git a/crates/horizon-shaders/src/preprocess.rs b/crates/horizon-shaders/src/preprocess.rs
+index 4e37c90..1ae77f3 100644
+--- a/crates/horizon-shaders/src/preprocess.rs
++++ b/crates/horizon-shaders/src/preprocess.rs
+@@ -359,7 +359,7 @@ fn file_slot(index: usize) -> Option<u16> {
+ /// An `#include` path: from the `shaders` folder with a leading `/`, else from the including
+ /// file's folder (spec 1.4). `None` when it climbs out of the pack.
+ fn resolve(from_file: &str, target: &str) -> Option<String> {
+-    match target.strip_prefix('/') {
++    match target.strip_prefix(['/', '\\']) {
+         Some(absolute) => normalize(absolute),
+         None => {
+             let dir = from_file.rsplit_once('/').map_or("", |(dir, _)| dir);
+@@ -454,6 +454,17 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn windows_style_absolute_includes_start_at_pack_root() {
++        let p = run(&[
++            ("program/final.fsh", r#"#include "\lib\common.glsl""#),
++            ("lib/common.glsl", "float sharedValue;"),
++        ]);
++        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
++        assert!(p.code.contains("sharedValue"));
++        assert!(resolve("program/final.fsh", r"\..\outside").is_none());
++    }
++
+     #[test]
+     fn includes_resolve_and_lines_map_back() {
+         let p = run(&[
+diff --git a/crates/horizon-shaders/src/translate/mod.rs b/crates/horizon-shaders/src/translate/mod.rs
+index 70760bc..3e4bf11 100644
+--- a/crates/horizon-shaders/src/translate/mod.rs
++++ b/crates/horizon-shaders/src/translate/mod.rs
+@@ -40,6 +40,7 @@ mod ordering;
+ mod reachability;
+ mod rewrite;
+ mod scan;
++mod stage_cache;
+ mod varyings;
+ 
+ pub use geometry::{GeometryInputs, translate_geometry};
+@@ -1363,7 +1364,12 @@ pub(super) fn split_sampler(ty: &str) -> (String, &'static str) {
+ /// Parses and validates one stage; errors at the pack's files and lines. Both recurse per level
+ /// of the stage's nesting, so both run on the stack sized for it (`crate::on_glsl_stack`).
+ fn compile(stage: &Stage, text: &str, header_lines: usize) -> Result<naga::Module, Vec<Error>> {
+-    crate::on_glsl_stack(|| compile_here(stage, text, header_lines)).unwrap_or_else(|message| {
++    crate::on_glsl_stack(|| {
++        stage_cache::cached(&stage_cache::CACHE, stage.kind, text, || {
++            compile_here(stage, text, header_lines)
++        })
++    })
++    .unwrap_or_else(|message| {
+         Err(vec![Error {
+             file: stage.pp.files.first().cloned().unwrap_or_default(),
+             line: 1,
+diff --git a/crates/horizon-shaders/src/translate/stage_cache.rs b/crates/horizon-shaders/src/translate/stage_cache.rs
+new file mode 100644
+index 0000000..0e3da4b
+--- /dev/null
++++ b/crates/horizon-shaders/src/translate/stage_cache.rs
+@@ -0,0 +1,113 @@
++//! Reuse validated IR across reloads, even when the compiler worker changes.
++//! The generated text already contains the bindings, defines and stage wrapper.
++//! Locations affect diagnostics only, so failed compilations must never be cached.
++use naga::{Module, ShaderStage};
++use std::sync::{Arc, Mutex};
++
++const LIMIT: usize = 24;
++const SOURCE_BYTES: usize = 1024 * 1024;
++// Bound retained IR separately from source. Expression count is a proxy, not bytes.
++const EXPRESSIONS: usize = 48 * 1024;
++
++pub(super) struct Entry {
++    stage: ShaderStage,
++    source: Box<str>,
++    expressions: usize,
++    module: Arc<Module>,
++}
++
++pub(super) static CACHE: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
++
++pub(super) fn cached<E>(
++    cache: &Mutex<Vec<Entry>>,
++    stage: ShaderStage,
++    source: &str,
++    compile: impl FnOnce() -> Result<Module, E>,
++) -> Result<Module, E> {
++    if source.len() > SOURCE_BYTES {
++        return compile();
++    }
++    let matches = |e: &Entry| e.stage == stage && &*e.source == source;
++    let hit = {
++        let mut entries = cache.lock().unwrap_or_else(|e| e.into_inner());
++        entries.iter().position(matches).map(|i| {
++            let entry = entries.remove(i);
++            let module = Arc::clone(&entry.module);
++            entries.push(entry);
++            module
++        })
++    };
++    // Clone and evict on the GLSL stack, outside the lock. Downstream passes
++    // may mutate their module independently of other programs.
++    if let Some(module) = hit {
++        return Ok((*module).clone());
++    }
++    let module = compile()?;
++    let expressions = module.global_expressions.len()
++        + module
++            .functions
++            .iter()
++            .map(|(_, f)| f.expressions.len())
++            .sum::<usize>()
++        + module
++            .entry_points
++            .iter()
++            .map(|p| p.function.expressions.len())
++            .sum::<usize>();
++    if expressions > EXPRESSIONS {
++        return Ok(module);
++    }
++    let entry = Entry {
++        stage,
++        source: source.into(),
++        expressions,
++        module: Arc::new(module.clone()),
++    };
++    let mut retired = Vec::new();
++    let mut entries = cache.lock().unwrap_or_else(|e| e.into_inner());
++    if !entries.iter().any(matches) {
++        let mut bytes = source.len() + entries.iter().map(|e| e.source.len()).sum::<usize>();
++        let mut count = expressions + entries.iter().map(|e| e.expressions).sum::<usize>();
++        while entries.len() >= LIMIT || bytes > SOURCE_BYTES || count > EXPRESSIONS {
++            let old = entries.remove(0);
++            bytes -= old.source.len();
++            count -= old.expressions;
++            retired.push(old);
++        }
++        entries.push(entry);
++    }
++    drop(entries);
++    Ok(module)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use ShaderStage::{Fragment, Vertex};
++
++    #[test]
++    fn hits_require_matching_stage_and_source_and_failures_are_retried() {
++        let cache = Mutex::new(Vec::new());
++        let ok = || Ok::<_, ()>(Module::default());
++        cached(&cache, Vertex, "a", ok).unwrap();
++        cached::<()>(&cache, Vertex, "a", || panic!("unexpected recompile")).unwrap();
++        assert!(cached(&cache, Fragment, "a", || Err(())).is_err());
++        assert!(cached(&cache, Vertex, "b", || Err(())).is_err());
++        cached(&cache, Vertex, "b", ok).unwrap();
++        assert_eq!(cache.lock().unwrap().len(), 2);
++    }
++
++    #[test]
++    fn source_budget_evicts_least_recently_used_stage() {
++        let cache = Mutex::new(Vec::new());
++        let load = |s| cached(&cache, Vertex, s, || Ok::<_, ()>(Module::default())).unwrap();
++        load("a");
++        load("b");
++        load("a");
++        let big = "x".repeat(SOURCE_BYTES - 1);
++        load(&big);
++        let entries = cache.lock().unwrap();
++        assert_eq!(entries.len(), 2);
++        assert_eq!(&*entries[0].source, "a");
++    }
++}

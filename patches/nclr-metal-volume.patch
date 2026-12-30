@@ -1,0 +1,784 @@
+diff --git a/crates/horizon-client-render/src/gfx.rs b/crates/horizon-client-render/src/gfx.rs
+index bfc1581..f251c97 100644
+--- a/crates/horizon-client-render/src/gfx.rs
++++ b/crates/horizon-client-render/src/gfx.rs
+@@ -8856,6 +8856,12 @@ impl Renderer {
+             }),
+         };
+         let report = self.install_shader_pack(loading.dimension, built.map(Some));
++        #[cfg(target_os="ios")]
++        {
++            use std::io::Write as _;
++            let _ = writeln!(std::io::stderr(), "NCLR shader load pack={:?} dimension={} total_ms={} installed={}",
++                loading.label, loading.dimension, loading.started.elapsed().as_millis(), matches!(&report, Ok(Some(_))));
++        }
+         Some((loading.dimension, loading.label, loading.started, report))
+     }
+     /// Whether a shader pack (either `shaders/` or Horizon native) is still building in the
+diff --git a/crates/horizon-client-render/src/gfx/pack_images.rs b/crates/horizon-client-render/src/gfx/pack_images.rs
+index 031f73a..48d7c33 100644
+--- a/crates/horizon-client-render/src/gfx/pack_images.rs
++++ b/crates/horizon-client-render/src/gfx/pack_images.rs
+@@ -16,6 +16,8 @@ pub(super) struct PackImage {
+     /// Last frame's contents, for a pass that samples and stores the image (`copied`).
+     pub(super) copy: Option<wgpu::TextureView>,
+     pub(super) copied: bool,
++    /// Unused side of a proven disjoint binding still needs a typed texture.
++    pub(super) placeholder: bool,
+     /// The contents before a compute pass that reads them so (`snapshot`), apart from `copy`,
+     /// which a later pass may still sample.
+     pub(super) before: Option<wgpu::TextureView>,
+@@ -56,6 +58,7 @@ pub(super) fn images(defs: Vec<CustomImage>, packed_float: bool) -> Vec<PackImag
+             view: None,
+             copy: None,
+             copied: false,
++            placeholder: false,
+             before: None,
+             snapshotted: false,
+             made_for: [0; 2],
+@@ -167,15 +170,15 @@ pub(super) fn resize_images(
+         // A relative image larger than the render size stops at the device's limit.
+         let [width, height, depth] = image.def.extent(size);
+         let [width, height] = [width.min(largest), height.min(largest)];
+-        let make = |usage| {
++        let make = |usage, tiny: bool| {
+             device
+                 .create_texture(&wgpu::TextureDescriptor {
+                     label: Some(&image.def.name),
+-                    size: wgpu::Extent3d {
++                    size: if tiny { wgpu::Extent3d::default() } else { wgpu::Extent3d {
+                         width,
+                         height,
+                         depth_or_array_layers: depth,
+-                    },
++                    } },
+                     mip_level_count: 1,
+                     sample_count: 1,
+                     dimension: texture_dimension(image.dimension),
+@@ -204,9 +207,10 @@ pub(super) fn resize_images(
+                         | wgpu::TextureUsages::COPY_DST
+                         | wgpu::TextureUsages::COPY_SRC
+                         | atomic,
++                    false,
+                 ),
+-                image.copied.then(|| make(side)),
+-                image.snapshotted.then(|| make(side)),
++                (image.copied || image.placeholder).then(|| make(side, !image.copied)),
++                image.snapshotted.then(|| make(side, false)),
+             )
+         });
+         let Some((view, copy, before)) = views else {
+@@ -214,6 +218,13 @@ pub(super) fn resize_images(
+             return None;
+         };
+         (image.view, image.copy, image.before) = (Some(view), copy, before);
++        if depth > 1 {
++            let bytes = u64::from(width) * u64::from(height) * u64::from(depth)
++                * u64::from(image.format.block_copy_size(None).unwrap_or(4));
++            log::info!("NCLR volume {} base_bytes={} full_copies={} placeholder={}",
++                image.def.name, bytes, u8::from(image.copied) + u8::from(image.snapshotted),
++                image.placeholder && !image.copied);
++        }
+         image.made_for = size;
+     }
+     Some(made)
+diff --git a/crates/horizon-client-render/src/gfx/pack_post.rs b/crates/horizon-client-render/src/gfx/pack_post.rs
+index 126fb8a..35b92ac 100644
+--- a/crates/horizon-client-render/src/gfx/pack_post.rs
++++ b/crates/horizon-client-render/src/gfx/pack_post.rs
+@@ -686,6 +686,8 @@ struct Pass {
+     /// The pack's images (bit n: `image.*` n) this pass samples and stores: sampled from a copy
+     /// taken just before it.
+     image_copies: u64,
++    // Disjoint image accesses keyed by the bytes actually sent to the GPU.
++    direct: DirectImages,
+     /// The pack's images a compute pass's loads read as they were before it: copied first.
+     snapshots: u64,
+     /// `scale.<program>` (scale, offset x, offset y): the pass draws only that part of its
+@@ -2329,6 +2331,31 @@ fn build_pass(
+     // Outputs into an integer buffer, and its integer kind (`packed::bitcast_outputs`).
+     let mut int_outputs = Vec::new();
+     let mut targets = Vec::new();
++    let mut direct = DirectImages::default();
++    let conflicts = image_copies(&samplers, &images);
++    if conflicts != 0 && std::env::var_os("NCLR_DISABLE_VOLUME_OPT").is_none() {
++        // Some packs include declarations for every sampler in every pass.
++        // Use the entry-point call graph, never just the declaration list.
++        let unused = |module: &naga::Module| -> Option<u64> {
++            use naga::valid::*;
++            let info = Validator::new(ValidationFlags::all(), Capabilities::all())
++                .subgroup_operations(SubgroupOperationSet::all())
++                .subgroup_stages(ShaderStages::all()).validate(module).ok()?;
++            let mut mask = conflicts;
++            for (h,g) in module.global_variables.iter() {
++                if let Some(binding) = &g.binding && binding.group == 0
++                    && module.entry_points.iter().enumerate().any(|(i,_)| !info.get_entry_point(i)[h].is_empty()) {
++                    for sampler in &samplers {
++                        if let Source::Image(k) = sampler.source && sampler.binding == binding.binding {
++                            mask &= !(1u64 << k);
++                        }
++                    }
++                }
++            }
++            Some(mask)
++        };
++        direct.unused = unused(&program.vertex).unwrap_or(0) & unused(&program.fragment).unwrap_or(0);
++    }
+     let mut writes = Vec::new();
+     // Outputs into a buffer of a small packed format, and the bits it keeps.
+     let mut packed_outputs = Vec::new();
+@@ -2609,7 +2636,7 @@ fn build_pass(
+             missing.join(" ")
+         ));
+     }
+-    let image_copies = image_copies(&samplers, &images);
++    let image_copies = conflicts & !direct.unused;
+     let atlas_maps = samplers.iter().any(|s| s.atlas_map);
+     Some(Pass {
+         ubo: device.create_buffer(&wgpu::BufferDescriptor {
+@@ -2667,10 +2694,60 @@ fn build_pass(
+         geometry: p.geometry_triangles,
+         viewport: (!final_pass && p.scale != [1.0, 0.0, 0.0]).then_some(p.scale),
+         image_copies,
++        direct,
+         snapshots: 0,
+     })
+ }
+ 
++#[derive(Clone, Default)]
++struct DirectImages {
++    unused: u64,
++    each: [u64; 2],
++    offset: usize,
++    integer: bool,
++}
++impl DirectImages {
++    fn mask(&self) -> u64 {
++        self.unused | self.each[0] | self.each[1]
++    }
++    fn select(&self, block: &[u8]) -> (u64, u64, u64) {
++        if self.each == [0, 0] {
++            return (self.unused, 0, 0);
++        }
++        let bytes = block[self.offset..self.offset + 4].try_into().unwrap();
++        let side = if self.integer {
++            (u32::from_ne_bytes(bytes) & 1) as usize
++        } else {
++            usize::from(f32::from_ne_bytes(bytes) as i32 != 0)
++        };
++        // (unused sampler, unused storage, bind group key)
++        (
++            self.unused | self.each[1 - side],
++            self.each[side],
++            (side as u64) << 49,
++        )
++    }
++}
++
++#[test]
++fn alternating_bindings_follow_uploaded_uniform() {
++    let mut d = DirectImages {
++        unused: 4,
++        each: [1, 2],
++        offset: 4,
++        integer: true,
++    };
++    let mut bytes = [0; 8];
++    assert_eq!(d.select(&bytes), (6, 1, 0));
++    bytes[4..].copy_from_slice(&3i32.to_ne_bytes());
++    assert_eq!(d.select(&bytes), (5, 2, 1 << 49));
++    d.integer = false;
++    bytes[4..].copy_from_slice(&1.0f32.to_ne_bytes());
++    assert_eq!(d.select(&bytes), (5, 2, 1 << 49));
++    bytes[4..].copy_from_slice(&0.0f32.to_ne_bytes());
++    assert_eq!(d.select(&bytes), (6, 1, 0));
++}
++
+ /// The pack's images a pass both samples and stores.
+ fn image_copies(samplers: &[Binding], images: &[(u32, Image)]) -> u64 {
+     samplers
+@@ -2759,7 +2836,21 @@ fn build_compute(
+         }
+     };
+     let written = image_buffers(&images);
+-    let image_copies = image_copies(&samplers, &images);
++    let mut direct = DirectImages::default();
++    for &(sample, store, offset, integer, zero_reads) in &c.alternating {
++        if std::env::var_os("NCLR_DISABLE_VOLUME_OPT").is_some() { break; }
++        let Some((_, Image::Custom(k))) = images.iter().find(|(b,_)| *b == store) else {continue};
++        let k = *k;
++        let matches = |s: &&Binding| matches!(s.source,Source::Image(j) if j == k);
++        let mut uses = samplers.iter().filter(matches);
++        if uses.next().is_none_or(|s| s.binding != sample) || uses.next().is_some()
++            || images.iter().filter(|(_,image)| *image==Image::Custom(k)).count()!=1
++            || offset as usize + 4 > interface.initial_values.len() {continue}
++        direct.offset = offset as usize;
++        direct.integer = integer;
++        direct.each[usize::from(!zero_reads)] |= 1u64 << k;
++    }
++    let image_copies = image_copies(&samplers, &images) & !direct.mask();
+     let atlas_maps = samplers.iter().any(|s| s.atlas_map);
+     let (before_colors, snapshots) = befores(&images);
+     Some(Pass {
+@@ -2817,6 +2908,7 @@ fn build_compute(
+         sink: false,
+         geometry: 0,
+         image_copies,
++        direct,
+         snapshots,
+         viewport: None,
+     })
+@@ -2912,9 +3004,17 @@ impl PackPost {
+             post.per_buffer_blending_required,
+             adapter.get_downlevel_capabilities().flags,
+         )?;
++        #[cfg(target_os="ios")]
++        let start = std::time::Instant::now();
+         let spare = (post.clone(), world.clone());
+         let (built, jobs) = Self::build(device, queue, adapter, post, screen, world, true, cancel)?;
++        #[cfg(target_os="ios")]
++        let pipeline_start = std::time::Instant::now();
+         let refused = compile(device, &jobs, cancel);
++        #[cfg(target_os="ios")]
++        let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("NCLR pack build prepare_ms={} pipelines_ms={} total_ms={} retry={}\n",
++            pipeline_start.duration_since(start).as_millis(), pipeline_start.elapsed().as_millis(),
++            start.elapsed().as_millis(), refused.is_some()));
+         // Some pipelines may be left unmade: the pack can't draw.
+         if cancel.load(Ordering::Relaxed) {
+             return Err(Refused::cancelled(built.notes));
+@@ -3023,6 +3123,7 @@ impl PackPost {
+                 .filter(|_| i < SHADOW_COLORS)
+                 .map_or(formats[i], |f| f[i])
+         });
++        let mut placeholders = 0u64;
+         let (mut storage, mut copied, mut image_copied, mut snapshotted) = (0u16, 0u16, 0u64, 0u64);
+         let gpu = Gpu::of(adapter, features);
+         if !gpu.compute {
+@@ -3239,6 +3340,7 @@ impl PackPost {
+                 }
+                 storage |= image_buffers(&p.images);
+                 image_copied |= p.image_copies;
++                placeholders |= p.direct.mask();
+                 snapshotted |= p.snapshots;
+                 copied |= p.copies;
+             }
+@@ -3975,6 +4077,7 @@ impl PackPost {
+             images: {
+                 let mut images = images;
+                 for (k, image) in images.iter_mut().enumerate() {
++                    image.placeholder = placeholders & 1 << k != 0;
+                     image.copied = image_copied & 1 << k != 0;
+                     image.snapshotted = snapshotted & 1 << k != 0;
+                 }
+@@ -4283,7 +4386,8 @@ impl PackPost {
+         } else {
+             (self.main, self.mips_valid & self.mipped & pass.reads)
+         };
+-        let key = u64::from(main & pass.reads)
++        let (skip_sample, skip_store, phase) = pass.direct.select(&pass.block);
++        let key = phase | u64::from(main & pass.reads)
+             | u64::from(current) << 16
+             | u64::from(shadow_main & pass.shadow_reads) << 32
+             | u64::from(self.shared_hand_depth && pass.samples_depth2) << 48;
+@@ -4407,7 +4511,7 @@ impl PackPost {
+                         .filter(|_| pass.material_maps)
+                         .map_or(&self.dummy_black, |maps| &maps[1]),
+                     Source::Dummy => &self.dummy,
+-                    Source::Image(k) if pass.image_copies & 1 << k != 0 => {
++                    Source::Image(k) if (pass.image_copies | skip_sample) & 1 << k != 0 => {
+                         self.images[k].copy.as_ref().unwrap_or(&self.dummy)
+                     }
+                     Source::Image(k) => self.images[k].view.as_ref().unwrap_or(&self.dummy),
+@@ -4459,6 +4563,8 @@ impl PackPost {
+                     Image::ShadowBefore(i) => shadow
+                         .and_then(|t| t.scratch[i].as_ref())
+                         .unwrap_or(&self.dummy),
++                    Image::Custom(k) if skip_store & 1 << k != 0 =>
++                        self.images[k].copy.as_ref().unwrap_or(&self.dummy),
+                     Image::Custom(k) => self.images[k].view.as_ref().unwrap_or(&self.dummy),
+                     Image::ColorBefore(i) => targets.scratch[i].as_ref().unwrap_or(&self.dummy),
+                     Image::CustomBefore(k) => self.images[k].before.as_ref().unwrap_or(&self.dummy),
+diff --git a/crates/horizon-shaders/src/translate/alternating.rs b/crates/horizon-shaders/src/translate/alternating.rs
+new file mode 100644
+index 0000000..4e2bae3
+--- /dev/null
++++ b/crates/horizon-shaders/src/translate/alternating.rs
+@@ -0,0 +1,154 @@
++//! Detect complementary sampled reads and storage writes guarded by the
++//! same scalar uniform. Unrecognized control flow retains the full copy.
++use super::{Interface, reachability};
++
++pub(super) fn pairs(
++    pp: &crate::Preprocessed,
++    interface: &Interface,
++) -> Vec<(u32, u32, u32, bool, bool)> {
++    if !interface
++        .images
++        .iter()
++        .any(|i| i.ty == "image3D" && i.access == "writeonly")
++    {
++        return vec![];
++    }
++    let code = reachability::prune(&pp.code);
++    let t: Vec<_> = crate::macros::lex(code.as_deref().unwrap_or(&pp.code))
++        .into_iter()
++        .filter(|x| !x.trim().is_empty())
++        .collect();
++    let mut pairs = Vec::new();
++    for u in &interface.uniforms {
++        let integer = match (u.name.as_str(), u.ty.as_str()) {
++            ("frameCounter", "int") => true,
++            ("framemod2", "float") => false,
++            _ => continue,
++        };
++        let Some(branches) = guards(&t, integer) else {
++            continue;
++        };
++        for sampler in interface.samplers.iter().filter(|s| s.ty == "sampler3D") {
++            let Some(read) = side(&t, &branches, &sampler.name, "sampler3D") else {
++                continue;
++            };
++            for image in interface
++                .images
++                .iter()
++                .filter(|i| i.ty == "image3D" && i.access == "writeonly" && i.before.is_none())
++            {
++                if side(&t, &branches, &image.name, "image3D") == Some(!read) {
++                    pairs.push((sampler.binding, image.binding, u.offset, integer, read));
++                }
++            }
++        }
++        if !pairs.is_empty() {
++            break;
++        }
++    }
++    pairs
++}
++
++// Every occurrence except the single declaration must belong to one side.
++fn side(t: &[&str], branches: &[u8], name: &str, ty: &str) -> Option<bool> {
++    let mut declared = false;
++    let mut mask = 0;
++    for (i, &x) in t.iter().enumerate() {
++        if x != name {
++            continue;
++        }
++        if i > 0 && t[i - 1] == ty && t.get(i + 1) == Some(&";") && !declared {
++            declared = true;
++        } else {
++            mask |= branches[i];
++        }
++    }
++    match (declared, mask) {
++        (true, 1) => Some(true),
++        (true, 2) => Some(false),
++        _ => None,
++    }
++}
++
++fn guards(t: &[&str], integer: bool) -> Option<Vec<u8>> {
++    let (name, ty, condition) = if integer {
++        (
++            "frameCounter",
++            "int",
++            &[
++                "if",
++                "(",
++                "(",
++                "frameCounter",
++                "&",
++                "1",
++                ")",
++                "=",
++                "=",
++                "0",
++                ")",
++            ][..],
++        )
++    } else {
++        (
++            "framemod2",
++            "float",
++            &["if", "(", "int", "(", "framemod2", ")", "=", "=", "0", ")"][..],
++        )
++    };
++    let mut result = vec![3; t.len()];
++    let mut stack = vec![3];
++    let mut previous = 3;
++    let mut declared = false;
++    for (i, &x) in t.iter().enumerate() {
++        if x == name {
++            if i >= 2 && t[i - 2..i] == ["uniform", ty] && t.get(i + 1) == Some(&";") && !declared {
++                declared = true;
++            } else {
++                // Reject shadowing, assignments and uses outside our exact predicate.
++                let at = if integer { 3 } else { 4 };
++                if i < at || !t[i - at..].starts_with(condition) {
++                    return None;
++                }
++            }
++        }
++        match x {
++            "{" => {
++                let branch = if t[..i].ends_with(condition) {
++                    1
++                } else if t[..i].ends_with(&["}", "else"]) && previous == 1 {
++                    2
++                } else {
++                    3
++                };
++                stack.push(branch);
++            }
++            "}" => {
++                previous = stack.pop()?;
++                if stack.is_empty() {
++                    return None;
++                }
++            }
++            _ => {}
++        }
++        result[i] = *stack.last()?;
++    }
++    (declared && stack.len() == 1).then_some(result)
++}
++
++#[test]
++fn rejects_unguarded_and_shadowed_access() {
++    let code = "uniform int frameCounter ; uniform sampler3D src ; if ( ( frameCounter & 1 ) = = 0 ) { use ( src ) ; } else { store ( dst ) ; }";
++    for (tail, expected) in [
++        ("", Some(true)),
++        (" use ( src ) ;", None),
++        (" int frameCounter ;", None),
++    ] {
++        let s = format!("{code}{tail}");
++        let t: Vec<_> = s.split_whitespace().collect();
++        assert_eq!(
++            guards(&t, true).and_then(|g| side(&t, &g, "src", "sampler3D")),
++            expected
++        );
++    }
++}
+diff --git a/crates/horizon-shaders/src/translate/mod.rs b/crates/horizon-shaders/src/translate/mod.rs
+index dee1df1..6ee9b1d 100644
+--- a/crates/horizon-shaders/src/translate/mod.rs
++++ b/crates/horizon-shaders/src/translate/mod.rs
+@@ -38,6 +38,7 @@ mod image_parameters;
+ mod integer_bounds;
+ mod interface_blocks;
+ mod ordering;
++mod alternating;
+ mod reachability;
+ mod rewrite;
+ mod scan;
+@@ -96,6 +97,9 @@ pub struct Image {
+ /// local size (1, 1 when neither is set).
+ #[derive(Clone)]
+ pub struct ComputeProgram {
++    /// Per pair: sampler binding, storage binding, uniform byte offset,
++    /// true for integer parity, and whether the zero branch reads this image.
++    pub alternating: Vec<(u32, u32, u32, bool, bool)>,
+     pub module: naga::Module,
+     pub interface: Interface,
+     /// Non-fatal translation diagnostics, located in the authored source.
+@@ -1077,7 +1081,9 @@ pub(crate) fn translate_compute_dispatch(
+         buffers: c.buffers.iter().copied().collect(),
+     };
+     mark_atomic(&module, &mut interface.images);
++    let alternating = alternating::pairs(compute, &interface);
+     Ok(ComputeProgram {
++        alternating,
+         notes,
+         module,
+         interface,
+diff --git a/crates/horizon-shaders/src/translate/reachability.rs b/crates/horizon-shaders/src/translate/reachability.rs
+index ee02d9b..fff240a 100644
+--- a/crates/horizon-shaders/src/translate/reachability.rs
++++ b/crates/horizon-shaders/src/translate/reachability.rs
+@@ -133,7 +133,7 @@ fn calls<'a>(tokens: &[Token<'a>]) -> impl Iterator<Item = &'a str> {
+     })
+ }
+ 
+-fn prune(code: &str) -> Option<String> {
++pub(super) fn prune(code: &str) -> Option<String> {
+     let mut offset = 0;
+     let tokens: Vec<_> = lex(code)
+         .into_iter()
+diff --git a/crates/horizon-shaders/tests/it/real_packs.rs b/crates/horizon-shaders/tests/it/real_packs.rs
+index 35197ec..082d319 100644
+--- a/crates/horizon-shaders/tests/it/real_packs.rs
++++ b/crates/horizon-shaders/tests/it/real_packs.rs
+@@ -380,6 +380,8 @@ fn backends(post: &horizon_shaders::Post) {
+         &post.shadow_entities,
+         &post.shadow_block,
+     ];
++    let mut saved = std::collections::BTreeMap::new();
++    let mut required = std::collections::BTreeSet::new();
+     let mut modules: Vec<(String, &naga::Module)> = Vec::new();
+     for p in post
+         .programs
+@@ -387,6 +389,36 @@ fn backends(post: &horizon_shaders::Post) {
+         .chain(&post.shadow_comp)
+         .chain(optional.into_iter().flatten())
+     {
++        // Estimate logical texel bytes, excluding padding and device allocation overhead.
++        for def in &post.images {
++            let horizon_shaders::ImageSize::Volume([x,y,z]) = def.size else {continue};
++            let Some(sample) = def.sampler.as_ref() else {continue};
++            let bytes = u64::from(x)*u64::from(y)*u64::from(z)
++                * u64::from(def.format.channels)*u64::from(def.format.bits)/8;
++            for (iface,compute) in p.program.iter().map(|g| (&g.interface,None))
++                .chain(p.compute.iter().map(|(_,c)|(&c.interface,Some(c)))) {
++                let Some(sampler)=iface.samplers.iter().find(|s| &s.name==sample) else {continue};
++                let Some(store)=iface.images.iter().find(|i| i.name==def.name) else {continue};
++                let mode=if let Some(c)=compute {
++                    let alternating=c.alternating.iter().any(|&(a,b,offset,_,_)|
++                        a==sampler.binding && b==store.binding && offset as usize + 4 <= iface.initial_values.len());
++                    if alternating {"alternating"} else {"copy"}
++                } else {
++                    let pr=p.program.as_ref().unwrap();
++                    let used=[&pr.vertex,&pr.fragment].into_iter().any(|m|{
++                        let info=naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::all())
++                            .validate(m).unwrap();
++                        m.global_variables.iter().any(|(h,g)|
++                            g.binding.as_ref().is_some_and(|b|b.group==0 && b.binding==sampler.binding)
++                            && !info.get_entry_point(0)[h].is_empty())
++                    });
++                    if used {"copy"} else {"unused"}
++                };
++                println!("VOLUME {} {} {:?} {mode} bytes={bytes}",p.name,def.name,def.size);
++                if mode=="copy" {required.insert(&def.name);}
++                else {saved.insert(&def.name,bytes);}
++            }
++        }
+         if let Some(program) = &p.program {
+             modules.push((format!("{} vertex", p.name), &program.vertex));
+             modules.push((format!("{} fragment", p.name), &program.fragment));
+@@ -395,6 +427,8 @@ fn backends(post: &horizon_shaders::Post) {
+             modules.push((name.clone(), &c.module));
+         }
+     }
++    saved.retain(|name,_| !required.contains(name));
++    println!("VOLUME full_copy_bytes_avoided={} {:?}",saved.values().sum::<u64>(),saved);
+     let (mut panics, mut errors) = (0, 0);
+     for (name, module) in &modules {
+         let info = naga::valid::Validator::new(
+diff --git a/third_party/wgpu-hal/src/metal/archive.rs b/third_party/wgpu-hal/src/metal/archive.rs
+index 9f99ab0..484f0f5 100644
+--- a/third_party/wgpu-hal/src/metal/archive.rs
++++ b/third_party/wgpu-hal/src/metal/archive.rs
+@@ -17,7 +17,7 @@ use std::{
+     env, fs,
+     path::{Path, PathBuf},
+     thread,
+-    time::Duration,
++    time::{Duration, Instant},
+ };
+ 
+ const MAX_BYTES: u64 = 256 << 20;
+@@ -34,6 +34,10 @@ struct State {
+     path: PathBuf,
+     scheduled: bool,
+     dirty: bool,
++    last: Instant,
++    totals: [Stats; 2],
++    load_us: u128,
++    loaded: bool,
+ }
+ 
+ // SAFETY: Metal objects can be used from different threads. The generated
+@@ -55,6 +59,7 @@ impl super::AdapterShared {
+ 
+ impl Cache {
+     fn open(device: &Device) -> Option<Self> {
++        let started = Instant::now();
+         if !available!(ios = 14.0) || env::var_os("NCLR_DISABLE_METAL_ARCHIVE").is_some() {
+             return None;
+         }
+@@ -73,6 +78,7 @@ impl Cache {
+                 .ok();
+         }
+         log::debug!("NCLR Metal archive loaded={}", loaded.is_some());
++        let restored = loaded.is_some();
+         let archive = loaded.or_else(|| {
+             device
+                 .newBinaryArchiveWithDescriptor_error(&MTLBinaryArchiveDescriptor::new())
+@@ -83,12 +89,16 @@ impl Cache {
+             path,
+             scheduled: false,
+             dirty: false,
++            last: Instant::now(),
++            totals: Default::default(),
++            load_us: started.elapsed().as_micros(),
++            loaded: restored,
+         }))))
+     }
+ 
+     // Batch all pipeline additions made during a burst of pack compilation.
+     fn schedule(&self, state: &mut State) {
+-        state.dirty = true;
++        state.last = Instant::now();
+         if state.scheduled {
+             return;
+         }
+@@ -96,25 +106,69 @@ impl Cache {
+         state.scheduled = thread::Builder::new()
+             .name("nclr-metal-save".into())
+             .spawn(move || {
+-                thread::sleep(Duration::from_secs(2));
+-                autoreleasepool(|_| {
++                // Keep serialization off the pipeline creation burst. Release the
++                // mutex between checks so concurrent lookups can still progress.
++                let mut delay = Duration::from_secs(2);
++                loop {
++                    thread::sleep(delay);
+                     let mut state = shared.lock();
++                    delay = Duration::from_secs(2).saturating_sub(state.last.elapsed());
++                    if !delay.is_zero() {
++                        continue;
++                    }
+                     state.scheduled = false;
+-                    state.flush();
+-                });
++                    autoreleasepool(|_| state.flush());
++                    state.report();
++                    break;
++                }
+             })
+             .is_ok();
+         if !state.scheduled {
+-            state.flush()
++            state.flush();
++            state.report();
+         }
+     }
+ }
+ 
++#[derive(Debug, Default, Clone, Copy)]
++struct Stats {
++    lookups: u64,
++    hits: u64,
++    fallback: u64,
++    total_us: u128,
++    worst_us: u128,
++    wait_us: u128,
++}
++impl Stats {
++    fn record(&mut self, hit: bool, fallback: bool, elapsed: u128, wait: u128) {
++        self.lookups += 1;
++        self.hits += u64::from(hit);
++        self.fallback += u64::from(fallback);
++        self.total_us += elapsed;
++        self.wait_us += wait;
++        self.worst_us = self.worst_us.max(elapsed);
++    }
++    fn rate(self) -> f64 {
++        100.0 * self.hits as f64 / self.lookups.max(1) as f64
++    }
++}
++
+ impl State {
++    fn report(&self) {
++        for (kind, s) in ["render", "compute"].into_iter().zip(self.totals) {
++            if s.lookups == 0 {
++                continue;
++            }
++            let _ = std::io::Write::write_fmt(&mut std::io::stderr(),format_args!("NCLR Metal cache kind={} restored={} open_us={} lookups={} hits={} misses={} hit_pct={:.2} fallback={} archive_us={} avg_us={} max_us={} lock_wait_us={}\n",
++              kind,self.loaded,self.load_us,s.lookups,s.hits,s.lookups-s.hits,s.rate(),s.fallback,s.total_us,s.total_us/u128::from(s.lookups),s.worst_us,s.wait_us));
++        }
++    }
++
+     fn flush(&mut self) {
+         if !self.dirty {
+             return;
+         }
++        let start = Instant::now();
+         let tmp = self
+             .path
+             .with_extension(format!("{}-{:p}.tmp", std::process::id(), self));
+@@ -123,7 +177,9 @@ impl State {
+             && fs::metadata(&tmp).is_ok_and(|m| m.len() <= MAX_BYTES)
+             && fs::rename(&tmp, &self.path).is_ok()
+         {
+-            log::debug!("NCLR Metal archive saved");
++            let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!(
++                "NCLR Metal archive saved_us={}\n", start.elapsed().as_micros()
++            ));
+             self.dirty = false;
+         } else {
+             let _ = fs::remove_file(tmp);
+@@ -133,33 +189,30 @@ impl State {
+ }
+ 
+ macro_rules! pipeline {
+-    ($method:ident,$desc:ty,$output:ident,$create:ident,$add:ident) => {
++    ($idx:expr,$method:ident,$desc:ty,$output:ident,$create:ident,$add:ident) => {
+         impl Cache {
+             pub(super) fn $method(
+                 &self,
+                 device: &Device,
+                 d: &$desc,
+             ) -> Option<Retained<ProtocolObject<dyn $output>>> {
++                let start = Instant::now();
+                 let mut state = self.0.lock();
++                let wait = start.elapsed().as_micros();
+                 let archives = NSArray::from_slice(&[&*state.archive]);
+                 d.setBinaryArchives(Some(&archives));
+                 let mut result =
+                     device.$create(d, MTLPipelineOption::FailOnBinaryArchiveMiss, None);
+-                log::trace!(
+-                    "NCLR Metal {} archive hit={}",
+-                    stringify!($method),
+-                    result.is_ok()
+-                );
+-                if result.is_err() {
+-                    d.setBinaryArchives(None);
+-                    if state.archive.$add(d).is_err() {
+-                        return None;
+-                    }
+-                    self.schedule(&mut state);
++                let hit = result.is_ok();
++                d.setBinaryArchives(None);
++                if !hit && state.archive.$add(d).is_ok() {
++                    state.dirty = true;
+                     d.setBinaryArchives(Some(&archives));
+                     result = device.$create(d, MTLPipelineOption::FailOnBinaryArchiveMiss, None);
++                    d.setBinaryArchives(None);
+                 }
+-                d.setBinaryArchives(None);
++                state.totals[$idx].record(hit, result.is_err(), start.elapsed().as_micros(), wait);
++                self.schedule(&mut state);
+                 result.ok()
+             }
+         }
+@@ -167,6 +220,7 @@ macro_rules! pipeline {
+ }
+ 
+ pipeline!(
++    0,
+     render,
+     MTLRenderPipelineDescriptor,
+     MTLRenderPipelineState,
+@@ -174,9 +228,23 @@ pipeline!(
+     addRenderPipelineFunctionsWithDescriptor_error
+ );
+ pipeline!(
++    1,
+     compute,
+     MTLComputePipelineDescriptor,
+     MTLComputePipelineState,
+     newComputePipelineStateWithDescriptor_options_reflection_error,
+     addComputePipelineFunctionsWithDescriptor_error
+ );
++
++#[test]
++fn counts_only_first_lookups_as_hits() {
++    let mut s = Stats::default();
++    assert_eq!(s.rate(), 0.0);
++    s.record(false, false, 30, 2);
++    s.record(true, false, 10, 1);
++    s.record(false, true, 20, 3);
++    s.record(true, false, 10, 1);
++    assert_eq!((s.lookups, s.hits, s.fallback), (4, 2, 1));
++    assert_eq!(s.rate(), 50.0);
++    assert_eq!((s.total_us, s.worst_us, s.wait_us), (70, 30, 7));
++}

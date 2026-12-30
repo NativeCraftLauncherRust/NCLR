@@ -134,6 +134,43 @@ fn login_17_accepts_compact_uuid_and_rejects_truncation() {
 }
 
 #[test]
+fn spectator_click_is_one_targeted_interaction_since_1_8() {
+    for (p, _) in versions().filter(|v| v.0 < 764) {
+        let s = playing(p);
+        let click = |target| wire(&s, S::SpectatorAction(play::SpectatorAction { target }));
+        assert!(click(None).is_empty());
+        let packets = click(Some(300));
+        let uuid = 0x1234_u128;
+        let teleport = wire(&s, S::TeleportToEntity(play::TeleportToEntity { uuid }));
+        if p < 47 {
+            assert!(teleport.is_empty());
+            assert!(packets.is_empty());
+            continue;
+        }
+        assert_eq!(teleport.len(), 1, "protocol {p}");
+        let mut r = Reader::new(&teleport[0]);
+        assert_eq!(
+            by_id(profile(p).unwrap().outgoing, r.varint().unwrap()),
+            Some("spectate")
+        );
+        assert_eq!(r.uuid().unwrap(), uuid);
+        assert!(r.rest().is_empty());
+        assert_eq!(packets.len(), 1, "protocol {p}");
+        let mut r = Reader::new(&packets[0]);
+        assert_eq!(
+            by_id(profile(p).unwrap().outgoing, r.varint().unwrap()),
+            Some("use_entity")
+        );
+        assert_eq!(r.varint().unwrap(), 300);
+        assert_eq!(r.varint().unwrap(), 1);
+        if p >= 735 {
+            assert!(!r.bool().unwrap());
+        }
+        assert!(r.rest().is_empty());
+    }
+}
+
+#[test]
 fn classic_attack_uses_one_swing_and_no_offhand() {
     for p in [4, 5, 47, 107, 210, 315, 735, 763] {
         let s = playing(p);

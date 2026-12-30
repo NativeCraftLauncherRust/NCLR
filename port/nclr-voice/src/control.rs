@@ -32,6 +32,7 @@ impl Link {
         self.endpoint = None;
     }
     fn clear_session(&mut self) {
+        nametags::clear();
         self.forget_secret();
         self.asked = false;
         self.off();
@@ -182,15 +183,6 @@ fn validate(l: &Link, b: &[u8]) -> Result<(), u8> {
     let s = parse_secret(b).ok_or(7u8)?;
     if s.player != l.uuid.to_be_bytes() || s.codec > 2 || !(128..=65535).contains(&s.mtu) {
         return Err(7);
-    }
-    if !s.host.is_empty() {
-        let addr = s
-            .host
-            .strip_suffix(&format!(":{}", s.port))
-            .unwrap_or(s.host);
-        if !addr.eq_ignore_ascii_case(&l.host) {
-            return Err(6);
-        }
     }
     Ok(())
 }

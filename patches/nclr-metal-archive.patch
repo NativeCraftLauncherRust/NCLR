@@ -1,0 +1,415 @@
+diff --git a/crates/horizon-shaders/src/glsl.rs b/crates/horizon-shaders/src/glsl.rs
+index 2be147f..ebef453 100644
+--- a/crates/horizon-shaders/src/glsl.rs
++++ b/crates/horizon-shaders/src/glsl.rs
+@@ -99,6 +99,13 @@ fn parse_on(stack: usize, options: &Options, source: &str) -> Result<Module, Par
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn local_variable_hides_struct_only_inside_its_scope() {
++        let options = Options::from(naga::ShaderStage::Fragment);
++        let source = "#version 450\nstruct Surface { vec4 tint; };\nlayout(location=0) out vec4 color;\nvoid main() { Surface initial = Surface(vec4(1.0)); { Surface Surface = initial; Surface.tint.x = 0.5; color = Surface.tint; } Surface other = Surface(color); color = other.tint; }";
++        parse_glsl(&options, source).unwrap();
++    }
++
+     fn fragment(body: &str) -> String {
+         format!("#version 450\nlayout(location = 0) out vec4 color;\nvoid main() {{ {body} }}\n")
+     }
+diff --git a/crates/horizon-shaders/src/translate/disk_cache.rs b/crates/horizon-shaders/src/translate/disk_cache.rs
+index 0ec77bb..e38ee1b 100644
+--- a/crates/horizon-shaders/src/translate/disk_cache.rs
++++ b/crates/horizon-shaders/src/translate/disk_cache.rs
+@@ -9,7 +9,7 @@ use std::{
+     sync::atomic::{AtomicU64, Ordering},
+ };
+ 
+-const SCHEMA: &str = "nclr-ir-2da1c007-naga30-v1";
++const SCHEMA: &str = "nclr-ir-2da1c007-naga30-v2";
+ const MAX: u64 = 8 << 20;
+ static SERIAL: AtomicU64 = AtomicU64::new(0);
+ 
+diff --git a/crates/horizon-shaders/tests/it/real_packs.rs b/crates/horizon-shaders/tests/it/real_packs.rs
+index 5661505..35197ec 100644
+--- a/crates/horizon-shaders/tests/it/real_packs.rs
++++ b/crates/horizon-shaders/tests/it/real_packs.rs
+@@ -30,6 +30,26 @@ fn real_packs_read() {
+             let mut skipped = std::collections::BTreeSet::new();
+             let start = Instant::now();
+             let pack = Pack::open(&f.path).unwrap();
++            let mut chosen = std::collections::BTreeMap::new();
++            let options = horizon_shaders::options(&pack);
++            if let Ok(profile) = std::env::var("NCLR_PROFILE") {
++                let (props, _) = horizon_shaders::read_properties(&pack, &mut Macros::standard());
++                let screens = horizon_shaders::Screens::parse(&props, &options);
++                let (_, values) = screens.profiles.into_iter().find(|(name,_)| name == &profile).expect("unknown profile");
++                for (name, value) in values {
++                    assert!(options[&name].values.contains(&value), "invalid profile value {name}={value}");
++                    chosen.insert(name, value);
++                }
++            }
++            for pair in std::env::var("NCLR_OPTIONS").unwrap_or_default().split_whitespace() {
++                let (name, value) = pair.split_once('=').expect("option=value");
++                if !options.get(name).is_some_and(|o| o.values.iter().any(|v| v == value)) {
++                    panic!("UNAVAILABLE {name}={value} {:?}", options.get(name));
++                }
++                chosen.insert(name.to_owned(), value.to_owned());
++            }
++            println!("SELECTED {chosen:?}");
++            let pack = pack.with_chosen(chosen);
+             // The macros the game reads the pack's programs with: the standard set, the renderer's
+             // (at Mipmap Levels 4), then the features the pack turns on.
+             let mut macros = Macros::standard();
+@@ -239,6 +259,8 @@ fn real_packs_read() {
+                     println!("    {note}");
+                 }
+                 let post = load_post(&pack, &folder, &shaders, &macros, &inputs);
++                println!("SHADOW {id} resolution={} distance={}", post.config.shadow.resolution, post.config.shadow.distance);
++                println!("ACTIVE {id} {:?} shadow={} sizes={:?}",post.programs.iter().chain(&post.shadow_comp).map(|p|(&p.name,p.compute.len())).collect::<Vec<_>>(),post.shadow.is_some(), &post.sizes[..8]);
+                 if std::env::var_os("BACKENDS").is_some() {
+                     backends(&post);
+                 }
+diff --git a/third_party/naga/src/front/glsl/parser/expressions.rs b/third_party/naga/src/front/glsl/parser/expressions.rs
+index 10be6cb..9613f9b 100644
+--- a/third_party/naga/src/front/glsl/parser/expressions.rs
++++ b/third_party/naga/src/front/glsl/parser/expressions.rs
+@@ -134,7 +134,7 @@ impl ParsingContext<'_> {
+         ctx: &mut Context,
+         stmt: &mut StmtContext,
+     ) -> Result<Handle<HirExpr>> {
+-        let mut base = if self.peek_type_name(frontend) {
++        let mut base = if self.peek_visible_type(frontend, ctx) {
+             let (mut handle, mut meta) = self.parse_type_non_void(frontend, ctx)?;
+ 
+             self.expect(frontend, TokenValue::LeftParen)?;
+diff --git a/third_party/naga/src/front/glsl/parser/functions.rs b/third_party/naga/src/front/glsl/parser/functions.rs
+index b858803..db0ea22 100644
+--- a/third_party/naga/src/front/glsl/parser/functions.rs
++++ b/third_party/naga/src/front/glsl/parser/functions.rs
+@@ -65,7 +65,7 @@ impl ParsingContext<'_> {
+ 
+         // Type names can identify either declaration statements or type constructors
+         // depending on whether the token following the type name is a `(` (LeftParen)
+-        if self.peek_type_name(frontend) {
++        if self.peek_visible_type(frontend, ctx) {
+             // Start by consuming the type name so that we can peek the token after it
+             let token = self.bump(frontend)?;
+             // Peek the next token and check if it's a `(` (LeftParen) if so the statement
+@@ -449,7 +449,7 @@ impl ParsingContext<'_> {
+                 self.expect(frontend, TokenValue::LeftParen)?;
+ 
+                 if self.bump_if(frontend, TokenValue::Semicolon).is_none() {
+-                    if self.peek_type_name(frontend) || self.peek_type_qualifier(frontend) {
++                    if self.peek_visible_type(frontend, ctx) || self.peek_type_qualifier(frontend) {
+                         self.parse_declaration(frontend, ctx, false, is_inside_loop)?;
+                     } else {
+                         let mut stmt = ctx.stmt_ctx();
+@@ -461,7 +461,7 @@ impl ParsingContext<'_> {
+ 
+                 let loop_body = ctx.new_body(|ctx| {
+                     if self.bump_if(frontend, TokenValue::Semicolon).is_none() {
+-                        let (expr, expr_meta) = if self.peek_type_name(frontend)
++                        let (expr, expr_meta) = if self.peek_visible_type(frontend, ctx)
+                             || self.peek_type_qualifier(frontend)
+                         {
+                             let mut qualifiers = self.parse_type_qualifiers(frontend, ctx)?;
+diff --git a/third_party/naga/src/front/glsl/parser/types.rs b/third_party/naga/src/front/glsl/parser/types.rs
+index 75c0268..d5859ed 100644
+--- a/third_party/naga/src/front/glsl/parser/types.rs
++++ b/third_party/naga/src/front/glsl/parser/types.rs
+@@ -429,6 +429,14 @@ impl ParsingContext<'_> {
+         Ok(())
+     }
+ 
++    // A local variable can hide a struct type until its scope ends.
++    pub(super) fn peek_visible_type(&mut self, frontend: &mut Frontend, ctx: &Context) -> bool {
++        self.peek_type_name(frontend)
++            && !self.peek(frontend).is_some_and(|t| {
++                matches!(&t.value, TokenValue::Identifier(name) if ctx.symbol_table.lookup(name.as_str()).is_some())
++            })
++    }
++
+     pub fn peek_type_name(&mut self, frontend: &mut Frontend) -> bool {
+         self.peek(frontend).is_some_and(|t| match t.value {
+             TokenValue::TypeName(_) | TokenValue::Void => true,
+diff --git a/third_party/wgpu-hal/Cargo.toml b/third_party/wgpu-hal/Cargo.toml
+index fac5bca..96b724c 100644
+--- a/third_party/wgpu-hal/Cargo.toml
++++ b/third_party/wgpu-hal/Cargo.toml
+@@ -417,6 +417,7 @@ features = [
+     "std",
+     "block2",
+     "MTLAllocation",
++    "MTLBinaryArchive",
+     "MTLBlitCommandEncoder",
+     "MTLBlitPass",
+     "MTLBuffer",
+diff --git a/third_party/wgpu-hal/src/metal/archive.rs b/third_party/wgpu-hal/src/metal/archive.rs
+new file mode 100644
+index 0000000..9f99ab0
+--- /dev/null
++++ b/third_party/wgpu-hal/src/metal/archive.rs
+@@ -0,0 +1,182 @@
++//! iOS Metal 2 binary archives. Lookup is always advisory; on failure the
++//! caller compiles the original descriptor with no archive attached.
++use alloc::{format, sync::Arc};
++use objc2::{
++    available,
++    rc::{autoreleasepool, Retained},
++    runtime::ProtocolObject,
++};
++use objc2_foundation::{NSArray, NSString, NSURL};
++use objc2_metal::{
++    MTLBinaryArchive, MTLBinaryArchiveDescriptor, MTLComputePipelineDescriptor,
++    MTLComputePipelineState, MTLDevice, MTLPipelineOption, MTLRenderPipelineDescriptor,
++    MTLRenderPipelineState,
++};
++use parking_lot::Mutex;
++use std::{
++    env, fs,
++    path::{Path, PathBuf},
++    thread,
++    time::Duration,
++};
++
++const MAX_BYTES: u64 = 256 << 20;
++
++type Device = ProtocolObject<dyn MTLDevice>;
++type Archive = ProtocolObject<dyn MTLBinaryArchive>;
++
++#[derive(Debug)]
++pub(super) struct Cache(Arc<Mutex<State>>);
++
++#[derive(Debug)]
++struct State {
++    archive: Retained<Archive>,
++    path: PathBuf,
++    scheduled: bool,
++    dirty: bool,
++}
++
++// SAFETY: Metal objects can be used from different threads. The generated
++// protocol does not mark MTLBinaryArchive Send. We keep the only persistent
++// reference behind one mutex, including descriptor use and serialization.
++unsafe impl Send for State {}
++
++fn url(p: &Path) -> Retained<NSURL> {
++    NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy()))
++}
++
++impl super::AdapterShared {
++    pub(super) fn archive(&self) -> Option<&Cache> {
++        self.archive
++            .get_or_init(|| Cache::open(&self.device))
++            .as_ref()
++    }
++}
++
++impl Cache {
++    fn open(device: &Device) -> Option<Self> {
++        if !available!(ios = 14.0) || env::var_os("NCLR_DISABLE_METAL_ARCHIVE").is_some() {
++            return None;
++        }
++        let dir = PathBuf::from(env::var_os("HOME")?).join("Library/Caches/NCLR-Metal-v1");
++        if !dir.is_absolute() {
++            return None;
++        }
++        fs::create_dir_all(&dir).ok()?;
++        let path = dir.join(format!("{:x}.metallib", device.registryID()));
++        let descriptor = MTLBinaryArchiveDescriptor::new();
++        let mut loaded = None;
++        if fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES) {
++            descriptor.setUrl(Some(&url(&path)));
++            loaded = device
++                .newBinaryArchiveWithDescriptor_error(&descriptor)
++                .ok();
++        }
++        log::debug!("NCLR Metal archive loaded={}", loaded.is_some());
++        let archive = loaded.or_else(|| {
++            device
++                .newBinaryArchiveWithDescriptor_error(&MTLBinaryArchiveDescriptor::new())
++                .ok()
++        })?;
++        Some(Self(Arc::new(Mutex::new(State {
++            archive,
++            path,
++            scheduled: false,
++            dirty: false,
++        }))))
++    }
++
++    // Batch all pipeline additions made during a burst of pack compilation.
++    fn schedule(&self, state: &mut State) {
++        state.dirty = true;
++        if state.scheduled {
++            return;
++        }
++        let shared = Arc::clone(&self.0);
++        state.scheduled = thread::Builder::new()
++            .name("nclr-metal-save".into())
++            .spawn(move || {
++                thread::sleep(Duration::from_secs(2));
++                autoreleasepool(|_| {
++                    let mut state = shared.lock();
++                    state.scheduled = false;
++                    state.flush();
++                });
++            })
++            .is_ok();
++        if !state.scheduled {
++            state.flush()
++        }
++    }
++}
++
++impl State {
++    fn flush(&mut self) {
++        if !self.dirty {
++            return;
++        }
++        let tmp = self
++            .path
++            .with_extension(format!("{}-{:p}.tmp", std::process::id(), self));
++        let _ = fs::remove_file(&tmp);
++        if self.archive.serializeToURL_error(&url(&tmp)).is_ok()
++            && fs::metadata(&tmp).is_ok_and(|m| m.len() <= MAX_BYTES)
++            && fs::rename(&tmp, &self.path).is_ok()
++        {
++            log::debug!("NCLR Metal archive saved");
++            self.dirty = false;
++        } else {
++            let _ = fs::remove_file(tmp);
++            log::warn!("Metal archive save failed");
++        }
++    }
++}
++
++macro_rules! pipeline {
++    ($method:ident,$desc:ty,$output:ident,$create:ident,$add:ident) => {
++        impl Cache {
++            pub(super) fn $method(
++                &self,
++                device: &Device,
++                d: &$desc,
++            ) -> Option<Retained<ProtocolObject<dyn $output>>> {
++                let mut state = self.0.lock();
++                let archives = NSArray::from_slice(&[&*state.archive]);
++                d.setBinaryArchives(Some(&archives));
++                let mut result =
++                    device.$create(d, MTLPipelineOption::FailOnBinaryArchiveMiss, None);
++                log::trace!(
++                    "NCLR Metal {} archive hit={}",
++                    stringify!($method),
++                    result.is_ok()
++                );
++                if result.is_err() {
++                    d.setBinaryArchives(None);
++                    if state.archive.$add(d).is_err() {
++                        return None;
++                    }
++                    self.schedule(&mut state);
++                    d.setBinaryArchives(Some(&archives));
++                    result = device.$create(d, MTLPipelineOption::FailOnBinaryArchiveMiss, None);
++                }
++                d.setBinaryArchives(None);
++                result.ok()
++            }
++        }
++    };
++}
++
++pipeline!(
++    render,
++    MTLRenderPipelineDescriptor,
++    MTLRenderPipelineState,
++    newRenderPipelineStateWithDescriptor_options_reflection_error,
++    addRenderPipelineFunctionsWithDescriptor_error
++);
++pipeline!(
++    compute,
++    MTLComputePipelineDescriptor,
++    MTLComputePipelineState,
++    newComputePipelineStateWithDescriptor_options_reflection_error,
++    addComputePipelineFunctionsWithDescriptor_error
++);
+diff --git a/third_party/wgpu-hal/src/metal/device.rs b/third_party/wgpu-hal/src/metal/device.rs
+index 46d6679..e4bebc7 100644
+--- a/third_party/wgpu-hal/src/metal/device.rs
++++ b/third_party/wgpu-hal/src/metal/device.rs
+@@ -1817,10 +1817,16 @@ impl crate::Device for super::Device {
+ 
+             // Create the pipeline from descriptor
+             let raw = match descriptor {
+-                MetalGenericRenderPipelineDescriptor::Standard(d) => self
+-                    .shared
+-                    .device
+-                    .newRenderPipelineStateWithDescriptor_error(&d),
++                MetalGenericRenderPipelineDescriptor::Standard(d) => {
++                    #[cfg(target_os = "ios")]
++                    let hit = self.shared.archive().and_then(|c| c.render(&self.shared.device, &d));
++                    #[cfg(not(target_os = "ios"))]
++                    let hit = None;
++                    match hit {
++                        Some(pipeline) => Ok(pipeline),
++                        None => self.shared.device.newRenderPipelineStateWithDescriptor_error(&d),
++                    }
++                }
+                 MetalGenericRenderPipelineDescriptor::Mesh(d) => self
+                     .shared
+                     .device
+@@ -1927,14 +1933,16 @@ impl crate::Device for super::Device {
+                 descriptor.setLabel(Some(&NSString::from_str(name)));
+             }
+ 
+-            let raw = self
+-                .shared
+-                .device
+-                .newComputePipelineStateWithDescriptor_options_reflection_error(
+-                    &descriptor,
+-                    MTLPipelineOption::empty(),
+-                    None,
+-                );
++            #[cfg(target_os = "ios")]
++            let hit = self.shared.archive().and_then(|c| c.compute(&self.shared.device, &descriptor));
++            #[cfg(not(target_os = "ios"))]
++            let hit = None;
++            let raw = match hit {
++                Some(pipeline) => Ok(pipeline),
++                None => self.shared.device.newComputePipelineStateWithDescriptor_options_reflection_error(
++                    &descriptor, MTLPipelineOption::empty(), None,
++                ),
++            };
+ 
+             let raw: Retained<ProtocolObject<dyn MTLComputePipelineState>> =
+                 raw.map_err(|e: Retained<NSError>| {
+diff --git a/third_party/wgpu-hal/src/metal/mod.rs b/third_party/wgpu-hal/src/metal/mod.rs
+index 54402fa..f927e9a 100644
+--- a/third_party/wgpu-hal/src/metal/mod.rs
++++ b/third_party/wgpu-hal/src/metal/mod.rs
+@@ -21,6 +21,8 @@ end of the VS buffer table.
+         TODO: Eventually all deprecated features should be abstracted and use new api when available."
+ )]
+ mod adapter;
++#[cfg(target_os = "ios")]
++mod archive;
+ mod command;
+ mod conv;
+ mod device;
+@@ -397,6 +399,8 @@ impl Default for Settings {
+ 
+ #[derive(Debug)]
+ struct AdapterShared {
++    #[cfg(target_os = "ios")]
++    archive: OnceLock<Option<archive::Cache>>,
+     device: Retained<ProtocolObject<dyn MTLDevice>>,
+     disabilities: PrivateDisabilities,
+     private_caps: PrivateCapabilities,
+@@ -419,6 +423,8 @@ impl AdapterShared {
+         log::debug!("{private_texture_format_caps:#?}");
+ 
+         Self {
++            #[cfg(target_os = "ios")]
++            archive: OnceLock::new(),
+             disabilities: PrivateDisabilities::new(&device),
+             private_caps,
+             private_texture_format_caps,

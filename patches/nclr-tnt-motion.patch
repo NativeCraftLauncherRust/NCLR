@@ -1,0 +1,97 @@
+diff --git a/crates/horizon-client/src/game/administration/commands/data.rs b/crates/horizon-client/src/game/administration/commands/data.rs
+index fc81572..da3efe1 100644
+--- a/crates/horizon-client/src/game/administration/commands/data.rs
++++ b/crates/horizon-client/src/game/administration/commands/data.rs
+@@ -850,7 +850,7 @@ impl Game<'_> {
+                     .ok_or_else(stale)?;
+                 tnt.position = position;
+                 tnt.previous = position;
+-                tnt.velocity = entity_nbt::motion(&tag);
++                tnt.velocity = entity_nbt::loaded_motion(&tag);
+                 tnt.rotation = entity_nbt::loaded_rotation_over(&tag, tnt.rotation);
+                 tnt.fuse = super::super::persist::tnt_fuse(&tag);
+                 tnt.on_ground = entity_nbt::flag(&tag, "OnGround");
+diff --git a/crates/horizon-client/src/game/entities/tnt.rs b/crates/horizon-client/src/game/entities/tnt.rs
+index 32d4045..70edcd4 100644
+--- a/crates/horizon-client/src/game/entities/tnt.rs
++++ b/crates/horizon-client/src/game/entities/tnt.rs
+@@ -1770,6 +1770,66 @@ mod tests {
+                 "retained {field}"
+             );
+         }
++        assert!(game.run_command(
++            "data merge entity 00000059-0000-0000-0000-000000000001 {Motion:[-11d,10d,12d]}"
++        ));
++        assert_eq!(game.tnts[0].velocity, Vec3::new(0.0, 10.0, 0.0));
++    }
++
++    #[test]
++    #[ignore = "daily"]
++    fn tnt_motion_is_filtered_only_when_loaded() {
++        use horizon_core::nbt::Tag;
++        let mut resources = None;
++        let mut game = server_game(&mut resources).expect("set HORIZON_TEST_RESOURCES");
++        let vector = |v: [f64; 3]| Tag::List(v.map(|x| Tag::Double(x.to_bits())).to_vec());
++        let tag = Tag::compound([
++            ("Pos", vector([8.5, 64.0, 8.5])),
++            ("Motion", vector([10.0, -10.0, 10.001])),
++        ]);
++        game.load_tnt(tag, None);
++        assert_eq!(game.tnts[0].velocity, Vec3::new(10.0, -10.0, 0.0));
++    }
++
++    #[test]
++    #[ignore = "daily"]
++    fn lazy_tnt_accumulates_live_impulses_until_its_chunk_wakes() {
++        let mut resources = None;
++        let mut game = server_game(&mut resources).expect("set HORIZON_TEST_RESOURCES");
++        game.load_ticking_neighbourhood(2, 0);
++        game.tickets
++            .update(Some(horizon_client::ticket_levels::Sources {
++                forced: vec![(0, 0)],
++                ..Default::default()
++            }));
++        assert!(game.entity_ticking_area()(15, 8));
++        assert!(!game.entity_ticking_area()(16, 8));
++        game.add_primed_tnt(BlockPos::new(16, 64, 8), 0.0, 80, None, None);
++        let start = game.tnts[0].position;
++        game.tnts[0].no_gravity = true;
++        game.tnts[0].velocity = Vec3::ZERO;
++
++        // Each blast is in chunk zero. The target stays accessible in chunk one.
++        for _ in 0..20 {
++            let before = game.tnts[0].velocity.x;
++            game.add_primed_tnt(BlockPos::new(15, 64, 8), 0.0, 1, None, None);
++            game.explode_primed_tnt(1).unwrap();
++            game.begin_ordered_ticks();
++            game.finish_ordered_ticks().unwrap();
++            assert_eq!(game.tnts[0].fuse, 80);
++            assert_eq!(game.tnts[0].position, start);
++            assert!(game.tnts[0].velocity.x > before);
++        }
++        assert!(game.tnts[0].velocity.x > 10.0);
++        game.tickets
++            .update(Some(horizon_client::ticket_levels::Sources {
++                forced: vec![(0, 0), (1, 0)],
++                ..Default::default()
++            }));
++        game.begin_ordered_ticks();
++        game.finish_ordered_ticks().unwrap();
++        assert_eq!(game.tnts[0].fuse, 79);
++        assert!(game.tnts[0].position.x > start.x + 16.0);
+     }
+ 
+     #[test]
+diff --git a/crates/horizon-client/src/game/world/persist/object_memory.rs b/crates/horizon-client/src/game/world/persist/object_memory.rs
+index 05e4211..0df3b9c 100644
+--- a/crates/horizon-client/src/game/world/persist/object_memory.rs
++++ b/crates/horizon-client/src/game/world/persist/object_memory.rs
+@@ -405,7 +405,7 @@ impl Game<'_> {
+                 id,
+                 position,
+                 previous: position,
+-                velocity: entity_nbt::motion(&tag),
++                velocity: entity_nbt::loaded_motion(&tag),
+                 fuse,
+                 on_ground: entity_nbt::flag(&tag, "OnGround"),
+                 fall_distance: horizon_client::save::float(tag.get("fall_distance")).unwrap_or(0.0),

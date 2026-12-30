@@ -1,3 +1,18 @@
+// The initial state list can precede UDP authentication. Retain it across
+// voice-only reconnects but never across Minecraft connections.
+pub fn receive_metadata(owner: usize, channel: &str, data: &[u8]) {
+    if !channel.starts_with("voicechat:") {
+        return;
+    }
+    if let Some(update) = nametags::decode(channel, data) {
+        let l = LINK.lock().unwrap();
+        if l.owner == owner && owner != 0 && l.asked {
+            nametags::apply(l.uuid, update);
+        }
+    }
+    receive_group(owner, channel, data);
+}
+
 pub fn receive_group(owner: usize, channel: &str, data: &[u8]) {
     let kind = match channel {
         "voicechat:add_group" => 1,

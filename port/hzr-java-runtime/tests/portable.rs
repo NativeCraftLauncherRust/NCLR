@@ -92,10 +92,16 @@ fn compare_with_jdk() {
         vm.collect(&[]).unwrap();
     }
     assert_eq!(actual, String::from_utf8(expected.stdout).unwrap().replace("\r\n", "\n"));
-    assert_eq!(
-        vm.call_static(&mut (), &Method::new("Probe", "clock", "()J"), &[]).unwrap(),
-        J(0)
-    );
+    // System.nanoTime has an arbitrary origin. Even the first read can
+    // advance between initializing the host clock and sampling it.
+    let clock = Method::new("Probe", "clock", "()J");
+    let J(first) = vm.call_static(&mut (), &clock, &[]).unwrap() else {
+        panic!("nanoTime must return a long");
+    };
+    let J(next) = vm.call_static(&mut (), &clock, &[]).unwrap() else {
+        panic!("nanoTime must return a long");
+    };
+    assert!(next.wrapping_sub(first) >= 0);
     for (name, desc, args, why) in [
         ("unsupported", "()J", vec![], "unbound"),
         ("huge", "()[I", vec![], "array limit"),

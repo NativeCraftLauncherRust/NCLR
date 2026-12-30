@@ -3001,8 +3001,170 @@ index bbb4850844c81dcb2f5d3a525249f21a75ca8a85..acab42615682a7c598000f9bba41a966
          out.push(configuration::RegistryData { registry, entries });
      }
      Ok(out)
+diff --git a/crates/horizon-protocol/src/adapter/client_session.rs b/crates/horizon-protocol/src/adapter/client_session.rs
+index 957f4d6e2ec47338ca419e787a81c530b40734f2..b307a1f255e0e5870363a07985365e500dc7d8da 100644
+--- a/crates/horizon-protocol/src/adapter/client_session.rs
++++ b/crates/horizon-protocol/src/adapter/client_session.rs
+@@ -84,7 +84,7 @@
+     /// Teleports (`player_position`) sent and not yet accepted, oldest first.
+     teleports: Mutex<VecDeque<Teleport>>,
+     /// The entities the client was sent, by network id: their pinned type and UUID, for the older
+-    /// releases' entity data and 26.1's spectating by UUID.
++    /// releases' entity data and spectator target validation.
+     entities: Mutex<HashMap<i32, (i32, u128)>>,
+     /// Up to 1.21.4, per horse-like entity: its flags byte without the saddle bit, and whether it is saddled (26.3
+     /// sends the saddle as an equipment slot, those clients read a bit of the flags).
+@@ -1193,16 +1193,8 @@
+             });
+         }
+         if v.at_most(ServerVersion::V26_1) {
+-            // Locked only when a packet names an entity (spectate), not for every packet.
+-            let entity_of = |uuid: u128| {
+-                self.entities
+-                    .lock()
+-                    .unwrap()
+-                    .iter()
+-                    .find(|(_, (_, u))| *u == uuid)
+-                    .map(|(&id, _)| id)
+-            };
+-            match step_26_1::serverbound(state, pinned, &payload, entity_of)? {
++            let known = |id| self.entities.lock().unwrap().contains_key(&id);
++            match step_26_1::serverbound(state, pinned, &payload, known)? {
+                 step_26_1::Out::Untouched => {}
+                 step_26_1::Out::Rewritten(p) => return Ok(Some((pinned, p))),
+                 step_26_1::Out::Dropped => return Ok(None),
+@@ -4117,14 +4109,14 @@
+         s.writing.store(to_u8(State::Play), Ordering::Release);
+         s.entities.lock().unwrap().insert(7, (0, 0x42));
+         let mut w = Writer::new();
+-        w.uuid(0x42);
++        w.varint(7);
+         let (id, payload) = s.serverbound(62, w.data).unwrap().unwrap();
+         assert_eq!(id, 63);
+         // OptVarInt: the network id plus one.
+         assert_eq!(payload, [8]);
+         // An entity the client was never told of is dropped.
+         let mut w = Writer::new();
+-        w.uuid(0x43);
++        w.varint(8);
+         assert_eq!(s.serverbound(62, w.data).unwrap(), None);
+         // The ids around it keep their numbers: 26.1's sign_update (61) is the pinned 62.
+         assert_eq!(
+diff --git a/crates/horizon-protocol/src/adapter/client_session/step_26_1.rs b/crates/horizon-protocol/src/adapter/client_session/step_26_1.rs
+index 1d44adcf443231569a8d8f62a43734c7dc1b0616..6d6dca3d49767be2e9ed711d74d0f69e9099368a 100644
+--- a/crates/horizon-protocol/src/adapter/client_session/step_26_1.rs
++++ b/crates/horizon-protocol/src/adapter/client_session/step_26_1.rs
+@@ -4,8 +4,7 @@
+ //!
+ //! Only the packets `v26_1` changes are here; translate's `v26_1` renumbers no id itself, so none is added or
+ //! dropped on this step.
+-//! Serverbound, 26.1's `spectate_entity` (by UUID) is the pinned `spectator_action` (by network id), which needs
+-//! the entities the session has been told of, so the caller passes their lookup.
++//! 26.1 sends a required entity id. 26.2 makes the target optional.
+ use crate::{
+     Error, Result, State,
+     adapter::translate,
+@@ -35,25 +34,21 @@
+         }
+         (State::Play, cb::LOGIN) => Some(login(payload)?),
+         (State::Play, cb::SET_PLAYER_TEAM) => Some(team(payload)?),
+-        // ADD_ENTITY and REMOVE_ENTITIES are laid out alike. 26.1's spectate_entity needs the UUID of each
+-        // entity added, which the session keeps (translate's v26_1 does the same the other way).
+-        // ADD_ENTITY's (id, UUID) are kept by `ClientSession::track_entities`.
+         _ => None,
+     })
+ }
+
+ /// The pinned serverbound packet `id` (`payload` as 26.1 sent it) in 26.2's layout. `id` is the pinned
+-/// `spectator_action`, which 26.1's `spectate_entity` maps to. `entity_of` finds the network id of an entity by
+-/// its UUID: the session's `uuids`, reversed.
++/// `spectator_action`, which 26.1's `spectate_entity` maps to.
+ pub(super) fn serverbound(
+     state: State,
+     id: i32,
+     payload: &[u8],
+-    entity_of: impl Fn(u128) -> Option<i32>,
++    known: impl Fn(i32) -> bool,
+ ) -> Result<Out> {
+     use packet_ids::play::serverbound as sb;
+     Ok(match (state, id) {
+-        (State::Play, sb::SPECTATOR_ACTION) => spectate(payload, entity_of)?,
++        (State::Play, sb::SPECTATOR_ACTION) => spectate(payload, known)?,
+         _ => Out::Untouched,
+     })
+ }
+@@ -119,14 +114,15 @@
+     Ok(w.data)
+ }
+
+-/// 26.1's spectate_entity names an entity by its UUID, the pinned spectator_action by its network id
+-/// (translate's `v26_1::spectate`, the other way). Dropped for an entity the client was never told of.
+-fn spectate(payload: &[u8], entity_of: impl Fn(u128) -> Option<i32>) -> Result<Out> {
++fn spectate(payload: &[u8], known: impl Fn(i32) -> bool) -> Result<Out> {
+     let mut r = Reader::new(payload);
+-    let uuid = r.uuid()?;
+-    let Some(entity) = entity_of(uuid) else {
++    let entity = r.varint()?;
++    if r.remaining() != 0 {
++        return Err(Error::new("trailing bytes in SpectateEntity"));
++    }
++    if !known(entity) {
+         return Ok(Out::Dropped);
+-    };
++    }
+     let mut w = Writer::new();
+     <OptVarInt>::write(&Some(entity), &mut w);
+     Ok(Out::Rewritten(w.data))
+@@ -278,20 +274,18 @@
+     #[test]
+     fn a_spectated_entity_goes_up_by_its_network_id() {
+         let session = Session::new(ServerVersion::V26_1);
+-        let uuid = 0x42u128;
+-        session.uuids.lock().unwrap().insert(7, uuid);
+-        let mut w = Writer::new();
+-        w.uuid(uuid);
++        let mut w = Writer::new();
++        w.varint(7);
+         let id = packet_ids::play::serverbound::SPECTATOR_ACTION;
+         let Out::Rewritten(up) =
+-            serverbound(State::Play, id, &w.data, |u| (u == uuid).then_some(7)).unwrap()
++            serverbound(State::Play, id, &w.data, |id| id == 7).unwrap()
+         else {
+             panic!("not rewritten");
+         };
+         assert_eq!(<OptVarInt>::read(&mut Reader::new(&up)).unwrap(), Some(7));
+-        // translate's reader turns it back into 26.1's spectate_entity (62) with the same UUID.
++        // translate's reader turns it back into 26.1's spectate_entity (62) with the same id.
+         assert_eq!(
+-            translate::v26_1::spectate(&session, &up).unwrap(),
++            translate::serverbound(&session, State::Play, id, &up).unwrap(),
+             Some((62, w.data))
+         );
+     }
+@@ -299,10 +293,10 @@
+     #[test]
+     fn a_spectated_entity_never_added_is_dropped() {
+         let mut w = Writer::new();
+-        w.uuid(0x42);
++        w.varint(7);
+         let id = packet_ids::play::serverbound::SPECTATOR_ACTION;
+         assert_eq!(
+-            serverbound(State::Play, id, &w.data, |_| None).unwrap(),
++            serverbound(State::Play, id, &w.data, |_| false).unwrap(),
+             Out::Dropped
+         );
+     }
+@@ -311,7 +305,7 @@
+     fn other_serverbound_packets_are_untouched() {
+         let keep_alive = packet_ids::play::serverbound::KEEP_ALIVE;
+         assert_eq!(
+-            serverbound(State::Play, keep_alive, &[0; 8], |_| None).unwrap(),
++            serverbound(State::Play, keep_alive, &[0; 8], |_| false).unwrap(),
+             Out::Untouched
+         );
+     }
 diff --git a/crates/horizon-protocol/src/adapter/session.rs b/crates/horizon-protocol/src/adapter/session.rs
-index 3e01857cbbfc76539697ce97e2a4811e36a60552..2f7f166d99ec38b4039b8651fbce52485833bc11 100644
+index 3e01857cbbfc76539697ce97e2a4811e36a60552..1fb4bced4af1564cba7beaf4d1abf32d6d1da5ae 100644
 --- a/crates/horizon-protocol/src/adapter/session.rs
 +++ b/crates/horizon-protocol/src/adapter/session.rs
 @@ -43,6 +43,9 @@ fn from_u8(v: u8) -> State {
@@ -3015,7 +3177,16 @@ index 3e01857cbbfc76539697ce97e2a4811e36a60552..2f7f166d99ec38b4039b8651fbce5248
      /// Dimension of the last play login or respawn, for older packets with only a local block position.
      pub(super) dimension: Mutex<String>,
      /// Local entity id and last shift input, for pre-1.21.6 crouch commands.
-@@ -75,6 +78,9 @@ impl Session {
+@@ -60,8 +63,6 @@
+     legacy_secure_chat_enforcement: Mutex<Option<bool>>,
+     reading: AtomicU8,
+     writing: AtomicU8,
+-    /// Entity UUIDs by network id, for a server that is told which entity a spectator picked by its UUID.
+-    pub(super) uuids: Mutex<HashMap<i32, u128>>,
+     /// Entity types (pinned ids) by network id, for entity data laid out by type.
+     pub(super) kinds: Mutex<HashMap<i32, i32>>,
+     /// Packets the translation made, for Horizon to read before the next one from the server
+@@ -75,6 +76,9 @@
      pub fn new(version: ServerVersion) -> Self {
          Self {
              version,
@@ -3025,7 +3196,13 @@ index 3e01857cbbfc76539697ce97e2a4811e36a60552..2f7f166d99ec38b4039b8651fbce5248
              dimension: Mutex::new("minecraft:overworld".into()),
              local_player: Mutex::new(None),
              chat_index: std::sync::atomic::AtomicI32::new(0),
-@@ -96,6 +102,25 @@ impl Session {
+@@ -90,12 +94,30 @@
+             legacy_secure_chat_enforcement: Mutex::new(None),
+             reading: AtomicU8::new(0),
+             writing: AtomicU8::new(0),
+-            uuids: Mutex::new(HashMap::new()),
+             kinds: Mutex::new(HashMap::new()),
+             incoming: Mutex::new(VecDeque::new()),
              outgoing: Mutex::new(Vec::new()),
          }
      }
@@ -3051,7 +3228,7 @@ index 3e01857cbbfc76539697ce97e2a4811e36a60552..2f7f166d99ec38b4039b8651fbce5248
      pub fn reading(&self) -> State {
          from_u8(self.reading.load(Ordering::Acquire))
      }
-@@ -143,6 +168,46 @@ impl Session {
+@@ -143,6 +165,46 @@
      /// A packet the server sent, as the pinned version numbers and lays it out. `None` drops it: Horizon
      /// knows no such packet.
      pub fn clientbound(&self, id: i32, payload: Vec<u8>) -> Result<Option<(i32, Vec<u8>)>> {
@@ -3098,7 +3275,7 @@ index 3e01857cbbfc76539697ce97e2a4811e36a60552..2f7f166d99ec38b4039b8651fbce5248
          let state = self.reading();
          let recipe_book = if self.version.at_most(ServerVersion::V1_20_3) {
              63
-@@ -185,6 +250,24 @@ impl Session {
+@@ -185,6 +247,24 @@
              Ok(Some((id, Some(translated)))) => Some((id, translated)),
              Ok(Some((id, None))) => Some((id, payload)),
              Ok(None) => None,
@@ -3123,7 +3300,7 @@ index 3e01857cbbfc76539697ce97e2a4811e36a60552..2f7f166d99ec38b4039b8651fbce5248
              Err(e) => {
                  log::warn!(
                      "Horizon: could not translate {} packet {pinned} ({state:?}): {e}",
-@@ -213,6 +296,31 @@ impl Session {
+@@ -213,6 +293,31 @@
      /// A packet body (VarInt id + payload) Horizon sends, as this server numbers and lays it out. `None`:
      /// the server has no such packet, so nothing is sent.
      pub fn serverbound(&self, body: &[u8]) -> Result<Option<Vec<u8>>> {
@@ -3155,7 +3332,7 @@ index 3e01857cbbfc76539697ce97e2a4811e36a60552..2f7f166d99ec38b4039b8651fbce5248
          let state = self.writing();
          let mut r = Reader::new(body);
          let id = r.varint()?;
-@@ -267,7 +375,7 @@ impl Session {
+@@ -267,7 +372,7 @@
          self.set_reading(next);
          let mut w = Writer::new();
          w.varint(ids::handshake::serverbound::INTENTION);
@@ -3165,7 +3342,7 @@ index 3e01857cbbfc76539697ce97e2a4811e36a60552..2f7f166d99ec38b4039b8651fbce5248
          w.u16(port);
          w.varint(intent);
 diff --git a/crates/horizon-protocol/src/adapter/translate.rs b/crates/horizon-protocol/src/adapter/translate.rs
-index 0a470b71517d4fedd828f0fb3523548c62a5f619..0a3229543a2c561747e68a5b3208de0b671ad442 100644
+index 0a470b71517d4fedd828f0fb3523548c62a5f619..4c048adce16ae085bca2f47809303a1ba1a39846 100644
 --- a/crates/horizon-protocol/src/adapter/translate.rs
 +++ b/crates/horizon-protocol/src/adapter/translate.rs
 @@ -24,7 +24,7 @@ mod v1_20_5;
@@ -3174,7 +3351,7 @@ index 0a470b71517d4fedd828f0fb3523548c62a5f619..0a3229543a2c561747e68a5b3208de0b
  mod v1_21_4;
 -mod v1_21_5;
 +pub(super) mod v1_21_5;
- 
+
  pub(super) fn old_experience_orb(session: &Session, payload: &[u8]) -> Result<(i32, Vec<u8>)> {
      v1_21_4::experience_orb(session, payload)
 @@ -94,7 +94,15 @@ pub fn clientbound(
@@ -3219,6 +3396,159 @@ index 0a470b71517d4fedd828f0fb3523548c62a5f619..0a3229543a2c561747e68a5b3208de0b
              if *session.dimension.lock().unwrap() != dimension {
                  session.legacy_boats.lock().unwrap().clear();
                  session.legacy_metadata.lock().unwrap().clear();
+@@ -604,7 +617,9 @@
+             let action = r.varint()?;
+             let action = match action {
+                 0 => 0,
+-                1 | 8 => return Ok(None),
++                1 => return Ok(None),
++                // STAB has ordinal 7 from 1.21.11 through 26.2.
++                8 if session.version.at_most(ServerVersion::V1_21_10) => return Ok(None),
+                 n => n - 1,
+             };
+             let mut w = Writer::new();
+@@ -628,9 +643,28 @@
+                 renumbered(id, payload.to_vec())
+             }
+         }
+-        // 26.1 is told the entity a spectator picked by its UUID (spectate_entity, at the same id).
+-        (State::Play, sb::SPECTATOR_ACTION) if session.version == ServerVersion::V26_1 => {
+-            v26_1::spectate(session, payload)
++        // Before 26.2 a spectator click needs a target. 1.7 has no spectator mode.
++        (State::Play, sb::SPECTATOR_ACTION) if session.version.at_most(ServerVersion::V26_1) => {
++            let mut r = Reader::new(payload);
++            let target = crate::buf::OptVarInt::read(&mut r)?;
++            if r.remaining() != 0 {
++                return Err(crate::Error::new("trailing bytes in SpectatorAction"));
++            }
++            let Some(entity) = target else {
++                return Ok(None);
++            };
++            if session.wire_protocol() < 47 {
++                return Ok(None);
++            }
++            let mut w = Writer::new();
++            w.varint(entity);
++            if session.version == ServerVersion::V26_1 {
++                // SpectateEntity takes a plain entity id. Only TeleportToEntity uses a UUID.
++                renumbered(id, w.data)
++            } else {
++                // Older servers interpret INTERACT/ATTACK in spectator mode as a camera switch.
++                v1_21_11::attack(session, &w.data)
++            }
+         }
+         // 26.3's punch took over 26.2's swing of the main hand.
+         (State::Play, sb::PUNCH) => {
+@@ -1531,22 +1565,6 @@
+                 session.login_requires_authentication(),
+             )?),
+             (State::Play, cb::SET_PLAYER_TEAM) => Some(team(payload)?),
+-            (State::Play, cb::ADD_ENTITY) => {
+-                let mut r = Reader::new(payload);
+-                let entity = r.varint()?;
+-                let uuid = r.uuid()?;
+-                session.uuids.lock().unwrap().insert(entity, uuid);
+-                None
+-            }
+-            (State::Play, cb::REMOVE_ENTITIES) => {
+-                let mut r = Reader::new(payload);
+-                let n = r.count(r.remaining())?;
+-                let mut uuids = session.uuids.lock().unwrap();
+-                for _ in 0..n {
+-                    uuids.remove(&r.varint()?);
+-                }
+-                None
+-            }
+             _ => None,
+         })
+     }
+@@ -1605,23 +1623,6 @@
+         w.bytes(r.rest());
+         Ok(w.data)
+     }
+-
+-    /// Horizon's spectator_action names an entity by its network id; 26.1's spectate_entity (at the same
+-    /// id) by its UUID. Nothing is sent for one the client never saw added, or for no entity.
+-    pub fn spectate(session: &Session, payload: &[u8]) -> Result<Option<(i32, Vec<u8>)>> {
+-        let Some(target) = <crate::buf::OptVarInt>::read(&mut Reader::new(payload))? else {
+-            return Ok(None);
+-        };
+-        let Some(uuid) = session.uuids.lock().unwrap().get(&target).copied() else {
+-            return Ok(None);
+-        };
+-        let mut w = Writer::new();
+-        w.uuid(uuid);
+-        Ok(Some((SPECTATE_ENTITY, w.data)))
+-    }
+-
+-    /// 26.1's serverbound `spectate_entity` (play).
+-    const SPECTATE_ENTITY: i32 = 62;
+
+     #[cfg(test)]
+     mod tests {
+@@ -3179,7 +3180,61 @@
+         assert_eq!(action(0), Some(0)); // start destroying
+         assert_eq!(action(1), None); // change_destroy_direction, new in 26.3
+         assert_eq!(action(3), Some(2)); // stop destroying: 3 in 26.3, 2 in 26.2
+-        assert_eq!(action(8), None); // stab, new in 26.3
++    }
++
++    #[test]
++    fn spectator_click_uses_the_target_protocol_and_never_sends_a_swing() {
++        use packet_ids::play::serverbound as sb;
++        for v in ServerVersion::ALL {
++            let session = Session::new(v);
++            let send = |payload: &[u8]| serverbound(&session, State::Play, sb::SPECTATOR_ACTION, payload);
++            let (id, body) = send(&[0xad, 2]).unwrap().unwrap(); // OptionalInt for entity 300
++            if v.at_most(ServerVersion::V1_21_11) {
++                assert_eq!(Some(id), v.serverbound_id(State::Play, sb::INTERACT));
++                assert_eq!(body, [0xac, 2, 1, 0]);
++            } else if v == ServerVersion::V26_1 {
++                assert_eq!((id, body), (62, vec![0xac, 2]));
++            } else {
++                assert_eq!(Some(id), v.serverbound_id(State::Play, sb::SPECTATOR_ACTION));
++                assert_eq!(body, [0xad, 2]);
++            }
++            assert_eq!(send(&[0]).unwrap().is_some(), !v.at_most(ServerVersion::V26_1));
++            assert!(session.take_outgoing().is_empty());
++
++            let uuid = 0x1234_u128.to_be_bytes();
++            let teleport = sb::TELEPORT_TO_ENTITY;
++            let (id, body) = serverbound(&session, State::Play, teleport, &uuid).unwrap().unwrap();
++            assert_eq!(Some(id), v.serverbound_id(State::Play, teleport));
++            assert_eq!(body, uuid);
++        }
++    }
++
++    #[test]
++    fn spear_stab_is_forwarded_since_1_21_11() {
++        use super::super::ServerVersion;
++        let id = packet_ids::play::serverbound::PLAYER_ACTION;
++        let mut w = Writer::new();
++        w.varint(8);
++        w.i64(0);
++        w.u8(0);
++        w.varint(145);
++        for version in ServerVersion::ALL {
++            let session = Session::new(version);
++            let result = serverbound(&session, State::Play, id, &w.data).unwrap();
++            let expected = match version {
++                ServerVersion::Current => Some(8),
++                ServerVersion::V26_2 | ServerVersion::V26_1 | ServerVersion::V1_21_11 => Some(7),
++                _ => None,
++            };
++            if let Some(action) = expected {
++                let (mapped, body) = result.expect("missing spear stab");
++                assert_eq!(Some(mapped), version.serverbound_id(State::Play, id));
++                assert_eq!(body[0], action, "{version:?}");
++                assert_eq!(&body[1..], &w.data[1..], "{version:?}");
++            } else {
++                assert_eq!(result, None, "{version:?}");
++            }
++        }
+     }
+ }
+
 diff --git a/crates/horizon-protocol/src/adapter/translate/v1_21_5.rs b/crates/horizon-protocol/src/adapter/translate/v1_21_5.rs
 index 5a3010a3a9212e66839ee58301ec4730edff2523..ce59b5389b4d91bdab40b5ca1e053d4a697868f5 100644
 --- a/crates/horizon-protocol/src/adapter/translate/v1_21_5.rs

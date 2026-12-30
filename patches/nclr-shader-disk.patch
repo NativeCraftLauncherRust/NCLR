@@ -1,0 +1,366 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 776bb11..88325c6 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -559,6 +559,9 @@ name = "bitflags"
+ version = "2.13.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
++dependencies = [
++ "serde_core",
++]
+ 
+ [[package]]
+ name = "bitvec"
+@@ -2426,6 +2429,7 @@ dependencies = [
+  "cfg-if",
+  "crunchy",
+  "num-traits",
++ "serde",
+  "zerocopy",
+ ]
+ 
+@@ -3782,6 +3786,8 @@ dependencies = [
+  "horizon-core",
+  "naga",
+  "png",
++ "postcard",
++ "sha2 0.10.9",
+  "zip",
+ ]
+ 
+@@ -5148,6 +5154,7 @@ dependencies = [
+  "once_cell",
+  "pp-rs",
+  "rustc-hash 1.1.0",
++ "serde",
+  "spirv",
+  "thiserror 2.0.21",
+  "unicode-ident",
+@@ -5162,6 +5169,7 @@ dependencies = [
+  "hashbrown 0.17.2",
+  "indexmap",
+  "rustc-hash 1.1.0",
++ "serde",
+  "thiserror 2.0.21",
+ ]
+ 
+diff --git a/crates/horizon-shaders/Cargo.toml b/crates/horizon-shaders/Cargo.toml
+index 6c1a221..213e1ff 100644
+--- a/crates/horizon-shaders/Cargo.toml
++++ b/crates/horizon-shaders/Cargo.toml
+@@ -7,8 +7,10 @@ rust-version.workspace = true
+ description = "Shader packs (the shaders/ folder format): reading packs, their .properties and .lang files, and later their GLSL"
+ 
+ [dependencies]
++postcard = { version = "=1.1.3", default-features = false, features = ["alloc"] }
++sha2 = "0.10.9"
+ horizon-core = { path = "../horizon-core" }
+-naga = { version = "30.0.1", features = ["glsl-in"] }
++naga = { version = "30.0.1", features = ["glsl-in", "serialize", "deserialize"] }
+ half = "2"
+ png = "0.18"
+ zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
+diff --git a/crates/horizon-shaders/src/properties.rs b/crates/horizon-shaders/src/properties.rs
+index 070ff71..619baeb 100644
+--- a/crates/horizon-shaders/src/properties.rs
++++ b/crates/horizon-shaders/src/properties.rs
+@@ -4,8 +4,8 @@
+ //! standard and option macros (1.5 item 2). `#define` and `#undef` work in every one of them:
+ //! a public pack defines a macro in its `shaders.properties` and tests it further down. The
+ //! lines of custom uniforms and variables (`uniform.*`, `variable.*`), and the values of images
+-//! (`image.*`), have those macros expanded as each line is read; a definition after a line does
+-//! not reach back to it. No other escape is read: values are names, numbers and expressions. A
++//! (`image.*`) and buffer sizes (`size.buffer.*`), expand macros as each line is read.
++//! Later definitions do not affect earlier values. No other escape is read: values are names, numbers and expressions. A
+ //! later duplicate key replaces the earlier one, with a note.
+ 
+ use crate::Macros;
+@@ -100,7 +100,7 @@ impl Properties {
+                     if key.starts_with("uniform.") || key.starts_with("variable.") {
+                         key = macros.expand(&key).trim().to_owned();
+                         value = macros.expand(&value).trim().to_owned();
+-                    } else if key.starts_with("image.") {
++                    } else if key.starts_with("image.") || key.starts_with("size.buffer.") {
+                         value = macros.expand(&value).trim().to_owned();
+                     }
+                     out.insert(Entry {
+@@ -306,6 +306,13 @@ mod tests {
+         assert!(p.notes.is_empty(), "{:?}", p.notes);
+     }
+ 
++    #[test]
++    fn buffer_dimensions_use_macros_at_the_point_of_definition() {
++        let p = read("#define RES 0.5\nsize.buffer.colortex1 = RES RES\n#undef RES\n#define RES 1.0\nsize.buffer.colortex7 = RES RES");
++        assert_eq!(p.get("size.buffer.colortex1"), Some("0.5 0.5"));
++        assert_eq!(p.get("size.buffer.colortex7"), Some("1.0 1.0"));
++    }
++
+     #[test]
+     fn duplicate_keys_keep_the_last() {
+         let p = read("a=1\nb=2\na=3");
+diff --git a/crates/horizon-shaders/src/translate/disk_cache.rs b/crates/horizon-shaders/src/translate/disk_cache.rs
+new file mode 100644
+index 0000000..0ec77bb
+--- /dev/null
++++ b/crates/horizon-shaders/src/translate/disk_cache.rs
+@@ -0,0 +1,169 @@
++//! Private, disposable secondary cache. Never look for entries in a shader pack.
++//! Bump the namespace when changing compile_here, the IR schema or validation.
++use naga::{Module, ShaderStage};
++use sha2::{Digest, Sha256};
++use std::{
++    env, fs,
++    io::{Read, Write},
++    path::{Path, PathBuf},
++    sync::atomic::{AtomicU64, Ordering},
++};
++
++const SCHEMA: &str = "nclr-ir-2da1c007-naga30-v1";
++const MAX: u64 = 8 << 20;
++static SERIAL: AtomicU64 = AtomicU64::new(0);
++
++fn directory() -> Option<PathBuf> {
++    let root = if let Some(path) = env::var_os("NCLR_SHADER_CACHE") {
++        if path.is_empty() {
++            return None;
++        }
++        PathBuf::from(path)
++    } else if cfg!(target_os = "ios") {
++        PathBuf::from(env::var_os("HOME")?).join("Library/Caches")
++    } else {
++        return None;
++    };
++    root.is_absolute().then(|| root.join(SCHEMA))
++}
++
++fn key(stage: ShaderStage, text: &str) -> String {
++    let mut digest = Sha256::new();
++    digest.update(format!("{SCHEMA}:{stage:?}:"));
++    digest.update(text.as_bytes());
++    format!("{:x}", digest.finalize())
++}
++
++fn checksum(key: &str, bytes: &[u8]) -> [u8; 32] {
++    Sha256::new()
++        .chain_update(key)
++        .chain_update(bytes)
++        .finalize()
++        .into()
++}
++
++fn read(path: &Path, key: &str, stage: ShaderStage) -> Option<Module> {
++    let file = fs::File::open(path).ok()?;
++    if file.metadata().ok()?.len() > MAX {
++        return None;
++    }
++    let mut record = Vec::new();
++    file.take(MAX + 1).read_to_end(&mut record).ok()?;
++    if record.len() as u64 > MAX {
++        return None;
++    }
++    let (digest, data) = record.split_at_checked(32)?;
++    if digest != checksum(key, data) {
++        return None;
++    }
++    std::panic::catch_unwind(|| {
++        let module: Module = postcard::from_bytes(data).ok()?;
++        if module.entry_points.len() != 1 || module.entry_points[0].stage != stage {
++            return None;
++        }
++        use naga::valid::*;
++        Validator::new(ValidationFlags::all(), Capabilities::all())
++            .subgroup_operations(SubgroupOperationSet::all())
++            .subgroup_stages(ShaderStages::all())
++            .validate(&module)
++            .ok()?;
++        Some(module)
++    })
++    .ok()
++    .flatten()
++}
++
++fn prune(dir: &Path) {
++    let Ok(files) = fs::read_dir(dir) else { return };
++    let mut list = Vec::new();
++    let mut total = 0u64;
++    for file in files.flatten() {
++        let path = file.path();
++        if path.extension().and_then(|s| s.to_str()) != Some("ir") {
++            continue;
++        }
++        let Ok(m) = file.metadata() else { continue };
++        if !m.is_file() {
++            continue;
++        }
++        total = total.saturating_add(m.len());
++        list.push((m.modified().ok(), path, m.len()));
++    }
++    list.sort_unstable();
++    for (_, path, size) in list {
++        if total <= 128 << 20 {
++            break;
++        }
++        if fs::remove_file(path).is_ok() {
++            total -= size
++        }
++    }
++}
++
++fn save(dir: &Path, path: &Path, key: &str, module: &Module) -> Option<()> {
++    let data = postcard::to_allocvec(module).ok()?;
++    if data.len() as u64 + 32 > MAX {
++        return None;
++    }
++    fs::create_dir_all(dir).ok()?;
++    let n = SERIAL.fetch_add(1, Ordering::Relaxed);
++    let temp = dir.join(format!("{key}.{}.{}.tmp", std::process::id(), n));
++    let mut file = fs::File::create_new(&temp).ok()?;
++    let written = file
++        .write_all(&checksum(key, &data))
++        .and_then(|_| file.write_all(&data))
++        .and_then(|_| file.flush());
++    drop(file);
++    if written.is_err() || fs::rename(&temp, path).is_err() {
++        let _ = fs::remove_file(temp);
++        return None;
++    }
++    if n % 16 == 0 {
++        prune(dir)
++    }
++    Some(())
++}
++
++pub(super) fn load_or_compile<E>(
++    stage: ShaderStage,
++    text: &str,
++    compile: impl FnOnce() -> Result<Module, E>,
++) -> Result<Module, E> {
++    let Some(dir) = directory() else {
++        return compile();
++    };
++    let key = key(stage, text);
++    let path = dir.join(format!("{key}.ir"));
++    let log = cfg!(debug_assertions) && env::var_os("NCLR_SHADER_CACHE_TRACE").is_some();
++    if let Some(module) = read(&path, &key, stage) {
++        if log {
++            eprintln!("NCLR IR hit {key}")
++        }
++        return Ok(module);
++    }
++    let module = compile()?;
++    if log {
++        eprintln!("NCLR IR miss {key}")
++    }
++    let _ = save(&dir, &path, &key, &module);
++    Ok(module)
++}
++
++#[test]
++fn disk_roundtrip_and_corruption() {
++    let dir = crate::pack::tests::temp_dir("stage-ir");
++    let stage = ShaderStage::Vertex;
++    let source = "#version 450\nvoid main(){gl_Position=vec4(1.0);}";
++    let k = key(stage, source);
++    assert_ne!(k, key(ShaderStage::Fragment, source));
++    assert_ne!(k, key(stage, "different"));
++    let module = crate::parse_glsl(&naga::front::glsl::Options::from(stage), source).unwrap();
++    let path = dir.join("test.ir");
++    save(&dir, &path, &k, &module).unwrap();
++    assert!(read(&path, &k, stage).is_some());
++    assert!(read(&path, &k, ShaderStage::Fragment).is_none());
++    assert!(read(&path, "other", stage).is_none());
++    fs::write(&path, [0u8; 64]).unwrap();
++    assert!(read(&path, &k, stage).is_none());
++    fs::remove_dir_all(dir).unwrap();
++}
+diff --git a/crates/horizon-shaders/src/translate/mod.rs b/crates/horizon-shaders/src/translate/mod.rs
+index 3e4bf11..dee1df1 100644
+--- a/crates/horizon-shaders/src/translate/mod.rs
++++ b/crates/horizon-shaders/src/translate/mod.rs
+@@ -27,6 +27,7 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
+ 
+ use crate::Preprocessed;
+ 
++mod disk_cache;
+ mod anonymous_structs;
+ mod array_constructors;
+ mod atomic_vectors;
+@@ -1366,7 +1367,9 @@ pub(super) fn split_sampler(ty: &str) -> (String, &'static str) {
+ fn compile(stage: &Stage, text: &str, header_lines: usize) -> Result<naga::Module, Vec<Error>> {
+     crate::on_glsl_stack(|| {
+         stage_cache::cached(&stage_cache::CACHE, stage.kind, text, || {
+-            compile_here(stage, text, header_lines)
++            disk_cache::load_or_compile(stage.kind, text, || {
++                compile_here(stage, text, header_lines)
++            })
+         })
+     })
+     .unwrap_or_else(|message| {
+diff --git a/crates/horizon-shaders/tests/it/real_packs.rs b/crates/horizon-shaders/tests/it/real_packs.rs
+index e799a6e..5661505 100644
+--- a/crates/horizon-shaders/tests/it/real_packs.rs
++++ b/crates/horizon-shaders/tests/it/real_packs.rs
+@@ -24,6 +24,7 @@ fn real_packs_read() {
+         }
+     }
+     let mut read = 0;
++    let mut failures = 0;
+     for f in found.iter().filter(|f| f.problem.is_none()) {
+         let pack_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+             let mut skipped = std::collections::BTreeSet::new();
+@@ -169,7 +170,14 @@ fn real_packs_read() {
+                     declarations: "layout(location = 0) in vec3 hz_v_pos;".into(),
+                     body: "    hz_Vertex = vec4(hz_v_pos, 1.0);\n    hz_Color = vec4(1.0);\n"
+                         .into(),
+-                    attributes: vec![("mc_Entity", "vec4", "vec4(-1.0)")],
++                    // Match the names supplied by pack_atlas. Simulate a fully visible section.
++                    attributes: vec![
++                        ("mc_Entity", "vec4", "vec4(-1.0)"),
++                        ("mc_chunkFade", "float", "1.0"),
++                        ("vaPosition", "vec3", "hz_Vertex.xyz"),
++                        ("vaColor", "vec4", "hz_Color"),
++                        ("vaNormal", "vec3", "hz_Normal"),
++                    ],
+                     ..Default::default()
+                 };
+                 let inputs = horizon_shaders::GameInputs {
+@@ -302,6 +310,9 @@ fn real_packs_read() {
+                 }
+             }
+             println!("SUMMARY {} skipped={} {:?}", f.name, skipped.len(), skipped);
++            if std::env::var_os("NCLR_STRICT_PACKS").is_some() {
++                assert!(skipped.is_empty(), "active programs skipped: {skipped:?}");
++            }
+             // A pack may have no `shaders.properties`, or an empty one: every key has its default.
+             if shaders.entries.is_empty() {
+                 println!("  {}: no shaders.properties keys", f.name);
+@@ -309,9 +320,13 @@ fn real_packs_read() {
+         }));
+         match pack_result {
+             Ok(()) => read += 1,
+-            Err(_) => println!("SUMMARY {} PANIC", f.name),
++            Err(_) => {
++                failures += 1;
++                println!("SUMMARY {} PANIC", f.name);
++            }
+         }
+     }
++    assert_eq!(failures, 0, "pack or backend panics");
+     assert!(read > 0, "no packs under {}", dir.display());
+ }
+ 
+@@ -326,6 +341,13 @@ fn backends(post: &horizon_shaders::Post) {
+         &post.sky_textured,
+         &post.entities,
+         &post.block,
++        &post.block_translucent,
++        &post.lines,
++        &post.damaged_block,
++        &post.beacon_beam,
++        &post.particles_translucent,
++        &post.hand_water,
++        &post.shadow_water_plain,
+         &post.entities_translucent,
+         &post.particles,
+         &post.clouds,

@@ -49,20 +49,147 @@ index edee1b7..81db069 100644
              let pos = interpolated(p, q, alpha);
              (p.map(|c| c.floor() as i32), [pos[0], pos[1] + eyes, pos[2]])
 diff --git a/crates/horizon-client/src/game/interface/names.rs b/crates/horizon-client/src/game/interface/names.rs
-index 45901da..b8fa28c 100644
 --- a/crates/horizon-client/src/game/interface/names.rs
 +++ b/crates/horizon-client/src/game/interface/names.rs
-@@ -446,6 +446,10 @@ impl Game<'_> {
-                     lines.push((score.resolve_legacy(), 0.0));
-                     lift = f64::from(9.0f32 * 1.15 * 0.025);
+@@ -25,6 +25,7 @@
+ /// team/score changes and native name hooks without keeping entity IDs alive.
+ #[derive(Default)]
+ pub(super) struct NameTagLayouts {
++    voice: nclr_voice::NameTags,
+     epoch: (u64, u64, bool),
+     next: usize,
+     lines: Vec<Option<NameTagLine>>,
+@@ -37,6 +38,7 @@
+     background: bool,
+     y: f32,
+     behind: usize,
++    voice_x: Option<f32>,
+     vertices: Vec<HudVertex>,
+ }
+
+@@ -52,6 +54,16 @@
+             self.epoch = epoch;
+         }
+         self.next = 0;
++    }
++
++    // Cache the offset with the exact styled text and font epoch. A change of
++    // voice state never invalidates the glyphs or changes name centering.
++    fn voice_x(&mut self, atlas: &HudAtlas, text: &Text) -> f32 {
++        let measure = || (atlas.font.width_text(text) * 0.5).floor() + 2.0;
++        match self.lines.get_mut(self.next - 1) {
++            Some(Some(line)) => *line.voice_x.get_or_insert_with(measure),
++            _ => measure(),
++        }
+     }
+
+     fn end_frame(&mut self) {
+@@ -107,6 +119,7 @@
+                     background,
+                     y,
+                     behind,
++                    voice_x: None,
+                     vertices: batch.vertices.clone(),
+                 });
+         }
+@@ -325,7 +338,7 @@
+                 ) {
+                     continue;
                  }
-+                let shown = if player && let Some(uuid) = self.remote_player_uuid(m.id)
-+                    && nclr_voice::speaking(uuid, &name) {
-+                    Text::literal("").append(Text::colored("))) ", 0x55ff55)).append(shown)
-+                } else { shown };
-                 lines.push((shown, lift));
-                 let l = self.world.light(
-                     m.position.x.floor() as i32,
+-                let marks = self.hooks_name_marks(m, Some(m.id) == own_id);
++                let mut marks = self.hooks_name_marks(m, Some(m.id) == own_id);
+                 let at = match marks.top {
+                     Some(top) => p + glam::DVec3::Y * cosmetic_lift(top, m.model_scale()),
+                     None => p,
+@@ -420,12 +433,19 @@
+                     Some(t) => t.formatted_name(member),
+                     None => member,
+                 };
+-                // Every frame: build the username only for a mod that listens.
++                // Share the player lookup with name formatting. Voice only decorates
++                // an already-visible remote name, never a score or the local player.
++                let show_voice = !is_own && !self.ui.hide_gui && self.name_tag_layouts.voice.active();
+                 if player
+-                    && name_format
++                    && (name_format || show_voice)
+                     && let Some(uuid) = self.remote_player_uuid(m.id)
+                 {
+-                    shown = self.player_text(&name, uuid);
++                    if name_format {
++                        shown = self.player_text(&name, uuid);
++                    }
++                    if show_voice {
++                        marks.voice = self.name_tag_layouts.voice.icon(uuid);
++                    }
+                 }
+                 let shown = shown.resolve_legacy();
+                 let shown = text
+@@ -651,6 +671,9 @@
+         out: &mut Vec<Vertex>,
+         see_through: &mut Vec<Vertex>,
+     ) {
++        if !self.ui.hide_gui {
++            self.name_tag_layouts.voice.refresh();
++        }
+         let tags = self.collect_name_tags(
+             camera,
+             alpha,
+@@ -921,6 +944,17 @@
+                     );
+                 }
+             }
++            if n == last
++                && let Some(icon) = marks.voice
++                && let Some(layouts) = layouts.as_deref_mut()
++                && let Some(&sprite) = self.gui.atlas.sprites.get(icon.sprite())
++            {
++                // SVC draws an 8px object at 1.25x to the right of the final name.
++                // Leave the built-in cosmetic badge in its own slot when present.
++                let x = layouts.voice_x(&self.gui.atlas, text)
++                    + if marks.style.is_some() { 10.0 } else { 0.0 };
++                batch.rect_uv(x, y0 - 1.0, 10.0, 10.0, sprite, (text_alpha << 24) | 0xFF_FFFF);
++            }
+             if let Some(style) = marks.style.filter(|_| n == last) {
+                 let width = self.gui.atlas.font.width_text(text);
+                 let x = -width / 2.0;
+@@ -1097,6 +1131,7 @@
+ /// before it (Horizon's: they play Horizon) and a name tag style.
+ #[derive(Clone, Copy, Default)]
+ pub(super) struct Marks {
++    voice: Option<nclr_voice::NameIcon>,
+     pub mark: Option<horizon_hooks::players::Mark>,
+     pub style: Option<TagStyle>,
+     /// How high the cosmetics drawn on their body get above the neck, in model pixels: the tag
+@@ -1225,6 +1260,7 @@
+         cache.begin_frame(atlas);
+         let mut batch = HudBatch::scratch([1, 1]);
+         let behind = cache.name_tag(&mut batch, atlas, text, 0.0, alpha, background);
++        assert_eq!(cache.voice_x(atlas, text), (atlas.font.width_text(text) * 0.5).floor() + 2.0);
+         cache.end_frame();
+         let mut fresh = HudBatch::scratch([1, 1]);
+         assert_eq!(
+diff --git a/crates/horizon-client-render/src/hud.rs b/crates/horizon-client-render/src/hud.rs
+--- a/crates/horizon-client-render/src/hud.rs
++++ b/crates/horizon-client-render/src/hud.rs
+@@ -1952,6 +1952,18 @@
+             let (width, height, rgba) =
+                 decode_bytes(include_bytes!("jei_recipes/config_button.png"))?;
+             images.push(("horizon/recipes/settings".to_owned(), width, height, rgba));
++            // Decode once per atlas build. A nametag reuses this atlas and the
++            // existing name draw pass, even with an older voicechat.hmod installed.
++            for (name, png) in [
++                ("nclr/voice/speaker", &include_bytes!("../../nclr-voice/icons/speaker.png")[..]),
++                ("nclr/voice/speaker_whisper", &include_bytes!("../../nclr-voice/icons/speaker_whisper.png")[..]),
++                ("nclr/voice/speaker_off", &include_bytes!("../../nclr-voice/icons/speaker_off.png")[..]),
++                ("nclr/voice/disconnected", &include_bytes!("../../nclr-voice/icons/disconnected.png")[..]),
++                ("nclr/voice/group", &include_bytes!("../../nclr-voice/icons/group.png")[..]),
++            ] {
++                let (width, height, rgba) = decode_bytes(png)?;
++                images.push((name.to_owned(), width, height, rgba));
++            }
+         }
+         for (name, png) in crate::touch::bedrock::SPRITES {
+             let (width, height, rgba) = decode_bytes(png)?;
 diff --git a/crates/horizon-client/src/game/modding/native_config_files.rs b/crates/horizon-client/src/game/modding/native_config_files.rs
 index f56fb16..8a4b8db 100644
 --- a/crates/horizon-client/src/game/modding/native_config_files.rs
@@ -180,7 +307,7 @@ index dc7988d..33c563f 100644
          };
 -        if let Some(rec) = recorder.lock().unwrap().as_ref()
 +        if let play::Clientbound::CustomPayload(p) = &packet {
-+            nclr_voice::receive_group(Arc::as_ptr(shared_writer) as usize, &p.channel, &p.data);
++            nclr_voice::receive_metadata(Arc::as_ptr(shared_writer) as usize, &p.channel, &p.data);
 +        }
 +        let is_voice_secret = matches!(&packet, play::Clientbound::CustomPayload(p)
 +            if p.channel == nclr_voice::RESPONSE_CHANNEL);

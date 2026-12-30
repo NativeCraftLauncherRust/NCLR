@@ -1197,6 +1197,10 @@ private struct LauncherPage: View {
     @State private var showingModelSettings = false
     @State private var modelTitle = FabricModelSettings().title
     @State private var selectingMods = false
+    @AppStorage("nclr.shader.clearNextLaunch") private var clearShaderCache = false
+    @AppStorage("nclr.shader.metal") private var metalArchive = true
+    @AppStorage("nclr.shader.volume") private var volumeOptimization = true
+    @AppStorage("nclr.shader.ir") private var shaderIR = true
     @AppStorage("nclr.mods.native.expanded") private var nativeExpanded = true
     @AppStorage("nclr.mods.converted.expanded") private var convertedExpanded = true
     @State private var selectedModIDs: Set<String> = []
@@ -1835,6 +1839,18 @@ private struct LauncherPage: View {
         (model.values["opacityControls"] as? [[String: Any]] ?? []).compactMap(SceneOpacityControl.init)
     }
 
+    private var shaderCacheSettings: some View {
+        settingsCard(spacing: 8) {
+            eyebrow("光影与渲染 · 所有实例")
+            Toggle("Metal 管线缓存", isOn: $metalArchive)
+            Toggle("光影编译磁盘缓存", isOn: $shaderIR)
+            Toggle("减少体积光照纹理复制", isOn: $volumeOptimization)
+            Divider()
+            Toggle("下次启动游戏时清理光影缓存", isOn: $clearShaderCache)
+            text("下次启动游戏生效。清理只执行一次，保留光影包、画质设置和存档。首次重新编译会更久。", 11, .regular, "subdued")
+        }
+    }
+
     private var settings: some View {
         Group {
             text("设置", 28, .bold, "title").accessibilityAddTraits(.isHeader)
@@ -1870,6 +1886,7 @@ private struct LauncherPage: View {
             .sheet(isPresented: $showingModelSettings, onDismiss: { modelTitle = FabricModelSettings().title }) {
                 FabricModelSettingsPage()
             }
+            shaderCacheSettings
             settingsCard(spacing: 7) {
                 eyebrow("资源下载")
                 control("source", height: 44)

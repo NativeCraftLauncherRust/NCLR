@@ -68,14 +68,14 @@ def check(engine):
     ):
         if len(contract["imports"]) > i:
             checks.append((f"appended call {i}", contract["imports"][i], dict(id=i, owner=owner, method=method)))
-    # Map client APIs are additive after tool-aware shearing, with the
-    # entire previous 2116 slots and the 1052 callbacks unchanged.
+    # Map save storage APIs append after tool-aware shearing. Preserve every
+    # published import and callback; no keyboard controls are added.
     if len(contract["imports"]) > 2116:
         checks.append(("pre-map imports", digest(contract["imports"][:2116]), "77972fed8b41d05dc4109b372f0bdfc4e1633025e898c60161427ec5c37f2723"))
         for i, method in enumerate(
-            ("mod_screen_set_keyboard_button", "client_save_data_read", "client_save_data_write",
+            ("client_save_data_read", "client_save_data_write",
              "client_save_data_list", "client_save_data_stat", "client_save_data_delete"), 2116):
-            checks.append((f"map client API {i}", contract["imports"][i:i+1],
+            checks.append((f"map save API {i}", contract["imports"][i:i+1],
                            [dict(id=i, owner="ClientHost", method=method)]))
     # These imports are required on current builds, including reused SDK trees.
     for i, method in enumerate(("panel_search_rect", "recipe_catalysts", "recipe_fluids"), 2094):

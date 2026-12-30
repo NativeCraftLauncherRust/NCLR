@@ -58,6 +58,7 @@ overlays=(
     nclr-menu-progress
     nclr-world-compat
     nclr-chat-safe-area
+    nclr-chat-history-keyboard
     nclr-remote-mesh
     nclr-launcher-return
     nclr-mob-break-and-placement
@@ -83,6 +84,8 @@ overlays=(
     nclr-shader-detail
     nclr-shader-angle
     nclr-shader-flow
+    nclr-shader-loading
+    nclr-shader-compat
     nclr-engine-restart
     nclr-structure-bounds-api
     nclr-client-seed-api
@@ -124,6 +127,8 @@ overlays=(
     nclr-entity-frame-cost
     nclr-hdr-and-shader-limits
     nclr-fresh-session
+    nclr-server-preset
+    nclr-tnt-motion
     nclr-game-menu
     nclr-menu-studio
     nclr-menu-backgrounds
@@ -133,6 +138,11 @@ overlays=(
     nclr-verifier-registration
     nclr-fake-player-spawn-anchor
     fabric-singleplayer
+    nclr-legacy-world-compat
+    nclr-shader-disk
+    nclr-metal-archive
+    nclr-metal-volume
+    nclr-shader-recovery
     nclr-map-client-api
 )
 

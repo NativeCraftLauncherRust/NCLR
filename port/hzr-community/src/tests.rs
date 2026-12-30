@@ -778,9 +778,11 @@ fn resource_archive_validation_accepts_safe_paths_and_rejects_traversal() {
 }
 
 #[test]
-#[ignore = "requires NCLR_COMMUNITY_TEST_INDEX from the Registry's index producer"]
+#[ignore = "requires NCLR_COMMUNITY_PRODUCER_INDEX from the Registry's index producer"]
 fn registry_producer_interoperates_with_the_launcher_ffi() {
-    let root = std::env::var_os("NCLR_COMMUNITY_TEST_INDEX").expect("set the generated index path");
+    let root = std::env::var_os("NCLR_COMMUNITY_PRODUCER_INDEX")
+        .or_else(|| std::env::var_os("NCLR_COMMUNITY_TEST_INDEX"))
+        .expect("set the generated index path");
     let root = Path::new(&root);
     let fixture_files = |name| fs::read_to_string(root.join(name)).unwrap();
     let temp = tempfile::tempdir().unwrap();
@@ -809,7 +811,7 @@ fn registry_producer_interoperates_with_the_launcher_ffi() {
     let targets = call(json!({"op":"targets", "envelope":root_json}));
     assert_eq!(
         targets["catalog"]["url"],
-        "https://raw.githubusercontent.com/NativeCraftLauncherRust/NCLR-ModRegistry/index/index/snapshots/17/catalog.json"
+        "https://nclauncher.top/api/v1/registry/snapshots/17/catalog.json"
     );
     call(json!({
         "op":"accept", "envelope":root_json,

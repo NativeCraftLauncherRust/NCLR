@@ -1,0 +1,389 @@
+diff --git a/crates/horizon-client/src/game/administration/commands/world_cmds.rs b/crates/horizon-client/src/game/administration/commands/world_cmds.rs
+--- a/crates/horizon-client/src/game/administration/commands/world_cmds.rs
++++ b/crates/horizon-client/src/game/administration/commands/world_cmds.rs
+@@ -1865,7 +1865,12 @@
+     /// save packs), for a mob or an armor stand: a loaded base there beats
+     /// the command map's supplier default. None for other targets, or when
+     /// the type has no such attribute.
+-    fn live_attribute_base(&self, target: Target, attribute: &str) -> Option<f64> {
++    fn live_attribute_value(
++        &self,
++        target: Target,
++        attribute: &str,
++        kind: ValueKind,
++    ) -> Option<f64> {
+         let catalog = self.motion.attributes.clone();
+         match target {
+             Target::Mob(id) => {
+@@ -1874,7 +1879,7 @@
+                     &catalog,
+                     &m.kind.id,
+                     attribute,
+-                    ValueKind::Base,
++                    kind,
+                     || {
+                         crate::entity_nbt::attribute_entries(m)
+                             .into_iter()
+@@ -1886,7 +1891,7 @@
+             Target::Stand(id) => {
+                 let a = self.armor_stands.iter().find(|a| a.id == id)?;
+                 a.live
+-                    .read(&catalog, "minecraft:armor_stand", attribute, ValueKind::Base, Vec::new)
++                    .read(&catalog, "minecraft:armor_stand", attribute, kind, Vec::new)
+             }
+             _ => None,
+         }
+@@ -1918,6 +1923,25 @@
+         };
+         let catalog = self.motion.attributes.clone();
+         let key = catalog.id(attribute).ok_or_else(no_attribute)?;
++        // A content mob restores its attributes on the live map. The
++        // per-command map starts empty on re-entry, so reading it would
++        // report template defaults until the mod writes the value again.
++        if matches!(target, Target::Mob(_))
++            && matches!(id, "attribute.get" | "attribute.base.get")
++            && !self.target_type(target).starts_with("minecraft:")
++            && attribute != "minecraft:max_absorption"
++        {
++            let (kind, message) = if id == "attribute.get" {
++                (ValueKind::Computed, "commands.attribute.value.get.success")
++            } else {
++                (ValueKind::Base, "commands.attribute.base_value.get.success")
++            };
++            if let Some(v) = self.live_attribute_value(target, attribute, kind) {
++                return Ok(((v * scale) as i32, Text::translate(
++                    message, &[description.clone(), name.clone(), java_double_text(v)],
++                )));
++            }
++        }
+         // A mob's max_absorption counts its Absorption effect's modifier.
+         let absorption_bonus = match target {
+             Target::Mob(mob) if attribute == "minecraft:max_absorption" => self
+@@ -2030,7 +2054,7 @@
+                 // the materialized instance takes its base from there.
+                 let cmd_base = map.base_value(key).unwrap_or(0.0);
+                 let base = self
+-                    .live_attribute_base(target, attribute)
++                    .live_attribute_value(target, attribute, ValueKind::Base)
+                     .unwrap_or(cmd_base);
+                 let write = AttributeWrite::Remove(modifier_id.to_owned());
+                 let removed = self.write_attribute(target, attribute, write);
+diff --git a/crates/horizon-client/src/game/runtime/ui_control.rs b/crates/horizon-client/src/game/runtime/ui_control.rs
+--- a/crates/horizon-client/src/game/runtime/ui_control.rs
++++ b/crates/horizon-client/src/game/runtime/ui_control.rs
+@@ -133,6 +133,16 @@
+         reply: &Sender<String>,
+         event_loop: &dyn EventLoopCtl,
+     ) -> Result<Handled> {
++        // A headless loop never draws a widget frame. Let the normal
++        // screen handler report logical state and fail widget actions now.
++        if self.options.headless {
++            return match words[0] {
++                "ui" | "click" | "set" | "click-button" => {
++                    Err("widget commands require a renderer".into())
++                }
++                _ => Ok(Handled::No),
++            };
++        }
+         // `screen` and `click-button` read the last drawn frame too: they wait for the first.
+         let first_frame =
+             matches!(words[0], "screen" | "click-button") && widgets::generation() == 0;
+diff --git a/crates/horizon-client/src/game/world/world_entry.rs b/crates/horizon-client/src/game/world/world_entry.rs
+--- a/crates/horizon-client/src/game/world/world_entry.rs
++++ b/crates/horizon-client/src/game/world/world_entry.rs
+@@ -804,6 +804,20 @@
+         let (tables, health, registries) = self.stage_world_tables(stack, false, root)?;
+         self.world_tables = tables;
+         self.publish_world_stations();
++        // The command registry snapshot predates profession registration.
++        // Publish only after successful validation, once per world open.
++        if let Some(declarations) = self.mods.profession_declarations.get() {
++            let entry = self.ui.registries.by_registry
++                .entry("minecraft:point_of_interest_type".to_owned()).or_default();
++            for (_, definition) in declarations {
++                for workstation in &definition.workstations {
++                    let id = workstation.poi.0.to_string();
++                    if !entry.ids.contains(&id) {
++                        entry.ids.push(id);
++                    }
++                }
++            }
++        }
+         self.health_resources = health;
+         self.mods.datapack_registries = registries.map(Arc::new);
+         self.data_map_registries = self
+diff --git a/crates/horizon-client/src/lan/data.rs b/crates/horizon-client/src/lan/data.rs
+--- a/crates/horizon-client/src/lan/data.rs
++++ b/crates/horizon-client/src/lan/data.rs
+@@ -109,6 +109,7 @@
+ /// by the ids in these registries, and mobs their variants (`pack_variants`).
+ const PACK_REGISTRIES: &[&str] = &[
+     "minecraft:banner_pattern",
++    "minecraft:timeline",
+     "minecraft:dialog",
+     "minecraft:dimension_type",
+     "minecraft:enchantment",
+@@ -719,7 +720,7 @@
+                 .collect();
+             // Content mods' own entries: the enchantments, and the mob variants their
+             // mobs spawn with (`SpawnRegistries::load_with` reads every namespace).
+-            if *key == "minecraft:enchantment"
++            if matches!(path, "enchantment" | "banner_pattern" | "timeline")
+                 || crate::mobs::pack_variants::REGISTRIES.contains(&path)
+             {
+                 mod_entries(resources, path, &mut entries);
+diff --git a/crates/horizon-client/src/mod_content/load_conditions.rs b/crates/horizon-client/src/mod_content/load_conditions.rs
+--- a/crates/horizon-client/src/mod_content/load_conditions.rs
++++ b/crates/horizon-client/src/mod_content/load_conditions.rs
+@@ -232,7 +232,17 @@
+                     namespaces.insert(namespace.to_owned());
+                 }
+                 let is_tag = file.contains("/tags/") && file.ends_with(".json");
+-                if !is_tag
++                // The initial damage and banner registries read the prepared
++                // directory before the world's virtual pack is mounted. Publish
++                // owned definitions alongside their tags in the same generation.
++                let definition = file.ends_with(".json")
++                    && file.strip_prefix("data/").and_then(|s| s.split_once('/'))
++                        .is_some_and(|(ns, path)| {
++                            ns == m.id && (path.starts_with("damage_type/")
++                                || path.starts_with("banner_pattern/")
++                                || path.starts_with("timeline/"))
++                        });
++                if !is_tag && !definition
+                     && (file.starts_with(&declarations)
+                         || (!biomes::is_modifier(&file)
+                             && !structures::is_modifier(&file)
+@@ -246,6 +256,14 @@
+                         format!("{}: {file}", layer.assets.id),
+                     )
+                 })?;
++                if definition {
++                    let doc: J = serde_json::from_slice(&bytes)
++                        .map_err(|e| format!("mod {}: {file}: {e}", m.id))?;
++                    if tag_conditions_hold(&doc, conditions, &file)? {
++                        overlay.write(&file, &bytes)?;
++                    }
++                    continue;
++                }
+                 // Dynamic registry entries use the same owning-load conditions as tags.
+                 // Evaluate before parsing required modifier fields.
+                 let carver = worldgen_entry(&file).filter(|(bundle, _)| *bundle == CARVERS);
+@@ -269,7 +287,46 @@
+                     let shared = !m.content.namespaces.iter().any(|n| n == ns);
+                     let merge = tags.entry(file.clone()).or_default();
+                     warnings.extend(merge.add(&m.id, &file, replace, shared, values));
+-                    if let Some((_, remove)) = merge.layers.last_mut() {
++                    if let Some((added, remove)) = merge.layers.last_mut() {
++                        // A port may carry shorthand references to its own
++                        // unported entities or world-local workstations. Keep
++                        // those ids resolvable where available without losing
++                        // the entire shared tag on a smaller registry. Never
++                        // rewrite nested tags, explicit requirements or jars.
++                        if layer.jar.is_none() && m.id != "minecraft" {
++                            for value in added {
++                                let J::Str(id) = value else { continue };
++                                if !id.split_once(':').is_some_and(|(ns, _)| ns == m.id) {
++                                    continue;
++                                }
++                                // Some ports kept the old <dimension>_type
++                                // reference after moving the file to <dimension>.
++                                // Prefer an exact declaration in any layer.
++                                if file.contains("/tags/dimension_type/")
++                                    && let Some((ns, path)) = id.split_once(':')
++                                    && let Some(short) = path.strip_suffix("_type")
++                                {
++                                    let exists = |key: &str| {
++                                        let name = format!("data/{ns}/dimension_type/{key}.json");
++                                        group.layers.iter().any(|l| l.data.read(&name).is_some())
++                                    };
++                                    if !exists(path) && exists(short) {
++                                        *id = format!("{ns}:{short}");
++                                    }
++                                }
++                                if file.contains("/tags/point_of_interest_type/")
++                                    || (file.contains("/tags/entity_type/")
++                                        && !plan.entity_types.iter().any(|ty| ty.id == *id))
++                                    || (file.contains("/tags/block_entity_type/")
++                                        && !plan.block_entity_types.iter().any(|ty| ty.id == *id))
++                                {
++                                    *value = J::Obj(vec![
++                                        ("id".into(), J::Str(id.clone())),
++                                        ("required".into(), J::Bool(false)),
++                                    ]);
++                                }
++                            }
++                        }
+                         remove.extend(tag_list(&doc, "remove").iter().cloned());
+                     }
+                 } else if !file.starts_with(&declarations) {
+diff --git a/crates/horizon-client/src/mod_content.rs b/crates/horizon-client/src/mod_content.rs
+--- a/crates/horizon-client/src/mod_content.rs
++++ b/crates/horizon-client/src/mod_content.rs
+@@ -3111,7 +3111,8 @@
+ }
+ 
+ /// The JSON and NBT tables rewritten for new blocks and items.
+-const JSON_TABLES: [&str; 17] = [
++const JSON_TABLES: [&str; 18] = [
++    "attributes.json",
+     "facts.json",
+     "entity-types.json",
+     "creative-inventory.json",
+@@ -3894,6 +3895,25 @@
+         let bytes = if name == "entity-types.json" {
+             plan.entity_types_json(&fs::read(&path)?)
+                 .map_err(|e| format!("{name}: {e}"))?
++        } else if name == "attributes.json" {
++            // File-defined living types predate EntityAttributeCreationEvent.
++            // Register the same supplier on both sides before event overrides.
++            let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
++            let rows = doc["entities"].as_object_mut().ok_or("expected entity defaults")?;
++            for ty in &plan.entity_types {
++                if ty.item.is_some() || rows.contains_key(&ty.id) {
++                    continue;
++                }
++                let Some(mut row) = rows.get(&ty.template).cloned() else { continue };
++                for (id, base) in &ty.attributes {
++                    // Catalog::from_json consumes IEEE-754 bits, not decimal strings.
++                    if let Some(value) = row.get_mut(id) {
++                        *value = format!("{:016x}", base.to_bits()).into();
++                    }
++                }
++                rows.insert(ty.id.clone(), row);
++            }
++            serde_json::to_vec(&doc)?
+         } else if JSON_TABLES.contains(&name) {
+             let mut doc = read_json(&path)?;
+             plan.json(name, &mut doc)
+@@ -4312,7 +4332,7 @@
+         ))
+     };
+     let mut parts = vec![
+-        "horizon mod content 9".to_owned(),
++        "horizon mod content 11".to_owned(),
+         serde_json::to_string(inventory)?,
+     ];
+     parts.push(meta(&std::env::current_exe()?)?);
+diff --git a/crates/horizon-mod-wasm/src/runtime.rs b/crates/horizon-mod-wasm/src/runtime.rs
+--- a/crates/horizon-mod-wasm/src/runtime.rs
++++ b/crates/horizon-mod-wasm/src/runtime.rs
+@@ -1784,7 +1784,13 @@
+                     _ => 0,
+                 }
+             };
+-            let mut old_callbacks = 0;
++            // Pre-87 numeric SDKs have no named CALLS hashes. Their data maps
++            // carry only (id, registry). Reuse the append-only adapter, keeping
++            // every existing host entry (including new policy fields) intact.
++            let mut old_callbacks = match legacy_profile {
++                Some(profile) if profile.layout() == layout => 1u64 << 39,
++                _ => 0,
++            };
+             let old_gui = named && table.iter().any(|(key, hash, export)| {
+                 !*export && key == "ClientHost::gui_options" && *hash == 7089299674563024397
+             });
+diff --git a/crates/horizon-world/src/gameplay_facts/tests.rs b/crates/horizon-world/src/gameplay_facts/tests.rs
+--- a/crates/horizon-world/src/gameplay_facts/tests.rs
++++ b/crates/horizon-world/src/gameplay_facts/tests.rs
+@@ -35,9 +35,18 @@
+         "{} trailing",
+         r#"{"unknown":1e400}"#,
+     ] {
+-        let before = serde_json::from_str::<Value>(input).err().unwrap();
+-        let after = serde_json::from_str::<Gameplay<'_>>(input).err().unwrap();
+-        assert_eq!(before.classify(), after.classify());
++        // In arbitrary_precision builds 1e400 is valid JSON, but never a state id.
++        let before = serde_json::from_str::<Value>(input);
++        let after = serde_json::from_str::<Gameplay<'_>>(input);
++        match before {
++            Ok(value) => {
++                let parsed = after?;
++                if value.get("states").is_some() {
++                    assert_eq!(parsed.states.0.unwrap()[0].id, None);
++                }
++            }
++            Err(error) => assert_eq!(error.classify(), after.err().unwrap().classify()),
++        }
+     }
+     Ok(())
+ }
+@@ -52,11 +61,9 @@
+         b"{\"states\":[{\"outline\":[[\"\xff\"]]}]}".to_vec(),
+     ];
+     for input in inputs {
+-        let old = serde_json::from_slice::<Value>(&input).err().unwrap();
+-        let new = serde_json::from_slice::<Validate>(&input).err().unwrap();
+-        assert_eq!(
+-            (old.classify(), old.line(), old.column()),
+-            (new.classify(), new.line(), new.column())
+-        );
++        let diagnostic = |e: serde_json::Error| (e.classify(), e.line(), e.column());
++        let old = serde_json::from_slice::<Value>(&input).err().map(diagnostic);
++        let new = serde_json::from_slice::<Validate>(&input).err().map(diagnostic);
++        assert_eq!(old, new);
+     }
+ }
+diff --git a/crates/horizon-world/src/level/survive_tests.rs b/crates/horizon-world/src/level/survive_tests.rs
+--- a/crates/horizon-world/src/level/survive_tests.rs
++++ b/crates/horizon-world/src/level/survive_tests.rs
+@@ -226,6 +226,13 @@
+         assert!(b.can_survive(&mut level, &mut ticks, body_pos, body_state));
+ 
+         b.set_block(&mut level, &mut ticks, support_pos, air, flags::UPDATE_ALL);
++        // The unsupported head and then its neighbour each schedule a one-tick check.
++        for _ in 0..2 {
++            level.time += 1;
++            ticks.begin_handling_tick();
++            b.tick_scheduled(&mut level, &mut ticks);
++            ticks.end_handling_tick();
++        }
+         assert_eq!(
+             level.block_state(head_pos),
+             air,
+diff --git a/crates/horizon-world/src/level/tests/fluid_tick.rs b/crates/horizon-world/src/level/tests/fluid_tick.rs
+--- a/crates/horizon-world/src/level/tests/fluid_tick.rs
++++ b/crates/horizon-world/src/level/tests/fluid_tick.rs
+@@ -35,8 +35,8 @@
+         for _ in 0..10 {
+             w.tick();
+         }
+-        assert_eq!(w.name(BlockPos::new(0, 1, -1)), "minecraft:water");
+-        assert_eq!(w.name(BlockPos::new(1, 1, 0)), "minecraft:water");
++        assert_eq!(w.get(BlockPos::new(0, 1, -1)), w.id("water", &[("level", "1")]));
++        assert_eq!(w.get(BlockPos::new(1, 1, 0)), w.id("water", &[("level", "1")]));
+         assert_eq!(w.get(BlockPos::new(0, 1, 1)), air);
+         assert_eq!(w.get(BlockPos::new(-1, 1, 0)), air);
+     }
+@@ -56,8 +56,8 @@
+         for _ in 0..6 {
+             w.tick();
+         }
+-        assert_eq!(w.name(BlockPos::new(1, 1, 0)), "minecraft:water");
+-        assert_eq!(w.name(BlockPos::new(0, 1, -1)), "minecraft:water");
++        assert_eq!(w.get(BlockPos::new(1, 1, 0)), w.id("water", &[("level", "1")]));
++        assert_eq!(w.get(BlockPos::new(0, 1, -1)), w.id("water", &[("level", "1")]));
+         assert_eq!(w.get(BlockPos::new(0, 1, 1)), air);
+     }
+ 
+@@ -75,7 +75,7 @@
+         for _ in 0..6 {
+             w.tick();
+         }
+-        assert_eq!(w.name(BlockPos::new(0, 1, -1)), "minecraft:water");
++        assert_eq!(w.get(BlockPos::new(0, 1, -1)), w.id("water", &[("level", "1")]));
+         assert_eq!(w.get(BlockPos::new(0, 1, 1)), air);
+         assert_eq!(w.get(BlockPos::new(-1, 1, 0)), air);
+     }
+diff --git a/crates/horizon-world/src/loot_query_tests.rs b/crates/horizon-world/src/loot_query_tests.rs
+--- a/crates/horizon-world/src/loot_query_tests.rs
++++ b/crates/horizon-world/src/loot_query_tests.rs
+@@ -4,6 +4,8 @@
+ fn data(tables: Vec<(&str, Value)>) -> LootData {
+     LootData {
+         holder_sets: Default::default(),
++        primary_answers: Default::default(),
++        support_answers: Default::default(),
+         tables: Arc::new(tables.into_iter().map(|(k, v)| (k.into(), v)).collect()),
+         modifiers: HashMap::new(),
+         predicates: HashMap::new(),

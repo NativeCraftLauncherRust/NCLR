@@ -1,0 +1,238 @@
+diff --git a/crates/horizon-client-render/src/gfx/pack_post.rs b/crates/horizon-client-render/src/gfx/pack_post.rs
+index 35b92ac..13249c1 100644
+--- a/crates/horizon-client-render/src/gfx/pack_post.rs
++++ b/crates/horizon-client-render/src/gfx/pack_post.rs
+@@ -2333,7 +2333,7 @@ fn build_pass(
+     let mut targets = Vec::new();
+     let mut direct = DirectImages::default();
+     let conflicts = image_copies(&samplers, &images);
+-    if conflicts != 0 && std::env::var_os("NCLR_DISABLE_VOLUME_OPT").is_none() {
++    if conflicts != 0 && !horizon_shaders::recovering() && std::env::var_os("NCLR_DISABLE_VOLUME_OPT").is_none() {
+         // Some packs include declarations for every sampler in every pass.
+         // Use the entry-point call graph, never just the declaration list.
+         let unused = |module: &naga::Module| -> Option<u64> {
+@@ -2838,7 +2838,7 @@ fn build_compute(
+     let written = image_buffers(&images);
+     let mut direct = DirectImages::default();
+     for &(sample, store, offset, integer, zero_reads) in &c.alternating {
+-        if std::env::var_os("NCLR_DISABLE_VOLUME_OPT").is_some() { break; }
++        if horizon_shaders::recovering() || std::env::var_os("NCLR_DISABLE_VOLUME_OPT").is_some() { break; }
+         let Some((_, Image::Custom(k))) = images.iter().find(|(b,_)| *b == store) else {continue};
+         let k = *k;
+         let matches = |s: &&Binding| matches!(s.source,Source::Image(j) if j == k);
+diff --git a/crates/horizon-client/src/game/interface/shader_packs.rs b/crates/horizon-client/src/game/interface/shader_packs.rs
+index 03d04ac..0d6d6dc 100644
+--- a/crates/horizon-client/src/game/interface/shader_packs.rs
++++ b/crates/horizon-client/src/game/interface/shader_packs.rs
+@@ -16,6 +16,20 @@ use super::native_shaders::{fingerprint, outcome, refused, remember};
+ use super::{Dim, Game};
+ use horizon_client_render::render_geometry::EntitySpan;
+ use std::cell::RefCell;
++
++// Cleared on a normal completion, cancellation or selection change. The
++// launcher consumes a stale marker only on the next engine launch.
++fn shader_load_pending(pending: bool) {
++    if !cfg!(target_os="ios") { return; }
++    let Some(home) = std::env::var_os("HOME") else { return };
++    let path = std::path::PathBuf::from(home).join("Library/Caches/nclr-pack-loading-v1");
++    if !path.is_absolute() { return; }
++    if pending {
++        let _ = std::fs::write(path, b"1");
++    } else {
++        let _ = std::fs::remove_file(path);
++    }
++}
+ use std::collections::{BTreeMap, HashMap, HashSet};
+ 
+ /// The values the player chose for pack `name`'s options (`shaderpacks/<name>.txt`).
+@@ -576,6 +590,7 @@ impl Game<'_> {
+             path.to_string_lossy().into_owned()
+         };
+         if self.native_shaders.picked != picked {
++            if !self.native_shaders.picked.is_empty() { shader_load_pending(false); }
+             self.native_shaders.select(&picked);
+             self.set_translucent_layers(Vec::new());
+             self.pack_ids = None;
+@@ -587,6 +602,7 @@ impl Game<'_> {
+         if let Some((dimension, name, started, report)) =
+             self.renderer.as_mut().and_then(|r| r.poll_shader_pack())
+         {
++            shader_load_pending(false);
+             match report {
+                 Ok(Some((programs, notes))) => {
+                     remember(&path, fingerprint(&path), true);
+@@ -656,6 +672,7 @@ impl Game<'_> {
+             // A pack is not the game's own code: one that makes the shader compiler (or our
+             // translation of it) panic is turned off instead of crashing every world load (#3525).
+             let mut no_room = false;
++            shader_load_pending(true);
+             let loaded = horizon_client::crash::contain(|| {
+                 match Pack::open(&path).map(|p| p.with_chosen(chosen_shader_options(name))) {
+                     Ok(pack) => {
+@@ -798,6 +815,7 @@ impl Game<'_> {
+                         renderer.load_shader_pack(dimension, post, table, name.to_owned(), started);
+                     }
+                     Err(e) => {
++                        shader_load_pending(false);
+                         remember(&path, fingerprint(&path), false);
+                         self.pack_ids = None;
+                         log::warn!("shader pack {name}: {e}");
+@@ -809,6 +827,7 @@ impl Game<'_> {
+             });
+             // A pack that can't run is turned off like one that panics.
+             if let Err(error) = loaded.flatten() {
++                shader_load_pending(false);
+                 self.shader_pack_failed(name, dimension, &error, no_room);
+             }
+         }
+@@ -1045,6 +1064,15 @@ impl Game<'_> {
+     /// says so. Its files are remembered as refused, so they are not tried again as they are,
+     /// unless only video memory was full (`no_room`): picked again, the same files may load.
+     fn shader_pack_failed(&mut self, name: &str, dimension: i32, error: &str, no_room: bool) {
++        // Never retry out-of-memory with larger full-size copies.
++        if !no_room && horizon_shaders::begin_recovery() {
++            log::warn!("shader pack {name}: {error}. Retrying once without IR caches, optional features or volume shortcuts");
++            self.pack_ids = None;
++            if let Some(renderer) = &mut self.renderer {
++                renderer.unload_shader_pack();
++                return;
++            }
++        }
+         let path = Self::shader_packs_dir().join(name);
+         if !no_room {
+             remember(&path, fingerprint(&path), false);
+diff --git a/crates/horizon-shaders/src/lib.rs b/crates/horizon-shaders/src/lib.rs
+index b00aa16..753f034 100644
+--- a/crates/horizon-shaders/src/lib.rs
++++ b/crates/horizon-shaders/src/lib.rs
+@@ -31,6 +31,8 @@ mod post;
+ mod preprocess;
+ mod properties;
+ mod screens;
++mod recovery;
++pub use recovery::{begin_recovery, recovering};
+ mod sky_visibility;
+ mod subgroups;
+ mod textures;
+diff --git a/crates/horizon-shaders/src/options.rs b/crates/horizon-shaders/src/options.rs
+index 9e774a4..50a9555 100644
+--- a/crates/horizon-shaders/src/options.rs
++++ b/crates/horizon-shaders/src/options.rs
+@@ -89,6 +89,7 @@ pub fn with_options(pack: &Pack, macros: &crate::Macros) -> crate::Macros {
+ /// Properties may guard optional feature declarations with capability checks.
+ pub fn properties_macros(pack: &Pack, macros: &crate::Macros) -> crate::Macros {
+     let mut out = with_options(pack, macros);
++    if crate::recovering() { return out; }
+     for feature in crate::macros::FEATURES {
+         out.define(format!("IRIS_FEATURE_{feature}"), "");
+     }
+@@ -106,7 +107,9 @@ pub fn read_properties(
+     let text = pack.read_text("shaders.properties").unwrap_or_default();
+     let properties = crate::Properties::parse(&text, &properties_macros(pack, macros));
+     let notes = crate::Macros::feature_notes(&properties);
+-    let optional = properties.get("iris.features.optional").unwrap_or_default();
++    let optional = if crate::recovering() { "" } else {
++        properties.get("iris.features.optional").unwrap_or_default()
++    };
+     for feature in crate::macros::FEATURES {
+         let name = format!("IRIS_FEATURE_{feature}");
+         if feature == "CUSTOM_IMAGES"
+diff --git a/crates/horizon-shaders/src/recovery.rs b/crates/horizon-shaders/src/recovery.rs
+new file mode 100644
+index 0000000..7da2c9c
+--- /dev/null
++++ b/crates/horizon-shaders/src/recovery.rs
+@@ -0,0 +1,30 @@
++//! One compatibility retry per game process. No writes to the player settings.
++use std::sync::{OnceLock,atomic::{AtomicBool,Ordering}};
++
++static FALLBACK: OnceLock<AtomicBool> = OnceLock::new();
++
++fn state() -> &'static AtomicBool {
++    FALLBACK.get_or_init(|| AtomicBool::new(std::env::var_os("NCLR_RECOVER_SHADERS").is_some()))
++}
++
++pub fn recovering() -> bool {
++    state().load(Ordering::Acquire)
++}
++
++fn request(flag: &AtomicBool) -> bool {
++    !flag.swap(true,Ordering::AcqRel)
++}
++
++pub fn begin_recovery() -> bool {
++    if !request(state()) { return false; }
++    crate::translate::release_cached_stages();
++    true
++}
++
++#[test]
++fn only_one_retry_even_after_a_failed_retry() {
++    let flag=AtomicBool::new(false);
++    assert!(request(&flag));
++    assert!(!request(&flag));
++    assert!(!request(&AtomicBool::new(true)));
++}
+diff --git a/crates/horizon-shaders/src/translate/alternating.rs b/crates/horizon-shaders/src/translate/alternating.rs
+index 4e2bae3..e78a5a4 100644
+--- a/crates/horizon-shaders/src/translate/alternating.rs
++++ b/crates/horizon-shaders/src/translate/alternating.rs
+@@ -6,6 +6,9 @@ pub(super) fn pairs(
+     pp: &crate::Preprocessed,
+     interface: &Interface,
+ ) -> Vec<(u32, u32, u32, bool, bool)> {
++    if crate::recovering() || std::env::var_os("NCLR_DISABLE_VOLUME_OPT").is_some() {
++        return vec![];
++    }
+     if !interface
+         .images
+         .iter()
+diff --git a/crates/horizon-shaders/src/translate/mod.rs b/crates/horizon-shaders/src/translate/mod.rs
+index 6ee9b1d..a1531e9 100644
+--- a/crates/horizon-shaders/src/translate/mod.rs
++++ b/crates/horizon-shaders/src/translate/mod.rs
+@@ -43,6 +43,11 @@ mod reachability;
+ mod rewrite;
+ mod scan;
+ mod stage_cache;
++
++pub(crate) fn release_cached_stages() {
++    let entries = std::mem::take(&mut *stage_cache::CACHE.lock().unwrap_or_else(|e| e.into_inner()));
++    drop(entries);
++}
+ mod varyings;
+ 
+ pub use geometry::{GeometryInputs, translate_geometry};
+@@ -1372,6 +1377,9 @@ pub(super) fn split_sampler(ty: &str) -> (String, &'static str) {
+ /// of the stage's nesting, so both run on the stack sized for it (`crate::on_glsl_stack`).
+ fn compile(stage: &Stage, text: &str, header_lines: usize) -> Result<naga::Module, Vec<Error>> {
+     crate::on_glsl_stack(|| {
++        if crate::recovering() {
++            return compile_here(stage, text, header_lines);
++        }
+         stage_cache::cached(&stage_cache::CACHE, stage.kind, text, || {
+             disk_cache::load_or_compile(stage.kind, text, || {
+                 compile_here(stage, text, header_lines)
+diff --git a/crates/horizon-shaders/tests/it/real_packs.rs b/crates/horizon-shaders/tests/it/real_packs.rs
+index 082d319..29db6cc 100644
+--- a/crates/horizon-shaders/tests/it/real_packs.rs
++++ b/crates/horizon-shaders/tests/it/real_packs.rs
+@@ -48,6 +48,7 @@ fn real_packs_read() {
+                 }
+                 chosen.insert(name.to_owned(), value.to_owned());
+             }
++            println!("RECOVERY {}", horizon_shaders::recovering());
+             println!("SELECTED {chosen:?}");
+             let pack = pack.with_chosen(chosen);
+             // The macros the game reads the pack's programs with: the standard set, the renderer's
+@@ -399,7 +400,9 @@ fn backends(post: &horizon_shaders::Post) {
+                 .chain(p.compute.iter().map(|(_,c)|(&c.interface,Some(c)))) {
+                 let Some(sampler)=iface.samplers.iter().find(|s| &s.name==sample) else {continue};
+                 let Some(store)=iface.images.iter().find(|i| i.name==def.name) else {continue};
+-                let mode=if let Some(c)=compute {
++                let mode=if horizon_shaders::recovering() || std::env::var_os("NCLR_DISABLE_VOLUME_OPT").is_some() {
++                    "copy"
++                } else if let Some(c)=compute {
+                     let alternating=c.alternating.iter().any(|&(a,b,offset,_,_)|
+                         a==sampler.binding && b==store.binding && offset as usize + 4 <= iface.initial_values.len());
+                     if alternating {"alternating"} else {"copy"}

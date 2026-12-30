@@ -1,0 +1,184 @@
+diff --git a/crates/horizon-shaders/src/discover.rs b/crates/horizon-shaders/src/discover.rs
+index 7d01d41..a03381c 100644
+--- a/crates/horizon-shaders/src/discover.rs
++++ b/crates/horizon-shaders/src/discover.rs
+@@ -32,7 +32,7 @@ pub fn discover(dir: &Path) -> Vec<Found> {
+             if name.starts_with('.') || !(path.is_dir() || is_zip) {
+                 return None;
+             }
+-            let problem = Pack::open(&path).err().map(|e| e.to_string());
++            let problem = Pack::probe(&path).err().map(|e| e.to_string());
+             Some(Found {
+                 name,
+                 path,
+@@ -49,6 +49,26 @@ mod tests {
+     use super::*;
+     use crate::pack::tests::{temp_dir, zip};
+ 
++    #[test]
++    fn zip_probe_matches_open() {
++        let dir = temp_dir("probe");
++        fs::create_dir_all(&dir).unwrap();
++        let path = dir.join("pack.zip");
++        for bytes in [
++            zip(&[("nested/shaders/a.fsh", "")]),
++            zip(&[("shaders/", "")]),
++            zip(&[("shaders/a.fsh", "")]),
++            b"broken".to_vec(),
++        ] {
++            fs::write(&path, bytes).unwrap();
++            assert_eq!(
++                Pack::probe(&path).err().map(|e| e.to_string()),
++                Pack::open(&path).err().map(|e| e.to_string())
++            );
++        }
++        fs::remove_dir_all(dir).unwrap();
++    }
++
+     #[test]
+     fn lists_folders_and_zips_with_their_problems() {
+         let dir = temp_dir("discover");
+diff --git a/crates/horizon-shaders/src/pack.rs b/crates/horizon-shaders/src/pack.rs
+index bdbce56..a851be6 100644
+--- a/crates/horizon-shaders/src/pack.rs
++++ b/crates/horizon-shaders/src/pack.rs
+@@ -93,10 +93,31 @@ impl Pack {
+         })
+     }
+ 
++    /// Probe the directory without copying the ZIP payload or building a path index.
++    pub(crate) fn probe(path: &Path) -> Result<(), PackError> {
++        if path.is_dir() {
++            return Self::open(path).map(drop);
++        }
++        let reader = io::BufReader::new(fs::File::open(path)?);
++        let archive = ZipArchive::new(reader).map_err(|e| PackError::Zip(e.to_string()))?;
++        Self::scan_entries(&archive, |_, _| {})
++    }
++
+     fn zip_files(bytes: Vec<u8>) -> Result<Files, PackError> {
+         let archive = ZipArchive::new(Cursor::new(Arc::from(bytes)))
+             .map_err(|e| PackError::Zip(e.to_string()))?;
+         let mut entries = BTreeMap::new();
++        Self::scan_entries(&archive, |inner, i| {
++            entries.insert(inner.to_owned(), i);
++        })?;
++        Ok(Files::Zip { archive, entries })
++    }
++
++    fn scan_entries<R: Read + io::Seek>(
++        archive: &ZipArchive<R>,
++        mut visit: impl FnMut(&str, usize),
++    ) -> Result<(), PackError> {
++        let mut found = false;
+         for i in 0..archive.len() {
+             let Some(name) = archive.name_for_index(i) else {
+                 continue;
+@@ -108,13 +129,11 @@ impl Pack {
+                 && !inner.is_empty()
+                 && !inner.ends_with('/')
+             {
+-                entries.insert(inner.to_owned(), i);
++                found = true;
++                visit(inner, i);
+             }
+         }
+-        if entries.is_empty() {
+-            return Err(PackError::NoShadersFolder);
+-        }
+-        Ok(Files::Zip { archive, entries })
++        found.then_some(()).ok_or(PackError::NoShadersFolder)
+     }
+ 
+     /// The pack with options at the values in `chosen` (name to value, `true` or `false` for a
+diff --git a/crates/horizon-shaders/src/preprocess.rs b/crates/horizon-shaders/src/preprocess.rs
+index be6e374..4e37c90 100644
+--- a/crates/horizon-shaders/src/preprocess.rs
++++ b/crates/horizon-shaders/src/preprocess.rs
+@@ -118,6 +118,12 @@ pub fn preprocess(pack: &Pack, path: &str, macros: &Macros) -> Preprocessed {
+     run.out
+ }
+ 
++// Only lexical work is reusable. Macro state can change between includes.
++struct Source {
++    text: String,
++    comments: Vec<(usize, String)>,
++}
++
+ struct Run<'p> {
+     pack: &'p Pack,
+     macros: Macros,
+@@ -125,7 +131,7 @@ struct Run<'p> {
+     out: Preprocessed,
+     code: Vec<String>,
+     /// Files already read: a guarded header is included many times.
+-    texts: HashMap<String, Option<String>>,
++    texts: HashMap<String, Option<std::rc::Rc<Source>>>,
+     /// Where each of `out.files` is, so that a pack with many files isn't searched per include.
+     file_index: HashMap<String, usize>,
+     /// What is left of [`MAX_TOKENS`].
+@@ -139,11 +145,11 @@ impl Run<'_> {
+         if self.stopped {
+             return;
+         }
+-        let cached = self
+-            .texts
+-            .entry(path.to_owned())
+-            .or_insert_with(|| self.pack.read_text(path));
+-        let Some(text) = cached.clone() else {
++        let cached = self.texts.entry(path.to_owned()).or_insert_with(|| {
++            let (text, comments) = strip_comments(&self.pack.read_text(path)?);
++            Some(std::rc::Rc::new(Source { text, comments }))
++        });
++        let Some(source) = cached.clone() else {
+             return self.diagnose(from, &format!("can't find `{path}`"));
+         };
+         let file = match self.file_index.get(path) {
+@@ -164,9 +170,9 @@ impl Run<'_> {
+                 &format!("more than {} files read", usize::from(u16::MAX) + 1),
+             );
+         };
+-        let (text, comments) = strip_comments(&text);
++        let Source { text, comments } = source.as_ref();
+         let lines: Vec<&str> = text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+-        let mut comments = comments.into_iter().peekable();
++        let mut comments = comments.iter().peekable();
+         let mut n = 0;
+         while n < lines.len() && !self.stopped {
+             let first = n;
+@@ -218,7 +224,7 @@ impl Run<'_> {
+             }
+             while let Some((_, comment)) = comments.next_if(|(at, _)| *at < n) {
+                 if self.conditionals.active() {
+-                    self.out.comments.push((origin, comment));
++                    self.out.comments.push((origin, comment.clone()));
+                 }
+             }
+         }
+@@ -428,6 +434,26 @@ mod tests {
+             .collect()
+     }
+ 
++    #[test]
++    fn repeated_include_uses_current_macros_and_replays_comments() {
++        let p = run(&[
++            (
++                "program/final.fsh",
++                "#include \"a.glsl\"\n#define ON\n#include \"a.glsl\"",
++            ),
++            (
++                "program/a.glsl",
++                "/* shared */\n#ifdef ON\nfloat active;\n#endif",
++            ),
++        ]);
++        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
++        assert_eq!(p.comments.len(), 2);
++        assert_eq!(
++            code_lines(&p),
++            [("float active;", "program/a.glsl:3".into())]
++        );
++    }
++
+     #[test]
+     fn includes_resolve_and_lines_map_back() {
+         let p = run(&[

@@ -7798,12 +7798,43 @@ static BOOL NCLRResumeTitle(UIWindow *launcher, NCLRGameLoading *loading) {
             gameHome:(NSString *)game sessionPath:(NSString *)sessionPath loading:(NCLRGameLoading *)loading;
 @end
 
+// Consume one-shot requests before any engine workers access these files.
+static void NCLRPrepareShaderCaches(void) {
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    [prefs registerDefaults:@{@"nclr.shader.metal": @YES, @"nclr.shader.volume": @YES, @"nclr.shader.ir": @YES}];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *base = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches"];
+    NSString *marker = [base stringByAppendingPathComponent:@"nclr-pack-loading-v1"];
+    BOOL interrupted = [fm fileExistsAtPath:marker];
+    if (interrupted) {
+        [fm removeItemAtPath:marker error:nil];
+        NSLog(@"NCLR: previous shader load interrupted; bypassing archives for this run");
+    }
+    if ([prefs boolForKey:@"nclr.shader.clearNextLaunch"]) {
+        BOOL ok = YES;
+        for (NSString *name in @[@"NCLR-Metal-v1", @"nclr-ir-2da1c007-naga30-v1", @"nclr-ir-2da1c007-naga30-v2"]) {
+            NSString *path = [base stringByAppendingPathComponent:name];
+            NSError *error = nil;
+            if ([fm fileExistsAtPath:path] && ![fm removeItemAtPath:path error:&error]) {
+                NSLog(@"NCLR: shader cache cleanup failed for %@ (%@)", name, error);
+                ok = NO;
+            }
+        }
+        if (ok) [prefs setBool:NO forKey:@"nclr.shader.clearNextLaunch"];
+    }
+    if (interrupted) setenv("NCLR_RECOVER_SHADERS", "1", 1);
+    if (interrupted || ![prefs boolForKey:@"nclr.shader.metal"]) setenv("NCLR_DISABLE_METAL_ARCHIVE", "1", 1);
+    if (![prefs boolForKey:@"nclr.shader.ir"]) setenv("NCLR_SHADER_CACHE", "", 1);
+    if (![prefs boolForKey:@"nclr.shader.volume"]) setenv("NCLR_DISABLE_VOLUME_OPT", "1", 1);
+}
+
 @implementation NCLRGameLaunchCoordinator
 + (int)runFromWindow:(UIWindow *)launcherWindow resources:(NSString *)resources
             gameHome:(NSString *)game sessionPath:(NSString *)sessionPath loading:(NCLRGameLoading *)loading {
     NSFileManager *files = NSFileManager.defaultManager;
     NSInteger screenLimit = launcherWindow.screen.maximumFramesPerSecond;
     BOOL highRefresh = screenLimit >= 120 && !NSProcessInfo.processInfo.isLowPowerModeEnabled;
+    NCLRPrepareShaderCaches();
     setenv("HORIZON_IOS_FPS", highRefresh ? "120" : "60", 1);
     [NCLRStore.shared syncJavaNativeProfile];
     setenv("HORIZON_OLDER_SERVERS", NCLRMoreServerVersionsEnabled() ? "1" : "0", 1);
@@ -7964,6 +7995,10 @@ static BOOL NCLRResumeTitle(UIWindow *launcher, NCLRGameLoading *loading) {
     // Pass the device size and estimated process limit before terrain workers start.
     // A zero estimate is unknown, as in the launch probe.
     int result = horizon_ios_run(resources.UTF8String, game.UTF8String);
+    // A normal game exit during compilation is not a crash.
+    if (result == 0) {
+        [files removeItemAtPath:[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/nclr-pack-loading-v1"] error:nil];
+    }
     NCLRStopGameMenu();
     [cadence.loading dismissLoading];
     cadence.loading = nil;
@@ -10458,7 +10493,7 @@ static const CGFloat NCLRLauncherSidebarWidth = 228.0;
     self.mouseLookSensitivitySlider = [self sliderWithMinimum:0.5 maximum:10 value:preferences.mouseLookSensitivity
         label:@"外接鼠标视角灵敏度倍率" action:@selector(mouseLookSensitivityChanged:)];
 
-    NSString *bundleVersion = [NSBundle mainBundle].infoDictionary[@"NCLRVersionName"] ?: @"V2.4.1";
+    NSString *bundleVersion = [NSBundle mainBundle].infoDictionary[@"NCLRVersionName"] ?: @"V2.4.3";
     __weak typeof(self) weakSelf = self;
     [self hostPage:@"settings" values:@{
         @"theme": theme, @"source": source, @"downloadConcurrency": downloadConcurrency, @"wasm": wasm, @"motion": motion,

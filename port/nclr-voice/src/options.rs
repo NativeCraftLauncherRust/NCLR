@@ -1,10 +1,10 @@
 use std::{
     collections::BTreeMap,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         LazyLock, Mutex,
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 pub(super) static ACTIVE: AtomicBool = AtomicBool::new(false);
 #[derive(Clone, Copy)]
@@ -32,6 +32,7 @@ struct Talker {
     name: String,
     volume: u8,
     last: Instant,
+    whisper: bool,
 }
 #[derive(Default)]
 struct Panel {
@@ -40,43 +41,53 @@ struct Panel {
     tx: bool,
     level: u8,
 }
+static SPEECH_REVISION: AtomicU64 = AtomicU64::new(1);
 static PANEL: LazyLock<Mutex<Panel>> = LazyLock::new(Default::default);
 pub(crate) fn reset_audio() {
     ACTIVE.store(false, Ordering::Release);
     *PANEL.lock().unwrap() = Panel::default();
+    SPEECH_REVISION.fetch_add(1, Ordering::Release);
 }
-pub fn speaking(uuid: u128, name: &str) -> bool {
-    if !ACTIVE.load(Ordering::Relaxed) {
-        return false;
+pub(super) fn forget_talker(id: u128) {
+    if PANEL.lock().unwrap().people.remove(&id).is_some() {
+        SPEECH_REVISION.fetch_add(1, Ordering::Release);
     }
-    let Ok(mut p) = PANEL.try_lock() else {
-        return false;
-    };
-    if let Some(t) = p.people.get_mut(&uuid) {
-        if t.name.is_empty() {
-            t.name = name.chars().filter(|c| !c.is_control()).take(16).collect()
-        }
-        return t.volume != 0 && t.last.elapsed() < Duration::from_millis(350);
-    }
-    false
 }
-pub(crate) fn volume(id: u128) -> f32 {
+
+pub(super) fn refresh_speech(revision: &mut u64, snapshot: &mut Vec<(u128, Instant, bool)>) {
+    let current = SPEECH_REVISION.load(Ordering::Acquire);
+    if *revision == current {
+        return;
+    }
+    if let Ok(panel) = PANEL.try_lock() {
+        // BTreeMap order allows binary search without sorting or cloning names.
+        snapshot.clear();
+        snapshot.extend(panel.people.iter().map(|(&id, t)| (id, t.last, t.whisper)));
+        *revision = current;
+    }
+}
+
+pub(crate) fn volume(id: u128, whisper: bool) -> f32 {
     let mut p = PANEL.lock().unwrap();
     if p.people.len() >= 64 && !p.people.contains_key(&id) {
         if let Some(k) = p.people.iter().min_by_key(|(_, v)| v.last).map(|(k, _)| *k) {
             p.people.remove(&k);
         }
     }
+    let now = Instant::now();
     let t = p.people.entry(id).or_insert_with(|| Talker {
         name: String::new(),
         volume: 100,
-        last: Instant::now(),
+        last: now,
+        whisper,
     });
-    t.last = Instant::now();
+    t.last = now;
+    t.whisper = whisper;
+    SPEECH_REVISION.fetch_add(1, Ordering::Release);
     t.volume as f32 / 100.
 }
 pub fn settings_read() -> Vec<u8> {
-    let p = PANEL.lock().unwrap();
+    let mut p = PANEL.lock().unwrap();
     let o = p.options;
     let mut v = vec![
         o.mode,
@@ -88,7 +99,10 @@ pub fn settings_read() -> Vec<u8> {
         p.tx as u8,
         p.level,
     ];
-    for (id, t) in &p.people {
+    for (id, t) in &mut p.people {
+        if t.name.is_empty() {
+            super::nametags::copy_name(*id, &mut t.name);
+        }
         v.extend(id.to_be_bytes());
         v.push(t.volume);
         let name = t.name.as_bytes();

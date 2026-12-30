@@ -43,6 +43,7 @@ jobs:
         with:
           toolchain: 1.99.1
           targets: aarch64-apple-ios, wasm32-unknown-unknown
+          components: rust-src
       - name: Prepare Horizon
         env:
           HORIZON_DIR: ${{ runner.temp }}/horizon
@@ -135,7 +136,7 @@ jobs:
             MAIN_SOURCE="$PWD/ios/main_l1.m" \
             INFO_PLIST="$PWD/ios/Info-launcher.plist" \
             BUNDLE_ID=dev.zrxmaxlnx.nclr \
-            IPA_NAME=NCLR-V2.4.1-unsigned.ipa \
+            IPA_NAME=NCLR-V2.4.3-unsigned.ipa \
             ICON_DIR="$PWD/ios/icons" \
             RESOURCE_DIR="" SHIP_BUNDLE="" \
             WASM_STD_DIR="$PWD/ios/wasm-std" \
@@ -144,7 +145,7 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NCLR-V2.4.1-unsigned
+          name: NCLR-V2.4.3-unsigned
           path: |
             dist-nclr/*.ipa
             dist-nclr/*.manifest.json
