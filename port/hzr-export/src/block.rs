@@ -1124,14 +1124,24 @@ fn entries(jar: &Jar, registry: &Registry) -> Result<Vec<Entry>, String> {
             }
         }
         if fall == "HoneyBlock" {
-            if let Some((volume, pitch)) = registration
-                .sound
-                .as_ref()
-                .and_then(|field| registry.sound_volumes.get(field))
+            let (volume, pitch) = if let Some(bytes) =
+                jar.files.get("data/minecraft/block_sound_set/honey_block.json")
             {
-                fields.push(("volume", Value::String(format!("{:08x}", volume.to_bits()))));
-                fields.push(("pitch", Value::String(format!("{:08x}", pitch.to_bits()))));
-            }
+                // 26.4 moved SoundType to data-driven block sound sets.
+                let set: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+                let scalar = |key: &str| match set.get(key) {
+                    None => Ok(1.0_f32),
+                    Some(v) => v.as_f64().map(|n| n as f32)
+                        .ok_or_else(|| format!("invalid honey block {key}")),
+                };
+                (scalar("volume")?, scalar("pitch")?)
+            } else {
+                registration.sound.as_ref()
+                    .and_then(|field| registry.sound_volumes.get(field)).copied()
+                    .ok_or_else(|| format!("missing sound for {}", block.id))?
+            };
+            fields.push(("volume", Value::String(format!("{:08x}", volume.to_bits()))));
+            fields.push(("pitch", Value::String(format!("{:08x}", pitch.to_bits()))));
         }
         entries.push(Entry {
             id: block.id.clone(),

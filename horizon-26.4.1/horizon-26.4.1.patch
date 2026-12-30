@@ -84136,6 +84136,21 @@ index 7a4a3afd..e4e71c6c 100644
      level.xp_level = guest.xp_level;
      level.xp_progress = guest.xp_progress;
      level.xp_total = guest.xp_total;
+diff --git a/crates/horizon-client/src/landing.rs b/crates/horizon-client/src/landing.rs
+index 64fa95cf..004cb930 100644
+--- a/crates/horizon-client/src/landing.rs
++++ b/crates/horizon-client/src/landing.rs
+@@ -59,6 +59,10 @@ pub fn load(root: &Path, properties: &MovementProperties<'_>) -> Result<BlockLan
+     let mut definitions = BTreeMap::new();
+     for (name, d) in raw {
+         let float = |key: &str| -> Result<f32> {
++            // Older NCLR exports omitted the two default honey sound scalars.
++            if name == "minecraft:honey_block" && d.get("volume").is_none() && d.get("pitch").is_none() {
++                return Ok(1.0);
++            }
+             Ok(f32::from_bits(u32::from_str_radix(
+                 d[key].as_str().ok_or("missing landing float")?,
+                 16,
 diff --git a/crates/horizon-client/src/last_server.rs b/crates/horizon-client/src/last_server.rs
 index e4abf1be..46bc547c 100644
 --- a/crates/horizon-client/src/last_server.rs
@@ -189499,10 +189514,10 @@ index 00000000..08427d3d
 +}
 diff --git a/crates/hzr-export/src/block.rs b/crates/hzr-export/src/block.rs
 new file mode 100644
-index 00000000..f8058ba9
+index 00000000..886e409c
 --- /dev/null
 +++ b/crates/hzr-export/src/block.rs
-@@ -0,0 +1,1293 @@
+@@ -0,0 +1,1303 @@
 +//! Horizon's blocking landing table, rebuilt from the player's own `client.jar`.
 +//!
 +//! `horizon-prepare` runs Java oracles against the real 26.3 jars and writes the
@@ -190629,14 +190644,24 @@ index 00000000..f8058ba9
 +            }
 +        }
 +        if fall == "HoneyBlock" {
-+            if let Some((volume, pitch)) = registration
-+                .sound
-+                .as_ref()
-+                .and_then(|field| registry.sound_volumes.get(field))
++            let (volume, pitch) = if let Some(bytes) =
++                jar.files.get("data/minecraft/block_sound_set/honey_block.json")
 +            {
-+                fields.push(("volume", Value::String(format!("{:08x}", volume.to_bits()))));
-+                fields.push(("pitch", Value::String(format!("{:08x}", pitch.to_bits()))));
-+            }
++                // 26.4 moved SoundType to data-driven block sound sets.
++                let set: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
++                let scalar = |key: &str| match set.get(key) {
++                    None => Ok(1.0_f32),
++                    Some(v) => v.as_f64().map(|n| n as f32)
++                        .ok_or_else(|| format!("invalid honey block {key}")),
++                };
++                (scalar("volume")?, scalar("pitch")?)
++            } else {
++                registration.sound.as_ref()
++                    .and_then(|field| registry.sound_volumes.get(field)).copied()
++                    .ok_or_else(|| format!("missing sound for {}", block.id))?
++            };
++            fields.push(("volume", Value::String(format!("{:08x}", volume.to_bits()))));
++            fields.push(("pitch", Value::String(format!("{:08x}", pitch.to_bits()))));
 +        }
 +        entries.push(Entry {
 +            id: block.id.clone(),
