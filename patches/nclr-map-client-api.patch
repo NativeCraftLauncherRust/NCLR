@@ -5,10 +5,10 @@ diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
      "crates/horizon-mod-api-gen/src/surface/wire_forms.rs": "c657e56ec23889c4d1ecdcfd4aa2dbcf7a3319d140cca2b4482787056c062ae6",
      "crates/horizon-mod-api-gen/src/wire/append.rs": "699b60fbf2231b7a182f0ee27b6a17ac7a1854d07403e321ef5aad1c0423d2d0",
      "crates/horizon-mod-api-gen/src/wire/borrowed.rs": "886d570ad909aad2e890d4d52c82147e63919aeda2a0e142ac7b29bc0578fcca",
--    "crates/horizon-mod-api-gen/src/wire/calls.rs": "9a937c654979d730fa014f6c67c5c08064beee63bb773e9a6020716230df4a2d",
-+    "crates/horizon-mod-api-gen/src/wire/calls.rs": "8ec39faa332a07be2243e1fc51cf15e8fe1fd2443b5c825f5cd5bb4cb935e473",
+-    "crates/horizon-mod-api-gen/src/wire/calls.rs": "8b221657cb83244e427ad45eb45d1bc502991c097314f2f7af96af32c5d14095",
++    "crates/horizon-mod-api-gen/src/wire/calls.rs": "dc100808661708e7fec4918f1eecc82c6ddd2a0bc0d41a675a30b5b38f54ea6e",
      "crates/horizon-mod-api-gen/src/wire/host.rs": "fd6fb60befe682c5b31743396c633e551ee8d7806a46bf3dda5a25679197ddde",
-     "abi/nclr-call-adapters.json": "30c293fb450132417cd35946ce98937b3b9ee9a18603da3611458741df71096e",
+     "abi/nclr-call-adapters.json": "a9d95819358ee614850b090f82dbc6b3a811242f66584f728ab4fed8ec0e9fc7",
      "crates/horizon-mod-wasm/src/calls.rs": "404649ff71e58c90d49179f3ce8d8735af12c50f8363e07c5a355ec82aede2ed",
 @@ -1456,7 +1456,7 @@
      "crates/horizon-mod-vocab/src/host/client_render.rs": "4e7a1f273394ef142589b3286ef94700095528c4d8c56e291d9088975da67c21",
@@ -41,43 +41,43 @@ diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
      "crates/horizon-mod-vocab/src/hooks/screen_action_pre.rs": "c7999fc6a76547bde3d051dc3efe21213e9afed7bb87a810a110f732fdae7556",
      "crates/horizon-mod-vocab/src/hooks/supports_enchantment.rs": "2f3f60ecba82da0070eca61b647fc3d9d163f22355f5442ce97a7981dfcf1f47"
    },
--  "generated_host_sha256": "403486dcf3bd6502858a7fca1eb5fb8c535bd2aa085468a973fdefa770c9de2a",
-+  "generated_host_sha256": "2bb7cfb0e209d7fbca862f6ef852f47277f1cfe1b535d015d400c912f78f51de",
+-  "generated_host_sha256": "2f735b57fd78acfa06b114486e06e50f2a36dab363bbc68cb5a84282a51a784d",
++  "generated_host_sha256": "878b139792ff3ce3e6726815315a188781770c443c6ecc0a46a2d0bec251ddf0",
    "imports": [
      {
        "id": 0,
-@@ -12344,6 +12344,36 @@
-       "id": 2114,
-       "owner": "ServerHost",
-       "method": "spawn_projectile_with_options"
-+    },
-+    {
-+      "id": 2115,
-+      "owner": "ClientHost",
-+      "method": "mod_screen_set_keyboard_button"
+@@ -12349,6 +12349,36 @@
+       "id": 2115,
+       "owner": "BackendMut",
+       "method": "mob_shear_with_tool"
 +    },
 +    {
 +      "id": 2116,
 +      "owner": "ClientHost",
-+      "method": "client_save_data_read"
++      "method": "mod_screen_set_keyboard_button"
 +    },
 +    {
 +      "id": 2117,
 +      "owner": "ClientHost",
-+      "method": "client_save_data_write"
++      "method": "client_save_data_read"
 +    },
 +    {
 +      "id": 2118,
 +      "owner": "ClientHost",
-+      "method": "client_save_data_list"
++      "method": "client_save_data_write"
 +    },
 +    {
 +      "id": 2119,
 +      "owner": "ClientHost",
-+      "method": "client_save_data_stat"
++      "method": "client_save_data_list"
 +    },
 +    {
 +      "id": 2120,
++      "owner": "ClientHost",
++      "method": "client_save_data_stat"
++    },
++    {
++      "id": 2121,
 +      "owner": "ClientHost",
 +      "method": "client_save_data_delete"
      }
@@ -352,10 +352,10 @@ diff --git a/crates/horizon-client/src/game/native_hooks/shared.rs b/crates/hori
 diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
 --- a/crates/horizon-mod-api-gen/src/wire/calls.rs
 +++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
-@@ -1666,6 +1666,12 @@
-     ("Host", "register_enchanting_fuel"),
+@@ -1667,6 +1667,12 @@
      ("Host", "register_declarative_feature_type"),
      ("ServerHost", "spawn_projectile_with_options"),
+     ("BackendMut", "mob_shear_with_tool"),
 +    ("ClientHost", "mod_screen_set_keyboard_button"),
 +    ("ClientHost", "client_save_data_read"),
 +    ("ClientHost", "client_save_data_write"),

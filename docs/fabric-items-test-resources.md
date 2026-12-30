@@ -219,3 +219,16 @@ d7fd51ac49de7577a259ac9ec2cdf48f6da6631cf68dd4abcd0e93b217d74273  rig/additional
 - Fabric 物品注册表只传 ID，不能提供 Java Item.Properties 的默认组件。导入时读取装备资源图层，登录时使用服务端 minecraft:head_armor、chest_armor、leg_armor 和 foot_armor 标签为新增物品补齐 equippable.slot 与 asset_id。不会复制原版护甲的防护值、耐久或配方，也不按模组 ID 写死。
 - test-armor-b 通过 16 件护甲模型、创造模式四槽穿戴、断线重连、切换生存、卸下、右键重新穿戴和服务端装备槽核对。test-armor-b-component 与 test-armor-b-old 也通过，说明组件同步和旧导入包兼容。
 - 本轮使用真实 Game 客户端和隔离 Fabric 26.3 服务器。原服未改配置、存档或服务端文件，IPA 登录前的最终真机验证仍需查看原服登录日志。
+
+
+## 单人游戏与通用 Codec 引擎
+
+2026-12-29。Fabric 实例不再限制为仅多人游戏：标题页恢复标准单人、多人和 Realms 入口，模组目录与 JAR 导入隔离保持不变。单人世界由内置集成服务器提供逻辑服务端，物理客户端通过本机内存连接作为逻辑客户端加入。
+
+- 集成服务器加载 `SyncData` 时，在现有 `registries.json` 和自定义统计之后，运行时追加被动 Fabric JAR 目录中的物品与方块 ID；`mod_content` 生成 prepared `registries.json` 和远程创造标签时仍排除这些 ID，远程 Fabric 注册表同步仍以服务端下发为准。
+- 客户端仅在本机内存连接（`local.is_some()`）时使用追加后的 builtin 注册表；远程服务器连接和回放继续使用原始 prepared 注册表。`connect_local` 成功加入后按本地目录填充创造搜索标签。
+- 新增 `patches/fabric-singleplayer.patch`，修改 `lan/data.rs`、`game/network/villager_client.rs`、`game/network/remote/mod.rs`、`game/network/remote/connection.rs` 和 `game/interface/developer_launch.rs`，并同步加入 `scripts/prepare-horizon.sh` 与 `scripts/test-wasm-std.py` 的逆序校验列表。`port/hzr-fabric/{assets.rs,mod.rs}` 提供本地目录读取和注册表追加辅助函数。
+- 在干净准备树重放全部补丁通过：`prepared /private/tmp/horizon-patchcheck at 2da1c007d805b4090fc10812762944a3d1a59667`，退出码 0。
+- 最终准备树上的 `fabric_singleplayer_round_trip` 通过（27.19 秒）：启用 Netherite Nuggets 原始 JAR 打开集成世界，创造取物、服务端背包确认、关闭保存并重开保留物品。
+- 新增 `fabric_singleplayer_passive_round_trip` 通过（28.02 秒）：运行时构造最小被动 JAR（`demo:ruby` 物品和 `demo:ruby_block` 方块），确认 prepared `registries.json` 不含这些 ID，客户端和服务端物品表与方块状态均可解析，服务端放置方块后客户端收到更新，创造搜索取物、服务端背包确认及重开后物品和方块均保留。
+- 通用 Mojang Codec/DynamicOps 引擎与上述改动一同验证：`hzr-fabric-runtime` 全量测试通过（含 `codec_guest_matches_expected_behavior`、24 项库测试、3 项与 15 项集成测试），`hzr-java-runtime` 全量及 bytecode 测试通过。

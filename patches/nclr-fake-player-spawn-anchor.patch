@@ -1,0 +1,263 @@
+diff --git a/crates/horizon-client/src/game/mobs/natural_spawning.rs b/crates/horizon-client/src/game/mobs/natural_spawning.rs
+--- a/crates/horizon-client/src/game/mobs/natural_spawning.rs
++++ b/crates/horizon-client/src/game/mobs/natural_spawning.rs
+@@ -1715,18 +1715,28 @@
+                     || (px - x).powi(2) + (py - y).powi(2) + (pz - z).powi(2) < range * range)
+         })
+     }
+-    /// The players that anchor spawning: everyone in the level, but not the
+-    /// fake players (mods' bots), which Horizon keeps out of it, and not
+-    /// spectators while `spectatorsGenerateChunks` is off (`ChunkMap.skipPlayer`).
++    /// Only natural spawning sees opted-in anchors. General player queries,
++    /// spawners, raids and the network player list still see real players.
++    fn natural_players(&self) -> impl Iterator<Item = LevelPlayer> + '_ {
++        self.level_players_iter().chain(self.lan.iter().flat_map(move |h| {
++            h.hub.guests.iter().filter(move |g| {
++                g.spawn_anchor_active() && g.dimension == self.dim.id()
++                    && self.lan_acting != Some(g.conn)
++            }).map(|g| LevelPlayer {
++                uuid: g.uuid,
++                position: Vec3::new(g.position[0], g.position[1], g.position[2]),
++                bounds: super::lan_mobs::guest_bounds(g),
++                alive: true,
++                creative: g.creative(),
++                spectator: false,
++            })
++        }))
++    }
+     pub(super) fn spawning_players(&self) -> Vec<LevelPlayer> {
+-        let mut players = self.level_players();
+-        // Fake players (mods' bots) do not anchor natural spawning.
++        let mut players: Vec<_> = self.natural_players().collect();
+         if let Some(h) = self.lan.as_ref() {
+-            let fake: Vec<u128> = h
+-                .hub
+-                .guests
+-                .iter()
+-                .filter(|g| g.is_fake())
++            let fake: Vec<u128> = h.hub.guests.iter()
++                .filter(|g| g.is_fake() && !g.spawn_anchor_active() && g.dimension == self.dim.id())
+                 .map(|g| g.uuid)
+                 .collect();
+             skip_fakes(&mut players, &fake);
+@@ -1972,7 +1982,15 @@
+         let mut pending = Vec::new();
+         let last_state;
+         let extras = {
+-            let level = self.natural_level();
++            let mut level = self.natural_level();
++            // Only override the lazy views for this pass. Trial spawners also
++            // build a GameLevel and must not include stationary anchors.
++            let game = &*self;
++            level.players = std::cell::LazyCell::new(Box::new(move || game.natural_players().collect()));
++            level.nearest = std::cell::LazyCell::new(Box::new(move || {
++                game.natural_players().filter(|p| !p.spectator)
++                    .map(|p| [p.position.x, p.position.y, p.position.z]).collect()
++            }));
+             laps.lap("sn_level");
+             let counted = self.natural_counted();
+             scratch.spawn_players.clear();
+@@ -2231,6 +2249,56 @@
+             );
+             assert_eq!(full(&game, x, range), near, "{x} {range}");
+         }
++    }
++
++    /// A private stationary fake is a spawn/distance participant only when
++    /// explicitly opted in. It must never become online or a network tick actor.
++    #[test]
++    #[ignore = "daily"]
++    fn stationary_fake_anchors_spawning_without_joining() {
++        use horizon_client::lan::{NetConfig, hub::HubConfig};
++        use mod_api::{GameProfile, ProfileProperty};
++        let mut resources = None;
++        let mut game = crate::game::game_tests::tests::server_game(&mut resources);
++        game.lan_host(
++            super::super::lan::LanSettings {
++                port: 0,
++                guest_commands: false,
++                force_game_mode: false,
++            },
++            NetConfig { announce: false, ..NetConfig::lan(0, "spawn-anchor-test".into(), 2) },
++            HubConfig {
++                default_game_mode: 0, guest_commands: false, force_game_mode: false,
++                hardcore: false, view_distance: 2, simulation_distance: 2,
++                dimension: Dim::Overworld.id().into(), allow_flight: false,
++                seed: 0, max_players: 2, integrated: false,
++                levels: Default::default(), level_seeds: Default::default(),
++            },
++        ).unwrap();
++        let level = game.level(game.dim.id()).unwrap();
++        let pos = [1000.0, 64.0, 1000.0];
++        let normal = game.fake_player_shown(level, &GameProfile::new(41, "normal".into(), vec![]), pos).unwrap();
++        assert!(!game.alive_player_near(pos[0], pos[1], pos[2], 16.0));
++        assert!(!game.spawning_players().iter().any(|p| p.uuid == 41));
++        let special = GameProfile::new(42, "anchor".into(), vec![
++            ProfileProperty::new("nclr:spawn_anchor".into(), "hidden-v1".into(), None),
++        ]);
++        let anchor = game.fake_player_shown(level, &special, pos).unwrap();
++        assert!(game.player(42).is_none());
++        let guest = game.lan.as_ref().unwrap().hub.guests.iter().find(|g| g.uuid == 42).unwrap();
++        assert!(!guest.participates_online() && !guest.participates_in_player_simulation());
++        assert!(!guest.shows_body());
++        assert!(guest.properties.is_empty());
++        assert!(game.player_profile(anchor).unwrap().properties.iter().any(|p| p.name == "nclr:spawn_anchor_active"));
++        assert!(!game.alive_player_near(pos[0], pos[1], pos[2], 16.0));
++        assert!(game.spawning_players().iter().any(|p| p.uuid == 42));
++        assert!(!game.level_players().iter().any(|p| p.uuid == 42));
++        assert!(game.natural_players().any(|p| p.uuid == 42));
++        assert!(!guest.spawning_placed_in(Dim::Nether.id()));
++        assert!(game.player_remove_fake(anchor));
++        assert!(!game.alive_player_near(pos[0], pos[1], pos[2], 16.0));
++        assert!(!game.spawning_players().iter().any(|p| p.uuid == 42));
++        assert!(game.player_remove_fake(normal));
+     }
+ 
+     /// An End chunk read back from a save holds the table's first biome (badlands) in the
+diff --git a/crates/horizon-client/src/game/modding/native_command_reads.rs b/crates/horizon-client/src/game/modding/native_command_reads.rs
+--- a/crates/horizon-client/src/game/modding/native_command_reads.rs
++++ b/crates/horizon-client/src/game/modding/native_command_reads.rs
+@@ -70,6 +70,17 @@
+     /// `ServerPlayer.getGameProfile`: the name `player_name` reads, and the properties the
+     /// player logged in with. None for a stale or unavailable player.
+     pub(super) fn player_profile(&self, player: PlayerRef) -> Option<GameProfile> {
++        // Private acknowledgement to the requesting mod. This property is
++        // synthesized only for a live opted-in fake; it is never broadcast.
++        if let Some(super::native_server::PlayerRead::Guest(guest)) = self.player_handle_read(player)
++            && guest.spawn_anchor_active()
++        {
++            return Some(GameProfile::new(
++                guest.uuid,
++                guest.name.clone(),
++                vec![ProfileProperty::new("nclr:spawn_anchor_active".into(), "hidden-v1".into(), None)],
++            ));
++        }
+         let name = self.player_name(player)?;
+         let properties = self
+             .lan
+diff --git a/crates/horizon-client/src/game/modding/native_server.rs b/crates/horizon-client/src/game/modding/native_server.rs
+--- a/crates/horizon-client/src/game/modding/native_server.rs
++++ b/crates/horizon-client/src/game/modding/native_server.rs
+@@ -222,7 +222,19 @@
+         uuid: u128,
+         name: &str,
+     ) -> Option<PlayerRef> {
+-        if !self.level_in_place(level)
++        self.create_connectionless_player(level, uuid, name, false)
++    }
++
++    // Only stationary spawn anchors may be installed from a server tick into
++    // a parked (but open) level. Other fake-player callers keep the old rules.
++    fn create_connectionless_player(
++        &mut self,
++        level: LevelRef,
++        uuid: u128,
++        name: &str,
++        spawn_anchor: bool,
++    ) -> Option<PlayerRef> {
++        if !(self.level_in_place(level) || (spawn_anchor && self.native_level_world(level).is_some()))
+             || !self.lan_guest_swaps.is_empty()
+             || !horizon_client::lan::conn::valid_name(name)
+         {
+@@ -289,10 +301,19 @@
+         profile: &mod_api::GameProfile,
+         position: [f64; 3],
+     ) -> Option<PlayerRef> {
+-        let player = self.fake_player(level, profile.uuid, &profile.name)?;
++        // Explicit NCLR extension on the existing ABI: the mod's private marker
++        // is consumed here, never forwarded as an authenticated skin property.
++        let spawn_anchor = profile.properties.iter().any(|p| {
++            p.name == "nclr:spawn_anchor" && p.value == "hidden-v1" && p.signature.is_none()
++        });
++        if !position.into_iter().all(f64::is_finite) {
++            return None;
++        }
++        let player = self.create_connectionless_player(level, profile.uuid, &profile.name, spawn_anchor)?;
+         let properties: Vec<horizon_protocol::packets::login::Property> = profile
+             .properties
+             .iter()
++            .filter(|p| p.name != "nclr:spawn_anchor" && p.name != "nclr:spawn_anchor_active")
+             .map(|p| horizon_protocol::packets::login::Property {
+                 name: p.name.clone(),
+                 value: p.value.clone(),
+@@ -307,14 +328,22 @@
+             .iter()
+             .find(|g| g.uuid == profile.uuid && g.is_fake() && g.dimension == dimension)?
+             .conn;
++        let was_shown = host.hub.guests.iter().any(|g| g.conn == conn && g.shown);
+         host.hub.guests.update_connection(conn, |g| {
+-            g.shown = true;
++            g.shown = !spawn_anchor;
++            g.spawn_anchor = spawn_anchor;
+             g.properties = properties;
+             g.position = position;
+             g.previous_position = position;
+             g.last_reported = (position, [g.yaw, g.pitch]);
+         });
+-        host.hub.announce_shown(conn);
++        if spawn_anchor {
++            if was_shown {
++                host.hub.forget_shown(profile.uuid);
++            }
++        } else {
++            host.hub.announce_shown(conn);
++        }
+         Some(player)
+     }
+ 
+diff --git a/crates/horizon-client/src/game/world/levels.rs b/crates/horizon-client/src/game/world/levels.rs
+--- a/crates/horizon-client/src/game/world/levels.rs
++++ b/crates/horizon-client/src/game/world/levels.rs
+@@ -1978,7 +1978,8 @@
+                         .get(d)
+                         .is_some_and(|p| held(&p.streaming))
+                 };
+-                guests.iter().any(|g| g.dimension == d.id() && g.participates_in_player_simulation())
++                guests.iter().any(|g| g.dimension == d.id()
++                    && (g.participates_in_player_simulation() || g.spawn_anchor_active()))
+                     || self.level_has_residents(*d)
+                     // A viewer count not yet told to 0 (`tick_mod_container_viewers`).
+                     || self.mod_container_viewers.keys().any(|(k, _)| *k == d.id())
+diff --git a/crates/horizon-client/src/lan/guest.rs b/crates/horizon-client/src/lan/guest.rs
+--- a/crates/horizon-client/src/lan/guest.rs
++++ b/crates/horizon-client/src/lan/guest.rs
+@@ -266,6 +266,8 @@
+     /// record a listed or counted player; it only puts a `minecraft:player` body in the
+     /// world for the clients around it.
+     pub shown: bool,
++    /// Opt-in stationary spawning participant. Never a network or ticked player.
++    pub spawn_anchor: bool,
+     pub conn: u32,
+     /// The client's address (IP bans, `list`).
+     pub address: std::net::SocketAddr,
+@@ -932,6 +934,16 @@
+     pub fn is_fake(&self) -> bool {
+         self.kind == GuestKind::Fake
+     }
++    /// Whether this connectionless guest may act as a natural-spawning anchor.
++    pub fn spawn_anchor_active(&self) -> bool {
++        self.is_fake() && self.spawn_anchor && self.placed && !self.dead && !self.spectator()
++    }
++
++    /// Real players and explicitly opted-in anchors, but not ordinary bots.
++    pub fn spawning_placed_in(&self, dimension: &str) -> bool {
++        self.placed_in(dimension) || (self.spawn_anchor_active() && self.dimension == dimension)
++    }
++
+     /// Whether the clients of its level are sent this record's body. A network player's
+     /// always is; a connectionless one a mod showed
+     /// (`PlayersServerHost::fake_player_shown`) is too, while a plain `fake_player` stays
+@@ -996,6 +1008,7 @@
+             residency: Default::default(),
+             kind,
+             shown: false,
++            spawn_anchor: false,
+             conn: j.conn,
+             address: j.address,
+             last_action_tick: 0,
+diff --git a/tools/ci/ignored-tests/nclr-spawn-anchor.txt b/tools/ci/ignored-tests/nclr-spawn-anchor.txt
+new file mode 100644
+--- /dev/null
++++ b/tools/ci/ignored-tests/nclr-spawn-anchor.txt
+@@ -0,0 +1 @@
++horizon-client game::natural_spawning::tests::stationary_fake_anchors_spawning_without_joining lib daily resources

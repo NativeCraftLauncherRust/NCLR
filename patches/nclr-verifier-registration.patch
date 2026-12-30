@@ -1,0 +1,22 @@
+diff --git a/crates/horizon-mod-wasm/src/bin/nclr-wasm-verify.rs b/crates/horizon-mod-wasm/src/bin/nclr-wasm-verify.rs
+--- a/crates/horizon-mod-wasm/src/bin/nclr-wasm-verify.rs
++++ b/crates/horizon-mod-wasm/src/bin/nclr-wasm-verify.rs
+@@ -90,6 +90,9 @@
+         }
+     }
+     if !packages.is_empty() {
++        // Match the game lifecycle so entity declarations run before the registry freezes.
++        mod_api::__private::initialize().map_err(|err| format!("mod API initialization: {err:?}"))?;
++        let phase = mod_api::__private::PhaseOwner::new(mod_api::__private::ModPhase::Packages);
+         let loaded = inventory.load_packages(packages);
+         for line in &inventory.diagnostics {
+             println!("{line}");
+@@ -116,6 +119,8 @@
+         // engine dimension codec). The verifier is testing registration dispatch,
+         // not dimension semantics, so use the same schema with a permissive shape
+         // validator; the real client still runs its real validator.
++        phase.advance(mod_api::__private::ModPhase::Registration)
++            .map_err(|err| format!("registration phase: {err:?}"))?;
+         let registered = mod_api::__private::install_parts(
+             &loaded.mods,
+             &mod_api::__private::part_tests::rule_schema(),

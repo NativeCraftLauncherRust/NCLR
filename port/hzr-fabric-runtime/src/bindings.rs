@@ -212,6 +212,9 @@ impl Bindings for Host {
         ) {
             return true;
         }
+        if serialization::is_a(name, parent) {
+            return true;
+        }
         matches!(
             (name, parent),
             (
@@ -434,6 +437,9 @@ impl Bindings for Host {
         if let Some(v) = gson::field(vm, f)? {
             return Ok(Some(v));
         }
+        if let Some(v) = serialization::field(vm, f)? {
+            return Ok(Some(v));
+        }
         if let Some(v) = misc::field(vm, f)? {
             return Ok(Some(v));
         }
@@ -558,6 +564,9 @@ impl Bindings for Host {
             return Ok(Some(v));
         }
         if let Some(v) = gson::binding(self, vm, m, o, a)? {
+            return Ok(Some(v));
+        }
+        if let Some(v) = serialization::binding(self, vm, m, o, a)? {
             return Ok(Some(v));
         }
         if let Some(v) = misc::binding(self, vm, m, o, a)? {

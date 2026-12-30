@@ -6585,7 +6585,19 @@ pub fn call(
             vm.intern("java/lang/Class", &vm.kind(o)?.to_owned())?
         }
         ("java/lang/Object", "equals", "(Ljava/lang/Object;)Z", [x]) => {
-            I((o == *x) as i32)
+            if o == *x {
+                I(1)
+            } else {
+                let kind = vm.kind(o)?.to_owned();
+                if kind != "java/lang/Object" && !vm.classes.contains(&kind) {
+                    match vm.call(h, o, &Method::new(&kind, "equals", "(Ljava/lang/Object;)Z"), &[*x]) {
+                        Ok(I(value)) => I(value),
+                        _ => I(0),
+                    }
+                } else {
+                    I(0)
+                }
+            }
         }
         ("java/lang/String", "equals", "(Ljava/lang/Object;)Z", [x]) => {
             let equal = *x != Null

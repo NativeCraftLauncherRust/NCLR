@@ -443,6 +443,29 @@ impl Vm {
                             self.display_depth(value, depth + 1)?
                         ));
                     }
+                    "com/mojang/datafixers/util/Pair" => {
+                        let first = obj.get("#first").unwrap_or(Null);
+                        let second = obj.get("#second").unwrap_or(Null);
+                        return Ok(format!(
+                            "({}, {})",
+                            self.display_depth(first, depth + 1)?,
+                            self.display_depth(second, depth + 1)?
+                        ));
+                    }
+                    "com/mojang/datafixers/util/Either" => {
+                        if let Some(value) = obj.get("#left") {
+                            return Ok(format!(
+                                "Left[{}]",
+                                self.display_depth(value, depth + 1)?
+                            ));
+                        }
+                        if let Some(value) = obj.get("#right") {
+                            return Ok(format!(
+                                "Right[{}]",
+                                self.display_depth(value, depth + 1)?
+                            ));
+                        }
+                    }
                     _ if display_is_map(class) => {
                         let mut parts = Vec::new();
                         for pair in obj.elements.chunks_exact(2) {

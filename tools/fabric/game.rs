@@ -199,6 +199,428 @@ fn fabric_nugget_round_trip() {
 }
 
 #[test]
+#[ignore = "requires private 26.3 assets and a local sample JAR, see tools/fabric"]
+fn fabric_singleplayer_round_trip() {
+    horizon_mod_package::mod_list::set_java_native_server(true);
+    let root = PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+    let jar = std::fs::read(std::env::var_os("NCLR_NUGGET_JAR").unwrap()).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let dir = horizon_mod_package::mod_list::JavaProfile::V26_3.directory(home.path());
+    std::fs::create_dir_all(&dir).unwrap();
+    let (id, bytes) = convert(&jar).unwrap();
+    assert_eq!(id, "netherite_nugget");
+    std::fs::write(dir.join("netherite-nuggets-1.7.0.hmod"), bytes).unwrap();
+    mod_platform::testing::with_mods(Default::default(), || {
+        let mut mods = crate::game::mods::ModsState::default();
+        mods.select(home.path(), &[id].into());
+        let resources = crate::game::mods::content_root(&root, &mods).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let previous = std::env::current_dir().unwrap();
+        std::env::set_current_dir(scratch.path()).unwrap();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::game::native_entity_refs::tests::with_resource_root(
+                resources,
+                crate::game::execution_role::ExecutionRole::Client,
+                |g| {
+                    let _phase =
+                        mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+                    g.mods = mods;
+                    g.options.player_name = Some("SingleTester".into());
+                    g.settings.render_distance = 2;
+                    g.settings.simulation_distance = 2;
+                    let options = horizon_client::title::WorldOptions {
+                        world_type: horizon_client::save::WorldPreset::Flat,
+                        commands: Some(true),
+                        ..Default::default()
+                    };
+                    g.open_integrated(
+                        "fabric_single",
+                        Some("Fabric Single"),
+                        Some(42),
+                        true,
+                        Some(&options),
+                    )
+                    .unwrap();
+                    let ready = |g: &Game<'_>| {
+                        g.remote
+                            .as_ref()
+                            .is_some_and(|r| r.logged_in && r.joined)
+                    };
+                    let deadline = Instant::now() + Duration::from_secs(60);
+                    while !ready(g) {
+                        g.poll_remote().unwrap();
+                        assert!(Instant::now() < deadline, "integrated world did not open");
+                        std::thread::yield_now();
+                    }
+                    assert!(g.integrated.is_some());
+                    assert!(g.items().get(ITEM).is_some(), "client item registry");
+                    let server_has = g
+                        .integrated
+                        .as_ref()
+                        .unwrap()
+                        .call(|server| server.items().get(ITEM).is_some())
+                        .unwrap();
+                    assert!(server_has, "integrated server item registry");
+                    g.enter_creative_screen();
+                    let search = g.creative_screen.search_tab().expect("search tab");
+                    g.creative_screen.select(search);
+                    g.creative_screen.search.set_value(ITEM);
+                    g.creative_screen.forget_items();
+                    let window = g.creative_screen.display_window(&g.pack.names);
+                    let cell = (0..45)
+                        .find(|&i| {
+                            window
+                                .stack(horizon_client::creative::Creative::DISPLAY + i)
+                                .is_some_and(|s| &*s.item == ITEM)
+                        })
+                        .expect("nugget search result");
+                    assert!(g.click_open_inventory(
+                        Some(horizon_client::creative::Creative::DISPLAY + cell),
+                        0,
+                        Input::Swap,
+                    ));
+                    let taken = |g: &Game<'_>| {
+                        g.inventory
+                            .iter()
+                            .flatten()
+                            .any(|s| &*s.item == ITEM && s.count > 0)
+                    };
+                    assert!(taken(g));
+                    let server_has_inventory = |g: &Game<'_>| {
+                        g.integrated
+                            .as_ref()
+                            .and_then(|server| {
+                                server.call(|server| {
+                                    server.lan.as_ref().is_some_and(|host| {
+                                        host.hub.online_players().any(|player| {
+                                            player.inventory.iter().flatten().any(|s| {
+                                                &*s.item == ITEM && s.count > 0
+                                            })
+                                        })
+                                    })
+                                })
+                            })
+                            .unwrap_or(false)
+                    };
+                    let deadline = Instant::now() + Duration::from_secs(60);
+                    while !server_has_inventory(g) {
+                        g.poll_remote().unwrap();
+                        assert!(
+                            Instant::now() < deadline,
+                            "integrated server did not confirm the creative item"
+                        );
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    mark("TAKEN");
+                    g.close_world().unwrap();
+                    while g.pending_save.is_some() || g.integrated.is_some() || g.remote.is_some() {
+                        g.poll_closing_save().unwrap();
+                        assert!(Instant::now() < deadline, "world did not close");
+                        std::thread::yield_now();
+                    }
+                    mark("SAVED");
+                    g.open_integrated("fabric_single", None, None, false, None)
+                        .unwrap();
+                    let deadline = Instant::now() + Duration::from_secs(60);
+                    while !ready(g) {
+                        g.poll_remote().unwrap();
+                        assert!(Instant::now() < deadline, "integrated world did not reopen");
+                        std::thread::yield_now();
+                    }
+                    let reopened_deadline = Instant::now() + Duration::from_secs(30);
+                    while !taken(g) || !server_has_inventory(g) {
+                        g.poll_remote().unwrap();
+                        g.tick_client_load();
+                        assert!(
+                            Instant::now() < reopened_deadline,
+                            "item persisted after reopen: client={:?}",
+                            g.inventory
+                                .iter()
+                                .flatten()
+                                .map(|s| (&*s.item, s.count))
+                                .collect::<Vec<_>>()
+                        );
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    mark("REOPENED");
+                    g.close_world().unwrap();
+                    while g.pending_save.is_some() || g.integrated.is_some() || g.remote.is_some() {
+                        g.poll_closing_save().unwrap();
+                        assert!(Instant::now() < deadline, "world did not close");
+                        std::thread::yield_now();
+                    }
+                },
+            );
+        }));
+        std::env::set_current_dir(previous).unwrap();
+        if let Err(payload) = result {
+            std::panic::resume_unwind(payload);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires private 26.3 assets and a local sample JAR, see tools/fabric"]
+fn fabric_singleplayer_passive_round_trip() {
+    horizon_mod_package::mod_list::set_java_native_server(true);
+    let root = PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+    let sample = std::fs::read(std::env::var_os("NCLR_NUGGET_JAR").unwrap()).unwrap();
+    let mut sample = zip::ZipArchive::new(std::io::Cursor::new(&sample)).unwrap();
+    let mut png = Vec::new();
+    std::io::copy(
+        &mut sample
+            .by_name("assets/netherite_nugget/textures/item/netherite_nugget.png")
+            .unwrap(),
+        &mut png,
+    )
+    .unwrap();
+    let mut jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, data) in [
+        (
+            "fabric.mod.json",
+            br#"{"id":"demo","name":"Demo","version":"1.0","environment":"*"}"#.as_slice(),
+        ),
+        (
+            "assets/demo/items/ruby.json",
+            br#"{"model":{"type":"minecraft:model","model":"demo:item/ruby"}}"#.as_slice(),
+        ),
+        (
+            "assets/demo/models/item/ruby.json",
+            br#"{"parent":"minecraft:item/generated","textures":{"layer0":"demo:item/ruby"}}"#
+                .as_slice(),
+        ),
+        (
+            "assets/demo/blockstates/ruby_block.json",
+            br#"{"variants":{"":{"model":"demo:block/ruby_block"}}}"#.as_slice(),
+        ),
+        (
+            "assets/demo/models/block/ruby_block.json",
+            br#"{"parent":"minecraft:block/cube_all","textures":{"all":"demo:block/ruby"}}"#
+                .as_slice(),
+        ),
+        (
+            "assets/demo/items/ruby_block.json",
+            br#"{"model":{"type":"minecraft:model","model":"demo:block/ruby_block"}}"#
+                .as_slice(),
+        ),
+        ("assets/demo/textures/item/ruby.png", png.as_slice()),
+        ("assets/demo/textures/block/ruby.png", png.as_slice()),
+    ] {
+        jar.start_file(name, options).unwrap();
+        jar.write_all(data).unwrap();
+    }
+    let jar = jar.finish().unwrap().into_inner();
+    let (id, bytes) = convert(&jar).unwrap();
+    assert_eq!(id, "demo");
+    let home = tempfile::tempdir().unwrap();
+    let dir = horizon_mod_package::mod_list::JavaProfile::V26_3.directory(home.path());
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("demo-1.0.hmod"), bytes).unwrap();
+    mod_platform::testing::with_mods(Default::default(), || {
+        let mut mods = crate::game::mods::ModsState::default();
+        mods.select(home.path(), &[id].into());
+        let resources = crate::game::mods::content_root(&root, &mods).unwrap();
+        let local = horizon_protocol::registry::Builtin::load(
+            &resources.prepared().join("registries.json"),
+        )
+        .unwrap();
+        assert!(local.get("minecraft:item").unwrap().id("demo:ruby").is_none());
+        assert!(local.get("minecraft:item").unwrap().id("demo:ruby_block").is_none());
+        assert!(local.get("minecraft:block").unwrap().id("demo:ruby_block").is_none());
+        let scratch = tempfile::tempdir().unwrap();
+        let previous = std::env::current_dir().unwrap();
+        std::env::set_current_dir(scratch.path()).unwrap();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::game::native_entity_refs::tests::with_resource_root(
+                resources,
+                crate::game::execution_role::ExecutionRole::Client,
+                |g| {
+                    let _phase =
+                        mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+                    g.mods = mods;
+                    g.options.player_name = Some("SingleTester".into());
+                    g.settings.render_distance = 2;
+                    g.settings.simulation_distance = 2;
+                    let options = horizon_client::title::WorldOptions {
+                        world_type: horizon_client::save::WorldPreset::Flat,
+                        commands: Some(true),
+                        ..Default::default()
+                    };
+                    g.open_integrated(
+                        "fabric_passive",
+                        Some("Fabric Passive"),
+                        Some(42),
+                        true,
+                        Some(&options),
+                    )
+                    .unwrap();
+                    let ready = |g: &Game<'_>| {
+                        g.remote
+                            .as_ref()
+                            .is_some_and(|r| r.logged_in && r.joined)
+                    };
+                    let deadline = Instant::now() + Duration::from_secs(60);
+                    while !ready(g) {
+                        g.poll_remote().unwrap();
+                        assert!(Instant::now() < deadline, "integrated world did not open");
+                        std::thread::yield_now();
+                    }
+                    let item = "demo:ruby";
+                    let block = "demo:ruby_block";
+                    assert!(g.items().get(item).is_some(), "client item registry");
+                    assert!(g.items().get(block).is_some(), "client block item registry");
+                    let server_has = g
+                        .integrated
+                        .as_ref()
+                        .unwrap()
+                        .call(move |server| {
+                            server.items().get(item).is_some()
+                                && server.items().get(block).is_some()
+                        })
+                        .unwrap();
+                    assert!(server_has, "integrated server item registry");
+                    let state = g
+                        .pack
+                        .assets
+                        .registry
+                        .default_state(block)
+                        .expect("client passive block state");
+                    assert_eq!(
+                        g.pack.assets.registry.state(state).map(|s| s.name.as_str()),
+                        Some(block)
+                    );
+                    let server_state = g
+                        .integrated
+                        .as_ref()
+                        .unwrap()
+                        .call(move |server| {
+                            let state = server
+                                .pack
+                                .assets
+                                .registry
+                                .default_state(block)
+                                .expect("server passive block state");
+                            assert_eq!(
+                                server.pack.assets.registry.state(state).map(|s| s.name.as_str()),
+                                Some(block)
+                            );
+                            server.world.set(8, 64, 8, state).unwrap();
+                            state
+                        })
+                        .unwrap();
+                    assert_eq!(state, server_state);
+                    let block_at = move |g: &Game<'_>| {
+                        let id = g.world.block(8, 64, 8);
+                        g.pack
+                            .assets
+                            .registry
+                            .state(id)
+                            .is_some_and(|s| s.name == block)
+                    };
+                    let deadline = Instant::now() + Duration::from_secs(30);
+                    while !block_at(g) {
+                        g.poll_remote().unwrap();
+                        assert!(Instant::now() < deadline, "passive block reached the client");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    let stack = Some(ItemStack::new(item, 1));
+                    let wire = g.to_network(&stack);
+                    assert_eq!(&*g.to_stack(&wire).unwrap().item, item);
+                    g.enter_creative_screen();
+                    let search = g.creative_screen.search_tab().expect("search tab");
+                    g.creative_screen.select(search);
+                    g.creative_screen.search.set_value(item);
+                    g.creative_screen.forget_items();
+                    let window = g.creative_screen.display_window(&g.pack.names);
+                    let cell = (0..45)
+                        .find(|&i| {
+                            window
+                                .stack(horizon_client::creative::Creative::DISPLAY + i)
+                                .is_some_and(|s| &*s.item == item)
+                        })
+                        .expect("passive item search result");
+                    assert!(g.click_open_inventory(
+                        Some(horizon_client::creative::Creative::DISPLAY + cell),
+                        0,
+                        Input::Swap,
+                    ));
+                    let taken = |g: &Game<'_>| {
+                        g.inventory
+                            .iter()
+                            .flatten()
+                            .any(|s| &*s.item == item && s.count > 0)
+                    };
+                    assert!(taken(g));
+                    let server_has_inventory = move |g: &Game<'_>| {
+                        g.integrated
+                            .as_ref()
+                            .and_then(|server| {
+                                server.call(move |server| {
+                                    server.lan.as_ref().is_some_and(|host| {
+                                        host.hub.online_players().any(|player| {
+                                            player.inventory.iter().flatten().any(|s| {
+                                                &*s.item == item && s.count > 0
+                                            })
+                                        })
+                                    })
+                                })
+                            })
+                            .unwrap_or(false)
+                    };
+                    let deadline = Instant::now() + Duration::from_secs(60);
+                    while !server_has_inventory(g) {
+                        g.poll_remote().unwrap();
+                        assert!(
+                            Instant::now() < deadline,
+                            "integrated server did not confirm the passive item"
+                        );
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    mark("PASSIVE TAKEN");
+                    g.close_world().unwrap();
+                    while g.pending_save.is_some() || g.integrated.is_some() || g.remote.is_some() {
+                        g.poll_closing_save().unwrap();
+                        assert!(Instant::now() < deadline, "world did not close");
+                        std::thread::yield_now();
+                    }
+                    g.open_integrated("fabric_passive", None, None, false, None)
+                        .unwrap();
+                    let deadline = Instant::now() + Duration::from_secs(60);
+                    while !ready(g) {
+                        g.poll_remote().unwrap();
+                        assert!(Instant::now() < deadline, "integrated world did not reopen");
+                        std::thread::yield_now();
+                    }
+                    let reopened_deadline = Instant::now() + Duration::from_secs(30);
+                    while !taken(g) || !server_has_inventory(g) || !block_at(g) {
+                        g.poll_remote().unwrap();
+                        g.tick_client_load();
+                        assert!(
+                            Instant::now() < reopened_deadline,
+                            "passive item persisted after reopen"
+                        );
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    mark("PASSIVE REOPENED");
+                    g.close_world().unwrap();
+                    while g.pending_save.is_some() || g.integrated.is_some() || g.remote.is_some() {
+                        g.poll_closing_save().unwrap();
+                        assert!(Instant::now() < deadline, "world did not close");
+                        std::thread::yield_now();
+                    }
+                },
+            );
+        }));
+        std::env::set_current_dir(previous).unwrap();
+        if let Err(payload) = result {
+            std::panic::resume_unwind(payload);
+        }
+    });
+}
+
+#[test]
 #[ignore = "requires local Duck Mod 5.0.1 and 26.3 assets, see tools/fabric"]
 fn fabric_duck_round_trip() {
     horizon_mod_package::mod_list::set_java_native_server(true);

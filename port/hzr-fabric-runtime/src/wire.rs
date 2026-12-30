@@ -379,6 +379,150 @@ fn nbt_compound_get(vm: &Vm, tag: Value, key: &str) -> Result<Option<Value>> {
         .map(|(_, value)| value))
 }
 
+fn identifier_path(id: &str) -> &str {
+    id.split_once(':').map(|(_, path)| path).unwrap_or(id)
+}
+
+fn compilable_string(vm: &mut Vm, source: &str, compiled: Value) -> Result<Value> {
+    let object = vm.named("net/minecraft/util/CompilableString", source)?;
+    let value = vm.string(source)?;
+    vm.set(object, "#source", value)?;
+    vm.set(object, "#compiled", compiled)?;
+    Ok(object)
+}
+
+fn compilable_source(vm: &Vm, value: Value) -> Result<String> {
+    if vm.kind(value).ok() == Some("net/minecraft/util/CompilableString") {
+        if let Some(source) = vm.obj(value)?.get("#source") {
+            return Ok(vm.text(source)?.to_owned());
+        }
+    }
+    Ok(vm.text(value)?.to_owned())
+}
+
+fn uuid_from_ints(values: &[Value]) -> Result<String> {
+    if values.len() != 4 {
+        return Err("invalid profile uuid".into());
+    }
+    let mut bytes = [0u8; 16];
+    for (index, value) in values.iter().enumerate() {
+        bytes[index * 4..index * 4 + 4].copy_from_slice(&(value.int()? as u32).to_be_bytes());
+    }
+    let hex = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    ))
+}
+
+fn profile_from_nbt(vm: &mut Vm, tag: Value) -> Result<Value> {
+    let profile = vm.alloc("net/minecraft/world/item/component/ResolvableProfile")?;
+    let entries = nbt_compound_entries(vm, tag)?;
+    let get = |key: &str| {
+        entries
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| *value)
+    };
+    if let Some(value) = get("name") {
+        let name = nbt_string(vm, value)?;
+        let text = vm.string(&name)?;
+        vm.set(profile, "#name", text)?;
+        vm.obj_mut(profile)?.text = name;
+    }
+    if let Some(value) = get("id") {
+        let raw = crate::tag::raw(vm, value)?;
+        let values = vm.obj(raw)?.elements.clone();
+        let uuid = uuid_from_ints(&values)?;
+        let value = vm.intern("java/util/UUID", &uuid)?;
+        vm.set(profile, "#uuid", value)?;
+        if vm.obj(profile)?.text.is_empty() {
+            vm.obj_mut(profile)?.text = uuid;
+        }
+    }
+    vm.set(profile, "#raw", tag)?;
+    Ok(profile)
+}
+
+fn profile_to_nbt(vm: &mut Vm, profile: Value) -> Result<Value> {
+    if let Some(raw) = vm.obj(profile)?.get("#raw") {
+        return Ok(raw);
+    }
+    let compound = crate::tag::make(vm, 10, Null)?;
+    if let Some(name) = vm.obj(profile)?.get("#name") {
+        let name = vm.text(name)?.to_owned();
+        component_put_string(vm, compound, "name", &name)?;
+    }
+    if let Some(uuid) = vm.obj(profile)?.get("#uuid") {
+        let bytes = uuid_bytes(vm, uuid)?;
+        let values = (0..4)
+            .map(|index| {
+                I(i32::from_be_bytes(
+                    bytes[index * 4..index * 4 + 4].try_into().unwrap(),
+                ))
+            })
+            .collect::<Vec<_>>();
+        let array = vm.sequence("[I", &values)?;
+        let tag = crate::tag::make(vm, 11, array)?;
+        crate::tag::put(vm, compound, "id", tag)?;
+    }
+    Ok(compound)
+}
+
+fn data_source_new(vm: &mut Vm, field: &str, value: &str) -> Result<Option<Value>> {
+    let source = compilable_string(vm, value, Null)?;
+    Ok(Some(match field {
+        "entity" => {
+            let object = vm.alloc("net/minecraft/network/chat/contents/data/EntityDataSource")?;
+            vm.set(object, "#selector", source)?;
+            vm.obj_mut(object)?.text = value.to_owned();
+            object
+        }
+        "block" => {
+            let object = vm.alloc("net/minecraft/network/chat/contents/data/BlockDataSource")?;
+            vm.set(object, "#coordinates", source)?;
+            vm.obj_mut(object)?.text = value.to_owned();
+            object
+        }
+        "storage" => {
+            let object = vm.alloc("net/minecraft/network/chat/contents/data/StorageDataSource")?;
+            let id = vm.intern("net/minecraft/resources/Identifier", value)?;
+            vm.set(object, "#id", id)?;
+            vm.obj_mut(object)?.text = value.to_owned();
+            object
+        }
+        _ => return Ok(None),
+    }))
+}
+
+fn data_source_field(vm: &Vm, value: Value) -> Result<Option<(&'static str, String)>> {
+    Ok(match vm.kind(value)? {
+        "net/minecraft/network/chat/contents/data/EntityDataSource" => {
+            let selector = vm
+                .obj(value)?
+                .get("#selector")
+                .ok_or("entity data source selector")?;
+            Some(("entity", compilable_source(vm, selector)?))
+        }
+        "net/minecraft/network/chat/contents/data/BlockDataSource" => {
+            let coordinates = vm
+                .obj(value)?
+                .get("#coordinates")
+                .ok_or("block data source coordinates")?;
+            Some(("block", compilable_source(vm, coordinates)?))
+        }
+        "net/minecraft/network/chat/contents/data/StorageDataSource" => {
+            let id = vm.obj(value)?.get("#id").ok_or("storage data source id")?;
+            Some(("storage", vm.text(id)?.to_owned()))
+        }
+        _ => None,
+    })
+}
+
 fn nbt_component_text(vm: &Vm, tag: Value, depth: u8) -> Result<String> {
     if depth > MAX_DEPTH {
         return Err("component depth".into());
@@ -401,7 +545,34 @@ fn nbt_component_text(vm: &Vm, tag: Value, depth: u8) -> Result<String> {
                     .find(|(name, _)| name == key)
                     .map(|(_, value)| *value)
             };
-            let mut out = if let Some(value) = get("text") {
+            let object = get("sprite").is_some() || get("player").is_some();
+            let mut out = if object {
+                if let Some(fallback) = get("fallback") {
+                    nbt_component_text(vm, fallback, depth + 1)?
+                } else if let Some(sprite) = get("sprite") {
+                    let sprite = nbt_string(vm, sprite)?;
+                    let atlas = match get("atlas") {
+                        Some(value) => nbt_string(vm, value)?,
+                        None => "minecraft:blocks".into(),
+                    };
+                    if atlas == "minecraft:blocks" {
+                        format!("[{}]", identifier_path(&sprite))
+                    } else {
+                        format!(
+                            "[{}@{}]",
+                            identifier_path(&sprite),
+                            identifier_path(&atlas)
+                        )
+                    }
+                } else if let Some(player) = get("player") {
+                    match nbt_compound_get(vm, player, "name")? {
+                        Some(name) => format!("[{} head]", nbt_string(vm, name)?),
+                        None => "[unknown player head]".into(),
+                    }
+                } else {
+                    String::new()
+                }
+            } else if let Some(value) = get("text") {
                 nbt_component_text(vm, value, depth + 1)?
             } else if let Some(value) = get("translate") {
                 nbt_component_text(vm, value, depth + 1)?
@@ -518,6 +689,36 @@ fn component_from_nbt(vm: &mut Vm, tag: Value) -> Result<Value> {
             .find(|(name, _)| name == key)
             .map(|(_, value)| *value)
     };
+    if let Some(value) = get("sprite") {
+        let sprite_id = nbt_string(vm, value)?;
+        let atlas_id = match get("atlas") {
+            Some(value) => nbt_string(vm, value)?,
+            None => "minecraft:blocks".into(),
+        };
+        let atlas = vm.intern("net/minecraft/resources/Identifier", &atlas_id)?;
+        let sprite = vm.intern("net/minecraft/resources/Identifier", &sprite_id)?;
+        let info = vm.alloc("net/minecraft/network/chat/contents/objects/AtlasSprite")?;
+        vm.set(info, "#atlas", atlas)?;
+        vm.set(info, "#sprite", sprite)?;
+        vm.obj_mut(info)?.text = sprite_id;
+        let kind = vm.string("atlas")?;
+        vm.set(component, "#object_kind", kind)?;
+        vm.set(component, "#atlas", atlas)?;
+        vm.set(component, "#sprite", sprite)?;
+    } else if let Some(value) = get("player") {
+        let profile = profile_from_nbt(vm, value)?;
+        let hat = match get("hat") {
+            Some(value) => nbt_bool(vm, value)?,
+            None => true,
+        };
+        let info = vm.alloc("net/minecraft/network/chat/contents/objects/PlayerSprite")?;
+        vm.set(info, "#player", profile)?;
+        vm.set(info, "#hat", I(hat as i32))?;
+        let kind = vm.string("player")?;
+        vm.set(component, "#object_kind", kind)?;
+        vm.set(component, "#player", profile)?;
+        vm.set(component, "#hat", I(hat as i32))?;
+    }
     if let Some(value) = get("translate") {
         let key = nbt_string(vm, value)?;
         let value = vm.string(&key)?;
@@ -555,12 +756,12 @@ fn component_from_nbt(vm: &mut Vm, tag: Value) -> Result<Value> {
     }
     if let Some(value) = get("selector") {
         let selector = nbt_string(vm, value)?;
-        let value = vm.string(&selector)?;
+        let value = compilable_string(vm, &selector, Null)?;
         vm.set(component, "#selector", value)?;
     }
     if let Some(value) = get("nbt") {
         let path = nbt_string(vm, value)?;
-        let value = vm.string(&path)?;
+        let value = compilable_string(vm, &path, Null)?;
         vm.set(component, "#nbt_path", value)?;
     }
     if let Some(value) = get("interpret") {
@@ -578,6 +779,9 @@ fn component_from_nbt(vm: &mut Vm, tag: Value) -> Result<Value> {
             let text = nbt_string(vm, value)?;
             let value = vm.string(&text)?;
             vm.set(component, field, value)?;
+            if let Some(source) = data_source_new(vm, key, &text)? {
+                vm.set(component, "#data_source", source)?;
+            }
         }
     }
     if let Some(value) = get("separator") {
@@ -594,6 +798,11 @@ fn component_from_nbt(vm: &mut Vm, tag: Value) -> Result<Value> {
     }
     let content = [
         "text",
+        "sprite",
+        "atlas",
+        "player",
+        "hat",
+        "object",
         "translate",
         "fallback",
         "with",
@@ -721,17 +930,52 @@ fn component_to_nbt(vm: &mut Vm, component: Value) -> Result<Value> {
     let style = obj.get("#style");
     let color = obj.get("#color");
     let bold = obj.get("#bold");
+    let object_kind = obj.get("#object_kind");
+    let atlas = obj.get("#atlas");
+    let sprite = obj.get("#sprite");
+    let player = obj.get("#player");
+    let hat = obj.get("#hat");
+    let data_source = obj.get("#data_source");
     let has_content = key.is_some()
         || keybind.is_some()
         || score_name.is_some()
         || selector.is_some()
-        || nbt_path.is_some();
+        || nbt_path.is_some()
+        || object_kind.is_some();
     if !has_content && siblings.is_none() && style.is_none() && color.is_none() && bold.is_none() {
         let raw = vm.string(&text)?;
         return crate::tag::make(vm, 8, raw);
     }
     let compound = crate::tag::make(vm, 10, Null)?;
-    if let Some(key) = key {
+    if let Some(object_kind) = object_kind {
+        let object_kind = vm.text(object_kind)?.to_owned();
+        match object_kind.as_str() {
+            "atlas" => {
+                let sprite = sprite.ok_or("missing atlas sprite")?;
+                let sprite = vm.text(sprite)?.to_owned();
+                component_put_string(vm, compound, "sprite", &sprite)?;
+                let atlas = atlas.ok_or("missing atlas")?;
+                let atlas = vm.text(atlas)?.to_owned();
+                if atlas != "minecraft:blocks" {
+                    component_put_string(vm, compound, "atlas", &atlas)?;
+                }
+            }
+            "player" => {
+                let player = player.ok_or("missing player sprite profile")?;
+                let tag = profile_to_nbt(vm, player)?;
+                crate::tag::put(vm, compound, "player", tag)?;
+                let hat = hat.map(|value| value.int().unwrap_or(1) != 0).unwrap_or(true);
+                if !hat {
+                    component_put_bool(vm, compound, "hat", false)?;
+                }
+            }
+            _ => return Err("unknown object component".into()),
+        }
+        if let Some(fallback) = fallback {
+            let tag = component_to_nbt(vm, fallback)?;
+            crate::tag::put(vm, compound, "fallback", tag)?;
+        }
+    } else if let Some(key) = key {
         let key = vm.text(key)?.to_owned();
         component_put_string(vm, compound, "translate", &key)?;
         if let Some(fallback) = fallback {
@@ -764,14 +1008,14 @@ fn component_to_nbt(vm: &mut Vm, component: Value) -> Result<Value> {
         }
         crate::tag::put(vm, compound, "score", score)?;
     } else if let Some(selector) = selector {
-        let selector = vm.text(selector)?.to_owned();
+        let selector = compilable_source(vm, selector)?;
         component_put_string(vm, compound, "selector", &selector)?;
         if let Some(separator) = separator {
             let tag = component_to_nbt(vm, separator)?;
             crate::tag::put(vm, compound, "separator", tag)?;
         }
     } else if let Some(nbt_path) = nbt_path {
-        let nbt_path = vm.text(nbt_path)?.to_owned();
+        let nbt_path = compilable_source(vm, nbt_path)?;
         component_put_string(vm, compound, "nbt", &nbt_path)?;
         if nbt_interpret.is_some_and(|v| v.int().unwrap_or(0) != 0) {
             component_put_bool(vm, compound, "interpret", true)?;
@@ -783,14 +1027,23 @@ fn component_to_nbt(vm: &mut Vm, component: Value) -> Result<Value> {
             let tag = component_to_nbt(vm, separator)?;
             crate::tag::put(vm, compound, "separator", tag)?;
         }
-        for (value, field) in [
-            (nbt_entity, "entity"),
-            (nbt_block, "block"),
-            (nbt_storage, "storage"),
-        ] {
-            if let Some(value) = value {
-                let value = vm.text(value)?.to_owned();
+        let mut wrote_source = false;
+        if let Some(data_source) = data_source {
+            if let Some((field, value)) = data_source_field(vm, data_source)? {
                 component_put_string(vm, compound, field, &value)?;
+                wrote_source = true;
+            }
+        }
+        if !wrote_source {
+            for (value, field) in [
+                (nbt_entity, "entity"),
+                (nbt_block, "block"),
+                (nbt_storage, "storage"),
+            ] {
+                if let Some(value) = value {
+                    let value = compilable_source(vm, value)?;
+                    component_put_string(vm, compound, field, &value)?;
+                }
             }
         }
     } else {
@@ -2097,6 +2350,81 @@ mod tests {
                     vm.set(c, "#bold", I(1)).unwrap();
                     c
                 }
+                "object_atlas" | "object_atlas_custom" | "object_atlas_fallback" => {
+                    let (atlas_id, sprite_id, fallback) = match label {
+                        "object_atlas" => ("minecraft:blocks", "minecraft:stone", None),
+                        "object_atlas_custom" => ("minecraft:items", "minecraft:diamond", None),
+                        _ => ("minecraft:blocks", "minecraft:stone", Some("fb")),
+                    };
+                    let atlas = vm
+                        .intern("net/minecraft/resources/Identifier", atlas_id)
+                        .unwrap();
+                    let sprite = vm
+                        .intern("net/minecraft/resources/Identifier", sprite_id)
+                        .unwrap();
+                    let text = if atlas_id == "minecraft:blocks" {
+                        format!("[{}]", sprite_id.split_once(':').unwrap().1)
+                    } else {
+                        format!(
+                            "[{}@{}]",
+                            sprite_id.split_once(':').unwrap().1,
+                            atlas_id.split_once(':').unwrap().1
+                        )
+                    };
+                    let c = component_value(vm, fallback.unwrap_or(&text));
+                    set_string(vm, c, "#object_kind", "atlas");
+                    vm.set(c, "#atlas", atlas).unwrap();
+                    vm.set(c, "#sprite", sprite).unwrap();
+                    if let Some(fallback) = fallback {
+                        let value = component_value(vm, fallback);
+                        vm.set(c, "#fallback", value).unwrap();
+                    }
+                    c
+                }
+                "object_player" | "object_player_nohat" | "object_player_fallback"
+                | "object_player_uuid" => {
+                    let profile = vm
+                        .alloc("net/minecraft/world/item/component/ResolvableProfile")
+                        .unwrap();
+                    let name = if label == "object_player_uuid" {
+                        None
+                    } else {
+                        Some("Steve")
+                    };
+                    let uuid = if label == "object_player_uuid" {
+                        Some("123e4567-e89b-12d3-a456-426614174000")
+                    } else {
+                        None
+                    };
+                    if let Some(name) = name {
+                        set_string(vm, profile, "#name", name);
+                        vm.obj_mut(profile).unwrap().text = name.into();
+                    }
+                    if let Some(uuid) = uuid {
+                        let value = vm.intern("java/util/UUID", uuid).unwrap();
+                        vm.set(profile, "#uuid", value).unwrap();
+                        vm.obj_mut(profile).unwrap().text = uuid.into();
+                    }
+                    let hat = label != "object_player_nohat";
+                    let fallback = if label == "object_player_fallback" {
+                        Some("fb")
+                    } else {
+                        None
+                    };
+                    let text = fallback.map(str::to_owned).unwrap_or_else(|| match name {
+                        Some(name) => format!("[{name} head]"),
+                        None => "[unknown player head]".into(),
+                    });
+                    let c = component_value(vm, &text);
+                    set_string(vm, c, "#object_kind", "player");
+                    vm.set(c, "#player", profile).unwrap();
+                    vm.set(c, "#hat", I(hat as i32)).unwrap();
+                    if let Some(fallback) = fallback {
+                        let value = component_value(vm, fallback);
+                        vm.set(c, "#fallback", value).unwrap();
+                    }
+                    c
+                }
                 _ => panic!("unknown component label {label}"),
             },
             "OPTIONAL_COMPONENT" => {
@@ -2260,6 +2588,10 @@ mod tests {
                         | "nbt_separator"
                         | "siblings"
                         | "styled"
+                        | "object_atlas_custom"
+                        | "object_atlas_fallback"
+                        | "object_player_nohat"
+                        | "object_player_fallback"
                 )
             );
             if unordered_compound {
@@ -2348,6 +2680,12 @@ mod tests {
                         | "nbt_plain" | "nbt_separator" => "foo",
                         "siblings" => "ab",
                         "styled" => "hi",
+                        "object_atlas" => "[stone]",
+                        "object_atlas_custom" => "[diamond@items]",
+                        "object_atlas_fallback" => "fb",
+                        "object_player" | "object_player_nohat" => "[Steve head]",
+                        "object_player_fallback" => "fb",
+                        "object_player_uuid" => "[unknown player head]",
                         _ => panic!("unknown component label {label}"),
                     };
                     assert_eq!(vm.text(decoded).unwrap(), text, "{kind}|{label} text");
@@ -2430,6 +2768,51 @@ mod tests {
                             assert_eq!(vm.text(crate::tag::raw(&vm, color).unwrap()).unwrap(), "red");
                             let bold = entries.iter().find(|(key, _)| *key == "bold").unwrap().1;
                             assert_eq!(crate::tag::raw(&vm, bold).unwrap().int().unwrap(), 1);
+                        }
+                        "object_atlas" | "object_atlas_custom" | "object_atlas_fallback" => {
+                            assert_eq!(field_text("#object_kind").as_deref(), Some("atlas"));
+                            assert_eq!(
+                                field_text("#sprite").as_deref(),
+                                Some(if label == "object_atlas_custom" {
+                                    "minecraft:diamond"
+                                } else {
+                                    "minecraft:stone"
+                                })
+                            );
+                            assert_eq!(
+                                field_text("#atlas").as_deref(),
+                                Some(if label == "object_atlas_custom" {
+                                    "minecraft:items"
+                                } else {
+                                    "minecraft:blocks"
+                                })
+                            );
+                            if label == "object_atlas_fallback" {
+                                assert_eq!(field_text("#fallback").as_deref(), Some("fb"));
+                            }
+                        }
+                        "object_player" | "object_player_nohat" | "object_player_fallback"
+                        | "object_player_uuid" => {
+                            assert_eq!(field_text("#object_kind").as_deref(), Some("player"));
+                            assert_eq!(
+                                obj.get("#hat"),
+                                Some(I((label != "object_player_nohat") as i32))
+                            );
+                            let profile = obj.get("#player").unwrap();
+                            if label == "object_player_uuid" {
+                                assert_eq!(
+                                    vm.text(vm.obj(profile).unwrap().get("#uuid").unwrap()).unwrap(),
+                                    "123e4567-e89b-12d3-a456-426614174000"
+                                );
+                            } else {
+                                assert_eq!(
+                                    vm.text(vm.obj(profile).unwrap().get("#name").unwrap()).unwrap(),
+                                    "Steve"
+                                );
+                            }
+                            if label == "object_player_fallback" {
+                                assert_eq!(field_text("#fallback").as_deref(), Some("fb"));
+                            }
                         }
                         _ => {}
                     }
@@ -2700,6 +3083,649 @@ mod tests {
             encoded,
             hex_bytes("0a0a000573636f72650800046e616d65000240700800096f626a65637469766500036f626a0000")
         );
+    }
+
+    fn assert_component_encoded(
+        vm: &mut Vm,
+        h: &mut Host,
+        codec: Value,
+        component: Value,
+        hex: &str,
+        semantic: bool,
+    ) {
+        let expected = hex_bytes(hex);
+        let encoded = encode(vm, h, codec, component, &()).unwrap();
+        if semantic {
+            let ours = decode(vm, h, codec, &encoded, &()).unwrap();
+            let real = decode(vm, h, codec, &expected, &()).unwrap();
+            assert!(
+                nbt_equal(vm, component_nbt(vm, real), component_nbt(vm, ours)),
+                "semantic component NBT mismatch for {hex}"
+            );
+        } else {
+            assert_eq!(encoded, expected);
+        }
+    }
+
+    #[test]
+    fn object_and_factory_bindings_match_real_vectors() {
+        let mut vm = Vm::new(Default::default(), Default::default());
+        let mut h = Host::default();
+        let codec = vm.intern(STREAM, "COMPONENT").unwrap();
+        let owner = "net/minecraft/network/chat/Component";
+        let atlas_owner = "net/minecraft/network/chat/contents/objects/AtlasSprite";
+        let player_owner = "net/minecraft/network/chat/contents/objects/PlayerSprite";
+        let profile_owner = "net/minecraft/world/item/component/ResolvableProfile";
+        let compilable = "net/minecraft/util/CompilableString";
+        let entity_source = "net/minecraft/network/chat/contents/data/EntityDataSource";
+        let block_source = "net/minecraft/network/chat/contents/data/BlockDataSource";
+        let storage_source = "net/minecraft/network/chat/contents/data/StorageDataSource";
+        let nbt_path_owner = "net/minecraft/commands/arguments/NbtPathArgument$NbtPath";
+
+        let default_atlas = super::game::field(
+            &mut vm,
+            &Method::new(atlas_owner, "DEFAULT_ATLAS", "Lnet/minecraft/resources/Identifier;"),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(vm.text(default_atlas).unwrap(), "minecraft:blocks");
+        let blocks = vm
+            .intern("net/minecraft/resources/Identifier", "minecraft:blocks")
+            .unwrap();
+        let stone = vm
+            .intern("net/minecraft/resources/Identifier", "minecraft:stone")
+            .unwrap();
+        let atlas_init = Method::new(
+            atlas_owner,
+            "<init>",
+            "(Lnet/minecraft/resources/Identifier;Lnet/minecraft/resources/Identifier;)V",
+        );
+        let atlas = vm.alloc(atlas_owner).unwrap();
+        assert_eq!(
+            super::game::binding(&mut h, &mut vm, &atlas_init, atlas, &[blocks, stone]).unwrap(),
+            Some(Void)
+        );
+        let atlas_field = |vm: &mut Vm, h: &mut Host, name: &str, desc: &str| {
+            super::game::binding(
+                h,
+                vm,
+                &Method::new(atlas_owner, name, desc),
+                atlas,
+                &[],
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let got_atlas = atlas_field(&mut vm, &mut h, "atlas", "()Lnet/minecraft/resources/Identifier;");
+        assert_eq!(vm.text(got_atlas).unwrap(), "minecraft:blocks");
+        let got_sprite = atlas_field(&mut vm, &mut h, "sprite", "()Lnet/minecraft/resources/Identifier;");
+        assert_eq!(vm.text(got_sprite).unwrap(), "minecraft:stone");
+        let object_method = Method::new(
+            owner,
+            "object",
+            "(Lnet/minecraft/network/chat/contents/objects/ObjectInfo;)Lnet/minecraft/network/chat/MutableComponent;",
+        );
+        let component = super::game::binding(&mut h, &mut vm, &object_method, Null, &[atlas])
+            .unwrap()
+            .unwrap();
+        assert_eq!(vm.text(component).unwrap(), "[stone]");
+        assert_component_encoded(
+            &mut vm,
+            &mut h,
+            codec,
+            component,
+            "0a080006737072697465000f6d696e6563726166743a73746f6e6500",
+            false,
+        );
+
+        let items = vm
+            .intern("net/minecraft/resources/Identifier", "minecraft:items")
+            .unwrap();
+        let diamond = vm
+            .intern("net/minecraft/resources/Identifier", "minecraft:diamond")
+            .unwrap();
+        let custom_atlas = vm.alloc(atlas_owner).unwrap();
+        super::game::binding(&mut h, &mut vm, &atlas_init, custom_atlas, &[items, diamond])
+            .unwrap();
+        let component = super::game::binding(&mut h, &mut vm, &object_method, Null, &[custom_atlas])
+            .unwrap()
+            .unwrap();
+        assert_eq!(vm.text(component).unwrap(), "[diamond@items]");
+        assert_component_encoded(
+            &mut vm,
+            &mut h,
+            codec,
+            component,
+            "0a08000561746c6173000f6d696e6563726166743a6974656d7308000673707269746500116d696e6563726166743a6469616d6f6e6400",
+            true,
+        );
+
+        let fallback = vm
+            .named("net/minecraft/network/chat/MutableComponent", "fb")
+            .unwrap();
+        let component = super::game::binding(&mut h, &mut vm, &object_method, Null, &[atlas, fallback])
+            .unwrap()
+            .unwrap();
+        assert_eq!(vm.text(component).unwrap(), "fb");
+        assert_component_encoded(
+            &mut vm,
+            &mut h,
+            codec,
+            component,
+            "0a080006737072697465000f6d696e6563726166743a73746f6e6508000866616c6c6261636b0002666200",
+            true,
+        );
+
+        let create_profile = |vm: &mut Vm, h: &mut Host, arg: Value, desc: &str| {
+            super::game::binding(
+                h,
+                vm,
+                &Method::new(profile_owner, "createUnresolved", desc),
+                Null,
+                &[arg],
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let steve = vm.string("Steve").unwrap();
+        let profile = create_profile(
+            &mut vm,
+            &mut h,
+            steve,
+            "(Ljava/lang/String;)Lnet/minecraft/world/item/component/ResolvableProfile;",
+        );
+        let name = super::game::binding(
+            &mut h,
+            &mut vm,
+            &Method::new(profile_owner, "name", "()Ljava/util/Optional;"),
+            profile,
+            &[],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(vm.obj(name).unwrap().get("#some"), Some(steve));
+        let player_init = Method::new(
+            player_owner,
+            "<init>",
+            "(Lnet/minecraft/world/item/component/ResolvableProfile;Z)V",
+        );
+        let player = vm.alloc(player_owner).unwrap();
+        super::game::binding(&mut h, &mut vm, &player_init, player, &[profile, I(1)]).unwrap();
+        assert_eq!(
+            super::game::binding(
+                &mut h,
+                &mut vm,
+                &Method::new(player_owner, "player", "()Lnet/minecraft/world/item/component/ResolvableProfile;"),
+                player,
+                &[],
+            )
+            .unwrap()
+            .unwrap(),
+            profile
+        );
+        assert_eq!(
+            super::game::binding(
+                &mut h,
+                &mut vm,
+                &Method::new(player_owner, "hat", "()Z"),
+                player,
+                &[],
+            )
+            .unwrap()
+            .unwrap(),
+            I(1)
+        );
+        let component = super::game::binding(&mut h, &mut vm, &object_method, Null, &[player])
+            .unwrap()
+            .unwrap();
+        assert_eq!(vm.text(component).unwrap(), "[Steve head]");
+        assert_component_encoded(
+            &mut vm,
+            &mut h,
+            codec,
+            component,
+            "0a0a0006706c617965720800046e616d65000553746576650000",
+            false,
+        );
+
+        let player = vm.alloc(player_owner).unwrap();
+        super::game::binding(&mut h, &mut vm, &player_init, player, &[profile, I(0)]).unwrap();
+        assert_eq!(
+            super::game::binding(
+                &mut h,
+                &mut vm,
+                &Method::new(player_owner, "hat", "()Z"),
+                player,
+                &[],
+            )
+            .unwrap()
+            .unwrap(),
+            I(0)
+        );
+        let component = super::game::binding(&mut h, &mut vm, &object_method, Null, &[player])
+            .unwrap()
+            .unwrap();
+        assert_component_encoded(
+            &mut vm,
+            &mut h,
+            codec,
+            component,
+            "0a010003686174000a0006706c617965720800046e616d65000553746576650000",
+            false,
+        );
+
+        let player = vm.alloc(player_owner).unwrap();
+        super::game::binding(&mut h, &mut vm, &player_init, player, &[profile, I(1)]).unwrap();
+        let component = super::game::binding(&mut h, &mut vm, &object_method, Null, &[player, fallback])
+            .unwrap()
+            .unwrap();
+        assert_eq!(vm.text(component).unwrap(), "fb");
+        assert_component_encoded(
+            &mut vm,
+            &mut h,
+            codec,
+            component,
+            "0a08000866616c6c6261636b000266620a0006706c617965720800046e616d65000553746576650000",
+            false,
+        );
+
+        let uuid = vm
+            .intern("java/util/UUID", "123e4567-e89b-12d3-a456-426614174000")
+            .unwrap();
+        let profile = create_profile(
+            &mut vm,
+            &mut h,
+            uuid,
+            "(Ljava/util/UUID;)Lnet/minecraft/world/item/component/ResolvableProfile;",
+        );
+        let player = vm.alloc(player_owner).unwrap();
+        super::game::binding(&mut h, &mut vm, &player_init, player, &[profile, I(1)]).unwrap();
+        let component = super::game::binding(&mut h, &mut vm, &object_method, Null, &[player])
+            .unwrap()
+            .unwrap();
+        assert_eq!(vm.text(component).unwrap(), "[unknown player head]");
+        assert_component_encoded(
+            &mut vm,
+            &mut h,
+            codec,
+            component,
+            "0a0a0006706c617965720b0002696400000004123e4567e89b12d3a4564266141740000000",
+            false,
+        );
+
+        let selector_codec = super::serialization::field(
+            &mut vm,
+            &Method::new(
+                "net/minecraft/commands/arguments/selector/EntitySelector",
+                "COMPILABLE_CODEC",
+                "Lcom/mojang/serialization/Codec;",
+            ),
+        )
+        .unwrap()
+        .unwrap();
+        let java_ops = super::serialization::field(
+            &mut vm,
+            &Method::new(
+                "com/mojang/serialization/JavaOps",
+                "INSTANCE",
+                "Lcom/mojang/serialization/JavaOps;",
+            ),
+        )
+        .unwrap()
+        .unwrap();
+        let parse_method = Method::new(
+            "com/mojang/serialization/Codec",
+            "parse",
+            "(Lcom/mojang/serialization/DynamicOps;Ljava/lang/Object;)Lcom/mojang/serialization/DataResult;",
+        );
+        let at_p = vm.string("@p").unwrap();
+        let selector = super::serialization::binding(
+            &mut h,
+            &mut vm,
+            &parse_method,
+            selector_codec,
+            &[java_ops, at_p],
+        )
+        .unwrap()
+        .unwrap();
+        let selector = vm.obj(selector).unwrap().get("#value").unwrap();
+        assert_eq!(vm.kind(selector).unwrap(), compilable);
+        assert_eq!(vm.text(selector).unwrap(), "@p");
+        let compilable_field = |vm: &mut Vm, h: &mut Host, object: Value, name: &str, desc: &str| {
+            super::game::binding(
+                h,
+                vm,
+                &Method::new(compilable, name, desc),
+                object,
+                &[],
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let source = compilable_field(&mut vm, &mut h, selector, "source", "()Ljava/lang/String;");
+        assert_eq!(vm.text(source).unwrap(), "@p");
+        let compiled = compilable_field(&mut vm, &mut h, selector, "compiled", "()Ljava/lang/String;");
+        assert_eq!(vm.text(compiled).unwrap(), "@p");
+        let printed = compilable_field(&mut vm, &mut h, selector, "toString", "()Ljava/lang/String;");
+        assert_eq!(vm.text(printed).unwrap(), "@p");
+        assert_eq!(
+            super::game::binding(
+                &mut h,
+                &mut vm,
+                &Method::new(compilable, "hashCode", "()I"),
+                selector,
+                &[],
+            )
+            .unwrap()
+            .unwrap(),
+            I(2096)
+        );
+        let at_p_again = vm.string("@p").unwrap();
+        let other_selector = super::serialization::binding(
+            &mut h,
+            &mut vm,
+            &parse_method,
+            selector_codec,
+            &[java_ops, at_p_again],
+        )
+        .unwrap()
+        .unwrap();
+        let other_selector = vm.obj(other_selector).unwrap().get("#value").unwrap();
+        let at_a = vm.string("@a").unwrap();
+        let different_selector = super::serialization::binding(
+            &mut h,
+            &mut vm,
+            &parse_method,
+            selector_codec,
+            &[java_ops, at_a],
+        )
+        .unwrap()
+        .unwrap();
+        let different_selector = vm.obj(different_selector).unwrap().get("#value").unwrap();
+        for (other, expected) in [(other_selector, 1), (different_selector, 0)] {
+            assert_eq!(
+                super::game::binding(
+                    &mut h,
+                    &mut vm,
+                    &Method::new(compilable, "equals", "(Ljava/lang/Object;)Z"),
+                    selector,
+                    &[other],
+                )
+                .unwrap()
+                .unwrap(),
+                I(expected)
+            );
+        }
+
+        let compiled_result = vm
+            .alloc("com/mojang/serialization/DataResult$Success")
+            .unwrap();
+        vm.set(compiled_result, "#value", I(4)).unwrap();
+        let compiler_state = vm.alloc("hzr/serialization/NativeFunction").unwrap();
+        let const_kind = vm.string("const").unwrap();
+        vm.set(compiler_state, "#kind", const_kind).unwrap();
+        vm.set(compiler_state, "#value", compiled_result).unwrap();
+        let compiler = super::serialization::native_function(
+            &mut vm,
+            "java/util/function/Function",
+            "(Ljava/lang/Object;)Ljava/lang/Object;",
+            compiler_state,
+        )
+        .unwrap();
+        let compiled_codec = super::serialization::binding(
+            &mut h,
+            &mut vm,
+            &Method::new(compilable, "codec", "(Ljava/util/function/Function;)Lcom/mojang/serialization/Codec;"),
+            Null,
+            &[compiler],
+        )
+        .unwrap()
+        .unwrap();
+        let abcd = vm.string("abcd").unwrap();
+        let parsed = super::serialization::binding(
+            &mut h,
+            &mut vm,
+            &parse_method,
+            compiled_codec,
+            &[java_ops, abcd],
+        )
+        .unwrap()
+        .unwrap();
+        let parsed = vm.obj(parsed).unwrap().get("#value").unwrap();
+        let parsed_source = compilable_field(&mut vm, &mut h, parsed, "source", "()Ljava/lang/String;");
+        assert_eq!(vm.text(parsed_source).unwrap(), "abcd");
+        assert_eq!(
+            super::game::binding(
+                &mut h,
+                &mut vm,
+                &Method::new(compilable, "compiled", "()Ljava/lang/Integer;"),
+                parsed,
+                &[],
+            )
+            .unwrap()
+            .unwrap(),
+            I(4)
+        );
+        let parsed_printed = compilable_field(&mut vm, &mut h, parsed, "toString", "()Ljava/lang/String;");
+        assert_eq!(vm.text(parsed_printed).unwrap(), "abcd");
+
+        let empty_optional = vm.alloc("java/util/Optional").unwrap();
+        let selector_method = Method::new(
+            owner,
+            "selector",
+            "(Lnet/minecraft/util/CompilableString;Ljava/util/Optional;)Lnet/minecraft/network/chat/MutableComponent;",
+        );
+        let component = super::game::binding(
+            &mut h,
+            &mut vm,
+            &selector_method,
+            Null,
+            &[selector, empty_optional],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(vm.text(component).unwrap(), "@p");
+        assert_eq!(vm.obj(component).unwrap().get("#selector"), Some(selector));
+        assert_component_encoded(
+            &mut vm,
+            &mut h,
+            codec,
+            component,
+            "0a08000873656c6563746f720002407000",
+            false,
+        );
+
+        let separator = vm
+            .named("net/minecraft/network/chat/MutableComponent", ", ")
+            .unwrap();
+        let some_optional = vm.alloc("java/util/Optional").unwrap();
+        vm.set(some_optional, "#some", separator).unwrap();
+        let component = super::game::binding(
+            &mut h,
+            &mut vm,
+            &selector_method,
+            Null,
+            &[selector, some_optional],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(vm.obj(component).unwrap().get("#separator"), Some(separator));
+        assert_component_encoded(
+            &mut vm,
+            &mut h,
+            codec,
+            component,
+            "0a08000873656c6563746f7200024070080009736570617261746f7200022c2000",
+            false,
+        );
+
+        let path = compilable_string(&mut vm, "foo", Null).unwrap();
+        let entity = vm.alloc(entity_source).unwrap();
+        let at_s = compilable_string(&mut vm, "@s", Null).unwrap();
+        super::game::binding(
+            &mut h,
+            &mut vm,
+            &Method::new(entity_source, "<init>", "(Lnet/minecraft/util/CompilableString;)V"),
+            entity,
+            &[at_s],
+        )
+        .unwrap();
+        let entity_selector = super::game::binding(
+            &mut h,
+            &mut vm,
+            &Method::new(entity_source, "selector", "()Lnet/minecraft/util/CompilableString;"),
+            entity,
+            &[],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(entity_selector, at_s);
+        let block = vm.alloc(block_source).unwrap();
+        let coords = compilable_string(&mut vm, "0 0 0", Null).unwrap();
+        super::game::binding(
+            &mut h,
+            &mut vm,
+            &Method::new(block_source, "<init>", "(Lnet/minecraft/util/CompilableString;)V"),
+            block,
+            &[coords],
+        )
+        .unwrap();
+        assert_eq!(
+            super::game::binding(
+                &mut h,
+                &mut vm,
+                &Method::new(block_source, "coordinates", "()Lnet/minecraft/util/CompilableString;"),
+                block,
+                &[],
+            )
+            .unwrap()
+            .unwrap(),
+            coords
+        );
+        let storage = vm.alloc(storage_source).unwrap();
+        let storage_id = vm.intern("net/minecraft/resources/Identifier", "ns:id").unwrap();
+        super::game::binding(
+            &mut h,
+            &mut vm,
+            &Method::new(storage_source, "<init>", "(Lnet/minecraft/resources/Identifier;)V"),
+            storage,
+            &[storage_id],
+        )
+        .unwrap();
+        let got_id = super::game::binding(
+            &mut h,
+            &mut vm,
+            &Method::new(storage_source, "id", "()Lnet/minecraft/resources/Identifier;"),
+            storage,
+            &[],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(vm.text(got_id).unwrap(), "ns:id");
+        let nbt_method = Method::new(
+            owner,
+            "nbt",
+            "(Lnet/minecraft/util/CompilableString;ZZLjava/util/Optional;Lnet/minecraft/network/chat/contents/data/DataSource;)Lnet/minecraft/network/chat/MutableComponent;",
+        );
+        let nbt_component = |vm: &mut Vm,
+                              h: &mut Host,
+                              path: Value,
+                              interpret: Value,
+                              plain: Value,
+                              separator: Value,
+                              source: Value| {
+            super::game::binding(
+                h,
+                vm,
+                &nbt_method,
+                Null,
+                &[path, interpret, plain, separator, source],
+            )
+            .unwrap()
+            .unwrap()
+        };
+        for (label, interpret, plain, separator, source, hex) in [
+            (
+                "nbt_entity",
+                I(0),
+                I(0),
+                empty_optional,
+                entity,
+                "0a0800036e62740003666f6f080006656e746974790002407300",
+            ),
+            (
+                "nbt_block",
+                I(0),
+                I(0),
+                empty_optional,
+                block,
+                "0a0800036e62740003666f6f080005626c6f636b0005302030203000",
+            ),
+            (
+                "nbt_storage",
+                I(0),
+                I(0),
+                empty_optional,
+                storage,
+                "0a0800036e62740003666f6f08000773746f7261676500056e733a696400",
+            ),
+            (
+                "nbt_interpret",
+                I(1),
+                I(0),
+                empty_optional,
+                entity,
+                "0a0800036e62740003666f6f010009696e7465727072657401080006656e746974790002407300",
+            ),
+            (
+                "nbt_plain",
+                I(0),
+                I(1),
+                empty_optional,
+                entity,
+                "0a0800036e62740003666f6f010005706c61696e01080006656e746974790002407300",
+            ),
+            (
+                "nbt_separator",
+                I(0),
+                I(0),
+                some_optional,
+                entity,
+                "0a0800036e62740003666f6f080009736570617261746f7200022c20080006656e746974790002407300",
+            ),
+        ] {
+            let component = nbt_component(&mut vm, &mut h, path, interpret, plain, separator, source);
+            assert_eq!(vm.text(component).unwrap(), "foo", "{label} text");
+            assert_component_encoded(&mut vm, &mut h, codec, component, hex, true);
+        }
+
+        let foo = vm.string("foo").unwrap();
+        let nbt_path = super::game::binding(
+            &mut h,
+            &mut vm,
+            &Method::new(
+                nbt_path_owner,
+                "of",
+                "(Ljava/lang/String;)Lnet/minecraft/commands/arguments/NbtPathArgument$NbtPath;",
+            ),
+            Null,
+            &[foo],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(vm.text(nbt_path).unwrap(), "foo");
+        for name in ["asString", "toString"] {
+            let text = super::game::binding(
+                &mut h,
+                &mut vm,
+                &Method::new(nbt_path_owner, name, "()Ljava/lang/String;"),
+                nbt_path,
+                &[],
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(vm.text(text).unwrap(), "foo");
+        }
     }
 
     #[test]

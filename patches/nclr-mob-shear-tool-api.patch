@@ -1,0 +1,206 @@
+diff --git a/crates/horizon-mod-vocab/src/host/mobs.rs b/crates/horizon-mod-vocab/src/host/mobs.rs
+--- a/crates/horizon-mod-vocab/src/host/mobs.rs
++++ b/crates/horizon-mod-vocab/src/host/mobs.rs
+@@ -583,6 +583,14 @@
+     /// sheared, another kind).
+     #[access(WorldOnly)]
+     fn mob_shear(&mut self, mob: MobRef) -> bool;
++    /// Side: server.
++    /// Shear a mob with the supplied real tool, preserving its item and components
++    /// (including enchantments) for the native loot table and entity shearing parts.
++    /// The tool must support the shears_harvest ability. The caller owns the tool
++    /// inventory and durability; this method does not consume or damage it.
++    /// Returns false on refusal, invalid tool, stale handle or unshearable mob.
++    #[access(WorldOnly)]
++    fn mob_shear_with_tool(&mut self, mob: MobRef, tool: &ItemStack) -> bool;
+     /// `AbstractPiglin.finishConversion`, as a mod starts it: the piglin turns into a zombified piglin in its
+     /// place, keeping its equipment and loot pickup (`ConversionParams` as vanilla's zombification), with the
+     /// nausea it leaves and `living_conversion_pre` as the game's own conversions. Only a piglin: other kinds
+diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
+--- a/crates/horizon-mod-api-gen/src/wire/calls.rs
++++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
+@@ -1666,6 +1666,7 @@
+     ("Host", "register_enchanting_fuel"),
+     ("Host", "register_declarative_feature_type"),
+     ("ServerHost", "spawn_projectile_with_options"),
++    ("BackendMut", "mob_shear_with_tool"),
+ ];
+
+ // Upstream appends new host calls into the method list; NCLR's numeric wire contract
+diff --git a/crates/horizon-client/src/game/modding/native_mob_refs.rs b/crates/horizon-client/src/game/modding/native_mob_refs.rs
+--- a/crates/horizon-client/src/game/modding/native_mob_refs.rs
++++ b/crates/horizon-client/src/game/modding/native_mob_refs.rs
+@@ -1,5 +1,5 @@
+ //! Mob handles for native server mods.
+-use super::{Game, commands::Target};
++use super::{Game, commands::Target, item_abilities::ability};
+ use horizon_client::items::ItemStack;
+ use horizon_client::mobs::{self, Mob, Species, Who, ai::brain_target};
+ use mod_api::{EntityRef, LivingRef, MobRef};
+@@ -735,6 +735,23 @@
+         let shears = ItemStack::new("minecraft:shears", 1);
+         match self.mobs.iter().position(|m| m.id == id && !m.removed) {
+             Some(i) => self.shear_mob(i, &shears),
++            None => false,
++        }
++    }
++
++    /// As the dispenser shears a mob, but with the caller's actual component-bearing tool.
++    pub(super) fn mob_shear_with_tool(&mut self, mob: MobRef, tool: &ItemStack) -> bool {
++        let Some(Target::Mob(id)) = self.native_entity_target(mob.entity()) else {
++            return false;
++        };
++        if tool.count == 0
++            || self.items().get(&tool.item).is_none()
++            || !self.stack_shears(tool, ability::SHEARS_HARVEST)
++        {
++            return false;
++        }
++        match self.mobs.iter().position(|m| m.id == id && !m.removed) {
++            Some(i) => self.shear_mob(i, tool),
+             None => false,
+         }
+     }
+diff --git a/crates/horizon-client/src/game/mobs/part_shearing.rs b/crates/horizon-client/src/game/mobs/part_shearing.rs
+--- a/crates/horizon-client/src/game/mobs/part_shearing.rs
++++ b/crates/horizon-client/src/game/mobs/part_shearing.rs
+@@ -197,12 +197,42 @@
+             Some(false)
+         }
+     }
++    /// A part that needs the real supplied tool, rather than fresh default shears.
++    struct ToolAwarePig;
++    #[mod_api::horizon_part]
++    impl mod_api::EntityPart for ToolAwarePig {
++        fn is_shearable(
++            &self,
++            _: &dyn mod_api::Host,
++            _: mod_api::EntityRef,
++            player: Option<PlayerRef>,
++            tool: &mod_api::ItemStack,
++        ) -> Option<bool> {
++            assert!(player.is_none());
++            Some(tool.damage() == 7
++                && tool.enchantments().contains(&("minecraft:fortune".to_owned(), 2)))
++        }
++
++        fn on_sheared(
++            &self,
++            _: &mut dyn mod_api::ServerHost,
++            _: mod_api::EntityRef,
++            _: Option<PlayerRef>,
++            tool: &mod_api::ItemStack,
++        ) -> Vec<mod_api::ItemStack> {
++            assert_eq!(tool.damage(), 7);
++            assert!(tool.enchantments().contains(&("minecraft:fortune".to_owned(), 2)));
++            let leather = mod_api::__private::item_key("minecraft:leather").unwrap();
++            vec![mod_api::ItemStack::new(leather, 2).unwrap()]
++        }
++    }
+     struct ShearMod;
+     #[mod_api::__subscriptions]
+     impl mod_api::Hooks for ShearMod {
+         fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+             r.entity_part("minecraft:cow", LeatherCow);
+             r.entity_part("minecraft:sheep", WoollySheep);
++            r.entity_part("minecraft:pig", ToolAwarePig);
+         }
+     }
+
+@@ -228,9 +258,9 @@
+         .unwrap();
+         with_game(|game| {
+             game.resolve_parts().unwrap();
+-            // The mobs below take ids 1 and 2 by hand: reserve them in the game's allocator, or the
+-            // first drop is given id 1 too.
+-            game.next_entity = game.next_entity.max(2);
++            // The mobs below take ids 1 through 3 by hand: reserve them in the game's allocator
++            // so drops cannot alias their entity handles.
++            game.next_entity = game.next_entity.max(4);
+             let mut add = |id: u32, kind: &str, x: i32| {
+                 let kind = game.res.mob_types().get(kind).unwrap().clone();
+                 let at = Vec3::new(f64::from(x) + 0.5, 64.0, 0.5);
+@@ -238,6 +268,7 @@
+             };
+             add(1, "minecraft:cow", 0);
+             add(2, "minecraft:sheep", 4);
++            add(3, "minecraft:pig", 8);
+
+             assert!(game.shear_entity((0, 64, 0)).unwrap(), "the cow is sheared");
+             let leather: Vec<_> = game
+@@ -251,6 +282,33 @@
+             assert!(!game.shear_entity((4, 64, 0)).unwrap(), "the sheep refuses");
+             assert!(!game.mobs.iter().any(|m| m.id == 2 && m.extra.sheared));
+             assert!(!game.dropped.iter().any(|d| d.stack.item.ends_with("_wool")));
++
++            // Typed handle API, not a fake loot calculation. The custom part
++            // rejects default shears and accepts the actual enchanted snapshot.
++            let pig = game.mob(game.entity(3).unwrap()).unwrap();
++            let key = mod_api::__private::item_key("minecraft:shears").unwrap();
++            let mut tool = mod_api::ItemStack::new(key, 1).unwrap();
++            assert!(!pig.shear(game));
++            assert!(!pig.shear_with_tool(game, &tool));
++            let dirt = mod_api::__private::item_key("minecraft:dirt").unwrap();
++            assert!(!pig.shear_with_tool(game, &mod_api::ItemStack::new(dirt, 1).unwrap()));
++            tool.set_damage(7);
++            let enchantments = [(
++                "minecraft:enchantments".into(),
++                mod_api::Tag::compound([("minecraft:fortune", mod_api::Tag::Int(2))]),
++            )].into();
++            tool.apply_components(&enchantments).unwrap();
++            let mut wrong_tool = mod_api::ItemStack::new(dirt, 1).unwrap();
++            wrong_tool.set_damage(7);
++            wrong_tool.apply_components(&enchantments).unwrap();
++            assert!(!pig.shear_with_tool(game, &wrong_tool));
++            let before = tool.clone();
++            assert!(pig.shear_with_tool(game, &tool));
++            assert_eq!(tool, before, "inventory/durability remains with caller");
++            let leather: u32 = game.dropped.iter()
++                .filter(|d| &*d.stack.item == "minecraft:leather")
++                .map(|d| d.stack.count).sum();
++            assert_eq!(leather, 3);
+         });
+     }
+ }
+diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+--- a/abi/nclr-wire-contract.json
++++ b/abi/nclr-wire-contract.json
+@@ -58,7 +58,7 @@
+     "crates/horizon-mod-api-gen/src/surface/wire_forms.rs": "c657e56ec23889c4d1ecdcfd4aa2dbcf7a3319d140cca2b4482787056c062ae6",
+     "crates/horizon-mod-api-gen/src/wire/append.rs": "699b60fbf2231b7a182f0ee27b6a17ac7a1854d07403e321ef5aad1c0423d2d0",
+     "crates/horizon-mod-api-gen/src/wire/borrowed.rs": "886d570ad909aad2e890d4d52c82147e63919aeda2a0e142ac7b29bc0578fcca",
+-    "crates/horizon-mod-api-gen/src/wire/calls.rs": "9a937c654979d730fa014f6c67c5c08064beee63bb773e9a6020716230df4a2d",
++    "crates/horizon-mod-api-gen/src/wire/calls.rs": "8b221657cb83244e427ad45eb45d1bc502991c097314f2f7af96af32c5d14095",
+     "crates/horizon-mod-api-gen/src/wire/host.rs": "fd6fb60befe682c5b31743396c633e551ee8d7806a46bf3dda5a25679197ddde",
+     "abi/nclr-call-adapters.json": "a9d95819358ee614850b090f82dbc6b3a811242f66584f728ab4fed8ec0e9fc7",
+     "crates/horizon-mod-wasm/src/calls.rs": "404649ff71e58c90d49179f3ce8d8735af12c50f8363e07c5a355ec82aede2ed",
+@@ -1480,7 +1480,7 @@
+     "crates/horizon-mod-vocab/src/host/menus.rs": "9d1c59c90cd9d3bb42e633d77367b6419c7408fcc207392d78169df5cdba0fa0",
+     "crates/horizon-mod-vocab/src/host/merchants.rs": "d63769bf0ba36f8e3f8b575b4bc99d219f019eaacb4f6fd88cd9f7116315aa82",
+     "crates/horizon-mod-vocab/src/host/minecarts.rs": "aa83e8c727d3dfb96120ea5919f334f2a64c4327dbb883e4246d31ca8728e24b",
+-    "crates/horizon-mod-vocab/src/host/mobs.rs": "cf5799bc739e01ecd8f5ebbd4afe5cbceef4de1120185f56732ca34042d9dd69",
++    "crates/horizon-mod-vocab/src/host/mobs.rs": "a82135b8f822648be68b0b65e15df537aefe11bd683d2bcd77dc860af3bec38e",
+     "crates/horizon-mod-vocab/src/host/mod_enchantments.rs": "dd243a8226bd082acf645b27923040c3ae90925c2f84829214c1bcbff07b9215",
+     "crates/horizon-mod-vocab/src/host/mod_slots.rs": "5238726913c4c42ba934c3f9145e258e435c21a3deed5d20837d533be884b34d",
+     "crates/horizon-mod-vocab/src/host/mod_state.rs": "6313ab358e184eaf549f574319bf78de576607d02e2dd44a10739a270bda27c8",
+@@ -1768,7 +1768,7 @@
+     "crates/horizon-mod-vocab/src/hooks/screen_action_pre.rs": "c7999fc6a76547bde3d051dc3efe21213e9afed7bb87a810a110f732fdae7556",
+     "crates/horizon-mod-vocab/src/hooks/supports_enchantment.rs": "2f3f60ecba82da0070eca61b647fc3d9d163f22355f5442ce97a7981dfcf1f47"
+   },
+-  "generated_host_sha256": "403486dcf3bd6502858a7fca1eb5fb8c535bd2aa085468a973fdefa770c9de2a",
++  "generated_host_sha256": "2f735b57fd78acfa06b114486e06e50f2a36dab363bbc68cb5a84282a51a784d",
+   "imports": [
+     {
+       "id": 0,
+@@ -12344,6 +12344,11 @@
+       "id": 2114,
+       "owner": "ServerHost",
+       "method": "spawn_projectile_with_options"
++    },
++    {
++      "id": 2115,
++      "owner": "BackendMut",
++      "method": "mob_shear_with_tool"
+     }
+   ],
+   "exports": [

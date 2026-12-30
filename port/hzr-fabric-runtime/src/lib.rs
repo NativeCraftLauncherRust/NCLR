@@ -16,6 +16,7 @@ mod recipe;
 mod registry;
 mod render;
 mod screen;
+mod serialization;
 mod state;
 pub use components::typed;
 pub use screen::{Draw, Screen};

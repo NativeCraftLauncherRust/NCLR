@@ -2233,10 +2233,10 @@ index 2c3c35f316da0bcb0865fd37945bd6326d5f3e8d..236d9002f5da176f4a47d12f0403f6ce
   "memchr",
 diff --git a/abi/nclr-call-adapters.json b/abi/nclr-call-adapters.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..79fcbf733a0c3cd75f7363095e1fa8073ff9098d
+index 0000000..d72b38d
 --- /dev/null
 +++ b/abi/nclr-call-adapters.json
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,156 @@
 +{
 +  "schema": 1,
 +  "comment": "Declarations read by scripts/check-abi-diff.py. Baseline is the committed current 2da1c007 surface/calls baseline. A future upstream diff that changes or removes a call:Owner::method requires adding that key here together with the adapter that makes the old (baseline) call layout still work. Empty now because the baseline equals the current engine surface; existing 87f37a->2da1c007 adapters are listed separately below for reference only and are NOT read by the gate.",
@@ -2315,6 +2315,7 @@ index 0000000000000000000000000000000000000000..79fcbf733a0c3cd75f7363095e1fa807
 +      "Hooks::run_mod_command",
 +      "Hooks::toast_add",
 +      "Hooks::validate_tickets",
++      "Hooks::wasm_mob_goal",
 +      "MenuPart::menu_screen"
 +    ],
 +    "legacy_abi1_param_codecs": [
@@ -2527,7 +2528,7 @@ index 0000000000000000000000000000000000000000..bb6df51788cef884f72c1c4fac83134e
 +}
 diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..46b7be6fa41689bc53d13dd559da1151180d8989
+index 0000000..f46e76e
 --- /dev/null
 +++ b/abi/nclr-wire-contract.json
 @@ -0,0 +1,17318 @@
@@ -2593,7 +2594,7 @@ index 0000000000000000000000000000000000000000..46b7be6fa41689bc53d13dd559da1151
 +    "crates/horizon-mod-api-gen/src/wire/borrowed.rs": "886d570ad909aad2e890d4d52c82147e63919aeda2a0e142ac7b29bc0578fcca",
 +    "crates/horizon-mod-api-gen/src/wire/calls.rs": "be425f87ac27482680173bb8920ca02a6c0ea4e4b7345526d90f7e1fe7c626d4",
 +    "crates/horizon-mod-api-gen/src/wire/host.rs": "ac7c43cd1d43218bf610396c069a7850c2833fca1cf230bb98991192356151fb",
-+    "abi/nclr-call-adapters.json": "30c293fb450132417cd35946ce98937b3b9ee9a18603da3611458741df71096e",
++    "abi/nclr-call-adapters.json": "a9d95819358ee614850b090f82dbc6b3a811242f66584f728ab4fed8ec0e9fc7",
 +    "crates/horizon-mod-wasm/src/calls.rs": "9cd315c892569e0cd09680169c0b218a558dd53ea77a7fa0795e4b3f641d090a",
 +    "crates/horizon-mod-vocab/src/legacy_codec.rs": "d328fcc84821bd9648f61f4e31fc9cd7774438e5529fa7e2a2242fa62c248381",
 +    "abi/nclr-legacy-codecs.json": "a2d4cfa9b67d636012099e2ae41c60ee92fe228995d83d7ae523087c43d84b04",
@@ -2775,7 +2776,7 @@ index 0000000000000000000000000000000000000000..46b7be6fa41689bc53d13dd559da1151
 +    "crates/horizon-mod-vocab/src/entity/entity_type_key_tests.rs": "24166d9a5ec1c20e48ae35b759deb35b16fce2d9fc3df0bd1df2e8f69c513d7d",
 +    "crates/horizon-mod-vocab/src/entity/entity_visibility.rs": "6550d5def6a5f8e6f545443a23512b82fefbd2ded273bdac76f83b58c70e6c5e",
 +    "crates/horizon-mod-vocab/src/entity/equip_read.rs": "9769f06756c074f808e58f49ee87e49bc6e2d55478caee99881ef93e00acbff7",
-+    "crates/horizon-mod-vocab/src/entity/goals.rs": "71523bf3ec2e8d74e6da0265ebcbac823a22ae8103a3e6a3b144b870ac7ab327",
++    "crates/horizon-mod-vocab/src/entity/goals.rs": "b3df8edff52b3dee29e02c0474066727f1aebe3fb8abb42a4671c5542b20ea7c",
 +    "crates/horizon-mod-vocab/src/entity/health.rs": "6feca71adfd9cf0eb6301bb30cdaf900a8c06fdfc61112362d31d06cee00dce7",
 +    "crates/horizon-mod-vocab/src/entity/mob_ai_pause.rs": "043f46b43c7460d29930afc122755c7a2a60322ea24dd6e8b9f8f0eafa14668b",
 +    "crates/horizon-mod-vocab/src/entity/mobs.rs": "e3692fe4edcd8da00a508a43ee8524740f5087ab470103429419baa43141f92b",
@@ -38915,7 +38916,7 @@ index 0000000000000000000000000000000000000000..570aad47fa29cf788dc9e4f9ed887f92
 +    });
 +}
 diff --git a/crates/horizon-client/src/game/mobs/creatures/mod.rs b/crates/horizon-client/src/game/mobs/creatures/mod.rs
-index 89b738f99c0587ff3495dabafaa6dd4390f4f494..b4b86366486969bcf4301920f78dbc93f4ef3ffb 100644
+index 89b738f..a27fc9f 100644
 --- a/crates/horizon-client/src/game/mobs/creatures/mod.rs
 +++ b/crates/horizon-client/src/game/mobs/creatures/mod.rs
 @@ -15,6 +15,9 @@ mod hoglin_target;
@@ -39022,7 +39023,28 @@ index 89b738f99c0587ff3495dabafaa6dd4390f4f494..b4b86366486969bcf4301920f78dbc93
          self.next_entity += 1;
          p.id = self.next_entity;
          let at = [p.position.x, p.position.y, p.position.z];
-@@ -9315,6 +9378,7 @@ impl Game<'_> {
+@@ -3495,6 +3558,20 @@ impl Game<'_> {
+                         );
+                     }
+                 }
++                MobEvent::HurtSelfBy {
++                    mob,
++                    damage_type,
++                    amount,
++                } => {
++                    let kind = Self::damage_kind(&self.health_resources.damage, &damage_type);
++                    if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob) {
++                        m.damage(
++                            crate::game::entity::damage_level_of!(self, scoped),
++                            amount,
++                            horizon_client::mobs::Damage::of(kind),
++                        );
++                    }
++                }
+                 MobEvent::SetTarget {
+                     mob,
+                     target,
+@@ -9315,6 +9392,7 @@ impl Game<'_> {
          } else {
              self.mob_geometry_inner::<false>(camera, alpha, out);
          }
@@ -39030,7 +39052,7 @@ index 89b738f99c0587ff3495dabafaa6dd4390f4f494..b4b86366486969bcf4301920f78dbc93
      }
  
      fn mob_geometry_inner<const PRECHECK: bool>(
-@@ -9508,7 +9572,9 @@ impl Game<'_> {
+@@ -9508,7 +9586,9 @@ impl Game<'_> {
              if worn_first {
                  self.mob_block_geometry(mob, camera, alpha, packed, None, out);
              }
@@ -39041,7 +39063,7 @@ index 89b738f99c0587ff3495dabafaa6dd4390f4f494..b4b86366486969bcf4301920f78dbc93
              let armor = if is_player {
                  self.worn_armor_layers(mob)
              } else {
-@@ -11554,6 +11620,8 @@ mod damage_type_tests {
+@@ -11554,6 +11634,8 @@ mod damage_type_tests {
              food: Default::default(),
              tempt: Default::default(),
              passenger_attachments: Vec::new(),
@@ -39050,7 +39072,7 @@ index 89b738f99c0587ff3495dabafaa6dd4390f4f494..b4b86366486969bcf4301920f78dbc93
          })
      }
  
-@@ -12967,3 +13035,75 @@ pub(in crate::game) mod prep;
+@@ -12967,3 +13049,75 @@ pub(in crate::game) mod prep;
  #[cfg(test)]
  #[path = "frame_projectile_tests.rs"]
  mod frame_projectile_tests;
@@ -50478,7 +50500,7 @@ index 373f67b012f52d6e6c683704b97a190bb994729c..c8249931bc843172ffc6ff00d5428439
  /// result with a left input, and what the mods may change: the `output`,
  /// its level `cost` and `material_cost`, the units of `right` used (0 or
 diff --git a/crates/horizon-client/src/mobs.rs b/crates/horizon-client/src/mobs.rs
-index 2ff9753b2bdfc2596ae5f8b38624233a851a0ab3..77a76156eb35ea61c73dda2544e6a1f80db93a4a 100644
+index 2ff9753..2915796 100644
 --- a/crates/horizon-client/src/mobs.rs
 +++ b/crates/horizon-client/src/mobs.rs
 @@ -235,6 +235,91 @@ pub use flags::Flags;
@@ -50691,7 +50713,22 @@ index 2ff9753b2bdfc2596ae5f8b38624233a851a0ab3..77a76156eb35ea61c73dda2544e6a1f8
  /// A native damage type's registry name and the tags consumed by mob combat.
  ///
  /// Native code supplies a static name and flags matching its data-pack damage
-@@ -5705,6 +5862,25 @@ impl EntityModelDocument {
+@@ -2780,6 +2937,14 @@ pub enum MobEvent {
+         kind: DamageKind,
+         amount: f32,
+     },
++    /// Damage the mob itself with a dynamic damage type id (a wasm goal's
++    /// `HurtSelf` write); the game resolves the id through the damage catalog
++    /// when it applies the event.
++    HurtSelfBy {
++        mob: u32,
++        damage_type: String,
++        amount: f32,
++    },
+     /// Two villagers are close: swap gossip and share food and wares.
+     VillagerMeet {
+         mob: u32,
+@@ -5705,6 +5870,25 @@ impl EntityModelDocument {
          self.0.get(key).map(|m| Part::parse("root", m))
      }
  
@@ -50836,10 +50873,10 @@ index bfec4ca21cce1c9e0098547d1edf2ffdf8d979dc..4f4b9b41ca975297da1822ed00dc3771
  
  /// Poses the parts `rest` names (those the model has; at rest) as `over` has them at `age`.
 diff --git a/crates/horizon-client/src/mobs/part_goals.rs b/crates/horizon-client/src/mobs/part_goals.rs
-index 98ae3c2f004591a0d8fa788df53937157c38446c..ece9daff95241ab381276224d4688f32051ccd5a 100644
+index 98ae3c2..7bf549c 100644
 --- a/crates/horizon-client/src/mobs/part_goals.rs
 +++ b/crates/horizon-client/src/mobs/part_goals.rs
-@@ -160,33 +160,163 @@ pub enum BehaviorOp {
+@@ -160,33 +160,169 @@ pub enum BehaviorOp {
  /// the species' own `ai::register` — vanilla's `registerGoals` moment, which a
  /// mob loaded from a chunk passes through as a spawned one does.
  pub fn attach(m: &mut Mob) {
@@ -50981,6 +51018,12 @@ index 98ae3c2f004591a0d8fa788df53937157c38446c..ece9daff95241ab381276224d4688f32
 +                }
 +                mod_api::WasmGoalWrite::AddDeltaMovement(delta) => {
 +                    let _ = cx.add_delta_movement(delta);
++                }
++                mod_api::WasmGoalWrite::PlaySound { sound, volume, pitch } => {
++                    let _ = cx.play_sound(&sound, volume, pitch);
++                }
++                mod_api::WasmGoalWrite::HurtSelf { damage_type, amount } => {
++                    let _ = cx.hurt_self(&damage_type, amount);
 +                }
 +                _ => {}
 +            }
@@ -57360,13 +57403,41 @@ index f4782208530d65e13323b745b7f4982d38930630..c268fa0059c131ec8db5fc5ed0448e7e
 +    }
 +}
 diff --git a/crates/horizon-mod-vocab/src/entity/goals.rs b/crates/horizon-mod-vocab/src/entity/goals.rs
-index 8ada70647617b3fdb63d8fcdada05eb01fbe1079..b64f4e1f727f58a92e5feec42953d3492d096613 100644
+index 8ada706..15239fd 100644
 --- a/crates/horizon-mod-vocab/src/entity/goals.rs
 +++ b/crates/horizon-mod-vocab/src/entity/goals.rs
-@@ -323,9 +323,265 @@ pub trait GoalCxBackend {
-     fn add_delta_movement(&mut self, delta: [f64; 3]) -> bool;
+@@ -292,6 +292,21 @@ impl<'a> GoalContext<'a> {
+     pub fn add_delta_movement(&mut self, delta: [f64; 3]) -> bool {
+         self.inner.add_delta_movement(delta)
+     }
++    /// `Entity.playSound(sound, volume, pitch)` on the mob itself: queues
++    /// sound event `sound` at the mob's position under its own sound source.
++    /// False when the mob is silent, `sound` is empty, or `volume` / `pitch`
++    /// is not a finite non-negative number.
++    pub fn play_sound(&mut self, sound: &str, volume: f32, pitch: f32) -> bool {
++        self.inner.play_sound(sound, volume, pitch)
++    }
++    /// `LivingEntity.hurtServer` on the mob itself with the registered damage
++    /// type `damage_type` (for example `minecraft:magic`) for `amount` health:
++    /// queued through the engine's normal hurt path (armor, hurt cooldown,
++    /// death and the hurt hooks). False for an empty `damage_type` or a
++    /// non-finite or negative `amount`.
++    pub fn hurt_self(&mut self, damage_type: &str, amount: f32) -> bool {
++        self.inner.hurt_self(damage_type, amount)
++    }
  }
  
+ // hidden: a game-side helper, not part of the mod surface
+@@ -321,11 +336,314 @@ pub trait GoalCxBackend {
+     fn set_delta_movement(&mut self, velocity: [f64; 3]) -> bool;
+     /// `GoalContext::add_delta_movement`.
+     fn add_delta_movement(&mut self, delta: [f64; 3]) -> bool;
++    /// `GoalContext::play_sound`.
++    fn play_sound(&mut self, sound: &str, volume: f32, pitch: f32) -> bool;
++    /// `GoalContext::hurt_self`.
++    fn hurt_self(&mut self, damage_type: &str, amount: f32) -> bool;
++}
++
 +
 +/// The lifecycle operation a wasm mob goal is being asked for.
 +#[non_exhaustive]
@@ -57405,6 +57476,22 @@ index 8ada70647617b3fdb63d8fcdada05eb01fbe1079..b64f4e1f727f58a92e5feec42953d349
 +    SetDeltaMovement([f64; 3]),
 +    /// `Entity.addDeltaMovement`.
 +    AddDeltaMovement([f64; 3]),
++    /// `Entity.playSound(sound, volume, pitch)` at the mob under its own sound source.
++    PlaySound {
++        /// Sound event id (`minecraft:entity.zombie.ambient`, `the_sift:entity.pollinator.spit`).
++        sound: String,
++        /// Volume, a finite non-negative number.
++        volume: f32,
++        /// Pitch, a finite non-negative number.
++        pitch: f32,
++    },
++    /// `LivingEntity.hurtServer`: damage the mob itself with `damage_type` for `amount`.
++    HurtSelf {
++        /// Damage type id (`minecraft:generic`, `minecraft:magic`, ...).
++        damage_type: String,
++        /// Health to take, a finite non-negative number.
++        amount: f32,
++    },
 +}
 +
 +/// What a wasm mob goal answers for one lifecycle call. `value` is the
@@ -57537,6 +57624,33 @@ index 8ada70647617b3fdb63d8fcdada05eb01fbe1079..b64f4e1f727f58a92e5feec42953d349
 +        self.movement = Some(sum);
 +        true
 +    }
++    /// `Entity.playSound(sound, volume, pitch)`: play `sound` at the mob under
++    /// its own sound source, queued for after the callback. False for an empty
++    /// sound id, or a volume / pitch that is not a finite non-negative number.
++    pub fn play_sound(&mut self, sound: &str, volume: f32, pitch: f32) -> bool {
++        if sound.is_empty() || !volume.is_finite() || !pitch.is_finite() || volume < 0.0 || pitch < 0.0 {
++            return false;
++        }
++        self.writes.push(WasmGoalWrite::PlaySound {
++            sound: sound.to_string(),
++            volume,
++            pitch,
++        });
++        true
++    }
++    /// `LivingEntity.hurtServer` on the mob itself with `damage_type` for
++    /// `amount`: queued for after the callback through the engine's normal
++    /// hurt path. False for an empty damage type or a non-finite or negative amount.
++    pub fn hurt_self(&mut self, damage_type: &str, amount: f32) -> bool {
++        if damage_type.is_empty() || !amount.is_finite() || amount < 0.0 {
++            return false;
++        }
++        self.writes.push(WasmGoalWrite::HurtSelf {
++            damage_type: damage_type.to_string(),
++            amount,
++        });
++        true
++    }
 +}
 +
 +/// The host-side declaration of one wasm mob goal (saved in `Installed`).
@@ -57560,8 +57674,8 @@ index 8ada70647617b3fdb63d8fcdada05eb01fbe1079..b64f4e1f727f58a92e5feec42953d349
 +    pub mod_id: &'static str,
 +    /// Owning mod dispatch index (for enabling/disabling).
 +    pub mod_index: usize,
-+}
-+
+ }
+ 
 +type WasmGoalFactory = Box<dyn Fn() -> Box<dyn WasmGoal>>;
 +
 +thread_local! {
@@ -57629,7 +57743,7 @@ index 8ada70647617b3fdb63d8fcdada05eb01fbe1079..b64f4e1f727f58a92e5feec42953d349
  
      /// The registrar over a recording backend, as the game builds it.
      struct Recording {
-@@ -381,4 +637,159 @@ mod tests {
+@@ -381,4 +699,159 @@ mod tests {
          assert!(both.contains(GoalFlags::LOOK));
          assert!(!both.contains(GoalFlags::JUMP));
      }
@@ -90908,3 +91022,52 @@ index 46ad417..cbb0983 100644
  ## Fog
  
  Two hooks split vanilla's fog work:
+diff --git a/crates/horizon-client/src/game/modding/native_goal_ticks/mod.rs b/crates/horizon-client/src/game/modding/native_goal_ticks/mod.rs
+index 47ca008..65dd286 100644
+--- a/crates/horizon-client/src/game/modding/native_goal_ticks/mod.rs
++++ b/crates/horizon-client/src/game/modding/native_goal_ticks/mod.rs
+@@ -11,7 +11,7 @@
+ //! handles take, and the write handles a `ServerHost` takes do not exist here.
+ use super::Game;
+ use crate::mobs::{
+-    self, Mob, MobWorld, Seen, TargetInfo, Who,
++    self, Mob, MobEvent, MobWorld, Seen, TargetInfo, Who,
+     part_goals::{BehaviorOp, GoalOp},
+ };
+ use horizon_core::geometry::{Axis, Vec3};
+@@ -544,6 +544,35 @@ impl GoalCxBackend for GoalCx<'_, '_> {
+         self.m.velocity = Vec3::new(next[0], next[1], next[2]);
+         true
+     }
++
++    fn play_sound(&mut self, sound: &str, volume: f32, pitch: f32) -> bool {
++        if sound.is_empty()
++            || !volume.is_finite()
++            || !pitch.is_finite()
++            || volume < 0.0
++            || pitch < 0.0
++            || self.m.silent
++        {
++            return false;
++        }
++        let event = self
++            .m
++            .played_sound_id(std::borrow::Cow::Owned(sound.to_owned()), volume, pitch);
++        self.m.outbox.push(event);
++        true
++    }
++
++    fn hurt_self(&mut self, damage_type: &str, amount: f32) -> bool {
++        if damage_type.is_empty() || !amount.is_finite() || amount < 0.0 {
++            return false;
++        }
++        self.m.outbox.push(MobEvent::HurtSelfBy {
++            mob: self.m.id,
++            damage_type: damage_type.to_owned(),
++            amount,
++        });
++        true
++    }
+ }
+ 
+ impl BehaviorCxBackend for GoalCx<'_, '_> {

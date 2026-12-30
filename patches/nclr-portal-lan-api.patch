@@ -9,7 +9,7 @@ index 1302824..9915f54 100644
 -    "crates/horizon-mod-api-gen/src/wire/calls.rs": "63602d4fa6cb08aa4289bdfd2814472ec9f9c24040bdd20fd8433c547a7ecf4e",
 +    "crates/horizon-mod-api-gen/src/wire/calls.rs": "f96bf751bab0f35a58ab61e04f8fda00fcc45b1a95be92e0332744c59efef260",
      "crates/horizon-mod-api-gen/src/wire/host.rs": "ac7c43cd1d43218bf610396c069a7850c2833fca1cf230bb98991192356151fb",
-     "abi/nclr-call-adapters.json": "30c293fb450132417cd35946ce98937b3b9ee9a18603da3611458741df71096e",
+     "abi/nclr-call-adapters.json": "a9d95819358ee614850b090f82dbc6b3a811242f66584f728ab4fed8ec0e9fc7",
      "crates/horizon-mod-wasm/src/calls.rs": "9cd315c892569e0cd09680169c0b218a558dd53ea77a7fa0795e4b3f641d090a",
 @@ -1473,7 +1473,7 @@
      "crates/horizon-mod-vocab/src/host/items.rs": "6ca994b498357fb5463b5777d4d854a7a3bcac29292818b64080c93f032fc626",

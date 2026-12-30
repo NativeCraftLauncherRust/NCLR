@@ -402,7 +402,10 @@ fn decode_primitive_json(vm: &mut Vm, name: &str, json: &serde_json::Value) -> R
 }
 
 fn unwrap_data_result(vm: &Vm, value: Value) -> Result<Value> {
-    if vm.kind(value).ok() == Some(DATA_RESULT) {
+    if matches!(
+        vm.kind(value).ok(),
+        Some(DATA_RESULT | "com/mojang/serialization/DataResult$Success" | "com/mojang/serialization/DataResult$Error")
+    ) {
         if vm.obj(value)?.get("#error").is_some() {
             return Err("data result error".into());
         }

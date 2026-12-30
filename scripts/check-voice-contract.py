@@ -2,6 +2,9 @@
 import hashlib
 import json
 import sys
+import os
+import subprocess
+import tempfile
 from pathlib import Path
 
 root = Path(sys.argv[1])
@@ -15,6 +18,21 @@ def digest(text):
 
 if digest(source) != contract['source_sha256'][name]:
     sys.exit('Voice file adapter differs from the reviewed version')
+# On builds containing the map client API, reverse only its reviewed
+# ConfigFiles hunks in an isolated copy before applying the original
+# voice-adapter proof. Changes outside that exact patch still fail.
+if any(row["owner"] == "ClientHost" and row["method"] == "client_save_data_read"
+       for row in contract["imports"]):
+    patch = Path(__file__).resolve().parents[1] / "patches/nclr-map-client-api.patch"
+    with tempfile.TemporaryDirectory(prefix="nclr-voice-contract-") as tmp:
+        work = Path(tmp).resolve()
+        target = work / name
+        target.parent.mkdir(parents=True)
+        target.write_bytes(source.encode("utf-8"))
+        subprocess.run(["git", "apply", "--reverse", "--unidiff-zero",
+                        "--include=" + name, str(patch)], cwd=work, check=True,
+                       env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(work.parent)))
+        source = target.read_text(encoding="utf-8")
 for endpoint, api in [('options', 'settings_'), ('groups_v1', 'group_'), ('v1', '')]:
     prefix = ('    if root.bulk && file.as_str() == "voice_' + endpoint +
               '.bin" && calling_mod(root, file)? == "voicechat" {\n        ')

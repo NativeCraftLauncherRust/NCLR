@@ -21,7 +21,7 @@
 
 ## 选择启动版本
 
-在「版本」页或首页列表里选择与服务器匹配的内置版本，再到「模组」导入 JAR。两个内置版本都仅提供多人游戏。手动指定协议、「更多服务器版本」开关和自建同名版本不会改变它们的目标协议。
+在「版本」页或首页列表里选择与服务器匹配的内置版本，再到「模组」导入 JAR。两个内置版本都支持单人及多人游戏。手动指定协议、「更多服务器版本」开关和自建同名版本不会改变它们的目标协议。
 
 | 版本 | 协议 | 转换包和模组配置所在目录 |
 | --- | --- | --- |
@@ -323,6 +323,20 @@ python3 tools/fabric/static_screens.py --horizon "$HORIZON_DIR"
 ```
 
 静态界面测试用 javac 临时生成独立样例，检查同一 JAR 内的两种注册方式、不同的菜单名与贴图名、自定义尺寸、逆序槽位和条件槽位拒绝。它不启动游戏或服务器。将最后一条输出的 Executable unittests 路径设为 CLIENT。只在已接受 [Minecraft EULA](https://aka.ms/MinecraftEULA) 时运行联机测试。
+
+单人集成服务器测试不需要启动外部服务器，使用同一份 26.3 资源树和原始下界合金粒 JAR。它打开集成服务器世界，核对客户端与服务端物品表、创造搜索取物、服务端玩家背包同步，以及关闭保存后重开世界仍保留物品：
+
+```bash
+HORIZON_TEST_RESOURCES="$ASSETS" NCLR_NUGGET_JAR="$NUGGET_JAR" \
+  "$CLIENT" fabric_singleplayer_round_trip --ignored --test-threads=1
+```
+
+被动 Fabric JAR 的集成服务器测试也从同一份 PNG 在运行时构造最小 JAR，核对 prepared `registries.json` 不包含这些 ID、客户端与服务端都能解析物品和方块、方块更新能同步到客户端，以及创造搜索取物和重开后持久化：
+
+```bash
+HORIZON_TEST_RESOURCES="$ASSETS" NCLR_NUGGET_JAR="$NUGGET_JAR" \
+  "$CLIENT" fabric_singleplayer_passive_round_trip --ignored --test-threads=1
+```
 
 ```bash
 # 仅隔离测试需要同时提供两份原始样本，联机仍每次仅启用一份。

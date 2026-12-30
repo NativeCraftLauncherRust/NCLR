@@ -119,7 +119,7 @@ fn check_json(value: &Json) -> Result<()> {
     Ok(())
 }
 
-fn json_vm(vm: &mut Vm, value: &Json) -> Result<Value> {
+pub(super) fn json_vm(vm: &mut Vm, value: &Json) -> Result<Value> {
     check_json(value).map_err(|_| vm.exception(JSON_IO_EXCEPTION))?;
     let class = match value {
         Json::Object(_) => JSON_OBJECT,
@@ -268,7 +268,7 @@ fn json_value_depth(vm: &mut Vm, o: Value, depth: usize) -> Result<Json> {
     Ok(value)
 }
 
-fn json_value(vm: &mut Vm, o: Value) -> Result<Json> {
+pub(super) fn json_value(vm: &mut Vm, o: Value) -> Result<Json> {
     json_value_depth(vm, o, 0)
 }
 

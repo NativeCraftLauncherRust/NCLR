@@ -7,7 +7,7 @@
 -    "crates/horizon-mod-api-gen/src/wire/calls.rs": "0c423d2625886d3b74460e2e62e37f21d61caf723f6da80ff84e06f466d404ac",
 +    "crates/horizon-mod-api-gen/src/wire/calls.rs": "649c5b7700a4a5da022920d61896f18c8db8cd1c2c5a9caf3fa97455f3d2faf5",
      "crates/horizon-mod-api-gen/src/wire/host.rs": "ac7c43cd1d43218bf610396c069a7850c2833fca1cf230bb98991192356151fb",
-     "abi/nclr-call-adapters.json": "30c293fb450132417cd35946ce98937b3b9ee9a18603da3611458741df71096e",
+     "abi/nclr-call-adapters.json": "a9d95819358ee614850b090f82dbc6b3a811242f66584f728ab4fed8ec0e9fc7",
      "crates/horizon-mod-wasm/src/calls.rs": "9cd315c892569e0cd09680169c0b218a558dd53ea77a7fa0795e4b3f641d090a",
 @@ -1456,7 +1456,7 @@
      "crates/horizon-mod-vocab/src/host/client_render.rs": "4e7a1f273394ef142589b3286ef94700095528c4d8c56e291d9088975da67c21",

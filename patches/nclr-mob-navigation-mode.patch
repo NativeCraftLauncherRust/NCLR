@@ -8,10 +8,10 @@ diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
 -    "crates/horizon-mod-api-gen/src/wire/calls.rs": "be425f87ac27482680173bb8920ca02a6c0ea4e4b7345526d90f7e1fe7c626d4",
 +    "crates/horizon-mod-api-gen/src/wire/calls.rs": "b0dfefe685a7d167b4a114e142c346a9c847c6b98e5dd3c5fbba4c257413f86f",
      "crates/horizon-mod-api-gen/src/wire/host.rs": "ac7c43cd1d43218bf610396c069a7850c2833fca1cf230bb98991192356151fb",
-     "abi/nclr-call-adapters.json": "30c293fb450132417cd35946ce98937b3b9ee9a18603da3611458741df71096e",
+     "abi/nclr-call-adapters.json": "a9d95819358ee614850b090f82dbc6b3a811242f66584f728ab4fed8ec0e9fc7",
      "crates/horizon-mod-wasm/src/calls.rs": "9cd315c892569e0cd09680169c0b218a558dd53ea77a7fa0795e4b3f641d090a",
 @@ -245,7 +245,7 @@
-     "crates/horizon-mod-vocab/src/entity/goals.rs": "71523bf3ec2e8d74e6da0265ebcbac823a22ae8103a3e6a3b144b870ac7ab327",
+     "crates/horizon-mod-vocab/src/entity/goals.rs": "b3df8edff52b3dee29e02c0474066727f1aebe3fb8abb42a4671c5542b20ea7c",
      "crates/horizon-mod-vocab/src/entity/health.rs": "6feca71adfd9cf0eb6301bb30cdaf900a8c06fdfc61112362d31d06cee00dce7",
      "crates/horizon-mod-vocab/src/entity/mob_ai_pause.rs": "043f46b43c7460d29930afc122755c7a2a60322ea24dd6e8b9f8f0eafa14668b",
 -    "crates/horizon-mod-vocab/src/entity/mobs.rs": "e3692fe4edcd8da00a508a43ee8524740f5087ab470103429419baa43141f92b",

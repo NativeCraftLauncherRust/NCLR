@@ -346,48 +346,10 @@ diff --git a/crates/horizon-mod-package/src/manifest.rs b/crates/horizon-mod-pac
      found.sort();
      found
  }
-diff --git a/crates/horizon-client/src/title/preset_buttons.rs b/crates/horizon-client/src/title/preset_buttons.rs
---- a/crates/horizon-client/src/title/preset_buttons.rs
-+++ b/crates/horizon-client/src/title/preset_buttons.rs
-@@ -72,6 +72,11 @@
-                     .identified("minecraft-realms")
-                     .key("menu.online"),
-                 ];
-+                if horizon_mod_package::mod_list::java_native_server() {
-+                    // Keep the multiplayer row centred in the remaining stack.
-+                    buttons.retain(|button| button.id == 4);
-+                    y -= 24.0;
-+                }
-                 for (i, (id, button)) in added.into_iter().enumerate() {
-                     let mut added = b(
-                         cx - 100.0,
-diff --git a/crates/horizon-client/src/title.rs b/crates/horizon-client/src/title.rs
---- a/crates/horizon-client/src/title.rs
-+++ b/crates/horizon-client/src/title.rs
-@@ -1533,6 +1533,9 @@
-     }
-     /// Vanilla bypasses the selector when there are no saves.
-     pub fn enter_singleplayer(&mut self) {
-+        if horizon_mod_package::mod_list::java_native_server() {
-+            return;
-+        }
-         self.search.clear();
-         self.search_focused = true;
-         self.scroll.set(crate::ui::Scroll::default());
-@@ -3263,6 +3266,9 @@
-             return Action::None;
-         }
-         match (&mut self.mode, hit) {
-+            (Mode::Main, Some(1 | 8)) if horizon_mod_package::mod_list::java_native_server() => {
-+                Action::None
-+            }
-             (Mode::Main, Some(1)) => {
-                 // The title button is no longer part of the world-select screen.
-                 // Clear it so Enter can activate the selected world after a
-diff --git a/crates/horizon-client/src/title/tests.rs b/crates/horizon-client/src/title/tests.rs
+diff --git a/crates/horizon-client/src/title/tests.rs
 --- a/crates/horizon-client/src/title/tests.rs
 +++ b/crates/horizon-client/src/title/tests.rs
-@@ -4,6 +4,34 @@
+@@ -4,6 +4,27 @@
      fs,
      sync::atomic::{AtomicUsize, Ordering},
  };
@@ -401,22 +363,15 @@ diff --git a/crates/horizon-client/src/title/tests.rs b/crates/horizon-client/sr
 +        let mut f = Fixture::new();
 +        let buttons = f.title.buttons(480.0, 262.0);
 +        let ids: Vec<_> = buttons.iter().map(|b| b.id).collect();
-+        for id in [1, 8] {
-+            assert_eq!(ids.contains(&id), !server);
++        for id in [1, 2, 3, 4, 8] {
++            assert!(ids.contains(&id), "button {id} missing with profile {server}");
 +        }
-+        for id in [2, 3, 4] {
-+            assert!(ids.contains(&id));
-+        }
-+        if server {
-+            assert_eq!(ids[0], 4);
-+            f.title.enter_singleplayer();
-+            assert!(matches!(f.title.mode, Mode::Main));
-+            f.click("Multiplayer");
-+            assert!(matches!(f.title.mode, Mode::MultiplayerWarning { .. } | Mode::Multiplayer(_)));
-+        } else {
-+            f.title.enter_singleplayer();
-+            assert!(!matches!(f.title.mode, Mode::Main));
-+        }
++        f.title.enter_singleplayer();
++        assert!(!matches!(f.title.mode, Mode::Main));
++        f.title.escape();
++        assert!(matches!(f.title.mode, Mode::Main));
++        f.click("Multiplayer");
++        assert!(matches!(f.title.mode, Mode::MultiplayerWarning { .. } | Mode::Multiplayer(_)));
 +    }
 +}
  

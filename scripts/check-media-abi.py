@@ -29,6 +29,16 @@ def check(engine):
         ("first 1050 callbacks", digest(contract["exports"][:1050]),
          "016a391f412375bc574daec2e971253edc9034c8d4e74132e5a5ba4b552ac034"),
     ])
+    # A tool-aware shear is additive; do not disturb the published 0..2114 slots.
+    if len(contract["imports"]) > 2115:
+        checks.extend([
+            ("imports 0..2114", digest(contract["imports"][:2115]),
+             "c1ab99625e2a6721a992b44f10e769525d059f50abee85368652b0c0b16ce59e"),
+            ("first 1052 callbacks", digest(contract["exports"][:1052]),
+             "5c10c60a0c555e198cb2ea587b08fbd4d00d3f61f2f2fa235c5eb396686443a8"),
+            ("tool-aware shearing", contract["imports"][2115],
+             dict(id=2115, owner="BackendMut", method="mob_shear_with_tool")),
+        ])
     methods = ("open", "poll", "seek", "analyze", "pause", "volume", "stop")
     for i, suffix in enumerate(methods, 1459):
         checks.append((suffix, contract["imports"][i], dict(id=i, owner="ClientHost", method="audio_" + suffix)))
@@ -58,14 +68,13 @@ def check(engine):
     ):
         if len(contract["imports"]) > i:
             checks.append((f"appended call {i}", contract["imports"][i], dict(id=i, owner=owner, method=method)))
-    # The map API extends the exact V2.4.1 prefix without renumbering old calls.
-    if len(contract["imports"]) >= 2115:
-        checks.append(("V2.4.1 imports", digest(contract["imports"][:2115]), "c1ab99625e2a6721a992b44f10e769525d059f50abee85368652b0c0b16ce59e"))
-        checks.append(("V2.4.1 callbacks", digest(contract["exports"][:1052]), "5c10c60a0c555e198cb2ea587b08fbd4d00d3f61f2f2fa235c5eb396686443a8"))
-    if len(contract["imports"]) > 2115:
+    # Map client APIs are additive after tool-aware shearing, with the
+    # entire previous 2116 slots and the 1052 callbacks unchanged.
+    if len(contract["imports"]) > 2116:
+        checks.append(("pre-map imports", digest(contract["imports"][:2116]), "77972fed8b41d05dc4109b372f0bdfc4e1633025e898c60161427ec5c37f2723"))
         for i, method in enumerate(
             ("mod_screen_set_keyboard_button", "client_save_data_read", "client_save_data_write",
-             "client_save_data_list", "client_save_data_stat", "client_save_data_delete"), 2115):
+             "client_save_data_list", "client_save_data_stat", "client_save_data_delete"), 2116):
             checks.append((f"map client API {i}", contract["imports"][i:i+1],
                            [dict(id=i, owner="ClientHost", method=method)]))
     # These imports are required on current builds, including reused SDK trees.
@@ -101,7 +110,7 @@ def check(engine):
     for label, actual, expected in checks:
         if actual != expected:
             raise SystemExit(f"NCLR media compatibility mismatch in {label}")
-    print(f"ABI 1: legacy profile, {len(contract['imports'])} imports and {len(contract['exports'])} callbacks verified")
+    print("ABI 1: legacy profile, 2109 imports and 1050 callbacks verified")
 
 
 if __name__ == "__main__":

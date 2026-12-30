@@ -1483,6 +1483,17 @@ mod states;
 pub use assets::apply_armor_tags;
 pub use behavior::item_lights;
 pub(crate) use assets::{Catalog, prepare_assets};
+
+pub fn with_local_registries(
+    builtin: horizon_protocol::registry::Builtin,
+    root: &std::path::Path,
+) -> horizon_protocol::registry::Builtin {
+    assets::with_local_registries(builtin, root)
+}
+
+pub fn local_items(root: &std::path::Path) -> Vec<String> {
+    assets::local_items(root)
+}
 pub(crate) use registry::Handshake;
 pub(crate) use states::StateOrders;
 pub(crate) use layouts::Layouts;

@@ -22,6 +22,98 @@ const NETWORK: &str = "net/fabricmc/fabric/api/client/networking/v1/ClientPlayNe
 const TYPE: &str = "net/minecraft/network/protocol/common/custom/CustomPacketPayload";
 pub(crate) const TAG: &str = "net/minecraft/nbt/CompoundTag";
 
+const COMPILABLE: &str = "net/minecraft/util/CompilableString";
+const ATLAS_SPRITE: &str = "net/minecraft/network/chat/contents/objects/AtlasSprite";
+const PLAYER_SPRITE: &str = "net/minecraft/network/chat/contents/objects/PlayerSprite";
+const RESOLVABLE_PROFILE: &str = "net/minecraft/world/item/component/ResolvableProfile";
+const ENTITY_SOURCE: &str = "net/minecraft/network/chat/contents/data/EntityDataSource";
+const BLOCK_SOURCE: &str = "net/minecraft/network/chat/contents/data/BlockDataSource";
+const STORAGE_SOURCE: &str = "net/minecraft/network/chat/contents/data/StorageDataSource";
+const NBT_PATH: &str = "net/minecraft/commands/arguments/NbtPathArgument$NbtPath";
+
+fn identifier_path(id: &str) -> &str {
+    id.split_once(':').map(|(_, path)| path).unwrap_or(id)
+}
+fn compilable_source(vm: &Vm, value: Value) -> Result<String> {
+    if vm.kind(value).ok() == Some(COMPILABLE) {
+        if let Some(source) = vm.obj(value)?.get("#source") {
+            return Ok(vm.text(source)?.to_owned());
+        }
+    }
+    Ok(vm.text(value)?.to_owned())
+}
+fn optional_some(vm: &Vm, value: Value) -> Result<Option<Value>> {
+    if vm.kind(value).ok() == Some("java/util/Optional") {
+        Ok(vm.obj(value)?.get("#some"))
+    } else {
+        Ok(None)
+    }
+}
+fn compilable_new(vm: &mut Vm, source: &str, compiled: Value) -> Result<Value> {
+    let object = vm.named(COMPILABLE, source)?;
+    let value = vm.string(source)?;
+    vm.set(object, "#source", value)?;
+    vm.set(object, "#compiled", compiled)?;
+    Ok(object)
+}
+fn profile_name(vm: &Vm, profile: Value) -> Result<Option<String>> {
+    if let Some(name) = vm.obj(profile)?.get("#name") {
+        return Ok(Some(vm.text(name)?.to_owned()));
+    }
+    if let Some(uuid) = vm.obj(profile)?.get("#uuid") {
+        return Ok(Some(vm.text(uuid)?.to_owned()));
+    }
+    Ok(None)
+}
+fn object_atlas_text(vm: &Vm, atlas: Value, sprite: Value, fallback: Option<Value>) -> Result<String> {
+    if let Some(fallback) = fallback {
+        return Ok(vm.text(fallback)?.to_owned());
+    }
+    let atlas = vm.text(atlas)?.to_owned();
+    let sprite = vm.text(sprite)?.to_owned();
+    if atlas == "minecraft:blocks" {
+        Ok(format!("[{}]", identifier_path(&sprite)))
+    } else {
+        Ok(format!(
+            "[{}@{}]",
+            identifier_path(&sprite),
+            identifier_path(&atlas)
+        ))
+    }
+}
+fn object_player_text(vm: &Vm, profile: Value, fallback: Option<Value>) -> Result<String> {
+    if let Some(fallback) = fallback {
+        return Ok(vm.text(fallback)?.to_owned());
+    }
+    let name = vm.obj(profile)?.get("#name");
+    match name {
+        Some(name) => Ok(format!("[{} head]", vm.text(name)?)),
+        None => Ok("[unknown player head]".into()),
+    }
+}
+fn data_source_field(vm: &Vm, value: Value) -> Result<Option<(&'static str, String)>> {
+    Ok(match vm.kind(value)? {
+        ENTITY_SOURCE => {
+            let selector = vm
+                .obj(value)?
+                .get("#selector")
+                .ok_or("entity data source selector")?;
+            Some(("entity", compilable_source(vm, selector)?))
+        }
+        BLOCK_SOURCE => {
+            let coordinates = vm
+                .obj(value)?
+                .get("#coordinates")
+                .ok_or("block data source coordinates")?;
+            Some(("block", compilable_source(vm, coordinates)?))
+        }
+        STORAGE_SOURCE => {
+            let id = vm.obj(value)?.get("#id").ok_or("storage data source id")?;
+            Some(("storage", vm.text(id)?.to_owned()))
+        }
+        _ => None,
+    })
+}
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stack {
     pub id: String,
@@ -110,6 +202,9 @@ pub(super) fn field(vm: &mut Vm, m: &Method) -> Result<Option<Value>> {
             class(&m.desc)?,
             &format!("minecraft:{}", m.name.to_ascii_lowercase()),
         )?,
+        (ATLAS_SPRITE, "DEFAULT_ATLAS") => {
+            vm.intern("net/minecraft/resources/Identifier", "minecraft:blocks")?
+        }
         _ => return Ok(None),
     };
     Ok(Some(v))
@@ -637,6 +732,192 @@ pub(super) fn binding(
             vm.named("net/minecraft/network/chat/MutableComponent", "")?
         }
         ("net/minecraft/network/chat/MutableComponent", "withStyle" | "setStyle", _) => o,
+        (
+            "net/minecraft/network/chat/Component",
+            "object",
+            [info],
+        )
+        | (
+            "net/minecraft/network/chat/Component",
+            "object",
+            [info, _],
+        ) => {
+            let fallback = a.get(1).copied();
+            let kind = vm.kind(*info)?.to_owned();
+            let component = match kind.as_str() {
+                ATLAS_SPRITE => {
+                    let atlas = vm.obj(*info)?.get("#atlas").ok_or("atlas sprite")?;
+                    let sprite = vm.obj(*info)?.get("#sprite").ok_or("atlas sprite")?;
+                    let text = object_atlas_text(vm, atlas, sprite, fallback)?;
+                    let component = vm.named("net/minecraft/network/chat/MutableComponent", &text)?;
+                    let object_kind = vm.string("atlas")?;
+                    vm.set(component, "#object_kind", object_kind)?;
+                    vm.set(component, "#atlas", atlas)?;
+                    vm.set(component, "#sprite", sprite)?;
+                    if let Some(fallback) = fallback {
+                        vm.set(component, "#fallback", fallback)?;
+                    }
+                    component
+                }
+                PLAYER_SPRITE => {
+                    let player = vm.obj(*info)?.get("#player").ok_or("player sprite")?;
+                    let hat = vm.obj(*info)?.get("#hat").unwrap_or(I(1));
+                    let text = object_player_text(vm, player, fallback)?;
+                    let component = vm.named("net/minecraft/network/chat/MutableComponent", &text)?;
+                    let object_kind = vm.string("player")?;
+                    vm.set(component, "#object_kind", object_kind)?;
+                    vm.set(component, "#player", player)?;
+                    vm.set(component, "#hat", hat)?;
+                    if let Some(fallback) = fallback {
+                        vm.set(component, "#fallback", fallback)?;
+                    }
+                    component
+                }
+                _ => return Err("unsupported object component".into()),
+            };
+            component
+        }
+        ("net/minecraft/network/chat/Component", "selector", [selector, separator]) => {
+            let source = compilable_source(vm, *selector)?;
+            let component = vm.named("net/minecraft/network/chat/MutableComponent", &source)?;
+            let value = if vm.kind(*selector).ok() == Some(COMPILABLE) {
+                *selector
+            } else {
+                compilable_new(vm, &source, Null)?
+            };
+            vm.set(component, "#selector", value)?;
+            if let Some(separator) = optional_some(vm, *separator)? {
+                vm.set(component, "#separator", separator)?;
+            }
+            component
+        }
+        (
+            "net/minecraft/network/chat/Component",
+            "nbt",
+            [path, interpret, plain, separator, data_source],
+        ) => {
+            let source = compilable_source(vm, *path)?;
+            let component = vm.named("net/minecraft/network/chat/MutableComponent", &source)?;
+            let value = if vm.kind(*path).ok() == Some(COMPILABLE) {
+                *path
+            } else {
+                compilable_new(vm, &source, Null)?
+            };
+            vm.set(component, "#nbt_path", value)?;
+            let interpret_value = I(interpret.boolean()? as i32);
+            vm.set(component, "#nbt_interpret", interpret_value)?;
+            let plain_value = I(plain.boolean()? as i32);
+            vm.set(component, "#nbt_plain", plain_value)?;
+            if let Some(separator) = optional_some(vm, *separator)? {
+                vm.set(component, "#separator", separator)?;
+            }
+            vm.set(component, "#data_source", *data_source)?;
+            if let Some((field, value)) = data_source_field(vm, *data_source)? {
+                let key = match field {
+                    "entity" => "#nbt_entity",
+                    "block" => "#nbt_block",
+                    "storage" => "#nbt_storage",
+                    _ => "#nbt_entity",
+                };
+                let text = vm.string(&value)?;
+                vm.set(component, key, text)?;
+            }
+            component
+        }
+        (COMPILABLE, "source", []) => {
+            if let Some(source) = vm.obj(o)?.get("#source") {
+                source
+            } else {
+                let text = compilable_source(vm, o)?;
+                vm.string(&text)?
+            }
+        }
+        (COMPILABLE, "compiled", []) => vm.obj(o)?.get("#compiled").unwrap_or(Null),
+        (COMPILABLE, "toString", []) => {
+            let text = compilable_source(vm, o)?;
+            vm.string(&text)?
+        }
+        (COMPILABLE, "equals", [other]) => {
+            let equal = vm.kind(*other).ok() == Some(COMPILABLE)
+                && compilable_source(vm, o)? == compilable_source(vm, *other)?;
+            I(equal as i32)
+        }
+        (COMPILABLE, "hashCode", []) => {
+            let text = compilable_source(vm, o)?;
+            let hash = text.encode_utf16().fold(0i32, |hash, unit| {
+                hash.wrapping_mul(31).wrapping_add(i32::from(unit))
+            });
+            I(hash)
+        }
+        (ATLAS_SPRITE, "<init>", [atlas, sprite]) => {
+            let text = vm.text(*sprite)?.to_owned();
+            vm.set(o, "#atlas", *atlas)?;
+            vm.set(o, "#sprite", *sprite)?;
+            vm.obj_mut(o)?.text = text;
+            Void
+        }
+        (ATLAS_SPRITE, "atlas", []) => vm.obj(o)?.get("#atlas").ok_or("atlas sprite")?,
+        (ATLAS_SPRITE, "sprite", []) => vm.obj(o)?.get("#sprite").ok_or("atlas sprite")?,
+        (PLAYER_SPRITE, "<init>", [player, hat]) => {
+            let text = profile_name(vm, *player)?.unwrap_or_default();
+            vm.set(o, "#player", *player)?;
+            let hat_value = I(hat.boolean()? as i32);
+            vm.set(o, "#hat", hat_value)?;
+            vm.obj_mut(o)?.text = text;
+            Void
+        }
+        (PLAYER_SPRITE, "player", []) => vm.obj(o)?.get("#player").ok_or("player sprite")?,
+        (PLAYER_SPRITE, "hat", []) => vm.obj(o)?.get("#hat").unwrap_or(I(1)),
+        (RESOLVABLE_PROFILE, "createUnresolved", [arg]) => {
+            let text = vm.text(*arg)?.to_owned();
+            let profile = vm.alloc(RESOLVABLE_PROFILE)?;
+            if vm.kind(*arg).ok() == Some("java/util/UUID") {
+                vm.set(profile, "#uuid", *arg)?;
+            } else {
+                vm.set(profile, "#name", *arg)?;
+            }
+            vm.obj_mut(profile)?.text = text;
+            profile
+        }
+        (RESOLVABLE_PROFILE, "name", []) => {
+            let optional = vm.alloc("java/util/Optional")?;
+            if let Some(name) = vm.obj(o)?.get("#name") {
+                vm.set(optional, "#some", name)?;
+            }
+            optional
+        }
+        (ENTITY_SOURCE, "<init>", [selector]) => {
+            let text = compilable_source(vm, *selector)?;
+            vm.set(o, "#selector", *selector)?;
+            vm.obj_mut(o)?.text = text;
+            Void
+        }
+        (ENTITY_SOURCE, "selector", []) => vm.obj(o)?.get("#selector").ok_or("entity data source")?,
+        (BLOCK_SOURCE, "<init>", [coordinates]) => {
+            let text = compilable_source(vm, *coordinates)?;
+            vm.set(o, "#coordinates", *coordinates)?;
+            vm.obj_mut(o)?.text = text;
+            Void
+        }
+        (BLOCK_SOURCE, "coordinates", []) => vm
+            .obj(o)?
+            .get("#coordinates")
+            .ok_or("block data source")?,
+        (STORAGE_SOURCE, "<init>", [id]) => {
+            let text = vm.text(*id)?.to_owned();
+            vm.set(o, "#id", *id)?;
+            vm.obj_mut(o)?.text = text;
+            Void
+        }
+        (STORAGE_SOURCE, "id", []) => vm.obj(o)?.get("#id").ok_or("storage data source")?,
+        (NBT_PATH, "of", [source]) => {
+            let text = vm.text(*source)?.to_owned();
+            vm.named(NBT_PATH, &text)?
+        }
+        (NBT_PATH, "asString" | "toString", []) => {
+            let text = vm.text(o)?.to_owned();
+            vm.string(&text)?
+        }
         (
             "net/minecraft/network/chat/Component" | "net/minecraft/network/chat/MutableComponent",
             "getString",

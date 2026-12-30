@@ -116,7 +116,6 @@ overlays=(
     nclr-mod-content-extensions
     nclr-sift-mod-api
     nclr-voice
-    nclr-revert-sift-wasm-goal-effects
     nclr-dimension-221-compat
     nclr-mod-content-json-numbers
     nclr-keypad-menu-modifiers
@@ -130,6 +129,10 @@ overlays=(
     nclr-menu-backgrounds
     nclr-named-abi
     nclr-wasm-precompile
+    nclr-mob-shear-tool-api
+    nclr-verifier-registration
+    nclr-fake-player-spawn-anchor
+    fabric-singleplayer
     nclr-map-client-api
 )
 

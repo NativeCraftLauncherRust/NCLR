@@ -76,6 +76,7 @@
       "Hooks::run_mod_command",
       "Hooks::toast_add",
       "Hooks::validate_tickets",
+      "Hooks::wasm_mob_goal",
       "MenuPart::menu_screen"
     ],
     "legacy_abi1_param_codecs": [

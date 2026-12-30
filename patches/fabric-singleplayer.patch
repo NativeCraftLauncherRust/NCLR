@@ -1,0 +1,96 @@
+diff --git a/crates/horizon-client/src/lan/data.rs b/crates/horizon-client/src/lan/data.rs
+--- a/crates/horizon-client/src/lan/data.rs
++++ b/crates/horizon-client/src/lan/data.rs
+@@ -664,10 +664,13 @@
+     ) -> Result<Self, String> {
+         use crate::spans::startup;
+         let registries_step = startup::step("sync.registries");
+-        let builtin = with_custom_stats(
+-            Builtin::find(resources)
+-                .and_then(|p| Builtin::load(&p).ok())
+-                .ok_or("registries.json not found next to the resources")?,
++        let builtin = crate::fabric_items::with_local_registries(
++            with_custom_stats(
++                Builtin::find(resources)
++                    .and_then(|p| Builtin::load(&p).ok())
++                    .ok_or("registries.json not found next to the resources")?,
++            ),
++            resources,
+         );
+         let root: PathBuf = resources.join("data/minecraft");
+         let mut registries = Vec::new();
+diff --git a/crates/horizon-client/src/game/network/villager_client.rs b/crates/horizon-client/src/game/network/villager_client.rs
+--- a/crates/horizon-client/src/game/network/villager_client.rs
++++ b/crates/horizon-client/src/game/network/villager_client.rs
+@@ -166,6 +166,16 @@
+     Some(builtin)
+ }
+ 
++/// The built-in tables a client session uses: the prepared registries plus
++/// the passive Fabric JAR entries the logical server exposes locally.
++pub(super) fn session_builtin_registries(root: &std::path::Path) -> Option<Arc<Builtin>> {
++    let builtin = builtin_registries(root)?;
++    Some(Arc::new(horizon_client::fabric_items::with_local_registries(
++        (*builtin).clone(),
++        root,
++    )))
++}
++
+ impl super::Game<'_> {
+     pub(super) fn client_professions(&self) -> super::Result<Arc<ResolvedProfessions>> {
+         use mod_api::__private::game::RegistrationContextNew;
+diff --git a/crates/horizon-client/src/game/network/remote/mod.rs b/crates/horizon-client/src/game/network/remote/mod.rs
+--- a/crates/horizon-client/src/game/network/remote/mod.rs
++++ b/crates/horizon-client/src/game/network/remote/mod.rs
+@@ -98,7 +98,7 @@
+ mod tab_entries;
+ mod tables;
+ 
+-pub(super) use super::villager_client::builtin_registries;
++pub(super) use super::villager_client::{builtin_registries, session_builtin_registries};
+ 
+ mod chat_queue;
+ 
+diff --git a/crates/horizon-client/src/game/network/remote/connection.rs b/crates/horizon-client/src/game/network/remote/connection.rs
+--- a/crates/horizon-client/src/game/network/remote/connection.rs
++++ b/crates/horizon-client/src/game/network/remote/connection.rs
+@@ -188,7 +188,12 @@
+         }
+         let root = self.options.resources.clone();
+         let item_data = Arc::clone(&self.res.core.item_data);
+-        let builtin = builtin_registries(&root).ok_or("Resources are incomplete: registries.json is missing or invalid. Click \"Prepare again\" in the launcher (or run horizon-prepare), then try again.")?;
++        let local_builtin = builtin_registries(&root).ok_or("Resources are incomplete: registries.json is missing or invalid. Click \"Prepare again\" in the launcher (or run horizon-prepare), then try again.")?;
++        let builtin = if local.is_some() && horizon_mod_package::mod_list::java_native_server() {
++            session_builtin_registries(&root).ok_or("Resources are incomplete: registries.json is missing or invalid. Click \"Prepare again\" in the launcher (or run horizon-prepare), then try again.")?
++        } else {
++            local_builtin.clone()
++        };
+         let lang = Arc::new(horizon_client::net::load_language(&root));
+         // Options.createInformation: what the server learns about this player,
+         // sent again when one of those options changes.
+@@ -360,7 +365,7 @@
+             attachments: HashMap::new(),
+             far_terrain: None,
+             splash_sound: Default::default(),
+-            local_builtin: builtin.clone(),
++            local_builtin: local_builtin.clone(),
+             fabric_screens: Default::default(),
+             fabric_runtime: Default::default(),
+             fabric_window: None,
+diff --git a/crates/horizon-client/src/game/interface/developer_launch.rs b/crates/horizon-client/src/game/interface/developer_launch.rs
+--- a/crates/horizon-client/src/game/interface/developer_launch.rs
++++ b/crates/horizon-client/src/game/interface/developer_launch.rs
+@@ -41,7 +41,12 @@
+         pipe: horizon_protocol::connection::Pipe,
+         name: &str,
+     ) -> Result<()> {
+-        self.join_server("local", name, Some(pipe), None, false, false, None)
++        self.join_server("local", name, Some(pipe), None, false, false, None)?;
++        let items = horizon_client::fabric_items::local_items(&self.options.resources);
++        if horizon_mod_package::mod_list::java_native_server() {
++            self.creative_screen.set_fabric_items(items.iter());
++        }
++        Ok(())
+     }
+     pub(super) fn join_server(
+         &mut self,

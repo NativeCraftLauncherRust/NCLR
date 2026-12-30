@@ -32,6 +32,22 @@ impl Catalog {
         !self.mods.is_empty()
     }
 
+    pub(crate) fn local_registry_entries(root: &std::path::Path) -> (Vec<String>, Vec<String>) {
+        if !horizon_mod_package::mod_list::java_native_server() {
+            return (Vec::new(), Vec::new());
+        }
+        let Ok(bytes) = std::fs::read(root.join(Self::FILE)) else {
+            return (Vec::new(), Vec::new());
+        };
+        let Ok(catalog) = serde_json::from_slice::<Self>(&bytes) else {
+            return (Vec::new(), Vec::new());
+        };
+        (
+            catalog.items.into_iter().collect(),
+            catalog.blocks.into_keys().collect(),
+        )
+    }
+
     pub(crate) fn owns_block(&self, id: &str) -> bool {
         self.blocks.contains_key(id) || self.unresolved.contains_key(id)
     }
@@ -173,6 +189,37 @@ impl Catalog {
         }
         c
     }
+}
+
+fn append_registry(
+    builtin: &mut horizon_protocol::registry::Builtin,
+    registry: &str,
+    names: Vec<String>,
+) {
+    let Some(ids) = builtin.registries.get_mut(registry) else {
+        return;
+    };
+    // Preserve both existing numeric IDs and any aliases in the reverse map.
+    for name in names {
+        if ids.id(&name).is_none() {
+            ids.ids.insert(name.clone(), ids.names.len() as i32);
+            ids.names.push(name);
+        }
+    }
+}
+
+pub(crate) fn with_local_registries(
+    mut builtin: horizon_protocol::registry::Builtin,
+    root: &std::path::Path,
+) -> horizon_protocol::registry::Builtin {
+    let (items, blocks) = Catalog::local_registry_entries(root);
+    append_registry(&mut builtin, "minecraft:item", items);
+    append_registry(&mut builtin, "minecraft:block", blocks);
+    builtin
+}
+
+pub(crate) fn local_items(root: &std::path::Path) -> Vec<String> {
+    Catalog::local_registry_entries(root).0
 }
 
 fn asset_id(file: &str, folder: &str) -> Option<String> {

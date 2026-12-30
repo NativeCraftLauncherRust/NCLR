@@ -219,6 +219,10 @@ def check_preparation():
         # Compare every patched integration point as well as the copied modules.
         reverse_patches = (
             'nclr-map-client-api',
+            'fabric-singleplayer',
+            'nclr-fake-player-spawn-anchor',
+            'nclr-verifier-registration',
+            'nclr-mob-shear-tool-api',
             'nclr-wasm-precompile',
             'nclr-named-abi',
             'nclr-menu-backgrounds',
@@ -232,7 +236,6 @@ def check_preparation():
             'nclr-keypad-menu-modifiers',
             'nclr-mod-content-json-numbers',
             'nclr-dimension-221-compat',
-            'nclr-revert-sift-wasm-goal-effects',
             'nclr-voice',
             'nclr-sift-mod-api',
             'nclr-mod-content-extensions',
