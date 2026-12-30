@@ -142,6 +142,7 @@ sources = [
     root / "scripts/prepare-horizon.sh", root / "patches/nclr-engine-2da1c007.patch",
     root / "patches/nclr-server-preset.patch",
     root / "patches/nclr-tnt-motion.patch",
+    root / "patches/nclr-redstone-parity.patch",
     root / "patches/nclr-ios-launch-diagnostics.patch",
     root / "patches/nclr-mob-navigation-mode.patch",
     root / "patches/nclr-ios-terrain-memory.patch",

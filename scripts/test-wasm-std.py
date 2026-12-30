@@ -233,6 +233,7 @@ def check_preparation():
             'nclr-menu-backgrounds',
             'nclr-menu-studio',
             'nclr-game-menu',
+            'nclr-redstone-parity',
             'nclr-tnt-motion',
             'nclr-server-preset',
             'nclr-fresh-session',

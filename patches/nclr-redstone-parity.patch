@@ -1,0 +1,165 @@
+diff --git a/crates/horizon-world/src/level/query.rs b/crates/horizon-world/src/level/query.rs
+index 72ab73e..108c6c1 100644
+--- a/crates/horizon-world/src/level/query.rs
++++ b/crates/horizon-world/src/level/query.rs
+@@ -393,15 +393,23 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
+             .is_face_sturdy(&mut world, [pos.x, pos.y, pos.z], direction, support)
+             .ok()
+     }
+-    pub fn sturdy(&self, pos: BlockPos, direction: Direction) -> bool {
+-        let state = self.state(pos);
++    pub(super) fn sturdy_for_state(
++        &self,
++        pos: BlockPos,
++        state: BlockStateId,
++        direction: Direction,
++    ) -> bool {
+         if let Some(sturdy) = self.moving_block_supports(pos, state, direction, SupportType::Full) {
+             return sturdy;
+         }
+         if let Some(sturdy) = self.shulker_support(pos, state, direction, SupportType::Full) {
+             return sturdy;
+         }
+-        self.b.is_face_sturdy(self.support_state(pos), direction)
++        self.b
++            .is_face_sturdy(self.support_state_for(pos, state), direction)
++    }
++    pub fn sturdy(&self, pos: BlockPos, direction: Direction) -> bool {
++        self.sturdy_for_state(pos, self.state(pos), direction)
+     }
+     /// `Block.canSupportRigidBlock(level, below)`.
+     pub fn can_support_rigid_block(&self, pos: BlockPos) -> bool {
+diff --git a/crates/horizon-world/src/level/redstone.rs b/crates/horizon-world/src/level/redstone.rs
+index f2a2903..c8452b2 100644
+--- a/crates/horizon-world/src/level/redstone.rs
++++ b/crates/horizon-world/src/level/redstone.rs
+@@ -73,12 +73,17 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
+         pos: BlockPos,
+         direction: Direction,
+         npos: BlockPos,
+-        _neighbour: BlockStateId,
++        neighbour: BlockStateId,
+     ) -> BlockStateId {
+         let b = self.b;
+         match direction {
+             Direction::Down => {
+-                if self.wire_can_survive_on(npos) {
++                // A piston may have moved the support again since this update was queued.
++                if self
++                    .signals()
++                    .sturdy_for_state(npos, neighbour, Direction::Up)
++                    || b.is_block(neighbour, b.named.hopper)
++                {
+                     state
+                 } else {
+                     b.air()
+@@ -847,14 +852,17 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
+             volume: 0.3,
+             pitch: if powered { 0.6 } else { 0.5 },
+         });
+-        self.game_event(
+-            pos,
+-            if powered {
+-                "minecraft:block_activate"
+-            } else {
+-                "minecraft:block_deactivate"
+-            },
+-        );
++        // LeverBlock.pull receives a null player for both use and explosion triggers.
++        self.sourceless(|s| {
++            s.game_event(
++                pos,
++                if powered {
++                    "minecraft:block_activate"
++                } else {
++                    "minecraft:block_deactivate"
++                },
++            )
++        });
+     }
+ 
+     // ---- consumers ----
+@@ -1601,9 +1609,6 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
+     pub fn best_neighbor_signal(&self, pos: BlockPos) -> i32 {
+         self.signals().best_neighbor_signal(pos)
+     }
+-    fn wire_can_survive_on(&self, pos: BlockPos) -> bool {
+-        self.signals().wire_can_survive_on(pos)
+-    }
+     fn wire_connecting_side(
+         &self,
+         pos: BlockPos,
+diff --git a/crates/horizon-world/src/level/tests.rs b/crates/horizon-world/src/level/tests.rs
+index 52523aa..b369a11 100644
+--- a/crates/horizon-world/src/level/tests.rs
++++ b/crates/horizon-world/src/level/tests.rs
+@@ -2423,7 +2423,7 @@ fn game_event_sources(w: &World) -> Vec<(&'static str, BlockPos, bool)> {
+ #[test]
+ #[ignore = "daily"]
+ fn neighbour_updates_post_game_events_without_a_source() {
+-    // #20789: `LeverBlock.pull` posts `gameEvent(player, BLOCK_ACTIVATE)`, but the note
++    // #20789: `LeverBlock.pull` posts `gameEvent(null, BLOCK_ACTIVATE)`, but the note
+     // block its wire powers plays `playNote(null, …)` from `NoteBlock.neighborChanged`, and
+     // a torch that loses its support goes through `Level.destroyBlock(pos, true, null)`.
+     let mut w = world!();
+@@ -2469,14 +2469,18 @@ fn neighbour_updates_post_game_events_without_a_source() {
+     );
+     let events = game_event_sources(&w);
+     assert!(
+-        events.contains(&("minecraft:block_activate", lever, false)),
+-        "the lever's own event names the player: {events:?}"
++        events.contains(&("minecraft:block_activate", lever, true)),
++        "the lever's own event has no source: {events:?}"
+     );
+     assert!(
+         events.contains(&("minecraft:note_block_play", note, true)),
+         "the powered note block's event has no source: {events:?}"
+     );
+ 
++    w.level.events.clear();
++    assert_eq!(w.use_block(lever), InteractionResult::Success);
++    assert!(game_event_sources(&w).contains(&("minecraft:block_deactivate", lever, true)));
++
+     w.level.events.clear();
+     assert!(w.f.behaviours.player_destroy_block(
+         &mut w.level,
+diff --git a/crates/horizon-world/src/level/tests/redstone.rs b/crates/horizon-world/src/level/tests/redstone.rs
+index a03a83f..d297d34 100644
+--- a/crates/horizon-world/src/level/tests/redstone.rs
++++ b/crates/horizon-world/src/level/tests/redstone.rs
+@@ -137,6 +137,35 @@ fn a_tripwire_is_pressed_by_an_entity_reaching_into_its_shape_bounds() {
+     }
+ }
+ 
++#[test]
++#[ignore = "daily"]
++fn wire_uses_the_queued_support_even_if_a_piston_has_replaced_it() {
++    let mut w = world!();
++    let wire = w.id("redstone_wire", &[]);
++    let air = w.id("air", &[]);
++    let stone = w.id("stone", &[]);
++    let hopper = w.id("hopper", &[]);
++    let pos = BlockPos::new(0, 5, 0);
++    let support = BlockPos::new(0, 4, 0);
++    for (live, queued, expected) in [
++        (stone, air, air),
++        (air, stone, wire),
++        (air, hopper, wire),
++        (hopper, air, air),
++    ] {
++        w.put(support, live);
++        w.put(pos, wire);
++        let next = w.f.behaviours.sim(&mut w.level, &mut w.ticks).update_shape(
++            wire,
++            pos,
++            Direction::Down,
++            support,
++            queued,
++        );
++        assert_eq!(next, expected, "live={live:?}, queued={queued:?}");
++    }
++}
++
+ /// `ObserverBlock.updateShape` schedules a tick two ticks out when the block on
+ /// the side it faces changes; that tick turns the observer on and schedules
+ /// another two ticks out, which turns it off. A lamp behind it is lit by it
