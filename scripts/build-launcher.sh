@@ -293,6 +293,7 @@ sources = [
     root / "patches/nclr-fresh-session.patch",
     root / "patches/nclr-named-abi.patch",
     root / "patches/nclr-wasm-precompile.patch",
+    root / "patches/nclr-mod-runtime-extensions.patch",
     root / "patches/nclr-legacy-world-compat.patch",
     root / "patches/nclr-shader-disk.patch",
     root / "patches/nclr-metal-archive.patch",

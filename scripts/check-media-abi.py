@@ -39,6 +39,14 @@ def check(engine):
             ("tool-aware shearing", contract["imports"][2115],
              dict(id=2115, owner="BackendMut", method="mob_shear_with_tool")),
         ])
+    # Freeze all previous entries and the new runtime extension as an append-only prefix.
+    if len(contract["imports"]) > 2116 or len(contract["exports"]) > 1052:
+        checks.extend([
+            ("imports 0..2121", digest(contract["imports"][:2122]),
+             "c4f5d1bfcc9bba0f0556275d58c9efa2c25c9fe950846e1fe842240423a9d2db"),
+            ("first 1057 callbacks", digest(contract["exports"][:1057]),
+             "6917e5c2d1116c749d3680c4a2d6ac7da305962dfd525a6caab1b2afd79fc5ef"),
+        ])
     methods = ("open", "poll", "seek", "analyze", "pause", "volume", "stop")
     for i, suffix in enumerate(methods, 1459):
         checks.append((suffix, contract["imports"][i], dict(id=i, owner="ClientHost", method="audio_" + suffix)))
@@ -101,7 +109,10 @@ def check(engine):
     for label, actual, expected in checks:
         if actual != expected:
             raise SystemExit(f"NCLR media compatibility mismatch in {label}")
-    print("ABI 1: legacy profile, 2109 imports and 1050 callbacks verified")
+    if len(contract["imports"]) >= 2122 and len(contract["exports"]) >= 1057:
+        print("ABI 1: legacy profile, 2122 imports and 1057 callbacks verified")
+    else:
+        print("ABI 1: legacy profile, 2109 imports and 1050 callbacks verified")
 
 
 if __name__ == "__main__":

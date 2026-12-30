@@ -145,6 +145,7 @@ overlays=(
     nclr-metal-archive
     nclr-metal-volume
     nclr-shader-recovery
+    nclr-mod-runtime-extensions
 )
 
 exec python3 "$ROOT/scripts/prepare_horizon.py" "$@" --pin "$PIN" \
