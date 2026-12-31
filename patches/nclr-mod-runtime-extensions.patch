@@ -1,0 +1,2671 @@
+diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+index e6daa6ec705a87d4564a1f64b7bab5fe529bd35f..049ed14c237a0c71679135c73a46fbc8fe063e60 100644
+--- a/abi/nclr-wire-contract.json
++++ b/abi/nclr-wire-contract.json
+@@ -58,7 +58,7 @@
+     "crates/horizon-mod-api-gen/src/surface/wire_forms.rs": "c657e56ec23889c4d1ecdcfd4aa2dbcf7a3319d140cca2b4482787056c062ae6",
+     "crates/horizon-mod-api-gen/src/wire/append.rs": "699b60fbf2231b7a182f0ee27b6a17ac7a1854d07403e321ef5aad1c0423d2d0",
+     "crates/horizon-mod-api-gen/src/wire/borrowed.rs": "886d570ad909aad2e890d4d52c82147e63919aeda2a0e142ac7b29bc0578fcca",
+-    "crates/horizon-mod-api-gen/src/wire/calls.rs": "596b22c168a1eda6b43bdc6b888f4938ffe8367d29da72c63313602bc19fd743",
++    "crates/horizon-mod-api-gen/src/wire/calls.rs": "f89c298551b97cefcce83c49b22aae62451ba1a306e43382499e3e0cb27d27a4",
+     "crates/horizon-mod-api-gen/src/wire/host.rs": "fd6fb60befe682c5b31743396c633e551ee8d7806a46bf3dda5a25679197ddde",
+     "abi/nclr-call-adapters.json": "a9d95819358ee614850b090f82dbc6b3a811242f66584f728ab4fed8ec0e9fc7",
+     "crates/horizon-mod-wasm/src/calls.rs": "404649ff71e58c90d49179f3ce8d8735af12c50f8363e07c5a355ec82aede2ed",
+@@ -1473,11 +1473,11 @@
+     "crates/horizon-mod-vocab/src/host/items.rs": "6ca994b498357fb5463b5777d4d854a7a3bcac29292818b64080c93f032fc626",
+     "crates/horizon-mod-vocab/src/host/keys.rs": "e64e6d07b21c88a76fce9c634a630f959a9d24e29b2bde19952eac95d2b95b51",
+     "crates/horizon-mod-vocab/src/host/level_features.rs": "6030913bb1998725c84213778a5ae06b870e6b7cc51217c7966a77de07393ca4",
+-    "crates/horizon-mod-vocab/src/host/levels.rs": "c82f85c637e0e7c5ae7074e3d05052939b7b28df584465a063d499ca4d9dc839",
+-    "crates/horizon-mod-vocab/src/host/living.rs": "1176153dba4f9bea7923a470ede65979669f0e5c4d3d7d7806efd4786d88c1db",
++    "crates/horizon-mod-vocab/src/host/levels.rs": "db8ffb83927d7d2db2c1a01c04c21514c3e21615abb39d07e90d0c7306cd08fa",
++    "crates/horizon-mod-vocab/src/host/living.rs": "b6b057a2746e50bd288083e51baf0a7323714a4f46df20f77cfa5a6af2f56bdc",
+     "crates/horizon-mod-vocab/src/host/math.rs": "08234b4cd61d1c418454d91c530d1f5e0acda00e750f6edc806048d8df2e3a5d",
+     "crates/horizon-mod-vocab/src/host/media.rs": "937afc39467e31f8a3386b89c76291c2f35a526912e137b35dc3b9d6c7854ad9",
+-    "crates/horizon-mod-vocab/src/host/menus.rs": "9d1c59c90cd9d3bb42e633d77367b6419c7408fcc207392d78169df5cdba0fa0",
++    "crates/horizon-mod-vocab/src/host/menus.rs": "36885bf8429d56ee711b5fd451d8d5b3a7159d1b025085ce936504309c01d84a",
+     "crates/horizon-mod-vocab/src/host/merchants.rs": "d63769bf0ba36f8e3f8b575b4bc99d219f019eaacb4f6fd88cd9f7116315aa82",
+     "crates/horizon-mod-vocab/src/host/minecarts.rs": "aa83e8c727d3dfb96120ea5919f334f2a64c4327dbb883e4246d31ca8728e24b",
+     "crates/horizon-mod-vocab/src/host/mobs.rs": "a82135b8f822648be68b0b65e15df537aefe11bd683d2bcd77dc860af3bec38e",
+@@ -1487,7 +1487,7 @@
+     "crates/horizon-mod-vocab/src/host/network.rs": "dd39b19f145060ddd23b783d6631f450b8cd7427bffd1cfa5d8118be04fe3300",
+     "crates/horizon-mod-vocab/src/host/payload_tokens.rs": "f946ba346c929584768b207b181860168b425ab13e0ec19928f3e77832340d5e",
+     "crates/horizon-mod-vocab/src/host/payloads.rs": "b5630a0b177cbf6dd9911ea78b3ec73e89e7b1596fe8fbe7af096f944c67bcfc",
+-    "crates/horizon-mod-vocab/src/host/players.rs": "807fcdc7d6bf6df94908104b264d97fdeac6dfc7f9cca9eab86323bc1d2e7130",
++    "crates/horizon-mod-vocab/src/host/players.rs": "32726d6e44f2dcd6bef2232ea0e0567c2e8532e4a4a89d884ffc75fc01494eff",
+     "crates/horizon-mod-vocab/src/host/projectiles.rs": "cfd41059e3de8ae733e1ddb403afa406f6ddbc63c3556b2d6b50758be338e08d",
+     "crates/horizon-mod-vocab/src/host/raids.rs": "90740fb77da2601b13bd0ad1d6ced2e0e06fa95333b69340a00b07c323a4ecf2",
+     "crates/horizon-mod-vocab/src/host/recipe_properties.rs": "e4489fa0c9176767ef2ee2be97831f3a06d80e9e0b5e1056be2cb3faf7802f3f",
+@@ -1766,9 +1766,14 @@
+     "crates/horizon-mod-vocab/src/client/screen_action.rs": "e2bc98f46dfbb8869911a7767a5be1d7631a8b6a6ac2c55e463b3bfe58ab67ef",
+     "crates/horizon-mod-vocab/src/exports/screen_action.rs": "e1aa28d092f3194783698525ed1963d22fbf62877e2599bde216af04f60a99c9",
+     "crates/horizon-mod-vocab/src/hooks/screen_action_pre.rs": "c7999fc6a76547bde3d051dc3efe21213e9afed7bb87a810a110f732fdae7556",
+-    "crates/horizon-mod-vocab/src/hooks/supports_enchantment.rs": "2f3f60ecba82da0070eca61b647fc3d9d163f22355f5442ce97a7981dfcf1f47"
++    "crates/horizon-mod-vocab/src/hooks/supports_enchantment.rs": "2f3f60ecba82da0070eca61b647fc3d9d163f22355f5442ce97a7981dfcf1f47",
++    "crates/horizon-mod-vocab/src/hooks/block_precipitation.rs": "6617ffc31a26884bc5d0446d3267e1fa7812785a16ff6c640cdf298dc9ddcae5",
++    "crates/horizon-mod-vocab/src/hooks/menu_quick_move_route.rs": "6b5b3624448f8673a1f079e614a4c831d6968687013d39e16c3cd8d4ac6024ff",
++    "crates/horizon-mod-vocab/src/hooks/menu_result_take.rs": "34a964674d1957eb12d0a8968ce9778c9b281e9928405efb9a395fb6ca78e434",
++    "crates/horizon-mod-vocab/src/hooks/pre_remove_recipe_experience.rs": "10fc58ef6b5d294835b6b5aff24560cd31995156da6f0e6f5b674448f5a4a4d8",
++    "crates/horizon-mod-vocab/src/hooks/writable_neighbor_notify.rs": "339ee3daf422f73c9fbc15b6ab79db135a442e384a3e3b103e5e61ecd73863d0"
+   },
+-  "generated_host_sha256": "faa93730b9f7c033dd5b7898570942e0bbd8eb2dc5c19fa31b0342db20eeb5cf",
++  "generated_host_sha256": "44a786fd87a01c333fbf6d503d5d12c1b329def9647d560a986c48675e9741a8",
+   "imports": [
+     {
+       "id": 0,
+@@ -12399,6 +12404,36 @@
+       "id": 2125,
+       "owner": "Host",
+       "method": "register_declarative_density_function_type"
++    },
++    {
++      "id": 2126,
++      "owner": "BackendMut",
++      "method": "living_apply_base_potion_to_player"
++    },
++    {
++      "id": 2127,
++      "owner": "BackendMut",
++      "method": "level_spawn_base_potion_cloud"
++    },
++    {
++      "id": 2128,
++      "owner": "BackendMut",
++      "method": "player_open_temporary_mod_menu"
++    },
++    {
++      "id": 2129,
++      "owner": "BackendMut",
++      "method": "menu_set_temporary_result"
++    },
++    {
++      "id": 2130,
++      "owner": "Backend",
++      "method": "level_potion_effects"
++    },
++    {
++      "id": 2131,
++      "owner": "BackendMut",
++      "method": "level_spawn_stack_potion_cloud"
+     }
+   ],
+   "exports": [
+@@ -17661,6 +17696,31 @@
+       "id": 313882237,
+       "owner": "ItemPart",
+       "method": "supports_enchantment"
++    },
++    {
++      "id": 95688918,
++      "owner": "Hooks",
++      "method": "writable_neighbor_notify"
++    },
++    {
++      "id": 600303684,
++      "owner": "BlockPart",
++      "method": "block_precipitation"
++    },
++    {
++      "id": 554486234,
++      "owner": "BlockEntityPart",
++      "method": "pre_remove_recipe_experience"
++    },
++    {
++      "id": 955582138,
++      "owner": "MenuPart",
++      "method": "menu_quick_move_route"
++    },
++    {
++      "id": 856615158,
++      "owner": "MenuPart",
++      "method": "menu_result_take"
+     }
+   ],
+   "legacy_payload_projection": {
+diff --git a/crates/horizon-client/src/game/administration/commands/data.rs b/crates/horizon-client/src/game/administration/commands/data.rs
+index da3efe1f58a1f8260f4faaa4fec7e04766e550bb..8a3183ec210dcfd4693e463498b73d9ace104d4a 100644
+--- a/crates/horizon-client/src/game/administration/commands/data.rs
++++ b/crates/horizon-client/src/game/administration/commands/data.rs
+@@ -1869,6 +1869,8 @@ impl Game<'_> {
+             Some(Target::Trident(id))
+         } else if self.ominous_spawners.iter().any(|s| s.id == id) {
+             Some(Target::Spawner(id))
++        } else if self.breath_clouds.iter().any(|cloud| cloud.id == id) {
++            Some(Target::Cloud(id))
+         } else if self.creatures.projectiles.iter().any(|p| p.id == id) {
+             Some(Target::Projectile(id))
+         } else {
+diff --git a/crates/horizon-client/src/game/blocks/level_access.rs b/crates/horizon-client/src/game/blocks/level_access.rs
+index 15cb7f3ad75ee8c21becacbf793da53b87c07d61..64a2b494961d33376bc6ca33aa52af0d8f9b9504 100644
+--- a/crates/horizon-client/src/game/blocks/level_access.rs
++++ b/crates/horizon-client/src/game/blocks/level_access.rs
+@@ -96,6 +96,64 @@ impl LevelAccess for GameLevel<'_> {
+         self.native_neighbor_notify(self.dimension, pos, state, skipped, &mut cancel);
+         cancel
+     }
++    fn writable_neighbor_notify(
++        &mut self,
++        ticks: &mut Ticks,
++        pos: BlockPos,
++        skipped: Option<Direction>,
++    ) -> bool {
++        if !self.native_authoritative
++            || !mod_api::__private::listened(mod_api::HookId::WritableNeighborNotify)
++        {
++            return false;
++        }
++        let state = self.block_state(pos);
++        // Avoid recursively firing the same writable notification while a part updates
++        // connected blocks. Release the borrow before dispatch, including on unwind.
++        thread_local! {
++            static ACTIVE: std::cell::RefCell<Vec<(LevelDimension, BlockPos, BlockStateId)>> =
++                const { std::cell::RefCell::new(Vec::new()) };
++        }
++        let key = (self.dimension, pos, state);
++        if ACTIVE.with_borrow(|seen| seen.len() >= 64 || seen.contains(&key)) {
++            return false;
++        }
++        struct Pop;
++        impl Drop for Pop {
++            fn drop(&mut self) {
++                ACTIVE.with_borrow_mut(|seen| {
++                    seen.pop();
++                });
++            }
++        }
++        ACTIVE.with_borrow_mut(|seen| seen.push(key));
++        let _guard = Pop;
++        let mut cancel = false;
++        self.native_writable_neighbor_notify(
++            ticks,
++            self.dimension,
++            pos,
++            state,
++            skipped,
++            &mut cancel,
++        );
++        cancel || self.block_state(pos) != state
++    }
++    fn listens_block_precipitation(&self) -> bool {
++        self.native_authoritative
++            && mod_api::__private::listened(mod_api::HookId::BlockPrecipitation)
++    }
++    fn block_precipitation(
++        &mut self,
++        ticks: &mut Ticks,
++        pos: BlockPos,
++        state: BlockStateId,
++        snow: bool,
++    ) -> bool {
++        let mut handled = false;
++        self.native_block_precipitation(ticks, self.dimension, pos, state, snow, &mut handled);
++        handled
++    }
+     fn observe_neighbor_changed(
+         &self,
+         ticks: &mut Ticks,
+diff --git a/crates/horizon-client/src/game/blocks/spill.rs b/crates/horizon-client/src/game/blocks/spill.rs
+index 8e1e64beae83e7352ec9a01b7fc841274111ec69..7f68853bd1067e89313eb25238c3cca6dc335df2 100644
+--- a/crates/horizon-client/src/game/blocks/spill.rs
++++ b/crates/horizon-client/src/game/blocks/spill.rs
+@@ -25,6 +25,9 @@ use {
+     },
+ };
+ 
++#[path = "spill/recipe_experience.rs"]
++mod recipe_experience;
++
+ /// What a broken block's entity gives its own dropped item (`copy_components`
+ /// in the block loot tables): a shulker box's contents, a banner's layers, a
+ /// container's custom name.
+@@ -973,6 +976,7 @@ impl GameLevel<'_> {
+         // One out for its own tick or menu button, which an empty id stands in
+         // for, isn't here to answer: its part isn't asked.
+         let mut part_drops = Vec::new();
++        let mut part_recipes = Vec::new();
+         if side_effects
+             && matches!(
+                 self.world.block_entities.get(&key),
+@@ -981,6 +985,7 @@ impl GameLevel<'_> {
+             && let Some((lease, BlockEntity::Mod(entity))) = self.world.block_entities.take(&key)
+         {
+             self.api_pre_remove_side_effects(pos, old, &entity, &mut part_drops);
++            self.api_pre_remove_recipe_experience(pos, old, &entity, &mut part_recipes);
+             self.world
+                 .block_entities
+                 .put(lease, BlockEntity::Mod(entity));
+@@ -1110,6 +1115,42 @@ impl GameLevel<'_> {
+             for stack in part_drops {
+                 self.drop_item_stack(pos, Some(stack));
+             }
++            // Mod machine equivalent of getRecipesToAwardAndPopExperience.
++            // Look up live effective JSON, including datapack overrides/removals;
++            // the mod supplied only its already-completed recipe ledger.
++            if !part_recipes.is_empty() {
++                let at = [
++                    f64::from(pos.x) + 0.5,
++                    f64::from(pos.y) + 0.5,
++                    f64::from(pos.z) + 0.5,
++                ];
++                let resolved = recipe_experience::live_rates(part_recipes, |kind, id| {
++                    let recipe = self
++                        .recipes
++                        .by_type
++                        .get(kind)?
++                        .iter()
++                        .find(|r| r.id == id)?;
++                    Some(
++                        recipe
++                            .json
++                            .get("experience")
++                            .and_then(|v| v.as_f64())
++                            .unwrap_or(0.0) as f32,
++                    )
++                });
++                let mut remaining = 1_000_000u32;
++                for (count, rate) in resolved {
++                    if remaining == 0 {
++                        break;
++                    }
++                    let amount = recipe_experience::amount(count, rate, remaining, || {
++                        self.world.random.next_double()
++                    });
++                    remaining -= amount;
++                    self.award_orbs(at, amount);
++                }
++            }
+         }
+         // BlockEntity.setRemoved: a jukebox always reports its song stopping,
+         // a beacon plays its deactivation.
+diff --git a/crates/horizon-client/src/game/blocks/spill/recipe_experience.rs b/crates/horizon-client/src/game/blocks/spill/recipe_experience.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..af649129f529a0beffe633fd99aed4553ae3a2be
+--- /dev/null
++++ b/crates/horizon-client/src/game/blocks/spill/recipe_experience.rs
+@@ -0,0 +1,73 @@
++// The original custom-machine rule multiplies in f32, floors, and draws a
++// double only on a fractional remainder. Bound one removal to existing
++// native XP grant capacity and reject invalid/untrusted datapack rates.
++pub(super) fn amount(count: u32, rate: f32, remaining: u32, random: impl FnOnce() -> f64) -> u32 {
++    if count == 0 || remaining == 0 || !rate.is_finite() || rate < 0.0 {
++        return 0;
++    }
++    let total = count as f32 * rate;
++    if !total.is_finite() {
++        return 0;
++    }
++    let whole = total.floor();
++    let fraction = total - whole;
++    let mut amount = (whole.max(0.0) as u32).min(remaining);
++    if fraction != 0.0 && random() < f64::from(fraction) {
++        amount = amount.saturating_add(1).min(remaining);
++    }
++    amount
++}
++
++/// Resolve the completed ledger against the *current* merged recipe manager.
++/// Duplicate entries cannot cause a second award; absent recipe IDs do not pay.
++pub(super) fn live_rates(
++    requests: Vec<(String, String, u32)>,
++    mut live: impl FnMut(&str, &str) -> Option<f32>,
++) -> Vec<(u32, f32)> {
++    let mut seen = std::collections::HashSet::new();
++    requests
++        .into_iter()
++        .take(4096)
++        .filter_map(|(kind, id, count)| {
++            if count == 0 || !seen.insert((kind.clone(), id.clone())) {
++                return None;
++            }
++            let rate = live(&kind, &id)?;
++            (rate.is_finite() && rate >= 0.0).then_some((count, rate))
++        })
++        .collect()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn missing_invalid_and_replayed_recipes_never_pay_twice() {
++        let request = |id: &str| ("kiln".into(), id.into(), 3);
++        let requests = vec![
++            request("brick"),
++            request("brick"),
++            request("missing"),
++            request("bad"),
++        ];
++        assert_eq!(
++            live_rates(requests, |_, id| match id {
++                "brick" => Some(0.5),
++                "bad" => Some(f32::NAN),
++                _ => None,
++            }),
++            vec![(3, 0.5)]
++        );
++    }
++
++    #[test]
++    fn rounds_only_the_fractional_part_and_respects_the_cap() {
++        assert_eq!(amount(3, 0.5, 100, || 0.499), 2);
++        assert_eq!(amount(3, 0.5, 100, || 0.5), 1);
++        assert_eq!(amount(8, 0.5, 100, || panic!("integer")), 4);
++        assert_eq!(amount(8, 0.5, 2, || panic!("integer")), 2);
++        assert_eq!(amount(8, -1.0, 100, || panic!("invalid")), 0);
++        assert_eq!(amount(8, f32::INFINITY, 100, || panic!("invalid")), 0);
++    }
++}
+diff --git a/crates/horizon-client/src/game/interface/menu_clicks.rs b/crates/horizon-client/src/game/interface/menu_clicks.rs
+index 1f74a0441e97156ed854855c16ae6e522370cce1..5b4756a288d939dcf37183a48f4a34289d6fb13a 100644
+--- a/crates/horizon-client/src/game/interface/menu_clicks.rs
++++ b/crates/horizon-client/src/game/interface/menu_clicks.rs
+@@ -758,6 +758,14 @@ impl Game<'_> {
+             self.merchant_sync_out(s);
+         }
+         let after: Vec<Option<ItemStack>> = (0..total).map(|i| menu.slot(i).cloned()).collect();
++        // Preserve legacy machine semantics. A result plan opts the menu in.
++        let machine_taken = match (predicting, kind, self.container) {
++            (false, Kind::Mod(t), Some((x, y, z)))
++                if crate::game::native_quick_move::atomic_machine(t) => {
++                    Some((t.id, [x, y, z], Self::machine_result_takes(&t.results, &before, &menu)))
++                }
++            _ => None,
++        };
+         // Only a furnace has a result slot to compare: an enchanting table has two slots.
+         let furnace_after = if matches!(kind, Kind::Furnace(_)) {
+             after[2].as_ref().map_or(0, |s| s.count)
+@@ -793,6 +801,12 @@ impl Game<'_> {
+             self.offhand = menu.player_item(40).cloned();
+         }
+         if !predicting {
++            if let Some((id, pos, takes)) = machine_taken {
++                for (slot, taken, left) in takes {
++                    let player = self.native_acting_id();
++                    self.native_menu_slot_take(player, id, Some(pos), slot, &taken, left.as_ref());
++                }
++            }
+             if !brewed_potion_takes.is_empty() {
+                 let (player, entity_id) = (self.native_acting_id(), self.own_entity_id());
+                 for stack in &brewed_potion_takes {
+diff --git a/crates/horizon-client/src/game/items/potions.rs b/crates/horizon-client/src/game/items/potions.rs
+index 5d62d7dd9da16253feb8d4b1cfe838a72cbc1bed..1f71c134f6fe194ef482c950d639015d1a08a31e 100644
+--- a/crates/horizon-client/src/game/items/potions.rs
++++ b/crates/horizon-client/src/game/items/potions.rs
+@@ -2197,6 +2197,17 @@ impl Game<'_> {
+             }
+         }
+     }
++    pub(super) fn attribute_potion_cloud(&mut self, id: u32, guest: Option<u32>) {
++        if let Some(index) = self.breath_clouds.iter().position(|c| c.id == id) {
++            self.breath_clouds.update(index, |cloud| {
++                if let Some(potion) = cloud.potion.as_mut() {
++                    potion.owner = Some(Who::Player);
++                    potion.guest = guest;
++                }
++            });
++        }
++    }
++
+     /// `AreaEffectCloud.readAdditionalSaveData`: loaded clouds join the same
+     /// simulation as lingering potions, with their own timing and potion data.
+     /// The caller retains their UUID and original compound for command queries.
+diff --git a/crates/horizon-client/src/game/modding/api_values.rs b/crates/horizon-client/src/game/modding/api_values.rs
+index 0bf6e508bb92460e68142bbdf2494eea9f1585d7..71a09662e79d75436c61004fdda4a1d1e2d148f0 100644
+--- a/crates/horizon-client/src/game/modding/api_values.rs
++++ b/crates/horizon-client/src/game/modding/api_values.rs
+@@ -1321,6 +1321,21 @@ impl super::Game<'_> {
+     }
+ }
+ impl super::GameLevel<'_> {
++    pub(in crate::game) fn api_pre_remove_recipe_experience(
++        &mut self,
++        pos: horizon_core::position::BlockPos,
++        state: horizon_world::registry::BlockStateId,
++        entity: &crate::containers::ModBlockEntity,
++        recipes: &mut Vec<(String, String, u32)>,
++    ) {
++        if !mod_api::__private::has_part_hook(mod_api::HookId::PreRemoveRecipeExperience) {
++            return;
++        }
++        let Ok(api) = entity.try_into_api() else {
++            return;
++        };
++        self.native_pre_remove_recipe_experience(pos, state, &api, recipes);
++    }
+     pub(in crate::game) fn api_pre_remove_side_effects(
+         &mut self,
+         pos: horizon_core::position::BlockPos,
+diff --git a/crates/horizon-client/src/game/modding/native_level_spawning.rs b/crates/horizon-client/src/game/modding/native_level_spawning.rs
+index b87127372f1da63e1363975b91ed6c78163685ac..cfb9bea907fc4b48063d921b6d19ef05ded89c19 100644
+--- a/crates/horizon-client/src/game/modding/native_level_spawning.rs
++++ b/crates/horizon-client/src/game/modding/native_level_spawning.rs
+@@ -4,6 +4,35 @@
+ //! natural spawning reads (`natural_spawning::SpawnPolicy`), and the chunk
+ //! question it asks (`ServerLevel.canSpawnEntitiesInChunk`).
+ use super::{Game, creatures::SpawnSite, natural_spawning};
++use horizon_client::effects::EffectInstance;
++use horizon_items::items::ItemStack;
++
++fn stack_effects(stack: &ItemStack) -> Option<Vec<EffectInstance>> {
++    use horizon_core::nbt::Tag;
++    let base = match stack.potion() {
++        Some(id) => horizon_client_core::potions::potion(id)?.effects.len(),
++        None => 0,
++    };
++    let custom = match stack
++        .data()
++        .and_then(|d| d.potion_extra.iter().find(|(k, _)| k == "custom_effects"))
++    {
++        Some((_, Tag::List(values))) => values.len(),
++        Some(_) => return None,
++        None => 0,
++    };
++    let effects = horizon_client::brewing::contents_instances(stack);
++    // The tolerant vanilla reader skips unknown effects. A transaction must fail as a whole.
++    (effects.len() == base.checked_add(custom)?
++        && effects.iter().all(|e| {
++            e.duration >= -1
++                && e.registry_index
++                    .and_then(mod_api::__private::effect_key_by_index)
++                    .is_some()
++        }))
++    .then_some(effects)
++}
++
+ use mod_api::{EntityRef, EntitySpawn, LevelRef, SpawnBody, SpawnFlags, SpawnLimits};
+ 
+ impl Game<'_> {
+@@ -102,6 +131,202 @@ impl Game<'_> {
+         let id = self.spawn_fresh_general_row(slot, pos, spawn.velocity, rotation)?;
+         Some(EntityRef::new(level.epoch(), id))
+     }
++    /// Spawn a real, saved and tracked vanilla area effect cloud containing
++    /// full-duration copies of every effect in a known base potion. The caller
++    /// supplies the scalar lifetime and radius settings; arbitrary entity NBT
++    /// and attributes are not accepted here.
++    pub(super) fn level_spawn_base_potion_cloud(
++        &mut self,
++        level: LevelRef,
++        potion: &str,
++        pos: [f64; 3],
++        radius: f32,
++        radius_on_use: f32,
++        radius_per_tick: f32,
++        wait: i32,
++        duration: i32,
++    ) -> Option<EntityRef> {
++        let effects = horizon_client_core::potions::potion(potion)?
++            .effects
++            .iter()
++            .map(|(id, ticks, amp)| {
++                Some(EffectInstance::from_def(
++                    horizon_client_core::potions::effect(id)?,
++                    *ticks,
++                    *amp,
++                ))
++            })
++            .collect::<Option<Vec<_>>>()?;
++        self.spawn_checked_cloud(
++            level,
++            None,
++            effects,
++            pos,
++            radius,
++            radius_on_use,
++            radius_per_tick,
++            wait,
++            duration,
++            20,
++        )
++    }
++
++    pub(super) fn level_potion_effects(
++        &self,
++        level: LevelRef,
++        stack: &ItemStack,
++    ) -> Option<Vec<mod_api::ActiveEffect>> {
++        if !self.level_in_place(level) {
++            return None;
++        }
++        Some(
++            stack_effects(stack)?
++                .iter()
++                .map(super::native_living_effects::active_effect)
++                .collect(),
++        )
++    }
++
++    pub(super) fn level_spawn_stack_potion_cloud(
++        &mut self,
++        level: LevelRef,
++        owner: mod_api::PlayerRef,
++        stack: &ItemStack,
++        pos: [f64; 3],
++        radius: f32,
++        radius_on_use: f32,
++        radius_per_tick: f32,
++        wait: i32,
++        duration: i32,
++        reapplication_delay: i32,
++    ) -> Option<EntityRef> {
++        use super::commands::Target;
++        if self.player_level(owner) != Some(level) || stack.count == 0 {
++            return None;
++        }
++        let guest = match self.native_entity_target(owner.entity())? {
++            Target::Player => self.lan_acting,
++            Target::Guest(conn) => Some(conn),
++            _ => return None,
++        };
++        let effects = stack_effects(stack)?;
++        if !self.native_lifecycle.potion_uses.insert(owner.uuid()) {
++            return None;
++        }
++        let result = self.spawn_checked_cloud(
++            level,
++            Some(guest),
++            effects,
++            pos,
++            radius,
++            radius_on_use,
++            radius_per_tick,
++            wait,
++            duration,
++            reapplication_delay,
++        );
++        if result.is_none() {
++            self.native_lifecycle.potion_uses.remove(&owner.uuid());
++        }
++        result
++    }
++
++    fn spawn_checked_cloud(
++        &mut self,
++        level: LevelRef,
++        owner: Option<Option<u32>>,
++        instances: Vec<EffectInstance>,
++        pos: [f64; 3],
++        radius: f32,
++        radius_on_use: f32,
++        radius_per_tick: f32,
++        wait: i32,
++        duration: i32,
++        reapplication_delay: i32,
++    ) -> Option<EntityRef> {
++        use super::commands::Target;
++        use horizon_core::nbt::{Compound, Tag};
++        if instances.is_empty()
++            || reapplication_delay < 1
++            || wait
++                .checked_add(duration)?
++                .checked_add(reapplication_delay)
++                .is_none()
++            || self.entity_ids_exhausted()
++            || !self.level_in_place(level)
++            || !pos.iter().all(|v| v.is_finite())
++            || !radius.is_finite()
++            || !(0.5..=32.0).contains(&radius)
++            || !radius_on_use.is_finite()
++            || !(-32.0..=32.0).contains(&radius_on_use)
++            || !radius_per_tick.is_finite()
++            || !(-32.0..=32.0).contains(&radius_per_tick)
++            || wait < 0
++            || duration <= 0
++            || wait.checked_add(duration).is_none()
++        {
++            return None;
++        }
++        let block = pos.map(|v| v.floor() as i32);
++        if self.level_in_spawnable_bounds(level, block) != Some(true)
++            || !self.world.loaded(block[0], block[2])
++        {
++            return None;
++        }
++        let mut effects = Vec::new();
++        for effect in instances {
++            let mut value = Compound::new();
++            value.insert(
++                "id".into(),
++                Tag::String(horizon_client_core::potions::namespaced(effect.id).into()),
++            );
++            value.insert("duration".into(), Tag::Int(effect.duration));
++            value.insert("amplifier".into(), Tag::Int(effect.amplifier));
++            value.insert("ambient".into(), Tag::Byte(effect.ambient as i8));
++            value.insert("show_particles".into(), Tag::Byte(effect.visible as i8));
++            value.insert("show_icon".into(), Tag::Byte(effect.show_icon as i8));
++            effects.push(Tag::Compound(value));
++        }
++        let mut contents = Compound::new();
++        contents.insert("custom_effects".into(), Tag::List(effects));
++        let mut tag = Compound::new();
++        tag.insert(
++            "id".into(),
++            Tag::String("minecraft:area_effect_cloud".into()),
++        );
++        tag.insert(
++            "Pos".into(),
++            Tag::List(pos.into_iter().map(|v| Tag::Double(v.to_bits())).collect()),
++        );
++        tag.insert("Age".into(), Tag::Int(0));
++        tag.insert("Radius".into(), Tag::Float(radius.to_bits()));
++        tag.insert("RadiusOnUse".into(), Tag::Float(radius_on_use.to_bits()));
++        tag.insert(
++            "RadiusPerTick".into(),
++            Tag::Float(radius_per_tick.to_bits()),
++        );
++        tag.insert("WaitTime".into(), Tag::Int(wait));
++        tag.insert("Duration".into(), Tag::Int(duration));
++        tag.insert("ReapplicationDelay".into(), Tag::Int(reapplication_delay));
++        tag.insert("DurationOnUse".into(), Tag::Int(0));
++        tag.insert(
++            "potion_duration_scale".into(),
++            Tag::Float(1.0_f32.to_bits()),
++        );
++        tag.insert("potion_contents".into(), Tag::Compound(contents));
++        // Reuse the real fresh entity/UUID/attachment/join/persistence path;
++        // never dispatch an arbitrary command or create a synthetic visual.
++        match self.spawn_entity_from_nbt(Tag::Compound(tag))? {
++            Target::Cloud(id) => {
++                if let Some(guest) = owner {
++                    self.attribute_potion_cloud(id, guest);
++                }
++                Some(EntityRef::new(level.epoch(), id))
++            }
++            _ => None,
++        }
++    }
++
+     /// The level's natural spawning limits. None for a stale handle or on a client.
+     pub(super) fn level_spawn_limits(&self, level: LevelRef) -> Option<SpawnLimits> {
+         self.native_level_world(level)?;
+@@ -195,6 +420,176 @@ mod tests {
+     };
+     use std::sync::{Arc, Mutex};
+ 
++    #[test]
++    #[ignore = "daily"]
++    fn base_potion_cloud_uses_native_entity_and_original_scalar_settings() {
++        with_game(|game| {
++            use horizon_core::nbt::Tag;
++            game.world
++                .chunks
++                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
++            let level = game.level(game.dim.id()).unwrap();
++            let at = [8.0, 64.0, 8.0];
++            assert!(
++                game.level_spawn_base_potion_cloud(
++                    level,
++                    "minecraft:water",
++                    at,
++                    1.5,
++                    -0.5,
++                    -1.5 / 900.,
++                    10,
++                    900
++                )
++                .is_none()
++            );
++            assert!(
++                game.level_spawn_base_potion_cloud(
++                    level,
++                    "minecraft:swiftness",
++                    at,
++                    f32::NAN,
++                    -0.5,
++                    0.,
++                    10,
++                    900
++                )
++                .is_none()
++            );
++            assert!(
++                game.level_spawn_base_potion_cloud(
++                    level,
++                    "minecraft:swiftness",
++                    [8000., 64., 8000.],
++                    1.5,
++                    -0.5,
++                    -1.5 / 900.,
++                    10,
++                    900
++                )
++                .is_none()
++            );
++            let cloud = game
++                .level_spawn_base_potion_cloud(
++                    level,
++                    "minecraft:swiftness",
++                    at,
++                    1.5,
++                    -0.5,
++                    -1.5 / 900.,
++                    10,
++                    900,
++                )
++                .unwrap();
++            assert_eq!(
++                game.entity_kind(cloud).map(|k| k.id(game)).as_deref(),
++                Some("minecraft:area_effect_cloud")
++            );
++            assert_eq!(game.entity_position(cloud), Some(at));
++            let row = game
++                .breath_clouds
++                .iter()
++                .find(|c| c.id == cloud.id())
++                .unwrap();
++            assert_eq!((row.radius, row.duration, row.age), (1.5, 900, 0));
++            let p = row.potion.as_ref().unwrap();
++            assert_eq!(
++                (
++                    p.settings.wait_time,
++                    p.settings.reapplication_delay,
++                    p.settings.radius_on_use,
++                    p.settings.duration_scale
++                ),
++                (10, 20, -0.5, 1.0)
++            );
++            assert_eq!(p.radius_per_tick, -1.5 / 900.);
++            let nbt = Tag::Compound(game.entity_nbt(cloud).unwrap());
++            let effects = nbt
++                .get("potion_contents")
++                .unwrap()
++                .get("custom_effects")
++                .unwrap();
++            let Tag::List(effects) = effects else {
++                panic!("custom effects")
++            };
++            assert_eq!(effects.len(), 1);
++            assert_eq!(effects[0].get("duration"), Some(&Tag::Int(3600)));
++        });
++    }
++
++    #[test]
++    #[ignore = "daily"]
++    fn owned_stack_cloud_checks_components_and_rejects_replayed_use() {
++        use horizon_core::{geometry::Vec3, nbt::Tag};
++        use horizon_items::items::ItemStack;
++        with_game(|game| {
++            crate::game::native_entity_refs::tests::resolve_parts(game).unwrap();
++            game.player =
++                Some(horizon_client::motion::PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
++            crate::game::native_entity_refs::tests::bind_local_player(game, 20, 123);
++            game.world
++                .chunks
++                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
++            let owner = game.player(123).unwrap();
++            let level = game.level(game.dim.id()).unwrap();
++            let mut stack =
++                ItemStack::new("minecraft:potion", 1).with_potion("minecraft:swiftness");
++            let extra = Tag::compound([
++                ("id", Tag::String("minecraft:regeneration".into())),
++                ("duration", Tag::Int(100)),
++                ("amplifier", Tag::Int(2)),
++                ("ambient", Tag::Byte(1)),
++                ("show_particles", Tag::Byte(0)),
++                ("show_icon", Tag::Byte(1)),
++            ]);
++            stack
++                .data_mut()
++                .potion_extra
++                .push(("custom_effects".into(), Tag::List(vec![extra])));
++            let effects = super::stack_effects(&stack).unwrap();
++            assert_eq!(effects.len(), 2);
++            let e = &effects[1];
++            assert_eq!(
++                (e.duration, e.amplifier, e.ambient, e.visible, e.show_icon),
++                (100, 2, true, false, true)
++            );
++            assert_eq!(game.level_potion_effects(level, &stack).unwrap().len(), 2);
++            let mut invalid = stack.clone();
++            invalid.data_mut().potion_extra[0].1 = Tag::List(vec![Tag::compound([(
++                "id",
++                Tag::String("test:missing_effect".into()),
++            )])]);
++            assert!(game.level_potion_effects(level, &invalid).is_none());
++            let spawn = |g: &mut Game<'_>, x| {
++                g.level_spawn_stack_potion_cloud(
++                    level,
++                    owner,
++                    &stack,
++                    [x, 64.0, 8.0],
++                    2.0,
++                    -0.5,
++                    0.0,
++                    5,
++                    200,
++                    17,
++                )
++            };
++            assert!(spawn(game, 8000.0).is_none());
++            let cloud = spawn(game, 8.0).unwrap();
++            assert!(spawn(game, 8.0).is_none());
++            let row = game
++                .breath_clouds
++                .iter()
++                .find(|c| c.id == cloud.id())
++                .unwrap();
++            assert_eq!(
++                row.potion.as_ref().unwrap().settings.reapplication_delay,
++                17
++            );
++            assert_eq!(stack.count, 1);
++        });
++    }
++
+     /// What a spawn told the mods, in order.
+     type Heard = Arc<Mutex<Vec<String>>>;
+     struct Listener(Heard);
+diff --git a/crates/horizon-client/src/game/modding/native_lifecycle.rs b/crates/horizon-client/src/game/modding/native_lifecycle.rs
+index dbdf672a66a72d4226c8f99595f75367943b054a..f3185c3d3bd1a6796840188b2742d73fc595dc4a 100644
+--- a/crates/horizon-client/src/game/modding/native_lifecycle.rs
++++ b/crates/horizon-client/src/game/modding/native_lifecycle.rs
+@@ -63,6 +63,8 @@ impl OpenAttempt {
+ /// hook body is empty, so with no native mods nothing changes.
+ #[derive(Default)]
+ pub(super) struct NativeLifecycle {
++    /// Reserve a single stack-use per player during a world tick, including join callbacks.
++    pub(super) potion_uses: std::collections::HashSet<u128>,
+     attempt: Option<OpenAttempt>,
+     read_scope: bool,
+     /// The mods' delayed tasks (`schedule_task`): dropped whenever a world opens or closes.
+@@ -121,6 +123,7 @@ impl NativeLifecycle {
+ 
+     /// The open starts: a fresh process-wide epoch, never reused.
+     pub(super) fn begin_open(&mut self, authority: Authority) {
++        self.potion_uses.clear();
+         let epoch = fresh_epoch().get();
+         self.tasks.clear();
+         self.http.clear();
+@@ -157,6 +160,7 @@ impl NativeLifecycle {
+     }
+ 
+     pub(super) fn begin_close(&mut self) {
++        self.potion_uses.clear();
+         if let Some(attempt) = self.attempt.as_mut() {
+             attempt.session = OpenState::Closing;
+         }
+@@ -197,6 +201,7 @@ impl NativeLifecycle {
+         if attempt.session != OpenState::Ready || attempt.authority == Authority::RemoteClient {
+             return None;
+         }
++        self.potion_uses.clear();
+         attempt.ticks += 1;
+         // "Now" for the mods' delayed tasks moves before any hook of this tick runs.
+         self.tasks.begin_tick();
+diff --git a/crates/horizon-client/src/game/modding/native_living_effects.rs b/crates/horizon-client/src/game/modding/native_living_effects.rs
+index feefbbaa60e471ddf84b7f56bc5fef9f3889ba4a..9c434db8bb3616549a8f1c1b286219ad8db52e45 100644
+--- a/crates/horizon-client/src/game/modding/native_living_effects.rs
++++ b/crates/horizon-client/src/game/modding/native_living_effects.rs
+@@ -71,6 +71,65 @@ impl Game<'_> {
+         }
+     }
+ 
++    /// Apply every effect of a registered vanilla base potion to a player,
++    /// without consuming a stack or awarding a drink statistic. As a player
++    /// applying the effect to themselves, an instant harm uses indirect magic
++    /// with that player's own attribution, not an anonymous projectile.
++    pub(super) fn living_apply_base_potion_to_player(
++        &mut self,
++        living: LivingRef,
++        potion: &str,
++    ) -> bool {
++        if !self.is_logical_server() {
++            return false;
++        }
++        let Some(potion) = horizon_client_core::potions::potion(potion) else {
++            return false;
++        };
++        let Some(target @ (Target::Player | Target::Guest(_))) = self.native_living_target(living)
++        else {
++            return false;
++        };
++        // Resolve every effect before any mutation; an unknown definition
++        // cannot partially apply a base potion.
++        let effects = potion
++            .effects
++            .iter()
++            .map(|(id, duration, amp)| {
++                Some((horizon_client_core::potions::effect(id)?, *duration, *amp))
++            })
++            .collect::<Option<Vec<_>>>();
++        let Some(effects) = effects else { return false };
++        self.for_player(target, |g| {
++            let Some(actor) = g.player.as_ref().map(|p| p.entity_id as u32) else {
++                return false;
++            };
++            for (def, duration, amplifier) in effects {
++                if def.instant {
++                    if let Some(action) = horizon_client::effects::instant(def.id, amplifier, 1.0) {
++                        use horizon_client::effects::EffectAction;
++                        let action = match action {
++                            EffectAction::Hurt("minecraft:magic", amount) => {
++                                g.note_named_attacker(
++                                    "minecraft:indirect_magic",
++                                    actor,
++                                    g.player_display_text(),
++                                );
++                                EffectAction::Hurt("minecraft:indirect_magic", amount)
++                            }
++                            other => other,
++                        };
++                        g.apply_effect_action(action);
++                    }
++                } else {
++                    g.add_player_effect(EffectInstance::from_def(def, duration, amplifier));
++                }
++            }
++            true
++        })
++        .unwrap_or(false)
++    }
++
+     /// Where a player's or a guest's effects are: the acting player's own
+     /// are the game's (swapped in by `enter_guest`; a player handle names
+     /// the acting player, and a game without a hub keeps its single
+@@ -361,6 +420,29 @@ mod tests {
+     use horizon_core::geometry::Vec3;
+     use mod_api::{ActiveEffect, EntityRef, LivingRef, WorldEpoch};
+ 
++    #[test]
++    #[ignore = "daily"]
++    fn base_potion_applies_all_original_effects_and_refuses_invalid_handles() {
++        with_game(|game| {
++            crate::game::native_entity_refs::tests::resolve_parts(game).unwrap();
++            game.player =
++                Some(horizon_client::motion::PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
++            crate::game::native_entity_refs::tests::bind_local_player(game, 20, 123);
++            game.creative = false;
++            let player = game.living(game.entity(20).unwrap()).unwrap();
++            assert!(!game.living_apply_base_potion_to_player(player, "unknown:potion"));
++            assert!(game.potions.effects.get("speed").is_none());
++            assert!(game.living_apply_base_potion_to_player(player, "minecraft:long_swiftness"));
++            let e = game.potions.effects.get("speed").unwrap();
++            assert_eq!((e.duration, e.amplifier), (9600, 0));
++            assert!(game.living_apply_base_potion_to_player(player, "minecraft:harming"));
++            assert_eq!(game.player.as_ref().unwrap().health.health(), 14.0);
++            assert!(game.living_apply_base_potion_to_player(player, "minecraft:strong_healing"));
++            assert_eq!(game.player.as_ref().unwrap().health.health(), 20.0);
++            assert!(game.living_apply_base_potion_to_player(player, "minecraft:awkward"));
++        });
++    }
++
+     fn effect(id: &'static str, duration: i32, amplifier: i32) -> ActiveEffect {
+         ActiveEffect::from(mod_api::__private::built::ActiveEffect {
+             id: mod_platform::__private::part_tests::effect_key(id),
+diff --git a/crates/horizon-client/src/game/modding/native_menu_places.rs b/crates/horizon-client/src/game/modding/native_menu_places.rs
+index 2cc5e0ae252426e7a0202731d1f1b92a08a056ec..434655cf2b8884fa573407bc259da4bfb4cf67ab 100644
+--- a/crates/horizon-client/src/game/modding/native_menu_places.rs
++++ b/crates/horizon-client/src/game/modding/native_menu_places.rs
+@@ -133,6 +133,9 @@ impl Game<'_> {
+         let guest = self
+             .online_player_record(player)
+             .ok_or(MenuSlotBackRefusal::NoPlayerOrWindow)?;
++        if guest.native_menu_owned_inputs.is_some() && !places.is_empty() {
++            return Err(MenuSlotBackRefusal::UnsupportedMenu);
++        }
+         // During the player's own turn their hands are swapped into the level in place, and
+         // their record holds what the turn swapped out.
+         let acting = self.lan_acting_uuid == Some(uuid) && !self.lan_acting_fake;
+diff --git a/crates/horizon-client/src/game/modding/native_menu_refs.rs b/crates/horizon-client/src/game/modding/native_menu_refs.rs
+index 9fdfa0a7b36fb68baefcbd7c81d9753c0f6bdfcc..50b01947a9af37b16295c3af932d09032ce0ca25 100644
+--- a/crates/horizon-client/src/game/modding/native_menu_refs.rs
++++ b/crates/horizon-client/src/game/modding/native_menu_refs.rs
+@@ -67,6 +67,9 @@ impl Game<'_> {
+         let Some(conn) = self.native_menu_guest(menu).map(|guest| guest.conn) else {
+             return false;
+         };
++        if self.native_inputs_busy(conn) {
++            return false;
++        }
+         self.guest_close_menus_and_tell(conn);
+         true
+     }
+@@ -550,6 +553,11 @@ impl Game<'_> {
+                 };
+                 let kind = match entity.and_then(|e| machine_menu(e, open.mod_type)) {
+                     Some((kind, _)) => kind,
++                    None if open.slots == Slots::Native
++                        && guest.native_menu_owned_inputs.is_some() =>
++                    {
++                        Kind::Mod(open.mod_type?)
++                    }
+                     None if name == Some("minecraft:shulker_box") => Kind::Shulker,
+                     None if open.size == 5 => Kind::Hopper,
+                     None if open.size == 9 => Kind::Dispenser,
+@@ -578,6 +586,46 @@ impl Game<'_> {
+         Some(rules)
+     }
+ 
++    /// Only a declared derived result of a live temporary native menu can be
++    /// refreshed directly; the real inputs retain the slot's ordinary rules.
++    pub(super) fn menu_set_temporary_result(
++        &mut self,
++        menu: MenuRef,
++        slot: usize,
++        stack: Option<ItemStack>,
++        tx: &mod_api::Transaction,
++    ) -> bool {
++        if self.transaction_depth(tx).is_none() || !self.is_logical_server() {
++            return false;
++        }
++        let Some(guest) = self.native_menu_guest(menu) else {
++            return false;
++        };
++        let Some(open) = guest.menu.as_ref() else {
++            return false;
++        };
++        if open.slots != Slots::Native
++            || !guest
++                .native_menu_owned_inputs
++                .as_ref()
++                .is_some_and(|(window, inputs)| *window == open.window && !inputs.contains(&slot))
++            || !open
++                .mod_type
++                .is_some_and(|kind| kind.results.contains(&slot))
++            || stack
++                .as_ref()
++                .is_some_and(|s| s.count == 0 || s.count > s.max_stack_size(self.items()))
++        {
++            return false;
++        }
++        self.journal_menus(menu.fields().player);
++        let Some(target) = self.native_menu_storage(menu, slot) else {
++            return false;
++        };
++        *target = stack;
++        true
++    }
++
+     /// The game's own storage menu slot `slot` shows, for a write: the ender chest's, the
+     /// crafting grid's or a mod's chest menu's slot, kept on the guest. None for any other.
+     pub(super) fn native_menu_storage(
+diff --git a/crates/horizon-client/src/game/modding/native_menus.rs b/crates/horizon-client/src/game/modding/native_menus.rs
+index 50d7d27c4b7c3a1ce8d40acfc49d1be51f1534a0..9d66d8babb6905bce18977688def533eba306873 100644
+--- a/crates/horizon-client/src/game/modding/native_menus.rs
++++ b/crates/horizon-client/src/game/modding/native_menus.rs
+@@ -130,6 +130,9 @@ impl Game<'_> {
+         replace: MenuReplace,
+         open: impl FnOnce(&mut LanHost) -> Option<i32>,
+     ) -> Option<i32> {
++        if self.native_inputs_busy(conn) {
++            return None;
++        }
+         let acting = self.lan_acting == Some(conn);
+         if !acting && self.lan_guest_swaps.contains(&conn) {
+             return None;
+@@ -222,6 +225,32 @@ impl Game<'_> {
+         extra: Vec<u8>,
+         pos: Option<[i32; 3]>,
+         replace: MenuReplace,
++    ) -> Result<Option<i32>, mod_api::OpenMenuError> {
++        self.open_mod_menu_owned(player, menu, title, extra, pos, replace, false)
++    }
++
++    /// Opt-in real temporary inputs declared by the content menu's `inputs` list.
++    pub(super) fn player_open_temporary_mod_menu(
++        &mut self,
++        player: mod_api::PlayerRef,
++        menu: mod_api::MenuKey,
++        title: Text,
++        extra: Vec<u8>,
++        pos: Option<[i32; 3]>,
++        replace: MenuReplace,
++    ) -> Result<Option<i32>, mod_api::OpenMenuError> {
++        self.open_mod_menu_owned(player, menu, title, extra, pos, replace, true)
++    }
++
++    fn open_mod_menu_owned(
++        &mut self,
++        player: mod_api::PlayerRef,
++        menu: mod_api::MenuKey,
++        title: Text,
++        extra: Vec<u8>,
++        pos: Option<[i32; 3]>,
++        replace: MenuReplace,
++        owned: bool,
+     ) -> Result<Option<i32>, mod_api::OpenMenuError> {
+         use mod_api::OpenMenuError;
+         let id = self.menu_key_id(menu);
+@@ -230,10 +259,30 @@ impl Game<'_> {
+         if kind.player_equipment {
+             return Err(OpenMenuError::PlayerEquipmentWithoutBlock);
+         }
++        // Explicit opt-in for blockless, non-linked, manually computed menus.
++        // Refuse ambiguous result/linked/crafting ownership before replacing the old menu.
++        let owned_inputs = if owned {
++            let mut inputs = kind.inputs.clone();
++            inputs.sort_unstable();
++            if inputs.is_empty()
++                || kind.links.is_some()
++                || kind.crafting.is_some()
++                || inputs.windows(2).any(|p| p[0] == p[1])
++                || inputs.iter().any(|&i| i >= kind.slots || kind.results.contains(&i))
++            {
++                return Err(OpenMenuError::NotModMenu);
++            }
++            Some(inputs)
++        } else {
++            None
++        };
+         if extra.len() > horizon_protocol::menu_extra::MAX_DATA {
+             return Err(OpenMenuError::TooLarge);
+         }
+         // A live handle of a connected player; a fake player has no connection.
++        if owned && !self.transactions.is_empty() {
++            return Ok(None);
++        }
+         self.online_player_record(player)
+             .ok_or(OpenMenuError::PlayerUnavailable)?;
+         let conn = self
+@@ -253,7 +302,7 @@ impl Game<'_> {
+             return Ok(None);
+         }
+         Ok(self.open_player_window(conn, replace, |host| {
+-            host.hub.open_menu_window(
++            let window = host.hub.open_menu_window(
+                 conn,
+                 &id,
+                 Some(kind),
+@@ -262,7 +311,13 @@ impl Game<'_> {
+                 horizon_client::lan::menu::Slots::Native,
+                 vec![None; kind.slots],
+                 Some(extra),
+-            )
++            )?;
++            if let Some(inputs) = owned_inputs {
++                host.hub.update_guest(conn, |g| {
++                    g.native_menu_owned_inputs = Some((window, inputs));
++                })?;
++            }
++            Some(window)
+         }))
+     }
+     /// The native menu the player has open as window `window`, for its slots;
+@@ -308,6 +363,12 @@ impl Game<'_> {
+     }
+     /// Closes the player's native menu (a `native_menu_closed` follows).
+     pub(super) fn close_menu(&mut self, uuid: u128) {
++        if self
++            .native_conn(uuid)
++            .is_some_and(|conn| self.native_inputs_busy(conn))
++        {
++            return;
++        }
+         if let Some(conn) = self.native_conn(uuid)
+             && let Some(host) = self.lan.as_mut()
+             && host
+@@ -521,6 +582,12 @@ impl Game<'_> {
+                     }
+                 }
+                 NativeMenuEvent::Closed { uuid, window } => {
++                    if let Some(conn) = self.native_conn(uuid) {
++                        self.return_closed_native_inputs(
++                            conn,
++                            crate::game::lan_crafting::MenuRemoval::Live,
++                        );
++                    }
+                     self.menu_places_closed(uuid, window);
+                     self.native_menu_closed(uuid, window);
+                 }
+@@ -1021,6 +1088,99 @@ mod tests {
+         (rx, key)
+     }
+ 
++    #[test]
++    #[ignore = "daily"]
++    fn temporary_native_inputs_return_once_and_result_is_never_returned() {
++        if super::super::native_entity_refs::tests::run_fresh_cases(
++            "game::native_menus::tests::temporary_native_inputs_return_once_and_result_is_never_returned",
++            "HORIZON_TEMP_INPUTS_CHILD",
++            &["menu"],
++        ) {
++            return;
++        }
++        assert!(horizon_client::containers::register_mod_menu_types([(
++            MOD_MENU.into(),
++            9,
++            0,
++            vec![1],
++            vec![0, 2],
++            None,
++            None,
++        )]));
++        with_game(|game| {
++            let (_rx, key) = mod_menu_guest(game);
++            let player = game.player(123).unwrap();
++            let window = game
++                .player_open_temporary_mod_menu(
++                    player,
++                    key,
++                    Text::literal("temporary"),
++                    vec![],
++                    None,
++                    MenuReplace::CloseFirst,
++                )
++                .unwrap()
++                .unwrap();
++            let menu = game.menu(123, window).unwrap();
++            let log = ItemStack::new("minecraft:oak_log", 3);
++            game.lan
++                .as_mut()
++                .unwrap()
++                .hub
++                .guests
++                .update(0, |g| g.inventory[0] = Some(log.clone()));
++            let api_log = log.try_into_api().unwrap();
++            let ghost = ItemStack::new("minecraft:diamond", 4)
++                .try_into_api()
++                .unwrap();
++            let source = ItemPlace::PlayerSlot {
++                player: 123,
++                slot: 0,
++            };
++            let destination = ItemPlace::MenuSlot { menu, slot: 0 };
++            let ghost_place = ItemPlace::MenuSlot { menu, slot: 1 };
++            assert_eq!(ghost_place.stack(game), None);
++            let host: &mut dyn ServerHost = game;
++            let r = host.transaction(|host, tx| {
++                let a = ItemResource::of(&api_log);
++                assert_eq!(source.extract(host, tx, &a, 3), 3);
++                assert_eq!(destination.insert(host, tx, &a, 3), 3);
++                Err::<(), ()>(())
++            });
++            assert!(r.is_err());
++            assert_eq!(source.stack(host), Some(api_log.clone()));
++            assert_eq!(destination.stack(host), None);
++            host.transaction(|host, tx| {
++                let a = ItemResource::of(&api_log);
++                assert_eq!(source.extract(host, tx, &a, 3), 3);
++                assert_eq!(destination.insert(host, tx, &a, 3), 3);
++                assert!(menu.set_temporary_result(host, 1, Some(ghost.clone()), tx));
++                Ok::<_, ()>(())
++            })
++            .unwrap();
++            assert_eq!(source.stack(host), None);
++            assert_eq!(destination.stack(host), Some(api_log));
++            assert!(host.menu_set_items(123, window, vec![]).is_err());
++            game.guest_close_all(1);
++            game.run_native_menu_events();
++            game.guest_close_all(1);
++            let guest = &game.lan.as_ref().unwrap().hub.guests[0];
++            let returned = guest.inventory.iter().flatten().collect::<Vec<_>>();
++            assert_eq!(
++                returned
++                    .iter()
++                    .filter(|s| &*s.item == "minecraft:oak_log")
++                    .map(|s| s.count)
++                    .sum::<u32>(),
++                3
++            );
++            assert!(!returned.iter().any(|s| &*s.item == "minecraft:diamond"));
++            assert!(guest.native_menu_owned_inputs.is_none());
++            assert!(guest.native_menu_returning.is_empty());
++            assert!(game.menu(123, window).is_none());
++        });
++    }
++
+     #[test]
+     #[ignore = "daily"]
+     fn portable_ender_chest_refusals_leave_the_previous_window_alone() {
+diff --git a/crates/horizon-client/src/game/modding/native_quick_move.rs b/crates/horizon-client/src/game/modding/native_quick_move.rs
+index de708397b17de9c4e129aaeb42c64f535f463456..51788207ae34dcc5869dc012fbc42167b5bbf938 100644
+--- a/crates/horizon-client/src/game/modding/native_quick_move.rs
++++ b/crates/horizon-client/src/game/modding/native_quick_move.rs
+@@ -7,6 +7,12 @@ use horizon_client::{
+ };
+ use horizon_protocol::packets::play;
+ 
++pub(super) fn atomic_machine(menu: &horizon_client::containers::ModMenuType) -> bool {
++    menu.crafting.is_none()
++        && mod_api::__private::has_part_hook(mod_api::HookId::MenuResultTake)
++        && mod_api::__private::menu_listens(mod_api::HookId::MenuResultTake, menu.id)
++}
++
+ /// `ClickType.QUICK_MOVE`'s id in `ServerboundContainerClickPacket`.
+ const QUICK_MOVE: i32 = 1;
+ 
+@@ -136,6 +142,10 @@ impl Game<'_> {
+         let Slots::Block(pos) = menu.slots else {
+             return false;
+         };
++        // An atomic menu must reach the staged click even on shift-click.
++        if menu.mod_type.is_some_and(atomic_machine) {
++            return false;
++        }
+         let Some(at) = quick_move_slot(
+             p.input,
+             i32::from(p.button),
+@@ -232,6 +242,13 @@ impl Game<'_> {
+         ) {
+             return false;
+         }
++        if self
++            .remote_menu_type()
++            .and_then(horizon_client::containers::mod_menu_type)
++            .is_some_and(atomic_machine)
++        {
++            return false;
++        }
+         let size = self.open_container_size();
+         let equipment = self
+             .remote_menu_type()
+diff --git a/crates/horizon-client/src/game/modding/slot_rules.rs b/crates/horizon-client/src/game/modding/slot_rules.rs
+index d4347aa5b5b0a729bc499ac236f2f5a42b2a1506..829719c79e69fdf71693a6a855c31e10d74e161a 100644
+--- a/crates/horizon-client/src/game/modding/slot_rules.rs
++++ b/crates/horizon-client/src/game/modding/slot_rules.rs
+@@ -8,6 +8,47 @@ use crate::game::api_values::TryIntoApi;
+ use horizon_client::menu::{SlotContext, SlotRules};
+ 
+ impl SlotRules for Game<'_> {
++    fn listens_result_take(&self, menu: &str) -> bool {
++        mod_api::__private::has_part_hook(mod_api::HookId::MenuResultTake)
++            && mod_api::__private::menu_listens(mod_api::HookId::MenuResultTake, menu)
++    }
++
++    fn result_take(
++        &self,
++        menu: &str,
++        slot: usize,
++        stack: &ItemStack,
++        taken: u32,
++        context: SlotContext<'_>,
++    ) -> Option<Vec<(usize, u32, Option<ItemStack>)>> {
++        use crate::game::api_values::TryIntoEngine;
++        let stack = stack.try_into_api().ok()?;
++        let mut owned = None;
++        let context = snapshot(&context, &mut owned);
++        let mut debits = None;
++        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++            self.native_menu_result_take(mod_api::__private::MenuResultTakeCall {
++                menu,
++                slot,
++                stack: &stack,
++                taken,
++                context,
++                debits: &mut debits,
++            });
++        }))
++        .ok()?;
++        debits?
++            .into_iter()
++            .map(|(index, count, remainder)| {
++                let item = remainder
++                    .map(|s| s.try_into_engine(self.items()))
++                    .transpose()
++                    .ok()?;
++                Some((index, count, item))
++            })
++            .collect()
++    }
++
+     fn listens(&self, menu: &str) -> bool {
+         mod_api::__private::has_part_hook(mod_api::HookId::MenuSlotRules)
+             && mod_api::__private::menu_listens(mod_api::HookId::MenuSlotRules, menu)
+@@ -52,6 +93,30 @@ impl SlotRules for Game<'_> {
+         }
+     }
+ 
++    fn quick_move_route(
++        &self,
++        menu: &str,
++        slot: usize,
++        container_slots: usize,
++        stack: &ItemStack,
++    ) -> Option<[u32; 3]> {
++        if !mod_api::__private::has_part_hook(mod_api::HookId::MenuQuickMoveRoute)
++            || !mod_api::__private::menu_listens(mod_api::HookId::MenuQuickMoveRoute, menu)
++        {
++            return None;
++        }
++        let stack = stack.try_into_api().ok()?;
++        let mut route = None;
++        self.native_menu_quick_move_route(mod_api::__private::MenuQuickMoveRouteCall {
++            menu,
++            slot,
++            container_slots,
++            stack: &stack,
++            route: &mut route,
++        });
++        route
++    }
++
+     fn listens_pickup(&self, menu: &str) -> bool {
+         mod_api::__private::has_part_hook(mod_api::HookId::MenuSlotPickup)
+             && mod_api::__private::menu_listens(mod_api::HookId::MenuSlotPickup, menu)
+diff --git a/crates/horizon-client/src/game/native_hooks/base.rs b/crates/horizon-client/src/game/native_hooks/base.rs
+index e40955e4a158e31325e8640b11f71bd282a47168..a844745ccfbc6e2477061e13b3711b3c626e7bd7 100644
+--- a/crates/horizon-client/src/game/native_hooks/base.rs
++++ b/crates/horizon-client/src/game/native_hooks/base.rs
+@@ -426,6 +426,19 @@ impl GameLevel<'_> {
+         self.fire_tick_block(ticks, dimension, pos, state, handled);
+     }
+ 
++    /// Vanilla reaches the block's handlePrecipitation on its real world tick.
++    pub(in crate::game) fn native_block_precipitation(
++        &mut self,
++        ticks: &mut Ticks,
++        dimension: LevelDimension,
++        pos: BlockPos,
++        state: BlockStateId,
++        snow: bool,
++        handled: &mut bool,
++    ) {
++        self.fire_block_precipitation(ticks, dimension, pos, state, snow, handled);
++    }
++
+     /// A block is about to take the state it is placed in
+     /// (`Block.getStateForPlacement(BlockPlaceContext)`), `state` the block's
+     /// own default state. Answer only for your blocks: put the state you want
+diff --git a/crates/horizon-client/src/game/native_hooks/menu_slot_rules.rs b/crates/horizon-client/src/game/native_hooks/menu_slot_rules.rs
+index b8a4f45f4e21fb133d2f025540a1c26805b240a5..d076e1e4201174c29a43abcdf0a19dca965ac62e 100644
+--- a/crates/horizon-client/src/game/native_hooks/menu_slot_rules.rs
++++ b/crates/horizon-client/src/game/native_hooks/menu_slot_rules.rs
+@@ -1,6 +1,15 @@
+ use super::*;
+ 
+ impl Game<'_> {
++    /// Query the recipe against the unmodified menu before accepting a result click.
++    #[inline(never)]
++    pub(in crate::game) fn native_menu_result_take(
++        &self,
++        call: mod_api::__private::MenuResultTakeCall<'_>,
++    ) {
++        self.fire_menu_result_take(call);
++    }
++
+     /// Slot placement and stack limits for registered vanilla and mod menus: `menu` is the
+     /// menu type, `slot` the backing container index, `stack` the stack being asked about.
+     /// `may_place` and `max_stack` arrive holding the slot's own answers, which the menu type's
+@@ -15,4 +24,12 @@ impl Game<'_> {
+     ) {
+         self.fire_menu_slot_rules(call);
+     }
++    /// Read-only route query, no snapshots or inventory mutations in the callback.
++    #[inline(never)]
++    pub(in crate::game) fn native_menu_quick_move_route(
++        &self,
++        call: mod_api::__private::MenuQuickMoveRouteCall<'_>,
++    ) {
++        self.fire_menu_quick_move_route(call);
++    }
+ }
+diff --git a/crates/horizon-client/src/game/native_hooks/menu_slot_take.rs b/crates/horizon-client/src/game/native_hooks/menu_slot_take.rs
+index 96079d1b412983f81df4904f5b147b61ddc307e4..3dad742224d805d92dd547109131e112890f181b 100644
+--- a/crates/horizon-client/src/game/native_hooks/menu_slot_take.rs
++++ b/crates/horizon-client/src/game/native_hooks/menu_slot_take.rs
+@@ -6,7 +6,7 @@ impl Game<'_> {
+     /// own menu). `left` is what stayed in the slot. Only the menu's own slots, not the player's
+     /// inventory; a shift-click that empties a slot is told once with the whole stack. Heard after
+     /// the click, once for each slot it took from. No player state is swapped in. Server-side,
+-    /// for a guest's or a dedicated server player's click.
++    /// for an owner, guest or dedicated server player's click.
+     pub(in crate::game) fn native_menu_slot_take(
+         &mut self,
+         player: u128,
+@@ -18,4 +18,63 @@ impl Game<'_> {
+     ) {
+         self.fire_menu_slot_take(player, menu, pos, slot, taken, left);
+     }
++
++    /// Only opted-in result menus need a post-commit notification. Never copy
++    /// unrelated slots or report recipe debits as separate player takes.
++    pub(in crate::game) fn machine_result_takes(
++        results: &[usize],
++        before: &[Option<ItemStack>],
++        menu: &horizon_client::menu::Menu,
++    ) -> Vec<(i32, ItemStack, Option<ItemStack>)> {
++        if !mod_api::__private::listened(mod_api::HookId::MenuSlotTake) {
++            return Vec::new();
++        }
++        machine_menu_takes(results, before, |slot| menu.slot(slot))
++    }
++}
++
++fn machine_menu_takes<'a>(
++    results: &[usize],
++    before: &[Option<ItemStack>],
++    after: impl Fn(usize) -> Option<&'a ItemStack>,
++) -> Vec<(i32, ItemStack, Option<ItemStack>)> {
++    let mut takes = Vec::new();
++    for &slot in results {
++        let Some(Some(was)) = before.get(slot) else { continue };
++        let now = after(slot);
++        let amount = match now {
++            None => was.count,
++            Some(left) if left.same_item_same_components(was) && left.count < was.count => {
++                was.count - left.count
++            }
++            _ => continue,
++        };
++        let mut taken = was.clone();
++        taken.count = amount;
++        takes.push((slot as i32, taken, now.cloned()));
++    }
++    takes
++}
++
++#[cfg(test)]
++mod machine_take_tests {
++    use super::*;
++    #[test]
++    fn net_mod_machine_take_only_reports_actual_removal() {
++        let stack = |n| Some(ItemStack::new("minecraft:stone", n));
++        let before = [stack(5), None, stack(2), stack(10)];
++        let after = [stack(5), stack(1), None, stack(4)];
++        let r = machine_menu_takes(&[0, 1, 2, 3], &before, |i| after[i].as_ref());
++        assert_eq!(
++            r.iter()
++                .map(|(i, s, l)| (*i, s.count, l.as_ref().map(|s| s.count)))
++                .collect::<Vec<_>>(),
++            vec![(2, 2, None), (3, 6, Some(4))]
++        );
++        assert!(machine_menu_takes(&[2, 3], &before, |i| before[i].as_ref()).is_empty());
++        // The ingredient at 2 disappeared, but only 3 is a result.
++        let only = machine_menu_takes(&[3], &before, |i| after[i].as_ref());
++        assert_eq!(only.len(), 1);
++        assert_eq!(only[0].0, 3);
++    }
+ }
+diff --git a/crates/horizon-client/src/game/native_hooks/neighbor_notify.rs b/crates/horizon-client/src/game/native_hooks/neighbor_notify.rs
+index f98b48cc6878059188c427ab7fc0082705baf0aa..83b9d696aaefdc1b9247f73c0b566660d640017c 100644
+--- a/crates/horizon-client/src/game/native_hooks/neighbor_notify.rs
++++ b/crates/horizon-client/src/game/native_hooks/neighbor_notify.rs
+@@ -19,4 +19,17 @@ impl GameLevel<'_> {
+     ) {
+         self.fire_neighbor_notify(dimension, pos, state, skipped_side, cancel);
+     }
++
++    /// Writable counterpart, called after the legacy read-only notification.
++    pub(in crate::game) fn native_writable_neighbor_notify(
++        &mut self,
++        ticks: &mut Ticks,
++        dimension: LevelDimension,
++        pos: BlockPos,
++        state: BlockStateId,
++        skipped_side: Option<Direction>,
++        cancel: &mut bool,
++    ) {
++        self.fire_writable_neighbor_notify(ticks, dimension, pos, state, skipped_side, cancel);
++    }
+ }
+diff --git a/crates/horizon-client/src/game/native_hooks/pre_remove_side_effects.rs b/crates/horizon-client/src/game/native_hooks/pre_remove_side_effects.rs
+index bc2e89151be87ec60d8acdb3284cfbebec9d0c23..997d976c9481e672bcf3355d35a62ae5a097eeba 100644
+--- a/crates/horizon-client/src/game/native_hooks/pre_remove_side_effects.rs
++++ b/crates/horizon-client/src/game/native_hooks/pre_remove_side_effects.rs
+@@ -20,4 +20,16 @@ impl GameLevel<'_> {
+     ) {
+         self.fire_pre_remove_side_effects(pos, state, entity, drops);
+     }
++
++    /// Read-only original ledger query; the native removal path owns awards.
++    #[inline(always)]
++    pub(in crate::game) fn native_pre_remove_recipe_experience(
++        &mut self,
++        pos: BlockPos,
++        state: BlockStateId,
++        entity: &ModBlockEntity,
++        recipes: &mut Vec<(String, String, u32)>,
++    ) {
++        self.fire_pre_remove_recipe_experience(pos, state, entity, recipes);
++    }
+ }
+diff --git a/crates/horizon-client/src/game/network/lan_actions/menus.rs b/crates/horizon-client/src/game/network/lan_actions/menus.rs
+index 06810ed8cb8e3feeb0f5c4a0b5d1b1e28942acef..3d672137577dea626b009ecace8c99230218a53c 100644
+--- a/crates/horizon-client/src/game/network/lan_actions/menus.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/menus.rs
+@@ -1,6 +1,17 @@
+ use super::*;
+ 
+ impl Game<'_> {
++    /// A temporary native menu cannot be destroyed/replaced during a journaled
++    /// item mutation: rollback would otherwise restore a stack after its delivery.
++    pub(in crate::game) fn native_inputs_busy(&self, conn: u32) -> bool {
++        !self.transactions.is_empty()
++            && self
++                .lan
++                .as_ref()
++                .and_then(|host| host.hub.guest(conn))
++                .is_some_and(|g| g.native_menu_owned_inputs.is_some())
++    }
++
+     /// Whether the mods let the guest open the menu `kind`. Both opening hooks
+     /// run with the guest's state swapped in, before the previous menu closes.
+     pub(in crate::game) fn guest_may_open(
+@@ -10,6 +21,9 @@ impl Game<'_> {
+         pos: Option<[i32; 3]>,
+         is_ender: bool,
+     ) -> bool {
++        if self.native_inputs_busy(conn) {
++            return false;
++        }
+         let Some(guest) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)) else {
+             return true;
+         };
+@@ -492,6 +506,7 @@ impl Game<'_> {
+                 host.hub.container_closed(conn, window);
+             }
+         }
++        self.return_closed_native_inputs(conn, removal);
+         self.lan_merchant_closed(conn, None);
+         self.lan_crafting_removed(conn, None, removal);
+         if removal == MenuRemoval::Disconnected {
+diff --git a/crates/horizon-client/src/game/network/lan_actions/packets.rs b/crates/horizon-client/src/game/network/lan_actions/packets.rs
+index 104ffd14c3c00b883fc34be16d69050ebbbc45c5..a560e98ec6491579f6cff21ead3e2ed3c19d2fd5 100644
+--- a/crates/horizon-client/src/game/network/lan_actions/packets.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/packets.rs
+@@ -994,6 +994,7 @@ impl Game<'_> {
+                     return;
+                 };
+                 host.hub.container_closed(conn, p.container);
++                self.return_closed_native_inputs(conn, MenuRemoval::Live);
+                 self.guest_carried_back(gi);
+                 if closing {
+                     self.player_menu_closing(conn);
+diff --git a/crates/horizon-client/src/game/network/lan_crafting.rs b/crates/horizon-client/src/game/network/lan_crafting.rs
+index 69751076c70b6675e0036e02be9b429abddf69fd..1b2a449184233c10cb053ce3a6c815621698593f 100644
+--- a/crates/horizon-client/src/game/network/lan_crafting.rs
++++ b/crates/horizon-client/src/game/network/lan_crafting.rs
+@@ -579,6 +579,18 @@ impl Game<'_> {
+             Some(BlockEntity::Crafter(c)) => Some((c.disabled, c.is_triggered())),
+             _ => None,
+         };
++        // A replay must not draw a second output from a mod station.
++        let atomic = mod_type.is_some_and(super::native_quick_move::atomic_machine);
++        let guest = &host.hub.guests[gi];
++        if atomic
++            && (guest.dead
++                || guest.menu.as_ref().is_none_or(|m| {
++                    m.state != p.state || !m.still_valid(&host.hub.loop_context, &self.world, guest)
++                }))
++        {
++            host.hub.resend_menu(conn, p.container, &self.world);
++            return true;
++        }
+         if host.hub.guests[gi].spectator() {
+             // handleContainerClick: nothing changes, and sendAllDataToRemote
+             // takes back what the client predicted.
+@@ -729,6 +741,10 @@ impl Game<'_> {
+                 self.container_changed(at);
+             }
+         }
++        let committed = match kind {
++            Kind::Mod(t) if atomic => Self::machine_result_takes(&t.results, &items, &menu),
++            _ => Vec::new(),
++        };
+         if let Some(slot) = self.lan_mod_craft_settle(gi, pos, &mut menu)
+             && !changed.contains(&slot)
+         {
+@@ -736,7 +752,12 @@ impl Game<'_> {
+         }
+         if let Some(host) = self.lan.as_mut() {
+             *host.menus.entry(conn).or_default().crafting.machine = Some((p.container, menu));
+-            host.hub.inventory_clicked(conn, p, &self.world, &changed);
++            if atomic && !changed.is_empty() {
++                // Even a perfectly predicted click needs a fresh state ID for replay protection.
++                host.hub.resend_menu(conn, p.container, &self.world);
++            } else {
++                host.hub.inventory_clicked(conn, p, &self.world, &changed);
++            }
+         }
+         if let Some(observation) = &mut observation {
+             observation.closed = !transformed;
+@@ -749,6 +770,11 @@ impl Game<'_> {
+             }
+         }
+         self.provenance_click_after(observation, p);
++        for (slot, taken, left) in committed {
++            self.native_menu_slot_take(
++                uuid, &menu_id, Some([pos.0, pos.1, pos.2]), slot, &taken, left.as_ref(),
++            );
++        }
+         true
+     }
+ 
+@@ -2000,6 +2026,42 @@ impl Game<'_> {
+             .update(gi, |guest| return_retained_inputs(guest, items));
+     }
+ 
++    /// The native mod window no longer owns these inputs. Use the same
++    /// vanilla place-back/drop paths as a crafting grid. During the player's
++    /// borrowed turn, defer until the native Closed event after the swap returns.
++    pub(in crate::game) fn return_closed_native_inputs(&mut self, conn: u32, removal: MenuRemoval) {
++        if self.lan_acting == Some(conn) {
++            return;
++        }
++        let Some(gi) = self
++            .lan
++            .as_ref()
++            .and_then(|host| host.hub.guests.iter().position(|g| g.conn == conn))
++        else {
++            return;
++        };
++        let Some(host) = self.lan.as_mut() else {
++            return;
++        };
++        if host.hub.guests[gi].native_menu_returning.is_empty() {
++            return;
++        }
++        let returning = host
++            .hub
++            .guests
++            .update(gi, |g| std::mem::take(&mut g.native_menu_returning));
++        let mut inputs: Vec<_> = returning.into_iter().map(Some).collect();
++        self.retain_held_menu_inputs(gi, &mut inputs);
++        let stacks: Vec<_> = inputs.into_iter().flatten().collect();
++        if stacks.is_empty() {
++            return;
++        }
++        match removal {
++            MenuRemoval::Live => self.lan_place_back(gi, stacks),
++            MenuRemoval::Disconnected => self.drop_guest_items(gi, stacks),
++        }
++    }
++
+     /// `AbstractContainerMenu.dropOrPlaceInInventory` of `stacks` for guest `gi`:
+     /// `Inventory.placeItemBackInInventory`, what doesn't fit dropped (`clearContainer`).
+     /// A dead guest's menus close as its body is removed (`Player.remove`), and a removed
+@@ -2028,6 +2090,14 @@ impl Game<'_> {
+         };
+         let play = host.menus.get_mut(&g.conn);
+         let mut grid: Vec<_> = g.craft_grid.iter_mut().map(Option::take).collect();
++        if let Some((window, _)) = g.native_menu_owned_inputs.as_ref() {
++            g.queue_native_menu_inputs(*window);
++        }
++        grid.extend(
++            std::mem::take(&mut g.native_menu_returning)
++                .into_iter()
++                .map(Some),
++        );
+         g.craft_result = None;
+         if let Some(play) = play {
+             if let Some((_, _, menu, _)) = play.crafting.table.take() {
+diff --git a/crates/horizon-client/src/lan/containers.rs b/crates/horizon-client/src/lan/containers.rs
+index 3228635413e2a17fda506592b15e447650423a46..d63231b1c94cbdd522e73d2d3983d8a78a8bfa8b 100644
+--- a/crates/horizon-client/src/lan/containers.rs
++++ b/crates/horizon-client/src/lan/containers.rs
+@@ -658,6 +658,11 @@ impl Hub {
+         else {
+             return false;
+         };
++        // Whole-display replacement is for ghost menus. Real temporary inputs and
++        // their result must use the journaled ItemPlace path, never a blind overwrite.
++        if self.guests[i].native_menu_owned_inputs.is_some() {
++            return false;
++        }
+         items.resize(size, None);
+         self.guests.update(i, |g| g.native_menu = items.clone());
+         self.send_menu_content(i, items);
+@@ -772,6 +777,7 @@ impl Hub {
+                 container: menu.window,
+             }));
+             if menu.slots == Slots::Native {
++                g.queue_native_menu_inputs(menu.window);
+                 g.native_menu.clear();
+                 Some((g.uuid, menu.window))
+             } else {
+@@ -803,6 +809,7 @@ impl Hub {
+                 }
+                 let native = g.menu.take().is_some_and(|m| m.slots == Slots::Native);
+                 if native {
++                    g.queue_native_menu_inputs(window);
+                     g.native_menu.clear();
+                     Some(g.uuid)
+                 } else {
+@@ -932,6 +939,18 @@ impl Hub {
+         // A native mod's menu: the click is the mod's to answer, and the
+         // whole menu and the cursor go back as they were.
+         if in_menu && self.guests[i].menu.as_ref().map(|m| m.slots) == Some(Slots::Native) {
++            // Only temporary menus own real ingredients. A delayed or invalid request
++            // must not reach their transaction handler a second time.
++            let guest = &self.guests[i];
++            if guest.native_menu_owned_inputs.is_some()
++                && (guest.dead || guest.menu.as_ref().is_none_or(|menu| {
++                    menu.state != p.state
++                        || (p.slot != -999 && (p.slot < 0 || p.slot as usize >= menu.slot_count()))
++                }))
++            {
++                self.resend_menu(conn, p.container, world);
++                return None;
++            }
+             self.native_menu_events.push(NativeMenuEvent::Click {
+                 uuid: self.guests[i].uuid,
+                 window: p.container,
+diff --git a/crates/horizon-client/src/lan/guest.rs b/crates/horizon-client/src/lan/guest.rs
+index e91c7d598defdb926317c3574e3e50c7a935e831..9e4de188602456aee250a38e683c460a17530a4c 100644
+--- a/crates/horizon-client/src/lan/guest.rs
++++ b/crates/horizon-client/src/lan/guest.rs
+@@ -594,6 +594,12 @@ pub struct Guest {
+     pub ender_items: Vec<Option<ItemStack>>,
+     /// What a native mod's menu shows (`Slots::Native`), while one is open.
+     pub native_menu: Vec<Option<ItemStack>>,
++    /// A temporary native menu's real input slots, bound to its window. Derived result
++    /// slots stay visual/handler-owned and are never placed back on close.
++    pub native_menu_owned_inputs: Option<(i32, Vec<usize>)>,
++    /// Inputs already removed from a closed window, awaiting the game's ordinary
++    /// drop-or-place-back path. Never exposed as menu slots.
++    pub native_menu_returning: Vec<ItemStack>,
+     pub health: f32,
+     /// The saved `AbsorptionAmount`, until the player's first body on the
+     /// server takes it (the body holds the live amount).
+@@ -813,6 +819,24 @@ pub struct Guest {
+ }
+ 
+ impl Guest {
++    /// Remove ownership and drain only actual inputs once, before the menu mirror is cleared.
++    /// A duplicate close or a stale window cannot touch the next menu.
++    pub fn queue_native_menu_inputs(&mut self, window: i32) {
++        if !self
++            .native_menu_owned_inputs
++            .as_ref()
++            .is_some_and(|(w, _)| *w == window)
++        {
++            return;
++        }
++        let (_, slots) = self.native_menu_owned_inputs.take().unwrap();
++        for slot in slots {
++            if let Some(stack) = self.native_menu.get_mut(slot).and_then(Option::take) {
++                self.native_menu_returning.push(stack);
++            }
++        }
++    }
++
+     /// Mark the change of owner on the same log timeline as movement corrections and deaths.
+     pub fn trace_handoff(&self, reason: &str) {
+         if trace_movement() {
+@@ -1152,6 +1176,8 @@ impl Guest {
+             craft_result: None,
+             ender_items: vec![None; 27],
+             native_menu: Vec::new(),
++            native_menu_owned_inputs: None,
++            native_menu_returning: Vec::new(),
+             health: 20.0,
+             saved_absorption: None,
+             food: 20,
+diff --git a/crates/horizon-client/src/menu.rs b/crates/horizon-client/src/menu.rs
+index 9bccf1c002eb5bfa95c11415ac8f6a560573691c..0e37948fbed0c993a080bcf5e60fbbe07ac73505 100644
+--- a/crates/horizon-client/src/menu.rs
++++ b/crates/horizon-client/src/menu.rs
+@@ -2647,7 +2647,22 @@ impl Menu {
+                 check_count = false;
+                 let n = t.slots;
+                 let inv_end = n + 36;
+-                if index < n {
++                let route = env
++                    .slot_rules
++                    .and_then(|rules| rules.quick_move_route(t.id, index, n, &stack));
++                if let Some([start, end, reverse]) = route {
++                    let start = start as usize;
++                    let end = end as usize;
++                    // A route may name only the actual menu's own slots and
++                    // inventory; never the clicked slot or equipment appended after it.
++                    if start >= end || end > inv_end || (start..end).contains(&index) || reverse > 1
++                    {
++                        return None;
++                    }
++                    if !self.move_to(env, &mut stack, start, end, reverse == 1) {
++                        return None;
++                    }
++                } else if index < n {
+                     if !self.move_to(env, &mut stack, n, inv_end, true) {
+                         return None;
+                     }
+@@ -5392,6 +5407,109 @@ pub(crate) mod tests {
+         assert_eq!(craft.xp_cost, 7);
+     }
+ 
++    #[test]
++    fn result_take_is_atomic_for_pickup_shift_swap_and_refusal() {
++        struct Recipe(u8);
++        impl SlotRules for Recipe {
++            fn listens(&self, _: &str) -> bool {
++                false
++            }
++            fn rule(
++                &self,
++                _: &str,
++                _: usize,
++                _: &ItemStack,
++                _: SlotContext<'_>,
++                _: &mut bool,
++                _: &mut u32,
++            ) {
++            }
++            fn listens_result_take(&self, _: &str) -> bool {
++                true
++            }
++            fn result_take(
++                &self,
++                _: &str,
++                slot: usize,
++                _: &ItemStack,
++                taken: u32,
++                ctx: SlotContext<'_>,
++            ) -> Option<Vec<(usize, u32, Option<ItemStack>)>> {
++                assert_eq!((slot, taken), (1, 1));
++                assert_eq!(ctx.slots[0].as_ref().unwrap().count, 2);
++                match self.0 {
++                    0 => Some(vec![(0, 2, None)]),
++                    1 => Some(vec![(0, 1, None), (0, 1, None)]),
++                    2 => Some(vec![(0, 3, None)]),
++                    3 => Some(vec![(0, 2, Some(ItemStack::new("minecraft:bucket", 1)))]),
++                    5 => Some(vec![(0, 0, None)]),
++                    6 => Some(vec![(1, 1, None)]),
++                    7 => Some(vec![(usize::MAX, 1, None)]),
++                    _ => None,
++                }
++            }
++        }
++        bare_env(|env| {
++            let kind = Kind::Mod(Box::leak(Box::new(crate::containers::ModMenuType {
++                id: "test:atomic",
++                slots: 2,
++                data_slots: 0,
++                results: vec![1],
++                inputs: vec![0],
++                links: None,
++                crafting: None,
++                player_equipment: false,
++            })));
++            // An old menu with no result handler must not debit any input.
++            let mut legacy = Menu::new(kind);
++            legacy.load_slot(0, Some(ItemStack::new("minecraft:stone", 2)));
++            legacy.load_slot(1, Some(ItemStack::new("minecraft:brick", 1)));
++            legacy.click(env, 1, 0, Input::Pickup).unwrap();
++            assert_eq!(legacy.slot(0).unwrap().count, 2);
++            assert_eq!(legacy.state.carried.as_ref().unwrap().count, 1);
++            // An empty output should not ask the recipe hook or block an input click.
++            let rule = Recipe(4);
++            let mut empty = Menu::new(kind);
++            empty.load_slot(0, Some(ItemStack::new("minecraft:stone", 2)));
++            empty.click(&Env { slot_rules: Some(&rule), ..*env }, 0, 0, Input::Pickup).unwrap();
++            assert!(empty.slot(0).is_none());
++            assert_eq!(empty.state.carried.as_ref().unwrap().count, 2);
++            for mode in 0..=7 {
++                for input in [Input::Pickup, Input::QuickMove, Input::Swap] {
++                    let recipe = Recipe(mode);
++                    let env = Env {
++                        slot_rules: Some(&recipe),
++                        ..*env
++                    };
++                    let mut menu = Menu::new(kind);
++                    menu.load_slot(0, Some(ItemStack::new("minecraft:stone", 2)));
++                    menu.load_slot(1, Some(ItemStack::new("minecraft:brick", 1)));
++                    if mode == 3 {
++                        for i in 2..38 {
++                            menu.load_slot(i, Some(ItemStack::new("minecraft:dirt", 64)));
++                        }
++                    }
++                    let original = menu.state.containers.clone();
++                    menu.click(&env, 1, 0, input).unwrap();
++                    if mode == 0 {
++                        assert!(menu.slot(0).is_none() && menu.slot(1).is_none());
++                        let inventory = (2..38)
++                            .filter_map(|s| menu.slot(s))
++                            .map(|s| s.count)
++                            .sum::<u32>();
++                        assert_eq!(
++                            inventory + menu.state.carried.as_ref().map_or(0, |s| s.count),
++                            1
++                        );
++                    } else {
++                        assert_eq!(menu.state.containers, original);
++                        assert!(menu.state.carried.is_none());
++                    }
++                }
++            }
++        });
++    }
++
+     /// A mod menu type: three slots, then a result (slot 3).
+     fn mod_menu() -> Kind {
+         Kind::Mod(Box::leak(Box::new(crate::containers::ModMenuType {
+diff --git a/crates/horizon-client/src/menu/click.rs b/crates/horizon-client/src/menu/click.rs
+index d52afc9e1a253de2da2361e8c03094f18106b0fc..6f6d13aab6e4fedcc3c9e24e4566b761979ba1d6 100644
+--- a/crates/horizon-client/src/menu/click.rs
++++ b/crates/horizon-client/src/menu/click.rs
+@@ -37,6 +37,93 @@ impl Menu {
+         slot_index: i32,
+         button: i32,
+         input: Input,
++    ) -> Result<(), &'static str> {
++        if let Kind::Mod(t) = self.state.kind
++            && t.crafting.is_none()
++            && let Some(rules) = env.slot_rules.filter(|r| r.listens_result_take(t.id))
++        {
++            // An empty output cannot be taken. Preserve normal insertion, drag
++            // and cursor handling without cloning the entire menu in that case.
++            if t.results.iter().any(|&slot| slot >= t.slots || slot >= self.slot_count()) {
++                return Ok(());
++            }
++            if t.results.iter().all(|&slot| self.slot(slot).is_none()) {
++                return self.click_inner(env, slot_index, button, input);
++            }
++            // Keep the entire click private, including cursor, drops and inventory.
++            // A linked container may alias an input and has no single local commit.
++            let mut staged = self.clone();
++            staged.click_inner(env, slot_index, button, input)?;
++            let mut charged = Vec::new();
++            for &slot in &t.results {
++                let Some(before) = self.slot(slot) else {
++                    continue;
++                };
++                let left = match staged.slot(slot) {
++                    None => 0,
++                    Some(s) if s.same_item_same_components(before) => s.count,
++                    Some(_) => return Ok(()),
++                };
++                if left >= before.count {
++                    continue;
++                }
++                if t.links.is_some() || self.state.slots[slot].role != Role::ModResult {
++                    return Ok(());
++                }
++                let Some(plan) = rules.result_take(
++                    t.id,
++                    slot,
++                    before,
++                    before.count - left,
++                    self.slot_context(env, slot),
++                ) else {
++                    return Ok(());
++                };
++                if plan.len() > t.inputs.len() {
++                    return Ok(());
++                }
++                for (index, count, remainder) in plan {
++                    if index >= t.slots
++                        || !t.inputs.contains(&index)
++                        || self.state.slots[index].role != Role::Mod
++                        || count == 0
++                        || charged.contains(&index)
++                        || self.slot(index) != staged.slot(index)
++                    {
++                        return Ok(());
++                    }
++                    let Some(mut item) = self.slot(index).cloned() else {
++                        return Ok(());
++                    };
++                    if count > item.count {
++                        return Ok(());
++                    }
++                    charged.push(index);
++                    item.count -= count;
++                    staged.set_slot(env, index, (item.count > 0).then_some(item));
++                    if let Some(mut rest) = remainder {
++                        if rest.count == 0
++                            || rest.count > Self::max_stack(env, &rest)
++                            || !staged.move_to(env, &mut rest, t.slots, t.slots + 36, false)
++                            || rest.count != 0
++                        {
++                            return Ok(());
++                        }
++                    }
++                }
++            }
++            self.install_state(staged);
++            return Ok(());
++        }
++        self.click_inner(env, slot_index, button, input)
++    }
++
++    fn click_inner(
++        &mut self,
++        env: &Env,
++        slot_index: i32,
++        button: i32,
++        input: Input,
+     ) -> Result<(), &'static str> {
+         self.touch();
+         let size = self.state.slots.len() as i32;
+@@ -81,7 +168,7 @@ impl Menu {
+                         let s = self.state.quick_slots[0] as i32;
+                         let ty = self.state.quick_type;
+                         self.reset_quick_craft();
+-                        return self.click(env, s, ty, Input::Pickup);
++                        return self.click_inner(env, s, ty, Input::Pickup);
+                     }
+                     let mut source = self.state.carried.clone().expect("checked");
+                     let mut remaining = source.count as i64;
+diff --git a/crates/horizon-client/src/menu/models.rs b/crates/horizon-client/src/menu/models.rs
+index c8249931bc843172ffc6ff00d5428439afc1adc0..5c4057dcb21cddd1fbcdb41268a6425aa6ad64d0 100644
+--- a/crates/horizon-client/src/menu/models.rs
++++ b/crates/horizon-client/src/menu/models.rs
+@@ -61,6 +61,22 @@ pub struct SlotContext<'a> {
+ /// `menu_slot_rules` inside a menu click, which cannot reach the game: the game lends the menu
+ /// one for the click. A click asks it once for each slot and stack it consults.
+ pub trait SlotRules {
++    fn listens_result_take(&self, _menu: &str) -> bool {
++        false
++    }
++
++    /// Input slot, count and optional remainder for each ingredient of the actual take.
++    fn result_take(
++        &self,
++        _menu: &str,
++        _slot: usize,
++        _stack: &ItemStack,
++        _taken: u32,
++        _context: SlotContext<'_>,
++    ) -> Option<Vec<(usize, u32, Option<ItemStack>)>> {
++        None
++    }
++
+     /// Whether a part answers the menu type `menu`; a menu type none answers is never asked.
+     fn listens(&self, menu: &str) -> bool;
+     /// The slot's own answers arrive in `may_place` and `max_stack`; the parts may change them.
+@@ -74,6 +90,18 @@ pub trait SlotRules {
+         may_place: &mut bool,
+         max_stack: &mut u32,
+     );
++    /// Optional exact moveItemStackTo range for a mod menu's quickMoveStack.
++    /// This read-only route keeps the native menu owning all stack mutations,
++    /// slot admission and output take observations. None preserves old routing.
++    fn quick_move_route(
++        &self,
++        _menu: &str,
++        _slot: usize,
++        _container_slots: usize,
++        _stack: &ItemStack,
++    ) -> Option<[u32; 3]> {
++        None
++    }
+     /// Whether a part answers `menu_slot_pickup` for the menu type `menu`.
+     fn listens_pickup(&self, _menu: &str) -> bool {
+         false
+diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
+index f1fa0dc3bf872f120f283b4f9e7792c72b4e33c5..de9f96a50bd5ef8dcb3408f510b25b039c1ad3d2 100644
+--- a/crates/horizon-mod-api-gen/src/wire/calls.rs
++++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
+@@ -1677,6 +1677,12 @@ pub(super) const APPENDED_IMPORTS: &[(&str, &str)] = &[
+     ("Host", "recipe_fluid_ingredient"),
+     ("Host", "register_declarative_chunk_generator"),
+     ("Host", "register_declarative_density_function_type"),
++    ("BackendMut", "living_apply_base_potion_to_player"),
++    ("BackendMut", "level_spawn_base_potion_cloud"),
++    ("BackendMut", "player_open_temporary_mod_menu"),
++    ("BackendMut", "menu_set_temporary_result"),
++    ("Backend", "level_potion_effects"),
++    ("BackendMut", "level_spawn_stack_potion_cloud"),
+ ];
+ 
+ // Upstream appends new host calls into the method list; NCLR's numeric wire contract
+diff --git a/crates/horizon-mod-vocab/changes/block-precipitation.toml b/crates/horizon-mod-vocab/changes/block-precipitation.toml
+new file mode 100644
+index 0000000000000000000000000000000000000000..26a1606e44f21c154f5a1907ed2e4da4696485d9
+--- /dev/null
++++ b/crates/horizon-mod-vocab/changes/block-precipitation.toml
+@@ -0,0 +1,2 @@
++ids = ["hook:block_precipitation", "type:BlockPrecipitationEvent", "hook:writable_neighbor_notify", "type:WritableNeighborNotifyEvent"]
++why = "Blocks receive actual server precipitation and authoritatively consume neighbor notification state while the legacy readonly hook remains unchanged."
+diff --git a/crates/horizon-mod-vocab/changes/menu-quick-move-route.toml b/crates/horizon-mod-vocab/changes/menu-quick-move-route.toml
+new file mode 100644
+index 0000000000000000000000000000000000000000..1019b3ed99c635278c5852ee41190994da57bf99
+--- /dev/null
++++ b/crates/horizon-mod-vocab/changes/menu-quick-move-route.toml
+@@ -0,0 +1,2 @@
++ids = ["hook:menu_quick_move_route", "type:MenuQuickMoveRouteEvent"]
++why = "A mod menu can declare its original shift-click range while native stack movement validates counts, provenance, slot admission, empty remainders and output observations."
+diff --git a/crates/horizon-mod-vocab/changes/runtime-machines.toml b/crates/horizon-mod-vocab/changes/runtime-machines.toml
+new file mode 100644
+index 0000000000000000000000000000000000000000..2b7754b7636f2118111840bbde2598d215e99ae1
+--- /dev/null
++++ b/crates/horizon-mod-vocab/changes/runtime-machines.toml
+@@ -0,0 +1,2 @@
++ids = ["hook:menu_result_take", "type:MenuResultTakeEvent", "hook:pre_remove_recipe_experience", "type:PreRemoveRecipeExperienceEvent", "call:Backend::level_potion_effects", "call:BackendMut::level_spawn_stack_potion_cloud", "call:BackendMut::level_spawn_base_potion_cloud", "call:BackendMut::living_apply_base_potion_to_player", "call:BackendMut::menu_set_temporary_result", "call:BackendMut::player_open_temporary_mod_menu"]
++why = "Add server-owned potion operations, optional machine output validation, temporary inputs and experience settlement without changing existing calls."
+diff --git a/crates/horizon-mod-vocab/src/hooks/block_precipitation.rs b/crates/horizon-mod-vocab/src/hooks/block_precipitation.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..143afd4b06818613d777b465c5589986bad6c5bf
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/block_precipitation.rs
+@@ -0,0 +1,13 @@
++//! Vanilla block-specific precipitation callback.
++pub trait Hooks {
++    /// An authoritative server is handling a real non-None biome precipitation tick on
++    /// the live block below the motion-blocking heightmap. For snow, only after
++    /// the world and formation checks pass. Set `handled` to replace vanilla
++    /// accumulation (e.g. snow stored on a roof). False for rain.
++    /// This block part has the writable level and its exact random stream; no
++    /// per-tick scanning or client precipitation approximation is needed.
++    #[hook(side = "server", contract = "cancel", out = "handled", scope = "block", key = "state",
++        target = "horizon_client::game::native_hooks::base::GameLevel<'_>::native_block_precipitation",
++        neoforge = "none (vanilla BlockBehaviour.handlePrecipitation)")]
++    fn block_precipitation();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/menu_quick_move_route.rs b/crates/horizon-mod-vocab/src/hooks/menu_quick_move_route.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ae28dd33b49baaa385199d29465742690c6de53
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/menu_quick_move_route.rs
+@@ -0,0 +1,14 @@
++//! A mod menu's exact quickMoveStack destination, without handing it the inventory.
++pub trait Hooks {
++    /// Query the registered mod menu part for a shift-click destination.
++    /// The original engine still owns moveItemStackTo, item counts, provenance,
++    /// slot rules, click validation and post-take notifications. An answer is
++    /// [start inclusive, end exclusive, reverse 0 or 1]; invalid ranges refuse
++    /// the move. None preserves the existing generic route. Called only for
++    /// non-crafting mod menu slots, after the legacy quick-move handler declines.
++    #[hook(side = "both", contract = "replace", out = "route", scope = "menu", key = "menu",
++        host = "read", cancellable = false,
++        target = "horizon_client::game::native_hooks::menu_slot_rules::Game<'_>::native_menu_quick_move_route",
++        neoforge = "none (AbstractContainerMenu.quickMoveStack override)")]
++    fn menu_quick_move_route(menu: &str, slot: usize, container_slots: usize, stack: &ItemStack, route: &mut Option<[u32; 3]>);
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/menu_result_take.rs b/crates/horizon-mod-vocab/src/hooks/menu_result_take.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ec3affb8ffda6bb917cce27b118a5a14e126ab1c
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/menu_result_take.rs
+@@ -0,0 +1,15 @@
++//! Optional read-only recipe validation for non-crafting mod menus.
++pub trait Hooks {
++    /// Called with the pre-click snapshot and actual output quantity, before commit.
++    /// None vetoes the entire click. Some(empty) accepts a prepaid output. Each
++    /// entry charges one distinct input (slot, count, optional inventory remainder).
++    /// Invalid plans and insufficient remainder space veto the entire click.
++    #[hook(side = "both", contract = "replace", out = "debits", scope = "menu", key = "menu",
++        host = "read", cancellable = false,
++        target = "horizon_client::game::native_hooks::menu_slot_rules::Game<'_>::native_menu_result_take",
++        neoforge = "none (atomic result slot plan)")]
++    fn menu_result_take(
++        menu: &str, slot: usize, stack: &ItemStack, taken: u32,
++        context: &MenuSlotContext, debits: &mut Option<Vec<(usize, u32, Option<ItemStack>)>>,
++    );
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/pre_remove_recipe_experience.rs b/crates/horizon-mod-vocab/src/hooks/pre_remove_recipe_experience.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..cc031d3affb0ea7f105ed0cb025f0cfdf63a70d5
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/pre_remove_recipe_experience.rs
+@@ -0,0 +1,15 @@
++//! Recipe experience for mod block entities removed by an authoritative write.
++pub trait Hooks {
++    /// Return the completed recipe ledger of this block entity as
++    /// (recipe type, full recipe ID, completion count). The engine resolves
++    /// each entry against the live merged recipe manager's experience field,
++    /// rolls the fractional experience and awards native orbs at block
++    /// centre after spilling inventory. Missing/replaced recipes are handled
++    /// by live lookup; the callback cannot change the level or pay XP itself.
++    /// This is asked once during pre-removal with side effects, for ordinary
++    /// replacements, explosions or player breaks, never same-block updates.
++    #[hook(side = "server", contract = "collect", out = "recipes", scope = "block_entity", key = "entity",
++        target = "horizon_client::game::native_hooks::pre_remove_side_effects::GameLevel<'_>::native_pre_remove_recipe_experience",
++        neoforge = "none (mod BlockEntity.preRemoveSideEffects recipe experience)")]
++    fn pre_remove_recipe_experience();
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/writable_neighbor_notify.rs b/crates/horizon-mod-vocab/src/hooks/writable_neighbor_notify.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..9eb1054aa98e8a714f6bbcb8ccb410de55aae2e2
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/writable_neighbor_notify.rs
+@@ -0,0 +1,12 @@
++//! Separate writable neighbor notification; the old read-only ABI is unchanged.
++pub trait Hooks {
++    /// Before an authoritative neighbor broadcast allowed by legacy neighbor_notify.
++    /// The writable level permits block replacement using its real update/tick path.
++    /// Set cancel to suppress this original broadcast, not any nested writes.
++    /// Called only for the existing non-oriented hook paths. Implementations must
++    /// avoid re-entering the same change indefinitely.
++    #[hook(side = "server", contract = "cancel", out = "cancel", cancellable = true,
++        target = "horizon_client::game::native_hooks::neighbor_notify::GameLevel<'_>::native_writable_neighbor_notify",
++        neoforge = "BlockEvent.NeighborNotifyEvent (writable counterpart)")]
++    fn writable_neighbor_notify();
++}
+diff --git a/crates/horizon-mod-vocab/src/host/levels.rs b/crates/horizon-mod-vocab/src/host/levels.rs
+index ef68fa5cfabd21db19a4abc4a11f291d032b79ae..630ab1f0d42380e96ffcb81c96a12ed28fd9db12 100644
+--- a/crates/horizon-mod-vocab/src/host/levels.rs
++++ b/crates/horizon-mod-vocab/src/host/levels.rs
+@@ -947,6 +947,12 @@ pub trait LevelsBackend {
+     /// None for a stale handle, an unavailable level or a client not logged in.
+     #[access(WorldOnly)]
+     fn level_weather(&self, level: LevelRef) -> Option<(f32, f32)>;
++
++    /// Side: server.
++    /// Snapshot of the stack's registered base and custom effects, including rendering flags.
++    /// Invalid components or a stale level return None. A valid water bottle has no effects.
++    #[access(WorldOnly)]
++    fn level_potion_effects(&self, level: LevelRef, stack: &ItemStack) -> Option<Vec<ActiveEffect>>;
+     /// Side: server.
+     /// Whether it rains (`Level.isRaining`: a rain level above 0.2).
+     #[access(WorldOnly)]
+@@ -1315,6 +1321,26 @@ pub trait LevelsBackendMut {
+         pos: [f64; 3],
+         spawn: &EntitySpawn,
+     ) -> Option<EntityRef>;
++    /// Side: server. Spawn a real area effect cloud containing full-duration
++    /// copies of an owned stack’s registered effects. Radius, change per
++    /// use/tick, wait and duration must be in bounds; no arbitrary NBT.
++    /// Unknown/effectless potion, invalid parameters, unloaded position,
++    /// client or stale level returns None without spawning.
++    #[access(WorldOnly)]
++    fn level_spawn_stack_potion_cloud(
++        &mut self, level: LevelRef, owner: PlayerRef, stack: &ItemStack, pos: [f64; 3],
++        radius: f32, radius_on_use: f32, radius_per_tick: f32, wait: i32,
++        duration: i32, reapplication_delay: i32,
++    ) -> Option<EntityRef>;
++
++    /// Side: server.
++    /// Spawn a cloud of one registered base potion without an owner.
++    #[access(WorldOnly)]
++    fn level_spawn_base_potion_cloud(
++        &mut self, level: LevelRef, potion: &str, pos: [f64; 3],
++        radius: f32, radius_on_use: f32, radius_per_tick: f32,
++        wait: i32, duration: i32,
++    ) -> Option<EntityRef>;
+     /// Side: server.
+     /// Sets the level's natural spawning limits ([`SpawnLimits`]), from the next
+     /// spawn pass on. They hold until the world closes, while the level is
+diff --git a/crates/horizon-mod-vocab/src/host/living.rs b/crates/horizon-mod-vocab/src/host/living.rs
+index a0b4e8d111365c14f118e59473ba112643766383..b094ba7455e560295e00217d41539e7253a037f8 100644
+--- a/crates/horizon-mod-vocab/src/host/living.rs
++++ b/crates/horizon-mod-vocab/src/host/living.rs
+@@ -386,6 +386,13 @@ pub trait LivingBackendMut {
+     /// instance did not change, as in vanilla's `addEffect`.
+     #[access(WorldOnly)]
+     fn living_add_effect(&mut self, living: LivingRef, effect: &ActiveEffect) -> bool;
++    /// Side: server. Apply a known vanilla base potion's complete effects
++    /// to a player (including immediate, self-attributed effects). Does not
++    /// consume or produce items, and does not apply custom stack components.
++    /// True for a valid player and potion even if there are no effects.
++    /// False on a client, a stale/nonplayer handle or an unknown potion.
++    #[access(WorldOnly)]
++    fn living_apply_base_potion_to_player(&mut self, living: LivingRef, potion: &str) -> bool;
+     /// Side: server.
+     /// `LivingEntity.removeEffect(effect)` the way its running out goes
+     /// (`LivingEntity.tickEffects` drops it): what the effect gave the
+diff --git a/crates/horizon-mod-vocab/src/host/menus.rs b/crates/horizon-mod-vocab/src/host/menus.rs
+index 5f8b77034b30b175d2c062184613f63ec3ef0fc7..02132b8f8a261f40218c420051a0c8adb007d886 100644
+--- a/crates/horizon-mod-vocab/src/host/menus.rs
++++ b/crates/horizon-mod-vocab/src/host/menus.rs
+@@ -299,6 +299,13 @@ pub trait MenusBackendMut {
+     /// inventory menu, which is never closed. A client closes its own screen with `close`.
+     #[access(WorldOnly)]
+     fn menu_close_container(&mut self, menu: MenuRef) -> bool;
++    /// Side: server. Refresh only a derived result declared on a temporary mod menu
++    /// opened by `player_open_temporary_mod_menu`. Requires a live transaction;
++    /// the change is journaled with its input and cursor/inventory movements.
++    /// Never writes real input slots or a menu with another backing.
++    #[access(WorldOnly)]
++    fn menu_set_temporary_result(&mut self, menu: MenuRef, slot: usize,
++        stack: Option<ItemStack>, tx: &Transaction) -> bool;
+     /// Side: server.
+     /// Destroy the carried (cursor) stack of a player's open menu, as clicking a trash slot
+     /// does: the stack is deleted, not dropped or returned to the inventory, and the
+diff --git a/crates/horizon-mod-vocab/src/host/players.rs b/crates/horizon-mod-vocab/src/host/players.rs
+index 33814c09a1945fc06e760ad95abdc0e8258bab70..01d902a34c44c87359d6b9040c997b7854f79db4 100644
+--- a/crates/horizon-mod-vocab/src/host/players.rs
++++ b/crates/horizon-mod-vocab/src/host/players.rs
+@@ -1593,6 +1593,17 @@ pub trait PlayersBackendMut {
+         pos: Option<[i32; 3]>,
+         replace: MenuReplace,
+     ) -> Result<Option<i32>, OpenMenuError>;
++    /// Side: server. Open a blockless mod menu whose declared `inputs` are real
++    /// temporary player-owned stacks. Journaled menu slot/cursor/inventory writes
++    /// move them. On close/replacement/disconnect only those inputs are returned
++    /// or dropped by the vanilla close lifecycle; never a derived result. Refuses
++    /// linked/crafting menus, ambiguous or empty input declarations, and equipment
++    /// slots. Backing with other storage and whole-content replacement are refused.
++    #[access(WorldOnly)]
++    fn player_open_temporary_mod_menu(
++        &mut self, player: PlayerRef, menu: MenuKey, title: Text, extra: Vec<u8>,
++        pos: Option<[i32; 3]>, replace: MenuReplace,
++    ) -> Result<Option<i32>, OpenMenuError>;
+     /// Side: server.
+     /// Opens vanilla workstation menu `menu` for a connected player with no block, as a Java
+     /// item does with a `ContainerLevelAccess` at the player: `minecraft:crafting`, `loom`,
+diff --git a/crates/horizon-world/src/level/growth_tests.rs b/crates/horizon-world/src/level/growth_tests.rs
+index 2649eba1c1b0724296d48d12e714fcac2cd00bbc..1a469219dbb65639bc33778d4fc4ae70c426bd7b 100644
+--- a/crates/horizon-world/src/level/growth_tests.rs
++++ b/crates/horizon-world/src/level/growth_tests.rs
+@@ -65,9 +65,32 @@ struct Level {
+     crop_grown: Vec<(BlockPos, BlockStateId)>,
+     /// A data pack's environment stack, sampled for `EYEBLOSSOM_OPEN` where set.
+     eyeblossom_system: Option<crate::environment_system::System>,
++    observe_weather: bool,
++    consume_snow: bool,
++    raining: bool,
++    precipitation_calls: Vec<(BlockPos, BlockStateId, bool, BlockStateId)>,
+ }
+ impl crate::level::BlockEntityNeighbors for Level {}
+ impl LevelAccess for Level {
++    fn is_raining(&self) -> bool {
++        self.raining
++    }
++    fn listens_block_precipitation(&self) -> bool {
++        self.observe_weather
++    }
++    fn block_precipitation(
++        &mut self,
++        _: &mut Ticks,
++        pos: BlockPos,
++        state: BlockStateId,
++        snow: bool,
++    ) -> bool {
++        let above = BlockPos::new(pos.x, pos.y + 1, pos.z);
++        self.precipitation_calls
++            .push((pos, state, snow, self.block_state(above)));
++        self.consume_snow && snow
++    }
++
+     fn day_time(&self) -> i64 {
+         self.day
+     }
+@@ -166,6 +189,10 @@ impl World {
+                 crop_asked: Vec::new(),
+                 crop_grown: Vec::new(),
+                 eyeblossom_system: None,
++                observe_weather: false,
++                consume_snow: false,
++                raining: false,
++                precipitation_calls: Vec::new(),
+             },
+             f,
+             ticks,
+@@ -1422,3 +1449,78 @@ fn place_inline_feature_reads_live_level_dimension_and_seed() {
+         assert!(seen.lock().unwrap().is_empty(), "no extra records");
+     });
+ }
++
++#[test]
++#[ignore = "requires vanilla worldgen fixture"]
++fn roof_can_handle_allowed_snow_before_the_first_layer() {
++    // This proof must actually load original resources; never report a skipped test as a pass.
++    let f = fixture().expect("prepared vanilla block and worldgen resources are required");
++    let mut w = World::new(f, 17);
++    let pos = BlockPos::new(0, 63, 0);
++    let top = BlockPos::new(0, 64, 0);
++    let rock = w.id("stone", &[]);
++    let snow = w.id("snow", &[("layers", "1")]);
++    w.put(pos, rock);
++    let info = Precipitation {
++        top,
++        freezes_below: false,
++        snows_at_top: true,
++        kind: PrecipitationKind::Snow,
++    };
++    f.behaviours
++        .sim(&mut w.level, &mut w.ticks)
++        .precipitation_tick(info);
++    assert!(w.level.precipitation_calls.is_empty());
++    w.level.raining = true;
++    let air = w.level.block_state(top);
++    // No subscribers: vanilla still lays the first layer, without a callback.
++    w.level.consume_snow = true;
++    f.behaviours.sim(&mut w.level, &mut w.ticks).precipitation_tick(info);
++    assert_eq!(w.level.block_state(top), snow);
++    assert!(w.level.precipitation_calls.is_empty());
++    w.put(top, air);
++    w.level.observe_weather = true;
++    f.behaviours
++        .sim(&mut w.level, &mut w.ticks)
++        .precipitation_tick(Precipitation {
++            snows_at_top: false,
++            ..info
++        });
++    assert!(w.level.precipitation_calls.is_empty());
++    f.behaviours
++        .sim(&mut w.level, &mut w.ticks)
++        .precipitation_tick(info);
++    assert_eq!(w.level.block_state(top), air);
++    assert_eq!(
++        w.level.precipitation_calls.as_slice(),
++        &[(pos, rock, true, air)]
++    );
++    w.level.consume_snow = false;
++    f.behaviours
++        .sim(&mut w.level, &mut w.ticks)
++        .precipitation_tick(info);
++    assert_eq!(w.level.block_state(top), snow);
++    w.level.precipitation_calls.clear();
++    let rain = Precipitation {
++        top,
++        freezes_below: false,
++        snows_at_top: false,
++        kind: PrecipitationKind::Rain,
++    };
++    f.behaviours
++        .sim(&mut w.level, &mut w.ticks)
++        .precipitation_tick(rain);
++    assert_eq!(
++        w.level.precipitation_calls.as_slice(),
++        &[(pos, rock, false, snow)]
++    );
++    w.level.precipitation_calls.clear();
++    let none = Precipitation {
++        kind: PrecipitationKind::None,
++        ..rain
++    };
++    f.behaviours
++        .sim(&mut w.level, &mut w.ticks)
++        .precipitation_tick(none);
++    assert!(w.level.precipitation_calls.is_empty());
++}
+diff --git a/crates/horizon-world/src/level/mod.rs b/crates/horizon-world/src/level/mod.rs
+index 60fa4293d7ce406daf1f2349e991029f0b070d62..a4092e1dd639c754d432f51d52f2cca7fef955a3 100644
+--- a/crates/horizon-world/src/level/mod.rs
++++ b/crates/horizon-world/src/level/mod.rs
+@@ -743,6 +743,32 @@ pub trait LevelAccess: BlockEntityNeighbors {
+     fn neighbor_notify(&self, _pos: BlockPos, _skipped: Option<Direction>) -> bool {
+         false
+     }
++    /// Optional writable notification after the existing read-only listeners allow it.
++    /// True suppresses the original broadcast; the host owns the authoritative ticks.
++    fn writable_neighbor_notify(
++        &mut self,
++        _ticks: &mut Ticks,
++        _pos: BlockPos,
++        _skipped: Option<Direction>,
++    ) -> bool {
++        false
++    }
++    /// Skip additional block lookups when no precipitation callbacks are installed.
++    fn listens_block_precipitation(&self) -> bool {
++        false
++    }
++    /// BlockBehaviour.handlePrecipitation on the live block below the motion-blocking top.
++    /// Called only during rain for a non-None biome precipitation kind, before forming an allowed snow layer. True consumes it.
++    fn block_precipitation(
++        &mut self,
++        _ticks: &mut Ticks,
++        _pos: BlockPos,
++        _state: BlockStateId,
++        _snow: bool,
++    ) -> bool {
++        false
++    }
++
+     /// Observe `BlockState.handleNeighborChanged` before the block handles it,
+     /// with the level's `ticks`, as vanilla's `neighborChanged` gets the level
+     /// itself (a diode schedules its tick there). The default does nothing;
+diff --git a/crates/horizon-world/src/level/tick.rs b/crates/horizon-world/src/level/tick.rs
+index 6d0793d700b25d6e6830686325c69d139b591482..62c3d3d77d9fbd759d4fbd7db4dd791ffcb19c4a 100644
+--- a/crates/horizon-world/src/level/tick.rs
++++ b/crates/horizon-world/src/level/tick.rs
+@@ -1686,6 +1686,17 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
+             self.level_event(1034, pos, 0);
+         }
+     }
++    fn snow_handled(&mut self, pos: BlockPos, top: BlockPos, expected: BlockStateId) -> bool {
++        if !self.level.listens_block_precipitation() {
++            return false;
++        }
++        let support = self.state(pos);
++        self.level
++            .block_precipitation(self.ticks, pos, support, true)
++            || self.state(pos) != support
++            || self.state(top) != expected
++    }
++
+     /// `ServerLevel.tickPrecipitation` at a column whose top (motion-blocking
+     /// heightmap) position and biome answers are supplied by the caller.
+     pub(crate) fn precipitation_tick(&mut self, info: Precipitation) {
+@@ -1707,6 +1718,16 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
+             return;
+         }
+         let max_height = self.level.game_rules().max_snow_accumulation_height;
++        if info.kind == PrecipitationKind::Rain && self.level.listens_block_precipitation() {
++            let support = self.state(below_pos);
++            if self
++                .level
++                .block_precipitation(self.ticks, below_pos, support, false)
++                || self.state(below_pos) != support
++            {
++                return;
++            }
++        }
+         if max_height > 0 && info.snows_at_top {
+             let state = self.state(top);
+             if b.is_block(state, b.named.snow) {
+@@ -1714,6 +1735,11 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
+                 if layers < max_height.min(8) {
+                     let to = b.table.set_int(state, p.layers, layers + 1);
+                     if self.level.allow_block_form(top, state, to) {
++                        if info.kind == PrecipitationKind::Snow
++                            && self.snow_handled(below_pos, top, state)
++                        {
++                            return;
++                        }
+                         self.emit(LevelEvent::BlockEvent {
+                             pos: top,
+                             state,
+@@ -1725,6 +1751,11 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
+             } else {
+                 let to = b.default_of(b.named.snow);
+                 if self.level.allow_block_form(top, state, to) {
++                    if info.kind == PrecipitationKind::Snow
++                        && self.snow_handled(below_pos, top, state)
++                    {
++                        return;
++                    }
+                     // Vanilla creates the first snow layer without `pushEntitiesUp`
+                     // (only an added layer over existing snow lifts).
+                     self.set_block_and_update(top, to);
+diff --git a/crates/horizon-world/src/level/update.rs b/crates/horizon-world/src/level/update.rs
+index c3fa55a32b1b09cd108b50093c396a50c9431fea..b9c01006d6cb79cfc122254becd1e9686057881e 100644
+--- a/crates/horizon-world/src/level/update.rs
++++ b/crates/horizon-world/src/level/update.rs
+@@ -652,7 +652,9 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
+         }
+         // Mods are asked here and in the skipping variant, but not in the
+         // oriented one.
+-        if self.level.neighbor_notify(pos, None) {
++        if self.level.neighbor_notify(pos, None)
++            || self.level.writable_neighbor_notify(self.ticks, pos, None)
++        {
+             return;
+         }
+         let orientation = self.initial_orientation(None, None);
+@@ -694,7 +696,11 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
+         if self.level.is_client_side() {
+             return;
+         }
+-        if self.level.neighbor_notify(pos, Some(skip)) {
++        if self.level.neighbor_notify(pos, Some(skip))
++            || self
++                .level
++                .writable_neighbor_notify(self.ticks, pos, Some(skip))
++        {
+             return;
+         }
+         let index = usize::from(UPDATE_ORDER[0] == skip);

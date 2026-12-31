@@ -64,6 +64,14 @@ def check(engine):
         keys = [(row["owner"], row["method"]) for row in contract["imports"]]
         if len(keys) != len(set(keys)):
             raise SystemExit("Duplicate Wasm import would renumber dispatch slots")
+    # The six runtime calls and five callbacks must arrive together.
+    if len(contract["imports"]) > 2126 or len(contract["exports"]) > 1052:
+        checks.extend([
+            ("imports 0..2131", digest(contract["imports"][:2132]),
+             "ff347d1af7b190d8920c16b21a1c14bdcdc12f521f4055c6d0f7ff8af2a80e0d"),
+            ("first 1057 callbacks", digest(contract["exports"][:1057]),
+             "6917e5c2d1116c749d3680c4a2d6ac7da305962dfd525a6caab1b2afd79fc5ef"),
+        ])
     methods = ("open", "poll", "seek", "analyze", "pause", "volume", "stop")
     for i, suffix in enumerate(methods, 1459):
         checks.append((suffix, contract["imports"][i], dict(id=i, owner="ClientHost", method="audio_" + suffix)))

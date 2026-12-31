@@ -159,6 +159,7 @@ overlays=(
     nclr-wasm-declarative-grid-biome-mapper
     nclr-fabric-datapack-compat
     nclr-wasm-client-fluids-worldgen
+    nclr-mod-runtime-extensions
 )
 
 exec python3 "$ROOT/scripts/prepare_horizon.py" "$@" --pin "$PIN" \
