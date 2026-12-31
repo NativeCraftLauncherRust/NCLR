@@ -57,6 +57,13 @@ def check(engine):
     if len(contract["imports"]) > 2119:
         checks.append(("grid biome mapper", contract["imports"][2119],
                        dict(id=2119, owner="Host", method="register_declarative_biome_mapper")))
+    # Freeze the published prefix plus the six new calls. Tags already occupy 2021..2028.
+    if len(contract["imports"]) > 2120:
+        checks.append(("imports 0..2125", digest(contract["imports"][:2126]),
+                       "1f75727e84270f41ee3bd5fba8824a1602c64c1a94b73c789ac411241cdb83de"))
+        keys = [(row["owner"], row["method"]) for row in contract["imports"]]
+        if len(keys) != len(set(keys)):
+            raise SystemExit("Duplicate Wasm import would renumber dispatch slots")
     methods = ("open", "poll", "seek", "analyze", "pause", "volume", "stop")
     for i, suffix in enumerate(methods, 1459):
         checks.append((suffix, contract["imports"][i], dict(id=i, owner="ClientHost", method="audio_" + suffix)))

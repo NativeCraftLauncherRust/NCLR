@@ -1,0 +1,2190 @@
+diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+index 76e86b8bdc52dcf187a331b3e6bc4f51a9d8a75c..e6daa6ec705a87d4564a1f64b7bab5fe529bd35f 100644
+--- a/abi/nclr-wire-contract.json
++++ b/abi/nclr-wire-contract.json
+@@ -58,7 +58,7 @@
+     "crates/horizon-mod-api-gen/src/surface/wire_forms.rs": "c657e56ec23889c4d1ecdcfd4aa2dbcf7a3319d140cca2b4482787056c062ae6",
+     "crates/horizon-mod-api-gen/src/wire/append.rs": "699b60fbf2231b7a182f0ee27b6a17ac7a1854d07403e321ef5aad1c0423d2d0",
+     "crates/horizon-mod-api-gen/src/wire/borrowed.rs": "886d570ad909aad2e890d4d52c82147e63919aeda2a0e142ac7b29bc0578fcca",
+-    "crates/horizon-mod-api-gen/src/wire/calls.rs": "77e2d0f2c777c60081a697eeb5c4d0ef4bbf2db0f42df5e61742a69e71d8317e",
++    "crates/horizon-mod-api-gen/src/wire/calls.rs": "596b22c168a1eda6b43bdc6b888f4938ffe8367d29da72c63313602bc19fd743",
+     "crates/horizon-mod-api-gen/src/wire/host.rs": "fd6fb60befe682c5b31743396c633e551ee8d7806a46bf3dda5a25679197ddde",
+     "abi/nclr-call-adapters.json": "a9d95819358ee614850b090f82dbc6b3a811242f66584f728ab4fed8ec0e9fc7",
+     "crates/horizon-mod-wasm/src/calls.rs": "404649ff71e58c90d49179f3ce8d8735af12c50f8363e07c5a355ec82aede2ed",
+@@ -1456,7 +1456,7 @@
+     "crates/horizon-mod-vocab/src/host/client_render.rs": "4e7a1f273394ef142589b3286ef94700095528c4d8c56e291d9088975da67c21",
+     "crates/horizon-mod-vocab/src/host/client_text.rs": "aeca454244499160e58aa8ae02a2f23178ac490c71063b9446e36c2d94739ad2",
+     "crates/horizon-mod-vocab/src/host/client_view.rs": "cc5e618eb66508be7b68f98dd0bc10ff3aa34e233fb5e83adecb55143034bee4",
+-    "crates/horizon-mod-vocab/src/host/config.rs": "4e9051c154c2a9271e4dc6fad0f3ffcab765a80cc1dd8963553132ddcb3a2728",
++    "crates/horizon-mod-vocab/src/host/config.rs": "7fef84516043b64eb9fc54674856cc8a5bf6a33ef7f7e9f5ff8b1f5d3a4be0ec",
+     "crates/horizon-mod-vocab/src/host/data_maps.rs": "c201c051b1e7fac305248a461b6600b0d061e24d9714fdf40aa7e9450e502afa",
+     "crates/horizon-mod-vocab/src/host/diagnostics.rs": "87ffa5d9bc175e62bb9f7852c046f13e07342a62613ea8a8a5b228c15a28987f",
+     "crates/horizon-mod-vocab/src/host/displays.rs": "bee84c3189a807ee5a630517d6a5254cd5d1b2a373640ad1a92bfd360c1f12c7",
+@@ -1473,7 +1473,7 @@
+     "crates/horizon-mod-vocab/src/host/items.rs": "6ca994b498357fb5463b5777d4d854a7a3bcac29292818b64080c93f032fc626",
+     "crates/horizon-mod-vocab/src/host/keys.rs": "e64e6d07b21c88a76fce9c634a630f959a9d24e29b2bde19952eac95d2b95b51",
+     "crates/horizon-mod-vocab/src/host/level_features.rs": "6030913bb1998725c84213778a5ae06b870e6b7cc51217c7966a77de07393ca4",
+-    "crates/horizon-mod-vocab/src/host/levels.rs": "9d39112efee55724e462089d896d71ed0e9ac1bcf0511ba5633976e470f7a0e1",
++    "crates/horizon-mod-vocab/src/host/levels.rs": "c82f85c637e0e7c5ae7074e3d05052939b7b28df584465a063d499ca4d9dc839",
+     "crates/horizon-mod-vocab/src/host/living.rs": "1176153dba4f9bea7923a470ede65979669f0e5c4d3d7d7806efd4786d88c1db",
+     "crates/horizon-mod-vocab/src/host/math.rs": "08234b4cd61d1c418454d91c530d1f5e0acda00e750f6edc806048d8df2e3a5d",
+     "crates/horizon-mod-vocab/src/host/media.rs": "937afc39467e31f8a3386b89c76291c2f35a526912e137b35dc3b9d6c7854ad9",
+@@ -1491,7 +1491,7 @@
+     "crates/horizon-mod-vocab/src/host/projectiles.rs": "cfd41059e3de8ae733e1ddb403afa406f6ddbc63c3556b2d6b50758be338e08d",
+     "crates/horizon-mod-vocab/src/host/raids.rs": "90740fb77da2601b13bd0ad1d6ced2e0e06fa95333b69340a00b07c323a4ecf2",
+     "crates/horizon-mod-vocab/src/host/recipe_properties.rs": "e4489fa0c9176767ef2ee2be97831f3a06d80e9e0b5e1056be2cb3faf7802f3f",
+-    "crates/horizon-mod-vocab/src/host/recipes.rs": "272acbeff43bae2028f663e181ed9728403706626558b48c555d4e89c7f9483a",
++    "crates/horizon-mod-vocab/src/host/recipes.rs": "efdbe6eef9f8db6241f3c63ca909724af3a038994b600e6d19727d27424ab114",
+     "crates/horizon-mod-vocab/src/host/recording.rs": "0edc81274dc3aa94bbc2e29d23861cc521c082efcbf84bdc1e1b11bbdcb27a2b",
+     "crates/horizon-mod-vocab/src/host/recordings.rs": "8af9e5766a5127590bf1dbe6a3f96b8a499047f143a089735f8c8bc3d899468b",
+     "crates/horizon-mod-vocab/src/host/replay.rs": "041d359f93416214f6b1b815413b3f7004c2c462149c64ccb35d3adf9969ef66",
+@@ -1768,7 +1768,7 @@
+     "crates/horizon-mod-vocab/src/hooks/screen_action_pre.rs": "c7999fc6a76547bde3d051dc3efe21213e9afed7bb87a810a110f732fdae7556",
+     "crates/horizon-mod-vocab/src/hooks/supports_enchantment.rs": "2f3f60ecba82da0070eca61b647fc3d9d163f22355f5442ce97a7981dfcf1f47"
+   },
+-  "generated_host_sha256": "8ba178060a976a461fbbfb2cb106329faf0300761c041e740c5668d97c141e52",
++  "generated_host_sha256": "faa93730b9f7c033dd5b7898570942e0bbd8eb2dc5c19fa31b0342db20eeb5cf",
+   "imports": [
+     {
+       "id": 0,
+@@ -12369,6 +12369,36 @@
+       "id": 2119,
+       "owner": "Host",
+       "method": "register_declarative_biome_mapper"
++    },
++    {
++      "id": 2120,
++      "owner": "ClientHost",
++      "method": "client_difficulty"
++    },
++    {
++      "id": 2121,
++      "owner": "ClientHost",
++      "method": "client_game_rule"
++    },
++    {
++      "id": 2122,
++      "owner": "ClientHost",
++      "method": "client_game_rules"
++    },
++    {
++      "id": 2123,
++      "owner": "Host",
++      "method": "recipe_fluid_ingredient"
++    },
++    {
++      "id": 2124,
++      "owner": "Host",
++      "method": "register_declarative_chunk_generator"
++    },
++    {
++      "id": 2125,
++      "owner": "Host",
++      "method": "register_declarative_density_function_type"
+     }
+   ],
+   "exports": [
+diff --git a/crates/horizon-client/src/crafting/ingredient.rs b/crates/horizon-client/src/crafting/ingredient.rs
+index 581f7ccfe636b55a23a262f7c063613d01f36b56..68a7db4ff393de3a07b4df29881c5fa176a0719c 100644
+--- a/crates/horizon-client/src/crafting/ingredient.rs
++++ b/crates/horizon-client/src/crafting/ingredient.rs
+@@ -230,7 +230,12 @@ impl Ingredient {
+                     }
+                     Some("neoforge:difference") => &["base", "subtracted"],
+                     Some("neoforge:custom_display") => &["base"],
+-                    Some("neoforge:components" | "neoforge:block_tag") => &[],
++                    Some(
++                        "neoforge:components"
++                        | "neoforge:block_tag"
++                        | "neoforge:fluid"
++                        | "neoforge:fluid_tag",
++                    ) => &[],
+                     Some(k) if is_custom(k) => {
+                         let empty = o
+                             .get(RESOLVED_ITEMS)
+diff --git a/crates/horizon-client/src/game/modding/native_level_refs.rs b/crates/horizon-client/src/game/modding/native_level_refs.rs
+index 54186d9415ba7790ba050224cdcc5ddeff4ece86..a88107da822dcc4caea6000c0df9c7cf76fb498a 100644
+--- a/crates/horizon-client/src/game/modding/native_level_refs.rs
++++ b/crates/horizon-client/src/game/modding/native_level_refs.rs
+@@ -60,7 +60,8 @@ impl Game<'_> {
+             std::sync::Arc::new(ty),
+         )
+     }
+-    /// Register a wasm-usable declarative biome mapper type (`grid_fields`).
++    /// Register a wasm-usable declarative biome mapper type (`grid_fields`, `climate_bands`,
++    /// `voronoi_biomes`, `noise_overlay`).
+     pub(super) fn register_declarative_biome_mapper(&self, name: &str, kind: &str) -> bool {
+         use horizon_world::worldgen::{
+             declarative_biome_mappers::{DeclarativeBiomeMapperType, DeclarativeMapperKind},
+@@ -83,6 +84,67 @@ impl Game<'_> {
+             std::sync::Arc::new(DeclarativeBiomeMapperType::new(kind)),
+         )
+     }
++    /// Register a wasm-usable declarative chunk generator (`noisy_surface`, `flat_layers`,
++    /// `islands`) with its parameter-pack JSON.
++    pub(super) fn register_declarative_chunk_generator(
++        &self,
++        name: &str,
++        kind: &str,
++        config: &str,
++    ) -> bool {
++        use horizon_world::worldgen::{
++            declarative_chunk_generators::{DeclarativeChunkGenerator, DeclarativeGeneratorKind},
++            mod_generators::install_runtime_mod_chunk_generator,
++        };
++        let Some(owner) = mod_api::content::crash::current_native_mod() else {
++            return false;
++        };
++        let Some((namespace, _)) = name.split_once(':') else {
++            return false;
++        };
++        if !mod_api::__private::owns_namespace(owner, namespace) {
++            return false;
++        }
++        let Ok(id) = horizon_core::identifier::Identifier::parse(name) else {
++            return false;
++        };
++        let Some(kind) = DeclarativeGeneratorKind::parse(kind) else {
++            return false;
++        };
++        let Ok(generator) = DeclarativeChunkGenerator::decode(kind, config) else {
++            return false;
++        };
++        install_runtime_mod_chunk_generator(id, std::sync::Arc::new(generator))
++    }
++    /// Register a wasm-usable declarative density function type (`expression`) compiled from
++    /// an expression string over `(x, y, z, seed)`.
++    pub(super) fn register_declarative_density_function_type(
++        &self,
++        name: &str,
++        kind: &str,
++        expression: &str,
++    ) -> bool {
++        use horizon_world::worldgen::{
++            declarative_density_functions::{DeclarativeDensityFunctionType, DeclarativeDensityKind},
++            mod_density_functions::install_runtime_mod_density_function_type,
++        };
++        let Some(owner) = mod_api::content::crash::current_native_mod() else {
++            return false;
++        };
++        let Some((namespace, _)) = name.split_once(':') else {
++            return false;
++        };
++        if !mod_api::__private::owns_namespace(owner, namespace) {
++            return false;
++        }
++        let Some(kind) = DeclarativeDensityKind::parse(kind) else {
++            return false;
++        };
++        let Ok(ty) = DeclarativeDensityFunctionType::new(kind, owner, expression) else {
++            return false;
++        };
++        install_runtime_mod_density_function_type(name, std::sync::Arc::new(ty))
++    }
+     /// Register a mod item as an enchanting-fuel replacement for lapis lazuli.
+     pub(super) fn register_enchanting_fuel(&self, item: &str, per_level: u32) -> bool {
+         if !item.contains(':') || item.starts_with("minecraft:")
+diff --git a/crates/horizon-client/src/game/modding/native_level_world.rs b/crates/horizon-client/src/game/modding/native_level_world.rs
+index bbf7ad30395471b03be08c8fbc47654f2af29827..c34f20901c79d16cc7aebaf7dc87ff3cb2879612 100644
+--- a/crates/horizon-client/src/game/modding/native_level_world.rs
++++ b/crates/horizon-client/src/game/modding/native_level_world.rs
+@@ -463,6 +463,33 @@ impl Game<'_> {
+             .filter_map(|r| Some((r.name.clone(), rules.get(&r.name)?)))
+             .collect())
+     }
++    /// The difficulty the server synced to this client (`peaceful`..`hard`).
++    /// None before the client joins a world.
++    pub(super) fn client_difficulty(&self) -> Option<&'static str> {
++        self.remote.as_ref().is_some_and(|r| r.logged_in).then(|| {
++            DIFFICULTIES
++                .get(usize::from(self.ui.difficulty))
++                .copied()
++        })?
++    }
++    /// A game rule's value as the client knows it, by namespaced or bare id.
++    pub(super) fn client_game_rule(&self, id: &str) -> Option<GameRuleValue> {
++        if !self.remote.as_ref().is_some_and(|r| r.logged_in) {
++            return None;
++        }
++        self.ui.rules.get(id)
++    }
++    /// Every game rule the client knows, by namespaced id.
++    pub(super) fn client_game_rules(&self) -> Vec<(String, GameRuleValue)> {
++        if !self.remote.as_ref().is_some_and(|r| r.logged_in) {
++            return Vec::new();
++        }
++        let rules = &self.ui.rules;
++        rules
++            .available_rules()
++            .filter_map(|r| Some((r.name.clone(), rules.get(&r.name)?)))
++            .collect()
++    }
+     /// The rain and thunder levels, each 0.0 to 1.0 (`Level.getRainLevel`,
+     /// `getThunderLevel` at partial tick 1.0): both 0 in a level with no weather.
+     /// Reads any open server level or the client's current synchronized level;
+diff --git a/crates/horizon-client/src/game/native_hooks/base.rs b/crates/horizon-client/src/game/native_hooks/base.rs
+index 1993646e0d16e3c3b70838147efabc6c767a2038..e40955e4a158e31325e8640b11f71bd282a47168 100644
+--- a/crates/horizon-client/src/game/native_hooks/base.rs
++++ b/crates/horizon-client/src/game/native_hooks/base.rs
+@@ -5336,6 +5336,40 @@ impl Game<'_> {
+             .collect();
+         Ok((ingredient.items.is_empty() || !known.is_empty()).then(|| Ingredient::of(known)))
+     }
++    /// A fluid ingredient as a recipe's JSON names it: a fluid id, a `#tag` of
++    /// fluids, a list of them, NeoForge's `neoforge:fluid` / `neoforge:fluid_tag`
++    /// objects, or `SizedFluidIngredient` (`{"ingredient": ..., "amount": n}`).
++    /// Bare ids are read as `minecraft:`, `amount` defaults to 1000 mB. Returns
++    /// the accepted fluid ids in the sources' order with the amount.
++    pub(in crate::game) fn recipe_fluid_ingredient(
++        &self,
++        json: &str,
++    ) -> Result<Option<Vec<(String, u32)>>, mod_api::RecipeJsonError> {
++        if self.outside_world() {
++            return Ok(None);
++        }
++        let json: serde_json::Value =
++            serde_json::from_str(json).map_err(|_| mod_api::RecipeJsonError::InvalidJson)?;
++        let Some((source, amount)) = fluid_recipe_source(&json) else {
++            return Ok(None);
++        };
++        let items = self.items();
++        let Some(walked) = mod_api::__private::WalkedIngredient::walk_resolved(
++            &source,
++            &items.fluid_tag_order,
++            &|_| None,
++            &|_| None,
++            &|_| None,
++            &|id| {
++                let id = qualified(id);
++                mod_api::__private::fluid_key(&id).map(|_| id)
++            },
++        ) else {
++            return Ok(None);
++        };
++        Ok((!walked.order.is_empty())
++            .then(|| walked.order.into_iter().map(|id| (id, amount)).collect()))
++    }
+     /// A stack as a recipe's `result` names it: `id` (a bare one as
+     /// `minecraft:`), `count` (1 by default, up to 99) and `components`. None
+     /// without an `id`, for an item the game doesn't know or a count outside
+@@ -5576,3 +5610,65 @@ mod held_break_slot_tests {
+         assert_eq!(game.offhand.as_ref().unwrap().damage, 0);
+     }
+ }
++
++/// Normalize only the new fluid query. A malformed alternative invalidates the whole list.
++fn fluid_recipe_source(json: &serde_json::Value) -> Option<(serde_json::Value, u32)> {
++    use serde_json::Value;
++    fn one(value: &Value) -> Option<Value> {
++        let (name, tag) = match value {
++            Value::String(s) => (s.as_str(), false),
++            Value::Object(o) => {
++                let fluid = o.get("fluid");
++                let tag = o.get("fluid_tag").or_else(|| o.get("tag"));
++                match (o.get("type").map(Value::as_str), fluid, tag) {
++                    (None | Some(Some("neoforge:fluid")), Some(id), None) => (id.as_str()?, false),
++                    (None | Some(Some("neoforge:fluid_tag")), None, Some(id)) => (id.as_str()?, true),
++                    _ => return None,
++                }
++            }
++            _ => return None,
++        };
++        let tag = tag || name.starts_with('#');
++        let id = name.strip_prefix('#').unwrap_or(name);
++        if id.is_empty() || id.starts_with('#') {
++            return None;
++        }
++        let id = qualified(id);
++        Some(Value::String(if tag { format!("#{id}") } else { id.to_string() }))
++    }
++
++    let amount = match json.get("amount") {
++        Some(value) => u32::try_from(value.as_u64()?).ok().filter(|n| *n > 0)?,
++        None => 1000,
++    };
++    let source = json.get("ingredient").unwrap_or(json);
++    let source = match source {
++        Value::Array(entries) if !entries.is_empty() => {
++            Value::Array(entries.iter().map(one).collect::<Option<Vec<_>>>()?)
++        }
++        value => one(value)?,
++    };
++    Some((source, amount))
++}
++
++#[cfg(test)]
++mod fluid_source_tests {
++    use super::fluid_recipe_source;
++    use serde_json::json;
++
++    #[test]
++    fn sized_tags_and_alternatives() {
++        let sized = json!({"ingredient":{"type":"neoforge:fluid_tag","tag":"water"},"amount":250});
++        assert_eq!(fluid_recipe_source(&sized), Some((json!("#minecraft:water"), 250)));
++        let list = json!(["water", {"type":"neoforge:fluid","fluid":"test:oil"}]);
++        assert_eq!(fluid_recipe_source(&list), Some((json!(["minecraft:water","test:oil"]), 1000)));
++    }
++
++    #[test]
++    fn malformed_fluids_are_not_partially_accepted() {
++        for input in [json!(["water", 2]), json!({"fluid":"water","amount":0}),
++                      json!({"fluid":"water","amount":4294967296_u64}), json!([]), json!("#")] {
++            assert!(fluid_recipe_source(&input).is_none());
++        }
++    }
++}
+diff --git a/crates/horizon-client/src/game/world/runtime_levels.rs b/crates/horizon-client/src/game/world/runtime_levels.rs
+index a42bb494e50e5ac507711609bcce460411dc1f4e..35eb674bf4a4cdbbf0de628bdb929d97c65b1b97 100644
+--- a/crates/horizon-client/src/game/world/runtime_levels.rs
++++ b/crates/horizon-client/src/game/world/runtime_levels.rs
+@@ -13,7 +13,7 @@ use horizon_core::LevelKey;
+ use horizon_world::{
+     dimension_type::DimensionFacts,
+     worldgen::{
+-        mod_generators::mod_chunk_generators,
++        mod_generators::merged_mod_chunk_generators,
+         overrides::{DIMENSION_TYPES, DIMENSIONS, WorldgenOverrides, mod_dimensions},
+     },
+ };
+@@ -592,7 +592,8 @@ impl Generate {
+             RuntimeGenerator::Void => Some(Self::Void),
+             RuntimeGenerator::Mod(name) => {
+                 let id = horizon_core::identifier::Identifier::parse_namespaced(name)?;
+-                let (registered, _) = mod_chunk_generators().get_key_value(&id)?;
++                let generators = merged_mod_chunk_generators();
++                let (registered, _) = generators.get_key_value(&id)?;
+                 Some(Self::Stem(mod_stem(&level.dimension_type, registered)))
+             }
+             _ => None,
+@@ -666,7 +667,7 @@ impl Game<'_> {
+         match &level.generator {
+             RuntimeGenerator::Mod(name)
+                 if horizon_core::identifier::Identifier::parse_namespaced(name)
+-                    .is_none_or(|id| !mod_chunk_generators().contains_key(&id)) =>
++                    .is_none_or(|id| !merged_mod_chunk_generators().contains_key(&id)) =>
+             {
+                 return Err(RuntimeLevelError::UnknownGenerator);
+             }
+diff --git a/crates/horizon-client/src/game/world/world_loading.rs b/crates/horizon-client/src/game/world/world_loading.rs
+index 9f055b090a02d949fc6131deac037d0befb39537..63930d23175494ff81d9d724fe6e14480f3f4513 100644
+--- a/crates/horizon-client/src/game/world/world_loading.rs
++++ b/crates/horizon-client/src/game/world/world_loading.rs
+@@ -1178,10 +1178,10 @@ fn mod_terrain(
+     gen_settings: Option<&horizon_core::nbt::Tag>,
+ ) -> Option<std::result::Result<(ModLevel, horizon_core::identifier::Identifier), String>> {
+     use horizon_world::worldgen::{
+-        mod_biome_sources::mod_biome_sources, mod_generators::mod_chunk_generators,
++        mod_biome_sources::mod_biome_sources, mod_generators::merged_mod_chunk_generators,
+         overrides::DIMENSIONS,
+     };
+-    let generators = mod_chunk_generators();
++    let generators = merged_mod_chunk_generators();
+     if generators.is_empty() {
+         return None;
+     }
+@@ -1234,7 +1234,7 @@ fn mod_terrain(
+     horizon_client::modgen::ModTerrain::for_stem(
+         dim.id(),
+         &stem,
+-        generators,
++        &generators,
+         mod_biome_sources(),
+         terrain_resources.registry,
+         biomes.index.clone(),
+diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
+index ea860c0b313bb6f14ac0bd780f510176be1863c8..f1fa0dc3bf872f120f283b4f9e7792c72b4e33c5 100644
+--- a/crates/horizon-mod-api-gen/src/wire/calls.rs
++++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
+@@ -1671,6 +1671,12 @@ pub(super) const APPENDED_IMPORTS: &[(&str, &str)] = &[
+     ("ClientHost", "utc_offset_at"),
+     ("BlockEntityDrawContext", "quads"),
+     ("Host", "register_declarative_biome_mapper"),
++    ("ClientHost", "client_difficulty"),
++    ("ClientHost", "client_game_rule"),
++    ("ClientHost", "client_game_rules"),
++    ("Host", "recipe_fluid_ingredient"),
++    ("Host", "register_declarative_chunk_generator"),
++    ("Host", "register_declarative_density_function_type"),
+ ];
+ 
+ // Upstream appends new host calls into the method list; NCLR's numeric wire contract
+diff --git a/crates/horizon-mod-vocab/src/host/config.rs b/crates/horizon-mod-vocab/src/host/config.rs
+index 72a1e9d472c56398b15de129822954531e557543..eaa28f49ff098ad15b0afb5d2cb01ffbb7d1068d 100644
+--- a/crates/horizon-mod-vocab/src/host/config.rs
++++ b/crates/horizon-mod-vocab/src/host/config.rs
+@@ -384,4 +384,19 @@ pub trait ConfigClientHost {
+         pos: BlockPos,
+         hit: BlockHit,
+     ) -> Option<BlockState>;
++    /// Side: client. The difficulty the server synced to this client
++    /// (`peaceful`, `easy`, `normal`, `hard`), as `/difficulty` names it.
++    /// None before the client joins a world.
++    #[access(WorldOnly)]
++    fn client_difficulty(&self) -> Option<&'static str>;
++    /// Side: client. A game rule's value as the client knows it, by namespaced or
++    /// bare id (`minecraft:do_daylight_cycle` or `do_daylight_cycle`). None for an
++    /// unknown rule or before the client joins a world. Rules the server does not
++    /// sync stay at their default value.
++    #[access(WorldOnly)]
++    fn client_game_rule(&self, id: &str) -> Option<GameRuleValue>;
++    /// Side: client. Every game rule the client knows, by namespaced id, with its
++    /// current value. Empty before the client joins a world.
++    #[access(WorldOnly)]
++    fn client_game_rules(&self) -> Vec<(String, GameRuleValue)>;
+ }
+diff --git a/crates/horizon-mod-vocab/src/host/levels.rs b/crates/horizon-mod-vocab/src/host/levels.rs
+index 82321035b966fd26763e120e6a56de070d6d3b03..ef68fa5cfabd21db19a4abc4a11f291d032b79ae 100644
+--- a/crates/horizon-mod-vocab/src/host/levels.rs
++++ b/crates/horizon-mod-vocab/src/host/levels.rs
+@@ -53,6 +53,15 @@ pub trait LevelsHost {
+     ///   `jitter` (default 160). Config field `field_biome` (required) names the biome returned
+     ///   inside a field; positions outside every field keep the base source's biome. The cell
+     ///   containing the origin is always a field, centered on the origin.
++    /// - `"climate_bands"`: biomes chosen by deterministic bands along `axis` (`x`, `y`, `z`
++    ///   or `radial`, default `z`), `band_size` (default 512), `offset`, `jitter` and optional
++    ///   `noise_scale` / `noise_amplitude`, cycling through `biomes` (required, 1..=64).
++    /// - `"voronoi_biomes"`: one biome per jittered Voronoi cell of `cell_size` (default 512),
++    ///   chosen from `biomes` (required) by cell hash, with optional `edge_biome` and
++    ///   `edge_width` along cell borders.
++    /// - `"noise_overlay"`: layered 2D value noise over `scale` (default 256), `octaves`
++    ///   (1..=4), `seed` and `threshold` (-1..=1, default 0.25), optionally `invert`, returning
++    ///   `noise_biome` (required) where the noise crosses the threshold.
+     ///
+     /// Register in `server_about_to_start` before the level's biome source is decoded.
+     /// World generation does not call the guest. Returns false for an invalid, unowned or
+@@ -60,6 +69,48 @@ pub trait LevelsHost {
+     #[access(WorldOnly)]
+     fn register_declarative_biome_mapper(&self, name: &str, kind: &str) -> bool;
+     /// Side: both.
++    /// Register a declarative chunk generator type for a wasm mod's level stem
++    /// (`"generator": {"type": "mymod:terrain"}`) or runtime level. `config` is the parameter
++    /// pack JSON, decoded once at registration and evaluated on worldgen workers without
++    /// calling back into the guest. Supported kinds:
++    /// - `"noisy_surface"`: deterministic 2D value-noise height around `height` (default 64)
++    ///   with `amplitude` (default 12) and `scale` (default 256), filling `ground` up to the
++    ///   top and `surface` on top.
++    /// - `"flat_layers"`: fills `layers` (`[{"until_y": n, "block": "..."}]`, sorted from the
++    ///   bottom up) up to the last layer's `until_y`, or a single `surface` layer at `height`.
++    /// - `"islands"`: like `noisy_surface`, leaving columns at or below `sea_level` empty.
++    ///
++    /// All kinds accept `surface_stage`, `caves`, `structures` and `features` booleans for the
++    /// vanilla stages the level runs after the generator's terrain. Register in
++    /// `server_about_to_start` before any level opens. Returns false for an invalid, unowned
++    /// or `minecraft:` id, an unknown kind, invalid config, or a name already used.
++    #[access(WorldOnly)]
++    fn register_declarative_chunk_generator(
++        &self,
++        name: &str,
++        kind: &str,
++        config: &str,
++    ) -> bool;
++    /// Side: both.
++    /// Register a declarative density function type usable by a data pack's density JSON,
++    /// noise router or noise settings (`{"type": "mymod:df"}`). Supported kinds:
++    /// - `"expression"`: `expression` is a pure arithmetic expression over `x`, `y`, `z`,
++    ///   `seed` and `pi`, with operators `+ - * / % ^` and functions `abs`, `min`, `max`,
++    ///   `clamp`, `sin`, `cos`, `sqrt`, `floor`, `ceil`, `lerp`, `smoothstep`, `saturate`,
++    ///   `noise(x, z)` and `noise3(x, y, z)`. At most 4096 bytes and 256 AST nodes.
++    ///
++    /// The expression is compiled once at registration and evaluated on worldgen workers
++    /// without calling back into the guest. Register in `server_about_to_start` before any
++    /// level's density graph is decoded. Returns false for an invalid, unowned or `minecraft:`
++    /// id, an unknown kind, invalid expression, or a name already used.
++    #[access(WorldOnly)]
++    fn register_declarative_density_function_type(
++        &self,
++        name: &str,
++        kind: &str,
++        expression: &str,
++    ) -> bool;
++    /// Side: both.
+     /// Register an item as an enchanting-table fuel replacing vanilla lapis lazuli.
+     /// `per_level` is how many of `item` one enchantment level costs (1..=64), so a level
+     /// costing `n` levels consumes `per_level * n`. The enchanting table then accepts the
+diff --git a/crates/horizon-mod-vocab/src/host/recipes.rs b/crates/horizon-mod-vocab/src/host/recipes.rs
+index 2a7c1d94b8ba0c0539241dbebb60133fd95c84ad..cc7f79159ce8d446367b39d66e2969e676d4548b 100644
+--- a/crates/horizon-mod-vocab/src/host/recipes.rs
++++ b/crates/horizon-mod-vocab/src/host/recipes.rs
+@@ -57,6 +57,19 @@ pub trait RecipesHost {
+     #[access(PublishedResources)]
+     fn recipe_result(&self, json: &str) -> Result<Option<ItemStack>, RecipeJsonError>;
+     /// Side: both.
++    /// Published asset/data read: available in Setup, Reloading and World.
++    /// Parses a fluid ingredient from recipe-file JSON text: a fluid id, a `#tag`
++    /// of fluids, a list of them, NeoForge's `neoforge:fluid` / `neoforge:fluid_tag`
++    /// objects, or `SizedFluidIngredient` (`{"ingredient": ..., "amount": n}`,
++    /// default 1000 mB). Bare ids are read as `minecraft:`. Returns the accepted
++    /// fluid ids in the sources' order with the amount, or None for an unknown
++    /// fluid, missing tag or invalid shape; `InvalidJson` for malformed JSON.
++    #[access(PublishedResources)]
++    fn recipe_fluid_ingredient(
++        &self,
++        json: &str,
++    ) -> Result<Option<Vec<(String, u32)>>, RecipeJsonError>;
++    /// Side: both.
+     /// The `book_id`s of the recipes the player's recipe book holds now
+     /// (the server's book on a server); empty outside a world.
+     #[access(WorldOnly)]
+diff --git a/crates/horizon-world/src/worldgen.rs b/crates/horizon-world/src/worldgen.rs
+index 104fef46fef431bf1954da1aa078eae49ebf1717..36c404987280e9d3e37e47acec9795f2fbb4a9f1 100644
+--- a/crates/horizon-world/src/worldgen.rs
++++ b/crates/horizon-world/src/worldgen.rs
+@@ -55,6 +55,8 @@ pub mod material_extensions;
+ pub mod material_stage;
+ pub mod material_surface;
+ pub mod declarative_biome_mappers;
++pub mod declarative_chunk_generators;
++pub mod declarative_density_functions;
+ pub mod mod_biome_sources;
+ pub mod mod_density_functions;
+ pub mod mod_features;
+diff --git a/crates/horizon-world/src/worldgen/declarative_biome_mappers.rs b/crates/horizon-world/src/worldgen/declarative_biome_mappers.rs
+index 194e9e4ca0c508bfeea9202aa1719e2f28c095c4..b0a55f6bc59e80f1867a79128c1156d69ba38147 100644
+--- a/crates/horizon-world/src/worldgen/declarative_biome_mappers.rs
++++ b/crates/horizon-world/src/worldgen/declarative_biome_mappers.rs
+@@ -8,12 +8,18 @@ use std::sync::Arc;
+ #[derive(Clone, Copy, Debug)]
+ pub enum DeclarativeMapperKind {
+     GridFields,
++    ClimateBands,
++    VoronoiBiomes,
++    NoiseOverlay,
+ }
+ 
+ impl DeclarativeMapperKind {
+     pub fn parse(name: &str) -> Option<Self> {
+         match name {
+             "grid_fields" => Some(Self::GridFields),
++            "climate_bands" => Some(Self::ClimateBands),
++            "voronoi_biomes" => Some(Self::VoronoiBiomes),
++            "noise_overlay" => Some(Self::NoiseOverlay),
+             _ => None,
+         }
+     }
+@@ -34,45 +40,128 @@ impl ModBiomeMapperType for DeclarativeBiomeMapperType {
+         let value: Value =
+             serde_json::from_str(config).map_err(|e| format!("mapper config: {e}"))?;
+         let object = value.as_object().ok_or("mapper config must be an object")?;
+-        let field_biome = object
+-            .get("field_biome")
+-            .and_then(Value::as_str)
+-            .filter(|s| !s.is_empty())
+-            .ok_or("grid_fields needs a non-empty `field_biome`")?
+-            .to_owned();
+-        let integer = |key: &str, default: i64| -> Result<i64, String> {
+-            object
+-                .get(key)
+-                .map(|v| {
+-                    v.as_i64()
+-                        .ok_or_else(|| format!("`{key}` must be an integer"))
+-                })
+-                .transpose()
+-                .map(|v| v.unwrap_or(default))
+-        };
+-        let cell_size = integer("cell_size", 640)?;
+-        let radius = integer("radius", 96)?;
+-        let jitter = integer("jitter", 160)?;
+-        if !(16..=1_048_576).contains(&cell_size) {
+-            return Err(format!("cell_size {cell_size} is outside 16..=1048576"));
+-        }
+-        if radius < 1 || radius > cell_size / 2 {
+-            return Err(format!("radius {radius} is outside 1..={}", cell_size / 2));
+-        }
+-        if jitter < 0 || jitter > cell_size / 2 {
+-            return Err(format!("jitter {jitter} is outside 0..={}", cell_size / 2));
+-        }
+         match self.kind {
+-            DeclarativeMapperKind::GridFields => Ok(Arc::new(GridFieldsMapper {
+-                field_biome,
+-                cell_size: cell_size as i32,
+-                radius_squared: radius * radius,
+-                jitter: jitter as i32,
+-            })),
++            DeclarativeMapperKind::GridFields => decode_grid_fields(object),
++            DeclarativeMapperKind::ClimateBands => decode_climate_bands(object),
++            DeclarativeMapperKind::VoronoiBiomes => decode_voronoi_biomes(object),
++            DeclarativeMapperKind::NoiseOverlay => decode_noise_overlay(object),
+         }
+     }
+ }
+ 
++fn decode_grid_fields(
++    object: &serde_json::Map<String, Value>,
++) -> Result<Arc<dyn ModBiomeMapper>, String> {
++    let field_biome = object
++        .get("field_biome")
++        .and_then(Value::as_str)
++        .filter(|s| !s.is_empty())
++        .ok_or("grid_fields needs a non-empty `field_biome`")?
++        .to_owned();
++    let cell_size = config_int(object, "cell_size", 640)?;
++    let radius = config_int(object, "radius", 96)?;
++    let jitter = config_int(object, "jitter", 160)?;
++    if !(16..=1_048_576).contains(&cell_size) {
++        return Err(format!("cell_size {cell_size} is outside 16..=1048576"));
++    }
++    if radius < 1 || radius > cell_size / 2 {
++        return Err(format!("radius {radius} is outside 1..={}", cell_size / 2));
++    }
++    if jitter < 0 || jitter > cell_size / 2 {
++        return Err(format!("jitter {jitter} is outside 0..={}", cell_size / 2));
++    }
++    Ok(Arc::new(GridFieldsMapper {
++        field_biome,
++        cell_size: cell_size as i32,
++        radius_squared: radius * radius,
++        jitter: jitter as i32,
++    }))
++}
++
++fn config_int(
++    object: &serde_json::Map<String, Value>,
++    key: &str,
++    default: i64,
++) -> Result<i64, String> {
++    object
++        .get(key)
++        .map(|v| {
++            v.as_i64()
++                .ok_or_else(|| format!("`{key}` must be an integer"))
++        })
++        .transpose()
++        .map(|v| v.unwrap_or(default))
++}
++
++fn config_bool(
++    object: &serde_json::Map<String, Value>,
++    key: &str,
++    default: bool,
++) -> Result<bool, String> {
++    object
++        .get(key)
++        .map(|v| {
++            v.as_bool()
++                .ok_or_else(|| format!("`{key}` must be a boolean"))
++        })
++        .transpose()
++        .map(|v| v.unwrap_or(default))
++}
++
++fn config_biomes(
++    object: &serde_json::Map<String, Value>,
++    key: &str,
++    min: usize,
++    max: usize,
++) -> Result<Vec<String>, String> {
++    let list = object
++        .get(key)
++        .and_then(Value::as_array)
++        .ok_or_else(|| format!("`{key}` must be an array of biome ids"))?;
++    if list.len() < min || list.len() > max {
++        return Err(format!("`{key}` must hold {min}..={max} biome ids"));
++    }
++    list.iter()
++        .map(|v| {
++            v.as_str()
++                .filter(|s| !s.is_empty())
++                .map(str::to_owned)
++                .ok_or_else(|| format!("`{key}` holds an invalid biome id"))
++        })
++        .collect()
++}
++
++/// SplitMix64-style deterministic coordinate hash, stable across wasm and native workers.
++fn hash2(x: i64, z: i64, seed: i64) -> u64 {
++    let mut h = (x as u64)
++        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
++        .wrapping_add((z as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9))
++        .wrapping_add((seed as u64).wrapping_mul(0x94D0_49BB_1331_11EB));
++    h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
++    h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
++    h ^ (h >> 31)
++}
++
++fn smoothstep(t: f32) -> f32 {
++    t * t * (3.0 - 2.0 * t)
++}
++
++/// Bilinear value noise in [-1, 1], evaluated from integer lattice hashes. Pure and stateless.
++fn value_noise(x: f64, z: f64, seed: i64) -> f32 {
++    let xi = x.floor() as i64;
++    let zi = z.floor() as i64;
++    let tx = smoothstep((x - xi as f64) as f32);
++    let tz = smoothstep((z - zi as f64) as f32);
++    let corner = |dx: i64, dz: i64| {
++        ((hash2(xi.wrapping_add(dx), zi.wrapping_add(dz), seed) >> 40) as f32 / 16_777_215.0)
++            * 2.0
++            - 1.0
++    };
++    let a = corner(0, 0) * (1.0 - tx) + corner(1, 0) * tx;
++    let b = corner(0, 1) * (1.0 - tx) + corner(1, 1) * tx;
++    a * (1.0 - tz) + b * tz
++}
++
+ struct GridFieldsMapper {
+     field_biome: String,
+     cell_size: i32,
+@@ -147,6 +236,297 @@ impl ModBiomeMapper for GridFieldsMapper {
+     }
+ }
+ 
++/// `climate_bands`: select a biome by deterministic bands along an axis (or radially),
++/// optionally perturbed by per-cell jitter and value noise. Pure coordinates only.
++struct ClimateBandsMapper {
++    biomes: Vec<String>,
++    axis: u8, // 0 x, 1 y, 2 z, 3 radial
++    band_size: i64,
++    offset: i64,
++    jitter: i64,
++    noise_scale: f64,
++    noise_amplitude: f64,
++}
++
++fn decode_climate_bands(object: &serde_json::Map<String, Value>) -> Result<Arc<dyn ModBiomeMapper>, String> {
++    let biomes = config_biomes(object, "biomes", 1, 64)?;
++    let axis = match object.get("axis").and_then(Value::as_str).unwrap_or("z") {
++        "x" => 0,
++        "y" => 1,
++        "z" => 2,
++        "radial" => 3,
++        other => return Err(format!("unknown climate_bands axis {other:?}")),
++    };
++    let band_size = config_int(object, "band_size", 512)?;
++    let offset = config_int(object, "offset", 0)?;
++    let jitter = config_int(object, "jitter", 0)?;
++    let noise_scale = config_int(object, "noise_scale", 0)?;
++    let noise_amplitude = config_int(object, "noise_amplitude", 0)?;
++    if !(16..=1_048_576).contains(&band_size) {
++        return Err(format!("band_size {band_size} is outside 16..=1048576"));
++    }
++    if jitter < 0 || jitter > band_size / 2 {
++        return Err(format!("jitter {jitter} is outside 0..={}", band_size / 2));
++    }
++    if !(0..=4096).contains(&noise_scale) {
++        return Err(format!("noise_scale {noise_scale} is outside 0..=4096"));
++    }
++    if !(0..=16).contains(&noise_amplitude) {
++        return Err(format!("noise_amplitude {noise_amplitude} is outside 0..=16"));
++    }
++    Ok(Arc::new(ClimateBandsMapper {
++        biomes,
++        axis,
++        band_size,
++        offset,
++        jitter,
++        noise_scale: f64::from(noise_scale as i32),
++        noise_amplitude: noise_amplitude as f64,
++    }))
++}
++
++impl ClimateBandsMapper {
++    fn band(&self, quart: [i32; 3], seed: i64) -> usize {
++        let x = i64::from(quart[0]);
++        let y = i64::from(quart[1]);
++        let z = i64::from(quart[2]);
++        let coordinate = match self.axis {
++            0 => x,
++            1 => y,
++            2 => z,
++            _ => (x.saturating_mul(x).saturating_add(z.saturating_mul(z)) as f64).sqrt() as i64,
++        };
++        let bucket = coordinate.div_euclid(self.band_size);
++        let wobble = if self.jitter > 0 {
++            let modulus = 2 * self.jitter + 1;
++            self.jitter - (hash2(bucket, coordinate, seed) % modulus as u64) as i64
++        } else {
++            0
++        };
++        let noise = if self.noise_scale > 0.0 && self.noise_amplitude > 0.0 {
++            f64::from(value_noise(
++                (x * 4) as f64 / self.noise_scale,
++                (z * 4) as f64 / self.noise_scale,
++                seed,
++            )) * self.noise_amplitude
++        } else {
++            0.0
++        };
++        let shifted = (coordinate + self.offset + wobble) as f64 + noise;
++        let index = shifted.div_euclid(self.band_size as f64).floor() as i64;
++        index.rem_euclid(self.biomes.len() as i64) as usize
++    }
++}
++
++impl ModBiomeMapper for ClimateBandsMapper {
++    fn additional_biomes(&self) -> Vec<String> {
++        self.biomes.clone()
++    }
++
++    fn map(&self, _parent: &str, quart: [i32; 3], seed: i64) -> Result<Option<u16>, String> {
++        Ok(Some(self.band(quart, seed) as u16))
++    }
++}
++
++/// `voronoi_biomes`: one biome per jittered Voronoi cell, with an optional biome
++/// along cell borders. All hashes are deterministic and worker-safe.
++struct VoronoiBiomesMapper {
++    biomes: Vec<String>,
++    cell_size: i64,
++    jitter: i64,
++    edge_biome: Option<String>,
++    edge_width: i64,
++}
++
++fn decode_voronoi_biomes(object: &serde_json::Map<String, Value>) -> Result<Arc<dyn ModBiomeMapper>, String> {
++    let biomes = config_biomes(object, "biomes", 1, 64)?;
++    let cell_size = config_int(object, "cell_size", 512)?;
++    let jitter = config_int(object, "jitter", 0)?;
++    let edge_width = config_int(object, "edge_width", 0)?;
++    let edge_biome = match object.get("edge_biome") {
++        Some(v) => Some(
++            v.as_str()
++                .filter(|s| !s.is_empty())
++                .ok_or("`edge_biome` must be a non-empty biome id")?
++                .to_owned(),
++        ),
++        None => None,
++    };
++    if !(16..=1_048_576).contains(&cell_size) {
++        return Err(format!("cell_size {cell_size} is outside 16..=1048576"));
++    }
++    if jitter < 0 || jitter > cell_size / 2 {
++        return Err(format!("jitter {jitter} is outside 0..={}", cell_size / 2));
++    }
++    if edge_width < 0 || edge_width > cell_size / 4 {
++        return Err(format!("edge_width {edge_width} is outside 0..={}", cell_size / 4));
++    }
++    if edge_biome.is_some() && edge_width == 0 {
++        return Err("edge_biome requires a positive edge_width".into());
++    }
++    Ok(Arc::new(VoronoiBiomesMapper {
++        biomes,
++        cell_size,
++        jitter,
++        edge_biome,
++        edge_width,
++    }))
++}
++
++impl VoronoiBiomesMapper {
++    fn center(&self, cell_x: i64, cell_z: i64, seed: i64) -> (i64, i64) {
++        let h = hash2(cell_x, cell_z, seed);
++        let offset = |bits: u64| -> i64 {
++            if self.jitter == 0 {
++                return 0;
++            }
++            let modulus = 2 * self.jitter + 1;
++            self.jitter - (bits % modulus as u64) as i64
++        };
++        (
++            cell_x * self.cell_size + offset(h),
++            cell_z * self.cell_size + offset(h >> 32),
++        )
++    }
++
++    fn pick(&self, block_x: i64, block_z: i64, seed: i64) -> Option<u16> {
++        let cell_x = block_x.div_euclid(self.cell_size);
++        let cell_z = block_z.div_euclid(self.cell_size);
++        let mut best: Option<(i64, i64, i64)> = None; // (distance squared, cell_x, cell_z)
++        let mut second = i64::MAX;
++        for dx in -1..=1 {
++            for dz in -1..=1 {
++                let cx = cell_x + dx;
++                let cz = cell_z + dz;
++                let (ox, oz) = self.center(cx, cz, seed);
++                let ddx = block_x - ox;
++                let ddz = block_z - oz;
++                let dist = ddx
++                    .saturating_mul(ddx)
++                    .saturating_add(ddz.saturating_mul(ddz));
++                if best.is_none_or(|(b, _, _)| dist < b) {
++                    second = best.map_or(i64::MAX, |(b, _, _)| b);
++                    best = Some((dist, cx, cz));
++                } else if dist < second {
++                    second = dist;
++                }
++            }
++        }
++        let (_, cx, cz) = best?;
++        if self.edge_biome.is_some() {
++            let (bx, bz) = self.center(cx, cz, seed);
++            let near = ((block_x - bx).saturating_mul(block_x - bx)
++                .saturating_add((block_z - bz).saturating_mul(block_z - bz)) as f64)
++                .sqrt();
++            let far = (second as f64).sqrt();
++            if far - near <= self.edge_width as f64 {
++                return Some(self.biomes.len() as u16);
++            }
++        }
++        let index = (hash2(cx, cz, seed.wrapping_add(1)) % self.biomes.len() as u64) as u16;
++        Some(index)
++    }
++}
++
++impl ModBiomeMapper for VoronoiBiomesMapper {
++    fn additional_biomes(&self) -> Vec<String> {
++        let mut all = self.biomes.clone();
++        if let Some(edge) = &self.edge_biome {
++            all.push(edge.clone());
++        }
++        all
++    }
++
++    fn map(&self, _parent: &str, quart: [i32; 3], seed: i64) -> Result<Option<u16>, String> {
++        Ok(self.pick(i64::from(quart[0]) * 4, i64::from(quart[2]) * 4, seed))
++    }
++}
++
++/// `noise_overlay`: layered deterministic value noise over horizontal coordinates,
++/// replacing the base biome where the noise crosses `threshold`.
++struct NoiseOverlayMapper {
++    noise_biome: String,
++    scale: f64,
++    threshold: f32,
++    octaves: u32,
++    seed: i64,
++    invert: bool,
++}
++
++fn decode_noise_overlay(object: &serde_json::Map<String, Value>) -> Result<Arc<dyn ModBiomeMapper>, String> {
++    let noise_biome = object
++        .get("noise_biome")
++        .and_then(Value::as_str)
++        .filter(|s| !s.is_empty())
++        .ok_or("noise_overlay needs a non-empty `noise_biome`")?
++        .to_owned();
++    let scale = config_int(object, "scale", 256)?;
++    let octaves = config_int(object, "octaves", 2)?;
++    let seed = config_int(object, "seed", 0)?;
++    let invert = config_bool(object, "invert", false)?;
++    let threshold = object
++        .get("threshold")
++        .map(|v| v.as_f64().ok_or("`threshold` must be a number"))
++        .transpose()?
++        .unwrap_or(0.25) as f32;
++    if !(16..=1_048_576).contains(&scale) {
++        return Err(format!("scale {scale} is outside 16..=1048576"));
++    }
++    if !(1..=4).contains(&octaves) {
++        return Err(format!("octaves {octaves} is outside 1..=4"));
++    }
++    if !(-1.0..=1.0).contains(&threshold) || !threshold.is_finite() {
++        return Err(format!("threshold {threshold} is outside -1..=1"));
++    }
++    Ok(Arc::new(NoiseOverlayMapper {
++        noise_biome,
++        scale: scale as f64,
++        threshold,
++        octaves: octaves as u32,
++        seed,
++        invert,
++    }))
++}
++
++impl NoiseOverlayMapper {
++    fn sample(&self, block_x: i64, block_z: i64, seed: i64) -> f32 {
++        let mut amplitude = 1.0f32;
++        let mut total = 0.0f32;
++        let mut norm = 0.0f32;
++        let mut frequency = 1.0f64;
++        for octave in 0..self.octaves {
++            total += value_noise(
++                block_x as f64 / (self.scale * frequency),
++                block_z as f64 / (self.scale * frequency),
++                seed.wrapping_add(self.seed).wrapping_add(i64::from(octave) * 1013),
++            ) * amplitude;
++            norm += amplitude;
++            amplitude *= 0.5;
++            frequency *= 2.0;
++        }
++        total / norm
++    }
++}
++
++impl ModBiomeMapper for NoiseOverlayMapper {
++    fn additional_biomes(&self) -> Vec<String> {
++        vec![self.noise_biome.clone()]
++    }
++
++    fn map(&self, parent: &str, quart: [i32; 3], seed: i64) -> Result<Option<u16>, String> {
++        if parent == self.noise_biome {
++            return Ok(None);
++        }
++        let value = self.sample(i64::from(quart[0]) * 4, i64::from(quart[2]) * 4, seed);
++        let hit = if self.invert {
++            value <= self.threshold
++        } else {
++            value > self.threshold
++        };
++        Ok(hit.then_some(0))
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -260,4 +640,91 @@ mod tests {
+         assert!(decode(r#"{"field_biome":"minecraft:wheat","jitter":-1}"#).is_err());
+         assert!(decode(r#"{"field_biome":"minecraft:wheat","radius":1.5}"#).is_err());
+     }
++
++    fn decode_kind(kind: DeclarativeMapperKind, config: &str) -> Result<Arc<dyn ModBiomeMapper>, String> {
++        DeclarativeBiomeMapperType::new(kind).decode(config)
++    }
++
++    fn sample(mapper: &dyn ModBiomeMapper, parent: &str, quart: [i32; 3]) -> String {
++        match mapper.map(parent, quart, 0).unwrap() {
++            None => parent.to_owned(),
++            Some(index) => mapper.additional_biomes()[usize::from(index)].clone(),
++        }
++    }
++
++    #[test]
++    fn climate_bands_selects_bands_deterministically() {
++        let mapper = decode_kind(
++            DeclarativeMapperKind::ClimateBands,
++            r#"{"biomes":["test:cold","test:hot"],"axis":"z","band_size":32,"jitter":0}"#,
++        )
++        .unwrap();
++        assert_eq!(mapper.additional_biomes(), ["test:cold", "test:hot"]);
++        assert_eq!(sample(&*mapper, "test:base", [0, 0, 0]), "test:cold");
++        assert_eq!(sample(&*mapper, "test:base", [0, 0, 32]), "test:hot");
++        assert_eq!(sample(&*mapper, "test:base", [0, 0, -16]), "test:hot");
++        assert_eq!(sample(&*mapper, "test:base", [0, 0, 64]), "test:cold");
++        // Same coordinates on another worker give the same answer.
++        let copy = mapper.clone();
++        std::thread::spawn(move || {
++            assert_eq!(sample(&*copy, "test:base", [0, 0, 32]), "test:hot");
++        })
++        .join()
++        .unwrap();
++        assert!(decode_kind(DeclarativeMapperKind::ClimateBands, r#"{"biomes":[],"band_size":64}"#).is_err());
++        assert!(decode_kind(DeclarativeMapperKind::ClimateBands, r#"{"biomes":["test:a"],"axis":"w"}"#).is_err());
++    }
++
++    #[test]
++    fn voronoi_biomes_picks_cells_and_optional_edges() {
++        let mapper = decode_kind(
++            DeclarativeMapperKind::VoronoiBiomes,
++            r#"{"biomes":["test:a","test:b","test:c"],"cell_size":64,"jitter":0,"edge_biome":"test:edge","edge_width":4}"#,
++        )
++        .unwrap();
++        assert_eq!(
++            mapper.additional_biomes(),
++            ["test:a", "test:b", "test:c", "test:edge"]
++        );
++        // Origin cell center at block (0, 0) = quart (0, 0): distance to neighbor cell
++        // center 64 blocks away is far, so the interior gets a cell biome, not the edge.
++        let center = sample(&*mapper, "test:base", [0, 0, 0]);
++        assert!(["test:a", "test:b", "test:c"].contains(&center.as_str()));
++        // A block 28 blocks from the cell center is 36 from the adjacent center: gap 8 > 4.
++        let mid = sample(&*mapper, "test:base", [7, 0, 0]);
++        assert!(["test:a", "test:b", "test:c"].contains(&mid.as_str()));
++        // A block 30 blocks from the cell center is 34 from the adjacent center: gap 4 <= 4.
++        assert_eq!(sample(&*mapper, "test:base", [7 + 1, 0, 0]), "test:edge");
++        assert!(decode_kind(DeclarativeMapperKind::VoronoiBiomes, r#"{"biomes":["test:a"],"edge_biome":"test:edge"}"#).is_err());
++        assert!(decode_kind(DeclarativeMapperKind::VoronoiBiomes, r#"{"biomes":["test:a"],"cell_size":8}"#).is_err());
++    }
++
++    #[test]
++    fn noise_overlay_thresholds_and_inverts() {
++        let config = r#"{"noise_biome":"test:marsh","scale":64,"threshold":0.0,"octaves":2,"seed":7}"#;
++        let mapper = decode_kind(DeclarativeMapperKind::NoiseOverlay, config).unwrap();
++        assert_eq!(mapper.additional_biomes(), ["test:marsh"]);
++        let mut hits = 0;
++        for qx in -64..64 {
++            for qz in -64..64 {
++                if sample(&*mapper, "test:plains", [qx, 0, qz]) == "test:marsh" {
++                    hits += 1;
++                }
++            }
++        }
++        assert!(hits > 0 && hits < 128 * 128);
++        let inverted = decode_kind(
++            DeclarativeMapperKind::NoiseOverlay,
++            r#"{"noise_biome":"test:marsh","scale":64,"threshold":0.0,"octaves":2,"seed":7,"invert":true}"#,
++        )
++        .unwrap();
++        assert_eq!(
++            sample(&*mapper, "test:plains", [3, 0, 5]) == "test:marsh",
++            sample(&*inverted, "test:plains", [3, 0, 5]) != "test:marsh"
++        );
++        assert_eq!(sample(&*mapper, "test:marsh", [3, 0, 5]), "test:marsh");
++        assert!(decode_kind(DeclarativeMapperKind::NoiseOverlay, r#"{"scale":64}"#).is_err());
++        assert!(decode_kind(DeclarativeMapperKind::NoiseOverlay, r#"{"noise_biome":"test:marsh","threshold":2.0}"#).is_err());
++        assert!(decode_kind(DeclarativeMapperKind::NoiseOverlay, r#"{"noise_biome":"test:marsh","octaves":9}"#).is_err());
++    }
+ }
+diff --git a/crates/horizon-world/src/worldgen/declarative_chunk_generators.rs b/crates/horizon-world/src/worldgen/declarative_chunk_generators.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..868c1d6f50661dfcf8ca1f650e45e86058e97ed0
+--- /dev/null
++++ b/crates/horizon-world/src/worldgen/declarative_chunk_generators.rs
+@@ -0,0 +1,346 @@
++//! Declarative chunk generator types usable by wasm mods without calling back into the guest.
++//! A parameter pack is decoded once at registration and evaluated on worldgen workers from
++//! `(chunk pos, seed)` alone. No host, no mutable state, no closures crossing the wasm boundary.
++use super::mod_generators::{ChunkAccess, ModChunkGenerator, VanillaStages};
++use crate::registry::BlockStateId;
++use horizon_core::{nbt::Compound, position::ChunkPos};
++use serde_json::Value;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum DeclarativeGeneratorKind {
++    NoisySurface,
++    FlatLayers,
++    Islands,
++}
++
++impl DeclarativeGeneratorKind {
++    pub fn parse(name: &str) -> Option<Self> {
++        match name {
++            "noisy_surface" => Some(Self::NoisySurface),
++            "flat_layers" => Some(Self::FlatLayers),
++            "islands" => Some(Self::Islands),
++            _ => None,
++        }
++    }
++}
++
++#[derive(Clone, Debug)]
++struct Layer {
++    until_y: i32,
++    block: String,
++}
++
++#[derive(Clone, Debug)]
++pub struct DeclarativeChunkGenerator {
++    kind: DeclarativeGeneratorKind,
++    surface: String,
++    ground: String,
++    height: i32,
++    amplitude: i32,
++    scale: i32,
++    sea_level: i32,
++    layers: Vec<Layer>,
++    stages: VanillaStages,
++}
++
++impl DeclarativeChunkGenerator {
++    pub fn decode(kind: DeclarativeGeneratorKind, config: &str) -> Result<Self, String> {
++        let value: Value = serde_json::from_str(config).map_err(|e| format!("generator config: {e}"))?;
++        let object = value.as_object().ok_or("generator config must be an object")?;
++        let int = |key: &str, default: i32| -> Result<i32, String> {
++            object
++                .get(key)
++                .map(|v| v.as_i64().and_then(|x| i32::try_from(x).ok()).ok_or_else(|| format!("`{key}` must be an integer")))
++                .transpose()
++                .map(|v| v.unwrap_or(default))
++        };
++        let flag = |key: &str| -> Result<bool, String> {
++            object
++                .get(key)
++                .map(|v| v.as_bool().ok_or_else(|| format!("`{key}` must be a boolean")))
++                .transpose()
++                .map(|v| v.unwrap_or(false))
++        };
++        let block = |key: &str, default: &str| -> Result<String, String> {
++            let value = match object.get(key) {
++                Some(v) => v.as_str().ok_or_else(|| format!("`{key}` must be a block id"))?,
++                None => default,
++            };
++            if value.is_empty() {
++                return Err(format!("`{key}` must be a non-empty block id"));
++            }
++            Ok(value.to_owned())
++        };
++        let surface = block("surface", "minecraft:grass_block")?;
++        let ground = block("ground", "minecraft:stone")?;
++        let height = int("height", 64)?;
++        let amplitude = int("amplitude", 12)?;
++        let scale = int("scale", 256)?;
++        let sea_level = int("sea_level", -64)?;
++        let stages = VanillaStages {
++            surface: flag("surface_stage")?,
++            carvers: flag("caves")?,
++            structures: flag("structures")?,
++            features: flag("features")?,
++        };
++        if !(-512..=512).contains(&height) {
++            return Err(format!("height {height} is outside -512..=512"));
++        }
++        if !(0..=128).contains(&amplitude) {
++            return Err(format!("amplitude {amplitude} is outside 0..=128"));
++        }
++        if !(16..=1_048_576).contains(&scale) {
++            return Err(format!("scale {scale} is outside 16..=1048576"));
++        }
++        if !(-512..=512).contains(&sea_level) {
++            return Err(format!("sea_level {sea_level} is outside -512..=512"));
++        }
++        let mut layers = Vec::new();
++        if let Some(raw) = object.get("layers") {
++            let list = raw.as_array().ok_or("`layers` must be an array")?;
++            if list.is_empty() || list.len() > 64 {
++                return Err("`layers` must hold 1..=64 entries".into());
++            }
++            for entry in list {
++                let item = entry.as_object().ok_or("each layer must be an object")?;
++                let until_y = item
++                    .get("until_y")
++                    .and_then(Value::as_i64)
++                    .and_then(|n| i32::try_from(n).ok())
++                    .ok_or("invalid layer height")?;
++                let name = item
++                    .get("block")
++                    .and_then(Value::as_str)
++                    .filter(|s| !s.is_empty())
++                    .ok_or("`block` must be a non-empty block id")?;
++                layers.push(Layer {
++                    until_y,
++                    block: name.to_owned(),
++                });
++            }
++            layers.sort_by_key(|layer| layer.until_y);
++        } else if kind == DeclarativeGeneratorKind::FlatLayers {
++            layers.push(Layer {
++                until_y: height,
++                block: surface.clone(),
++            });
++        }
++        Ok(Self {
++            kind,
++            surface,
++            ground,
++            height,
++            amplitude,
++            scale,
++            sea_level,
++            layers,
++            stages,
++        })
++    }
++
++    fn hash(x: i64, z: i64, seed: i64) -> u64 {
++        let mut h = (x as u64)
++            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
++            .wrapping_add((z as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9))
++            .wrapping_add(seed as u64);
++        h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
++        h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
++        h ^ (h >> 31)
++    }
++
++    fn noise(&self, x: i64, z: i64, seed: i64) -> f64 {
++        let sx = x as f64 / self.scale as f64;
++        let sz = z as f64 / self.scale as f64;
++        let (xi, zi) = (sx.floor() as i64, sz.floor() as i64);
++        let smooth = |t: f64| t * t * (3.0 - 2.0 * t);
++        let tx = smooth(sx - xi as f64);
++        let tz = smooth(sz - zi as f64);
++        let corner = |dx: i64, dz: i64| {
++            ((Self::hash(xi + dx, zi + dz, seed) >> 40) as f64 / 16_777_215.0) * 2.0 - 1.0
++        };
++        let a = corner(0, 0) * (1.0 - tx) + corner(1, 0) * tx;
++        let b = corner(0, 1) * (1.0 - tx) + corner(1, 1) * tx;
++        a * (1.0 - tz) + b * tz
++    }
++
++    fn column_top(&self, x: i64, z: i64, seed: i64) -> i32 {
++        if self.kind == DeclarativeGeneratorKind::FlatLayers {
++            return self.layers.last().map_or(self.height, |layer| layer.until_y);
++        }
++        let variation = (self.noise(x, z, seed) * self.amplitude as f64).round() as i32;
++        self.height + variation
++    }
++}
++
++impl ModChunkGenerator for DeclarativeChunkGenerator {
++    fn build_terrain(&self, chunk: &mut dyn ChunkAccess) {
++        let pos = chunk.pos();
++        let seed = chunk.seed();
++        let min_y = chunk.min_y();
++        let max_y = min_y.saturating_add(chunk.height()).saturating_sub(1);
++        let surface = chunk.state(&self.surface);
++        let ground = chunk.state(&self.ground);
++        let layer_states: Vec<(i32, BlockStateId)> = self
++            .layers
++            .iter()
++            .map(|layer| (layer.until_y, chunk.state(&layer.block)))
++            .collect();
++        for lx in 0..16 {
++            for lz in 0..16 {
++                let x = i64::from(pos.x) * 16 + i64::from(lx);
++                let z = i64::from(pos.z) * 16 + i64::from(lz);
++                let top = self.column_top(x, z, seed);
++                if self.kind == DeclarativeGeneratorKind::Islands && top <= self.sea_level {
++                    continue;
++                }
++                // Layers are sorted. Advance once per boundary instead of searching per block.
++                let mut layer = 0;
++                for y in min_y..=top.min(max_y) {
++                    let state = if self.kind == DeclarativeGeneratorKind::FlatLayers {
++                        while layer < layer_states.len() && y > layer_states[layer].0 {
++                            layer += 1;
++                        }
++                        layer_states.get(layer).map_or(ground, |entry| entry.1)
++                    } else if y == top {
++                        surface
++                    } else {
++                        ground
++                    };
++                    chunk.set_block([x as i32, y, z as i32], state);
++                }
++            }
++        }
++    }
++
++    fn vanilla_stages(&self) -> VanillaStages {
++        self.stages
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    #[test]
++    fn rejects_wrapped_heights() {
++        assert!(DeclarativeChunkGenerator::decode(
++            DeclarativeGeneratorKind::FlatLayers, r#"{"height":4294967296}"#
++        ).is_err());
++    }
++
++    use super::*;
++    use crate::registry::BlockStateId;
++    use std::collections::BTreeMap;
++
++    struct FakeChunk {
++        pos: ChunkPos,
++        blocks: BTreeMap<[i32; 3], BlockStateId>,
++    }
++    impl ChunkAccess for FakeChunk {
++        fn registry(&self) -> &'static crate::registry::BlockRegistry {
++            unreachable!("declarative generator does not read the registry")
++        }
++        fn pos(&self) -> ChunkPos {
++            self.pos
++        }
++        fn level(&self) -> &str {
++            "test:level"
++        }
++        fn seed(&self) -> i64 {
++            42
++        }
++        fn min_y(&self) -> i32 {
++            -64
++        }
++        fn height(&self) -> i32 {
++            256
++        }
++        fn state(&self, name: &str) -> BlockStateId {
++            match name {
++                "minecraft:grass_block" => BlockStateId(1),
++                "minecraft:stone" => BlockStateId(2),
++                "minecraft:dirt" => BlockStateId(3),
++                _ => BlockStateId(0),
++            }
++        }
++        fn state_with(&self, _name: &str, _properties: &[(&str, &str)]) -> BlockStateId {
++            BlockStateId(0)
++        }
++        fn set_block(&mut self, pos: [i32; 3], state: BlockStateId) -> bool {
++            self.blocks.insert(pos, state);
++            true
++        }
++        fn set_block_entity_nbt(&mut self, _nbt: Compound) {}
++    }
++
++    #[test]
++    fn noisy_surface_fills_a_deterministic_column() {
++        let generator = DeclarativeChunkGenerator::decode(
++            DeclarativeGeneratorKind::NoisySurface,
++            r#"{"height":64,"amplitude":0,"ground":"minecraft:stone","surface":"minecraft:grass_block","caves":true,"structures":false}"#,
++        )
++        .unwrap();
++        assert!(generator.vanilla_stages().carvers);
++        assert!(!generator.vanilla_stages().structures);
++        let mut chunk = FakeChunk {
++            pos: ChunkPos::new(0, 0),
++            blocks: BTreeMap::new(),
++        };
++        generator.build_terrain(&mut chunk);
++        assert_eq!(chunk.blocks.get(&[8, 64, 8]), Some(&BlockStateId(1)));
++        assert_eq!(chunk.blocks.get(&[8, 63, 8]), Some(&BlockStateId(2)));
++        assert_eq!(chunk.blocks.get(&[8, -64, 8]), Some(&BlockStateId(2)));
++        assert_eq!(chunk.blocks.get(&[8, 65, 8]), None);
++    }
++
++    #[test]
++    fn flat_layers_and_islands_respect_config() {
++        let flat = DeclarativeChunkGenerator::decode(
++            DeclarativeGeneratorKind::FlatLayers,
++            r#"{"layers":[{"until_y":0,"block":"minecraft:stone"},{"until_y":4,"block":"minecraft:dirt"},{"until_y":5,"block":"minecraft:grass_block"}],"features":true}"#,
++        )
++        .unwrap();
++        assert!(flat.vanilla_stages().features);
++        let mut chunk = FakeChunk {
++            pos: ChunkPos::new(1, 0),
++            blocks: BTreeMap::new(),
++        };
++        flat.build_terrain(&mut chunk);
++        assert_eq!(chunk.blocks.get(&[16, 0, 0]), Some(&BlockStateId(2)));
++        assert_eq!(chunk.blocks.get(&[16, 4, 0]), Some(&BlockStateId(3)));
++        assert_eq!(chunk.blocks.get(&[16, 5, 0]), Some(&BlockStateId(1)));
++        assert_eq!(chunk.blocks.get(&[16, 6, 0]), None);
++
++        let islands = DeclarativeChunkGenerator::decode(
++            DeclarativeGeneratorKind::Islands,
++            r#"{"height":10,"amplitude":0,"sea_level":0,"surface_stage":true}"#,
++        )
++        .unwrap();
++        assert!(islands.vanilla_stages().surface);
++        let mut chunk = FakeChunk {
++            pos: ChunkPos::new(0, 0),
++            blocks: BTreeMap::new(),
++        };
++        islands.build_terrain(&mut chunk);
++        assert_eq!(chunk.blocks.get(&[8, 10, 8]), Some(&BlockStateId(1)));
++        let submerged = DeclarativeChunkGenerator::decode(
++            DeclarativeGeneratorKind::Islands,
++            r#"{"height":-10,"amplitude":0,"sea_level":0}"#,
++        )
++        .unwrap();
++        let mut chunk = FakeChunk {
++            pos: ChunkPos::new(0, 0),
++            blocks: BTreeMap::new(),
++        };
++        submerged.build_terrain(&mut chunk);
++        assert!(chunk.blocks.is_empty());
++    }
++
++    #[test]
++    fn generator_rejects_invalid_configs() {
++        assert!(DeclarativeChunkGenerator::decode(DeclarativeGeneratorKind::NoisySurface, "[]").is_err());
++        assert!(DeclarativeChunkGenerator::decode(DeclarativeGeneratorKind::NoisySurface, r#"{"amplitude":200}"#).is_err());
++        assert!(DeclarativeChunkGenerator::decode(DeclarativeGeneratorKind::NoisySurface, r#"{"scale":8}"#).is_err());
++        assert!(DeclarativeChunkGenerator::decode(DeclarativeGeneratorKind::NoisySurface, r#"{"caves":"yes"}"#).is_err());
++        assert!(DeclarativeChunkGenerator::decode(DeclarativeGeneratorKind::FlatLayers, r#"{"layers":[]}"#).is_err());
++        assert!(DeclarativeChunkGenerator::decode(DeclarativeGeneratorKind::FlatLayers, r#"{"layers":[{"until_y":1}]}"#).is_err());
++    }
++}
+diff --git a/crates/horizon-world/src/worldgen/declarative_density_functions.rs b/crates/horizon-world/src/worldgen/declarative_density_functions.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..6b199d57e70348d8d646a2175550f788431e7aef
+--- /dev/null
++++ b/crates/horizon-world/src/worldgen/declarative_density_functions.rs
+@@ -0,0 +1,599 @@
++//! Declarative density function types usable by wasm mods without calling back into the guest.
++//! An `expression` is parsed once at registration into a small pure AST and evaluated on
++//! worldgen workers from `(x, y, z, seed)` alone. No host, no mutable state, no closures crossing
++//! the wasm boundary.
++use super::mod_density_functions::{MAX_REASONABLE, ModDensityFunction, ModDensityFunctionType};
++use std::sync::Arc;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum DeclarativeDensityKind {
++    Expression,
++}
++
++impl DeclarativeDensityKind {
++    pub fn parse(name: &str) -> Option<Self> {
++        match name {
++            "expression" => Some(Self::Expression),
++            _ => None,
++        }
++    }
++}
++
++#[derive(Clone, Copy, Debug)]
++enum Var {
++    X,
++    Y,
++    Z,
++    Seed,
++    Pi,
++}
++
++#[derive(Clone, Copy, Debug)]
++enum UnaryOp {
++    Neg,
++    Pos,
++}
++
++#[derive(Clone, Copy, Debug)]
++enum BinaryOp {
++    Add,
++    Sub,
++    Mul,
++    Div,
++    Rem,
++    Pow,
++}
++
++#[derive(Clone, Copy, Debug)]
++enum Func {
++    Abs,
++    Min,
++    Max,
++    Clamp,
++    Sin,
++    Cos,
++    Sqrt,
++    Floor,
++    Ceil,
++    Lerp,
++    Smoothstep,
++    Saturate,
++    Noise,
++    Noise3,
++}
++
++impl Func {
++    fn parse(name: &str) -> Option<(Self, usize)> {
++        Some(match name {
++            "abs" => (Self::Abs, 1),
++            "min" => (Self::Min, 2),
++            "max" => (Self::Max, 2),
++            "clamp" => (Self::Clamp, 3),
++            "sin" => (Self::Sin, 1),
++            "cos" => (Self::Cos, 1),
++            "sqrt" => (Self::Sqrt, 1),
++            "floor" => (Self::Floor, 1),
++            "ceil" => (Self::Ceil, 1),
++            "lerp" => (Self::Lerp, 3),
++            "smoothstep" => (Self::Smoothstep, 3),
++            "saturate" => (Self::Saturate, 1),
++            "noise" => (Self::Noise, 2),
++            "noise3" => (Self::Noise3, 3),
++            _ => return None,
++        })
++    }
++}
++
++#[derive(Clone, Debug)]
++enum Expr {
++    Num(f64),
++    Var(Var),
++    Unary(UnaryOp, Box<Expr>),
++    Binary(BinaryOp, Box<Expr>, Box<Expr>),
++    Call(Func, Vec<Expr>),
++}
++
++const MAX_EXPR_BYTES: usize = 4096;
++const MAX_NODES: usize = 256;
++
++impl Expr {
++    fn parse(input: &str) -> Result<Self, String> {
++        if input.len() > MAX_EXPR_BYTES {
++            return Err("expression exceeds 4096 bytes".into());
++        }
++        let mut parser = Parser {
++            tokens: tokenize(input)?,
++            pos: 0,
++            nodes: 0,
++            depth: 0,
++        };
++        let expr = parser.expression()?;
++        if parser.pos != parser.tokens.len() {
++            return Err("trailing tokens in expression".into());
++        }
++        Ok(expr)
++    }
++
++    fn uses_y(&self) -> bool {
++        match self {
++            Self::Var(Var::Y) => true,
++            Self::Var(_) | Self::Num(_) => false,
++            Self::Unary(_, a) => a.uses_y(),
++            Self::Binary(_, a, b) => a.uses_y() || b.uses_y(),
++            Self::Call(Func::Noise3, _) => true,
++            Self::Call(_, args) => args.iter().any(Self::uses_y),
++        }
++    }
++
++    fn eval(&self, x: f64, y: f64, z: f64, seed: i64) -> f64 {
++        let value = match self {
++            Self::Num(n) => *n,
++            Self::Var(Var::X) => x,
++            Self::Var(Var::Y) => y,
++            Self::Var(Var::Z) => z,
++            Self::Var(Var::Seed) => seed as f64,
++            Self::Var(Var::Pi) => std::f64::consts::PI,
++            Self::Unary(UnaryOp::Neg, a) => -a.eval(x, y, z, seed),
++            Self::Unary(UnaryOp::Pos, a) => a.eval(x, y, z, seed),
++            Self::Binary(op, a, b) => {
++                let (a, b) = (a.eval(x, y, z, seed), b.eval(x, y, z, seed));
++                match op {
++                    BinaryOp::Add => a + b,
++                    BinaryOp::Sub => a - b,
++                    BinaryOp::Mul => a * b,
++                    BinaryOp::Div => if b == 0.0 { 0.0 } else { a / b },
++                    BinaryOp::Rem => if b == 0.0 { 0.0 } else { a % b },
++                    BinaryOp::Pow => a.powf(b),
++                }
++            }
++            Self::Call(func, args) => {
++                let v = |i: usize| args[i].eval(x, y, z, seed);
++                match func {
++                    Func::Abs => v(0).abs(),
++                    Func::Min => v(0).min(v(1)),
++                    Func::Max => v(0).max(v(1)),
++                    Func::Clamp => {
++                        let (lo, hi) = (v(1), v(2));
++                        if lo <= hi { v(0).clamp(lo, hi) } else { 0.0 }
++                    },
++                    Func::Sin => v(0).sin(),
++                    Func::Cos => v(0).cos(),
++                    Func::Sqrt => v(0).max(0.0).sqrt(),
++                    Func::Floor => v(0).floor(),
++                    Func::Ceil => v(0).ceil(),
++                    Func::Lerp => {
++                        let start = v(0);
++                        start + (v(1) - start) * v(2).clamp(0.0, 1.0)
++                    },
++                    Func::Smoothstep => {
++                        let (lo, hi, t) = (v(0), v(1), v(2));
++                        if hi <= lo {
++                            0.0
++                        } else {
++                            let t = ((t - lo) / (hi - lo)).clamp(0.0, 1.0);
++                            t * t * (3.0 - 2.0 * t)
++                        }
++                    }
++                    Func::Saturate => v(0).clamp(0.0, 1.0),
++                    Func::Noise => value_noise(v(0), v(1), seed),
++                    Func::Noise3 => value_noise3(v(0), v(1), v(2), seed),
++                }
++            }
++        };
++        if value.is_finite() {
++            value.clamp(-MAX_REASONABLE as f64, MAX_REASONABLE as f64)
++        } else {
++            0.0
++        }
++    }
++}
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++enum Token {
++    Num(String),
++    Ident(String),
++    Plus,
++    Minus,
++    Star,
++    Slash,
++    Percent,
++    Caret,
++    Comma,
++    LParen,
++    RParen,
++}
++
++fn tokenize(input: &str) -> Result<Vec<Token>, String> {
++    let bytes = input.as_bytes();
++    let mut i = 0;
++    let mut out = Vec::new();
++    while i < bytes.len() {
++        let c = bytes[i];
++        if c.is_ascii_whitespace() {
++            i += 1;
++            continue;
++        }
++        if c.is_ascii_digit() || c == b'.' {
++            let start = i;
++            while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
++                i += 1;
++            }
++            out.push(Token::Num(input[start..i].to_owned()));
++            continue;
++        }
++        if c.is_ascii_alphabetic() || c == b'_' {
++            let start = i;
++            while i < bytes.len()
++                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
++            {
++                i += 1;
++            }
++            out.push(Token::Ident(input[start..i].to_owned()));
++            continue;
++        }
++        out.push(match c {
++            b'+' => Token::Plus,
++            b'-' => Token::Minus,
++            b'*' => Token::Star,
++            b'/' => Token::Slash,
++            b'%' => Token::Percent,
++            b'^' => Token::Caret,
++            b',' => Token::Comma,
++            b'(' => Token::LParen,
++            b')' => Token::RParen,
++            _ => return Err(format!("unexpected character {:?} in expression", c as char)),
++        });
++        i += 1;
++    }
++    Ok(out)
++}
++
++struct Parser {
++    tokens: Vec<Token>,
++    pos: usize,
++    nodes: usize,
++    depth: usize,
++}
++
++impl Parser {
++    fn nested(&mut self, parse: fn(&mut Self) -> Result<Expr, String>) -> Result<Expr, String> {
++        if self.depth >= 32 {
++            return Err("expression nesting exceeds 32".into());
++        }
++        self.depth += 1;
++        let result = parse(self);
++        self.depth -= 1;
++        result
++    }
++
++    fn node(&mut self) -> Result<(), String> {
++        self.nodes += 1;
++        if self.nodes > MAX_NODES {
++            return Err("expression exceeds 256 nodes".into());
++        }
++        Ok(())
++    }
++
++    fn peek(&self) -> Option<&Token> {
++        self.tokens.get(self.pos)
++    }
++
++    fn eat(&mut self, token: &Token) -> bool {
++        if self.peek() == Some(token) {
++            self.pos += 1;
++            true
++        } else {
++            false
++        }
++    }
++
++    fn expression(&mut self) -> Result<Expr, String> {
++        self.sum()
++    }
++
++    fn sum(&mut self) -> Result<Expr, String> {
++        let mut left = self.product()?;
++        loop {
++            let op = match self.peek() {
++                Some(Token::Plus) => BinaryOp::Add,
++                Some(Token::Minus) => BinaryOp::Sub,
++                _ => break,
++            };
++            self.pos += 1;
++            let right = self.product()?;
++            self.node()?;
++            left = Expr::Binary(op, Box::new(left), Box::new(right));
++        }
++        Ok(left)
++    }
++
++    fn product(&mut self) -> Result<Expr, String> {
++        let mut left = self.power()?;
++        loop {
++            let op = match self.peek() {
++                Some(Token::Star) => BinaryOp::Mul,
++                Some(Token::Slash) => BinaryOp::Div,
++                Some(Token::Percent) => BinaryOp::Rem,
++                _ => break,
++            };
++            self.pos += 1;
++            let right = self.power()?;
++            self.node()?;
++            left = Expr::Binary(op, Box::new(left), Box::new(right));
++        }
++        Ok(left)
++    }
++
++    fn power(&mut self) -> Result<Expr, String> {
++        let base = self.unary()?;
++        if self.eat(&Token::Caret) {
++            let exponent = self.nested(Self::power)?;
++            self.node()?;
++            return Ok(Expr::Binary(
++                BinaryOp::Pow,
++                Box::new(base),
++                Box::new(exponent),
++            ));
++        }
++        Ok(base)
++    }
++
++    fn unary(&mut self) -> Result<Expr, String> {
++        let op = match self.peek() {
++            Some(Token::Minus) => Some(UnaryOp::Neg),
++            Some(Token::Plus) => Some(UnaryOp::Pos),
++            _ => None,
++        };
++        if let Some(op) = op {
++            self.pos += 1;
++            let inner = self.nested(Self::unary)?;
++            self.node()?;
++            return Ok(Expr::Unary(op, Box::new(inner)));
++        }
++        self.primary()
++    }
++
++    fn primary(&mut self) -> Result<Expr, String> {
++        match self.peek().cloned() {
++            Some(Token::Num(text)) => {
++                self.pos += 1;
++                let n = text
++                    .parse::<f64>()
++                    .map_err(|_| format!("invalid number {text:?}"))?;
++                if !n.is_finite() {
++                    return Err("non-finite number in expression".into());
++                }
++                self.node()?;
++                Ok(Expr::Num(n))
++            }
++            Some(Token::Ident(name)) => {
++                self.pos += 1;
++                if self.eat(&Token::LParen) {
++                    let (func, arity) =
++                        Func::parse(&name).ok_or_else(|| format!("unknown function {name:?}"))?;
++                    let mut args = Vec::new();
++                    if !self.eat(&Token::RParen) {
++                        loop {
++                            args.push(self.nested(Self::expression)?);
++                            if self.eat(&Token::RParen) {
++                                break;
++                            }
++                            if !self.eat(&Token::Comma) {
++                                return Err("expected ',' or ')' in function call".into());
++                            }
++                        }
++                    }
++                    if args.len() != arity {
++                        return Err(format!(
++                            "{name} expects {arity} arguments, got {}",
++                            args.len()
++                        ));
++                    }
++                    self.node()?;
++                    return Ok(Expr::Call(func, args));
++                }
++                let var = match name.as_str() {
++                    "x" => Var::X,
++                    "y" => Var::Y,
++                    "z" => Var::Z,
++                    "seed" => Var::Seed,
++                    "pi" => Var::Pi,
++                    _ => return Err(format!("unknown variable {name:?}")),
++                };
++                self.node()?;
++                Ok(Expr::Var(var))
++            }
++            Some(Token::LParen) => {
++                self.pos += 1;
++                let inner = self.nested(Self::expression)?;
++                if !self.eat(&Token::RParen) {
++                    return Err("missing ')' in expression".into());
++                }
++                Ok(inner)
++            }
++            _ => Err("unexpected end or token in expression".into()),
++        }
++    }
++}
++
++fn hash3(x: i64, y: i64, z: i64, seed: i64) -> u64 {
++    let mut h = (x as u64)
++        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
++        .wrapping_add((y as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9))
++        .wrapping_add((z as u64).wrapping_mul(0x94D0_49BB_1331_11EB))
++        .wrapping_add(seed as u64);
++    h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
++    h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
++    h ^ (h >> 31)
++}
++
++fn lattice(x: i64, y: i64, z: i64, seed: i64) -> f64 {
++    ((hash3(x, y, z, seed) >> 40) as f64 / 16_777_215.0) * 2.0 - 1.0
++}
++
++fn smooth(t: f64) -> f64 {
++    t * t * (3.0 - 2.0 * t)
++}
++
++fn value_noise(x: f64, z: f64, seed: i64) -> f64 {
++    let (xi, zi) = (x.floor() as i64, z.floor() as i64);
++    let (tx, tz) = (smooth(x - xi as f64), smooth(z - zi as f64));
++    let a = lattice(xi, 0, zi, seed) * (1.0 - tx) + lattice(xi.wrapping_add(1), 0, zi, seed) * tx;
++    let b = lattice(xi, 0, zi.wrapping_add(1), seed) * (1.0 - tx) + lattice(xi.wrapping_add(1), 0, zi.wrapping_add(1), seed) * tx;
++    a * (1.0 - tz) + b * tz
++}
++
++fn value_noise3(x: f64, y: f64, z: f64, seed: i64) -> f64 {
++    let (xi, yi, zi) = (x.floor() as i64, y.floor() as i64, z.floor() as i64);
++    let (tx, ty, tz) = (
++        smooth(x - xi as f64),
++        smooth(y - yi as f64),
++        smooth(z - zi as f64),
++    );
++    let corner = |dx, dy, dz| lattice(xi.wrapping_add(dx), yi.wrapping_add(dy), zi.wrapping_add(dz), seed);
++    let lerp = |a, b, t: f64| a + (b - a) * t;
++    let x00 = lerp(corner(0, 0, 0), corner(1, 0, 0), tx);
++    let x10 = lerp(corner(0, 1, 0), corner(1, 1, 0), tx);
++    let x01 = lerp(corner(0, 0, 1), corner(1, 0, 1), tx);
++    let x11 = lerp(corner(0, 1, 1), corner(1, 1, 1), tx);
++    lerp(lerp(x00, x10, ty), lerp(x01, x11, ty), tz)
++}
++
++pub struct DeclarativeDensityFunctionType {
++    owner: String,
++    expr: Arc<Expr>,
++}
++
++impl DeclarativeDensityFunctionType {
++    pub fn new(
++        kind: DeclarativeDensityKind,
++        owner: &str,
++        expression: &str,
++    ) -> Result<Self, String> {
++        match kind {
++            DeclarativeDensityKind::Expression => Ok(Self {
++                owner: owner.to_owned(),
++                expr: Arc::new(Expr::parse(expression)?),
++            }),
++        }
++    }
++}
++
++impl ModDensityFunctionType for DeclarativeDensityFunctionType {
++    fn owner(&self) -> &str {
++        &self.owner
++    }
++
++    fn decode(&self, _json: &str) -> Result<Arc<dyn ModDensityFunction>, String> {
++        Ok(Arc::new(ExpressionDensity {
++            expr: Arc::clone(&self.expr),
++            varies_with_y: self.expr.uses_y(),
++        }))
++    }
++}
++
++struct ExpressionDensity {
++    expr: Arc<Expr>,
++    varies_with_y: bool,
++}
++
++impl ModDensityFunction for ExpressionDensity {
++    fn range(&self) -> [f32; 2] {
++        [-MAX_REASONABLE, MAX_REASONABLE]
++    }
++
++    fn varies_with_y(&self) -> bool {
++        self.varies_with_y
++    }
++
++    fn sample(&self, position: [i32; 3], seed: i64) -> f32 {
++        self.expr.eval(
++            f64::from(position[0]),
++            f64::from(position[1]),
++            f64::from(position[2]),
++            seed,
++        ) as f32
++    }
++
++    fn fill(&self, origin: [i32; 3], step: [i32; 3], count: [usize; 3], seed: i64, out: &mut [f32]) {
++        let mut slot = 0;
++        for z in 0..count[2] {
++            for x in 0..count[0] {
++                for y in 0..count[1] {
++                    let pos = [
++                        origin[0] + step[0] * x as i32,
++                        origin[1] + step[1] * y as i32,
++                        origin[2] + step[2] * z as i32,
++                    ];
++                    out[slot] = self.sample(pos, seed);
++                    slot += 1;
++                }
++            }
++        }
++        debug_assert_eq!(slot, out.len());
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn function(expression: &str) -> Arc<dyn ModDensityFunction> {
++        DeclarativeDensityFunctionType::new(
++            DeclarativeDensityKind::Expression,
++            "test",
++            expression,
++        )
++        .unwrap()
++        .decode("{}")
++        .unwrap()
++    }
++
++    #[test]
++    fn reversed_bounds_and_deep_inputs() {
++        let f = function("clamp(1, x, y)");
++        assert_eq!(f.sample([3, 2, 0], 0), 0.0);
++        assert_eq!(f.sample([2, 3, 0], 0), 2.0);
++        for input in ["-".repeat(1000) + "1", "1^".repeat(500) + "1",
++                      "(".repeat(500) + "x" + &")".repeat(500)] {
++            assert!(super::Expr::parse(&input).is_err());
++        }
++    }
++
++    #[test]
++    fn expression_evaluates_arithmetic_and_functions() {
++        let f = function("clamp(x * 0.5 + y - z, -1, 1)");
++        assert_eq!(f.range(), [-MAX_REASONABLE, MAX_REASONABLE]);
++        assert!(f.varies_with_y());
++        assert!((f.sample([4, 2, 2], 0) - 1.0).abs() < 1e-6);
++        assert!((f.sample([0, -2, 0], 0) + 1.0).abs() < 1e-6);
++        let flat = function("smoothstep(0, 10, x) + sin(pi / 2)");
++        assert!(!flat.varies_with_y());
++        assert!((flat.sample([5, 99, 0], 0) - 1.5).abs() < 1e-6);
++    }
++
++    #[test]
++    fn expression_noise_is_deterministic_and_bounded() {
++        let f = function("noise(x / 64, z / 64) * 0.25 + noise3(x / 64, y / 64, z / 64)");
++        assert!(f.varies_with_y());
++        let a = f.sample([17, 31, 41], 123);
++        assert_eq!(a, f.sample([17, 31, 41], 123));
++        assert!(a >= -2.0 && a <= 2.0);
++        let mut out = vec![0.0; 8];
++        f.fill([1, 2, 3], [1, 1, 1], [2, 2, 2], 123, &mut out);
++        assert_eq!(out[0], f.sample([1, 2, 3], 123));
++        assert_eq!(out[1], f.sample([1, 3, 3], 123));
++        assert_eq!(out[2], f.sample([2, 2, 3], 123));
++        assert_eq!(out[4], f.sample([1, 2, 4], 123));
++    }
++
++    #[test]
++    fn expression_rejects_invalid_syntax_and_limits() {
++        assert!(DeclarativeDensityFunctionType::new(DeclarativeDensityKind::Expression, "test", "").is_err());
++        assert!(DeclarativeDensityFunctionType::new(DeclarativeDensityKind::Expression, "test", "x +").is_err());
++        assert!(DeclarativeDensityFunctionType::new(DeclarativeDensityKind::Expression, "test", "unknown(x)").is_err());
++        assert!(DeclarativeDensityFunctionType::new(DeclarativeDensityKind::Expression, "test", "w").is_err());
++        assert!(DeclarativeDensityFunctionType::new(DeclarativeDensityKind::Expression, "test", "min(1)").is_err());
++        assert!(DeclarativeDensityFunctionType::new(DeclarativeDensityKind::Expression, "test", &format!("x + {}", "1+".repeat(300))).is_err());
++    }
++}
+diff --git a/crates/horizon-world/src/worldgen/density.rs b/crates/horizon-world/src/worldgen/density.rs
+index a8dec95dad16e58268f1f121558d30396e0e25be..e987c5011c27dc82ae0826a079c6316d75333197 100644
+--- a/crates/horizon-world/src/worldgen/density.rs
++++ b/crates/horizon-world/src/worldgen/density.rs
+@@ -1,7 +1,8 @@
+ //! Bounded decoding of density registries into the immutable core graph.
+ //! Named registry holders and raw numeric tokens preserve compilation behavior.
+ use super::mod_density_functions::{
+-    MAX_REASONABLE, ModDensity, ModDensityFunctionTypes, mod_density_function_types,
++    MAX_REASONABLE, ModDensity, ModDensityFunctionTypes, lookup_mod_density_function_type,
++    mod_density_function_types,
+ };
+ use super::*;
+ use horizon_core::{
+@@ -481,7 +482,13 @@ impl Loader<'_> {
+     /// the function it gives is bound to the world seed when the graph compiles.
+     fn mod_density(&mut self, kind: &str, raw: &RawValue) -> Result<FunctionId, DecodeError> {
+         let refused = |why: String| DecodeError::Registry(format!("density type {kind}: {why}"));
+-        let Some(density_type) = self.types.0.get(kind) else {
++        let runtime;
++        let density_type = if let Some(ty) = self.types.0.get(kind) {
++            ty
++        } else if let Some(ty) = lookup_mod_density_function_type(kind) {
++            runtime = ty;
++            &runtime
++        } else {
+             return Err(DecodeError::Registry(format!(
+                 "unknown density type: {kind}"
+             )));
+diff --git a/crates/horizon-world/src/worldgen/mod_density_functions.rs b/crates/horizon-world/src/worldgen/mod_density_functions.rs
+index b8c776a0c58cc50e27266d8bf427d5c8485ab26d..36bde908bafddb58d942ce399b2159226b141da0 100644
+--- a/crates/horizon-world/src/worldgen/mod_density_functions.rs
++++ b/crates/horizon-world/src/worldgen/mod_density_functions.rs
+@@ -52,6 +52,42 @@ pub fn mod_density_function_types() -> &'static ModDensityFunctionTypes {
+     MOD_DENSITY_FUNCTION_TYPES.get().unwrap_or(&EMPTY)
+ }
+ 
++/// Runtime declaratively registered types (wasm mods), sharing the namespace of startup types.
++/// Never reinterpret an existing startup type's saved density JSON as an expression.
++static RUNTIME_TYPES: horizon_core::session::Slot<std::sync::Mutex<ModDensityFunctionTypes>> =
++    horizon_core::session::Slot::new();
++
++pub fn install_runtime_mod_density_function_type(
++    id: &str,
++    ty: Arc<dyn ModDensityFunctionType>,
++) -> bool {
++    if !horizon_core::level_id::valid_level_id(id)
++        || id.starts_with("minecraft:")
++        || mod_density_function_types().contains_key(id)
++    {
++        return false;
++    }
++    let types = RUNTIME_TYPES.get_or_init(Default::default);
++    let Ok(mut map) = types.lock() else {
++        return false;
++    };
++    let std::collections::btree_map::Entry::Vacant(slot) = map.entry(id.to_owned()) else {
++        return false;
++    };
++    slot.insert(ty);
++    true
++}
++
++/// Startup types first, then runtime declarations. Drop the lock before decoding or sampling.
++pub fn lookup_mod_density_function_type(id: &str) -> Option<Arc<dyn ModDensityFunctionType>> {
++    if let Some(ty) = mod_density_function_types().get(id) {
++        return Some(Arc::clone(ty));
++    }
++    let types = RUNTIME_TYPES.get()?;
++    let map = types.lock().ok()?;
++    map.get(id).cloned()
++}
++
+ /// The largest magnitude of a declared range: vanilla's `MAX_REASONABLE_DOUBLE`, the bound the
+ /// decoder puts on a density JSON's constants. Within it a value can't overflow the integer
+ /// arithmetic of the readers (`find_top_surface`'s cell steps).
+diff --git a/crates/horizon-world/src/worldgen/mod_generators.rs b/crates/horizon-world/src/worldgen/mod_generators.rs
+index 536cac67c11d49027ecc564021314c55f6feb8b3..699468d8fe8ef16dfb9c0135598a9c6d822e30ca 100644
+--- a/crates/horizon-world/src/worldgen/mod_generators.rs
++++ b/crates/horizon-world/src/worldgen/mod_generators.rs
+@@ -211,6 +211,36 @@ pub fn mod_chunk_generators() -> &'static ModChunkGenerators {
+     MOD_GENERATORS.get().unwrap_or(&EMPTY)
+ }
+ 
++/// Runtime declaratively registered generators (wasm mods), sharing the namespace of startup ones.
++static RUNTIME_GENERATORS: horizon_core::session::Slot<std::sync::Mutex<ModChunkGenerators>> =
++    horizon_core::session::Slot::new();
++
++pub fn install_runtime_mod_chunk_generator(id: Identifier, generator: Arc<dyn ModChunkGenerator>) -> bool {
++    if id.namespace() == "minecraft" || mod_chunk_generators().contains_key(&id) {
++        return false;
++    }
++    let map = RUNTIME_GENERATORS.get_or_init(Default::default);
++    let Ok(mut map) = map.lock() else {
++        return false;
++    };
++    let std::collections::btree_map::Entry::Vacant(slot) = map.entry(id) else {
++        return false;
++    };
++    slot.insert(generator);
++    true
++}
++
++/// Startup generators with runtime declarations overlaid, for the level stem lookup.
++pub fn merged_mod_chunk_generators() -> std::borrow::Cow<'static, ModChunkGenerators> {
++    let mut merged = std::borrow::Cow::Borrowed(mod_chunk_generators());
++    if let Some(runtime) = RUNTIME_GENERATORS.get()
++        && let Ok(map) = runtime.lock()
++    {
++        merged.to_mut().extend(map.iter().map(|(id, generator)| (id.clone(), generator.clone())));
++    }
++    merged
++}
++
+ /// The vanilla levels a mod's generator owns, `level` → generator id (`replace_level_generator`).
+ /// Set once, with the generators.
+ pub type LevelGeneratorReplacements = BTreeMap<String, Identifier>;
