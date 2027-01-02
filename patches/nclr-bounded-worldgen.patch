@@ -1,0 +1,1056 @@
+diff --git a/crates/horizon-world/src/worldgen/structure/jigsaw.rs b/crates/horizon-world/src/worldgen/structure/jigsaw.rs
+--- a/crates/horizon-world/src/worldgen/structure/jigsaw.rs
++++ b/crates/horizon-world/src/worldgen/structure/jigsaw.rs
+@@ -124,6 +124,24 @@
+     }
+ }
+ impl PoolElement {
++    /// A list element is one actual laid-out piece; all of its templates'
++    /// layout constraints therefore see that same final bounding box.
++    pub(crate) fn accepts_piece(
++        &self,
++        bounds: &BoundingBox,
++        sea_level: i32,
++        base_height: &mut impl FnMut(i32, i32, HeightmapType) -> i32,
++    ) -> bool {
++        match self {
++            Self::Single { processors, .. } => {
++                processors.accepts_piece(bounds, sea_level, base_height)
++            }
++            Self::List { elements, .. } => elements
++                .iter()
++                .all(|element| element.accepts_piece(bounds, sea_level, base_height)),
++            _ => true,
++        }
++    }
+     fn decode(
+         value: &Value,
+         resources: &StructureResources,
+@@ -1588,6 +1606,49 @@
+         (resources, bindings)
+     }
+
++    #[test]
++    fn height_rule_on_later_rotated_piece_rejects_complete_layout() {
++        use super::super::start::{Piece, valid_piece_layout};
++        let (resources, bindings) = air_resources();
++        let piece = |x: i32, y: i32, processors: Value| {
++            let saved = json!({
++                "pool_element": {
++                    "element_type": "minecraft:single_pool_element",
++                    "location": "test:house",
++                    "processors": {"processors": processors},
++                    "projection": "rigid",
++                },
++                "PosX": x, "PosY": y, "PosZ": 15,
++                "rotation": "CLOCKWISE_90",
++                "ground_level_delta": 1,
++                "BB": [x-7, y, 15, x, y+10, 23],
++                "junctions": [],
++            });
++            Piece::Pool(PoolPiece::from_saved(&saved, &resources, &bindings).unwrap())
++        };
++        let rule = json!([{"processor_type":"horizon:piece_height_range",
++                            "reference":"OCEAN_FLOOR_WG","min_offset":0,"max_offset":2}]);
++        let mut queries = Vec::new();
++        let pieces = [piece(0, 60, rule.clone()), piece(32, 63, rule.clone())];
++        assert!(!valid_piece_layout(&pieces, 50, &mut |x, z, kind| {
++            queries.push((x, z, kind));
++            60
++        }));
++        assert_eq!(
++            queries,
++            [
++                (-3, 19, HeightmapType::OceanFloorWg),
++                (29, 19, HeightmapType::OceanFloorWg)
++            ]
++        );
++        let valid = [piece(0, 60, rule.clone()), piece(32, 62, rule)];
++        assert!(valid_piece_layout(&valid, 50, &mut |_, _, _| 60));
++        let vanilla = [piece(0, 60, json!([])), piece(32, 200, json!([]))];
++        assert!(valid_piece_layout(&vanilla, 50, &mut |_, _, _| panic!(
++            "undeclared height rule"
++        )));
++    }
++
+     /// Saved pieces naming the same pool element share one decoded copy; a different one gets
+     /// its own.
+     #[test]
+diff --git a/crates/horizon-world/src/worldgen/structure/processor.rs b/crates/horizon-world/src/worldgen/structure/processor.rs
+--- a/crates/horizon-world/src/worldgen/structure/processor.rs
++++ b/crates/horizon-world/src/worldgen/structure/processor.rs
+@@ -289,9 +289,296 @@
+     output: BlockStateId,
+     modifier: Modifier,
+ }
++/// A layout-time constraint carried by a template's processor list. It does
++/// not mutate any block during placement.
++#[derive(Clone, Copy, Debug)]
++pub struct PieceHeightRange {
++    reference: Option<HeightmapType>,
++    min_offset: i32,
++    max_offset: i32,
++}
++impl PieceHeightRange {
++    fn decode(value: &Value) -> Result<Self, DecodeError> {
++        let reference = match value["reference"].as_str() {
++            Some("sea_level") => None,
++            Some(name) => Some(
++                HeightmapType::ALL
++                    .into_iter()
++                    .find(|kind| kind.name() == name)
++                    .ok_or(DecodeError::Field("piece_height_range reference"))?,
++            ),
++            None => return Err(DecodeError::Field("piece_height_range reference")),
++        };
++        let offset = |key| {
++            value
++                .get(key)
++                .and_then(Value::as_i64)
++                .and_then(|n| i32::try_from(n).ok())
++                .ok_or(DecodeError::Field(key))
++        };
++        let min_offset = offset("min_offset")?;
++        let max_offset = offset("max_offset")?;
++        if min_offset > max_offset {
++            return Err(DecodeError::Field("piece_height_range bounds"));
++        }
++        Ok(Self {
++            reference,
++            min_offset,
++            max_offset,
++        })
++    }
++
++    fn accepts(
++        &self,
++        bounds: &BoundingBox,
++        sea_level: i32,
++        base_height: &mut impl FnMut(i32, i32, HeightmapType) -> i32,
++    ) -> bool {
++        // Bounding boxes are inclusive. Widen the center and offset arithmetic
++        // to avoid overflowing on extreme encoded coordinates or offsets.
++        let center = |axis: usize| {
++            let min = i64::from(bounds.min[axis]);
++            let max = i64::from(bounds.max[axis]);
++            (min + (max - min + 1) / 2) as i32
++        };
++        let reference = self
++            .reference
++            .map_or(sea_level, |kind| base_height(center(0), center(2), kind));
++        let relative = i64::from(bounds.min[1]) - i64::from(reference);
++        (i64::from(self.min_offset)..=i64::from(self.max_offset)).contains(&relative)
++    }
++}
++
++/// Choose a bounded palette of alternatives once per structure reference,
++/// then a member/state for each matching block. The independent positional
++/// streams make clipped or differently ordered chunk placements consistent.
++#[derive(Clone, Debug)]
++pub struct GroupedStates {
++    rules: Vec<RuleTest>,
++    groups: Vec<Vec<Vec<GroupedState>>>,
++    probability: f32,
++    pivot_hash: bool,
++    salt: i64,
++}
++#[derive(Clone, Debug)]
++struct GroupedState {
++    state: BlockStateId,
++    initialization: Option<Compound>,
++}
++impl GroupedStates {
++    fn decode(
++        value: &Value,
++        resources: &StructureResources,
++        bindings: &FeatureBlockBindings<'_>,
++    ) -> Result<Self, DecodeError> {
++        let rules = value["rules"]
++            .as_array()
++            .filter(|v| !v.is_empty() && v.len() <= 32)
++            .ok_or(DecodeError::Field("grouped_states rules"))?
++            .iter()
++            .map(|rule| RuleTest::from_json(&rule.to_string(), bindings))
++            .collect::<Result<_, _>>()?;
++        let pivot_hash = match value.get("seed_mode") {
++            None => false,
++            Some(mode) if mode.as_str() == Some("world") => false,
++            Some(mode) if mode.as_str() == Some("pivot_hash") => true,
++            _ => return Err(DecodeError::Field("grouped_states seed_mode")),
++        };
++        let salt = match value.get("salt") {
++            None => 0,
++            Some(salt) => salt
++                .as_i64()
++                .ok_or(DecodeError::Field("grouped_states salt"))?,
++        };
++        // Limit the complete resolved palette, not merely each nested array.
++        let mut budget = 8192usize;
++        let mut groups = Vec::new();
++        let array = |key| DecodeError::Field(key);
++        for group in value["groups"]
++            .as_array()
++            .filter(|v| !v.is_empty() && v.len() <= 256)
++            .ok_or_else(|| array("grouped_states groups"))?
++        {
++            let mut members = Vec::new();
++            for member in group
++                .as_array()
++                .filter(|v| !v.is_empty() && v.len() <= 32)
++                .ok_or_else(|| array("grouped_states members"))?
++            {
++                let mut states = Vec::new();
++                for entry in member
++                    .as_array()
++                    .filter(|v| !v.is_empty() && v.len() <= 32)
++                    .ok_or_else(|| array("grouped_states states"))?
++                {
++                    budget = budget
++                        .checked_sub(1)
++                        .ok_or_else(|| array("grouped_states state budget"))?;
++                    let state = bindings
++                        .codec
++                        .decode(&entry["state"].to_string(), false)
++                        .map_err(|error| DecodeError::Registry(error.to_string()))?;
++                    // The general vanilla JSON codec substitutes defaults for invalid properties;
++                    // this new palette requires the requested explicit state to exist exactly.
++                    if let Some(properties) = entry["state"].get("properties") {
++                        let props = properties
++                            .as_object()
++                            .ok_or_else(|| array("grouped_states properties"))?;
++                        let resolved = resources
++                            .registry
++                            .state(state)
++                            .ok_or_else(|| array("grouped_states state"))?;
++                        if props.iter().any(|(key, value)| {
++                            value.as_str() != resolved.properties.get(key).map(String::as_str)
++                                || !resolved.properties.contains_key(key)
++                        }) {
++                            return Err(array("grouped_states properties"));
++                        }
++                    }
++                    let initialization = match entry.get("initialization") {
++                        None => None,
++                        Some(init) => {
++                            let id = init["entity_type"]
++                                .as_str()
++                                .ok_or_else(|| array("grouped_states entity type"))?;
++                            if resources
++                                .transforms
++                                .entity_type(state)
++                                .map(|name| name.as_ref())
++                                != Some(id)
++                                || !id.contains(':')
++                                || id.len() > 128
++                                || id.starts_with("minecraft:")
++                            {
++                                return Err(array("grouped_states entity type"));
++                            }
++                            let fields = init["fields"]
++                                .as_object()
++                                .filter(|v| v.len() <= 16)
++                                .ok_or_else(|| array("grouped_states fields"))?;
++                            let mut compound = Compound::new();
++                            for (key, field) in fields {
++                                // Never override the engine's block-entity identity/position or
++                                // accept recursive or arbitrarily large NBT from this interface.
++                                if key.is_empty()
++                                    || key.len() > 64
++                                    || matches!(key.as_str(), "id" | "x" | "y" | "z" | "keepPacked")
++                                {
++                                    return Err(array("grouped_states field name"));
++                                }
++                                let scalar = match field["type"].as_str() {
++                                    Some("byte") => Tag::Byte(
++                                        field["value"]
++                                            .as_i64()
++                                            .and_then(|v| i8::try_from(v).ok())
++                                            .ok_or_else(|| array("grouped_states byte"))?,
++                                    ),
++                                    Some("int") => Tag::Int(
++                                        field["value"]
++                                            .as_i64()
++                                            .and_then(|v| i32::try_from(v).ok())
++                                            .ok_or_else(|| array("grouped_states int"))?,
++                                    ),
++                                    Some("string") => Tag::String(
++                                        field["value"]
++                                            .as_str()
++                                            .filter(|v| v.len() <= 256)
++                                            .ok_or_else(|| array("grouped_states string"))?
++                                            .into(),
++                                    ),
++                                    _ => return Err(array("grouped_states field type")),
++                                };
++                                compound.insert(key.as_str().into(), scalar);
++                            }
++                            compound.insert("id".into(), Tag::String(id.into()));
++                            Some(compound)
++                        }
++                    };
++                    states.push(GroupedState {
++                        state,
++                        initialization,
++                    });
++                }
++                members.push(states);
++            }
++            groups.push(members);
++        }
++        Ok(Self {
++            rules,
++            groups,
++            probability: float_range(value, "probability", 0., 1.)?,
++            pivot_hash,
++            salt,
++        })
++    }
++
++    fn group(&self, seed: i64, pivot: [i32; 3]) -> Option<usize> {
++        // Legacy Vec3i signed hash seed is useful for data formats that assign
++        // their palette by pivot alone, irrespective of the level seed.
++        let [x, y, z] = pivot;
++        let pivot_seed = if self.pivot_hash {
++            i64::from(
++                y.wrapping_add(z.wrapping_mul(31))
++                    .wrapping_mul(31)
++                    .wrapping_add(x),
++            )
++        } else {
++            seed ^ position_seed(BlockPos::new(x, y, z))
++        } ^ self.salt;
++        let mut random = LegacyRandom::new(pivot_seed);
++        if random.next_float() >= self.probability {
++            return None;
++        }
++        random
++            .next_int_bound(self.groups.len() as i32)
++            .ok()
++            .map(|n| n as usize)
++    }
++
++    fn replace(
++        &self,
++        resources: &StructureResources,
++        seed: i64,
++        pivot: [i32; 3],
++        info: BlockInfo,
++    ) -> BlockInfo {
++        let Some(group) = self.group(seed, pivot) else {
++            return info;
++        };
++        let [x, y, z] = info.pos;
++        let spatial = seed ^ position_seed(BlockPos::new(x, y, z)) ^ self.salt;
++        let mut rule_random = LegacyRandom::new(spatial ^ 0x7d2c_d483);
++        if !self
++            .rules
++            .iter()
++            .any(|rule| rule.test(info.state, info.pos, &mut rule_random))
++        {
++            return info;
++        }
++        let mut random = LegacyRandom::new(spatial ^ 0x6a9c_9c15);
++        let group = &self.groups[group];
++        let member = &group[random.next_int_bound(group.len() as i32).unwrap_or(0) as usize];
++        let target = &member[random.next_int_bound(member.len() as i32).unwrap_or(0) as usize];
++        let previous_type = resources.transforms.entity_type(info.state);
++        let new_type = resources.transforms.entity_type(target.state);
++        let nbt = match &target.initialization {
++            Some(init) => Some(Box::new(init.clone())),
++            None if previous_type.is_some() && previous_type == new_type => info.nbt,
++            None => None,
++        };
++        BlockInfo {
++            state: target.state,
++            nbt,
++            ..info
++        }
++    }
++}
++
+ #[derive(Clone, Debug)]
+ pub enum Processor {
+     Nop,
++    PieceHeightRange(PieceHeightRange),
++    GroupedStates(Box<GroupedStates>),
+     BlockIgnore(BTreeSet<String>),
+     BlockRot {
+         rottable: Option<Arc<BTreeSet<BlockStateId>>>,
+@@ -750,6 +1037,12 @@
+         };
+         Ok(match super::super::tags::identifier(kind)?.as_str() {
+             "minecraft:nop" => Self::Nop,
++            "horizon:piece_height_range" => {
++                Self::PieceHeightRange(PieceHeightRange::decode(value)?)
++            }
++            "horizon:grouped_states" => {
++                Self::GroupedStates(Box::new(GroupedStates::decode(value, resources, bindings)?))
++            }
+             "minecraft:block_ignore" => Self::BlockIgnore(
+                 value["blocks"]
+                     .as_array()
+@@ -881,6 +1174,22 @@
+     }
+ }
+ impl ProcessorList {
++    /// Check direct constraints and explicitly referenced lists. Random or
++    /// per-block conditional delegates do not define a layout-time predicate.
++    pub(crate) fn accepts_piece(
++        &self,
++        bounds: &BoundingBox,
++        sea_level: i32,
++        base_height: &mut impl FnMut(i32, i32, HeightmapType) -> i32,
++    ) -> bool {
++        self.0.iter().all(|processor| match processor {
++            Processor::PieceHeightRange(range) => range.accepts(bounds, sea_level, base_height),
++            Processor::Reference(lists) => lists
++                .iter()
++                .all(|list| list.accepts_piece(bounds, sea_level, base_height)),
++            _ => true,
++        })
++    }
+     /// A processor list holder: a registry name, `{"processors": [...]}` or a list.
+     pub fn decode(
+         json: &str,
+@@ -1065,7 +1374,10 @@
+     let registry = resources.registry;
+     let name = |id: BlockStateId| registry.state(id).map(|s| s.name.as_str()).unwrap_or("");
+     Ok(match processor {
+-        Processor::Nop => Some(info),
++        Processor::Nop | Processor::PieceHeightRange(_) => Some(info),
++        Processor::GroupedStates(grouped) => {
++            Some(grouped.replace(resources, world.world_seed()?, reference, info))
++        }
+         Processor::BlockIgnore(blocks) => (!blocks.contains(name(info.state))).then_some(info),
+         Processor::BlockRot {
+             rottable,
+@@ -1856,6 +2168,146 @@
+     use std::collections::BTreeMap;
+
+     #[test]
++    fn piece_height_range_uses_inclusive_min_y_and_generator_center() {
++        let range = PieceHeightRange::decode(
++            &json!({"reference":"WORLD_SURFACE_WG","min_offset":-1,"max_offset":2}),
++        )
++        .unwrap();
++        let mut queries = Vec::new();
++        for (min_y, expected) in [(62, false), (63, true), (66, true), (67, false)] {
++            assert_eq!(
++                range.accepts(
++                    &BoundingBox::new([-10, min_y, 14], [-7, min_y + 100, 19]),
++                    50,
++                    &mut |x, z, kind| {
++                        queries.push((x, z, kind));
++                        64
++                    }
++                ),
++                expected
++            );
++        }
++        assert_eq!(queries, vec![(-8, 17, HeightmapType::WorldSurfaceWg); 4]);
++        let sea = PieceHeightRange::decode(
++            &json!({"reference":"sea_level","min_offset":-1,"max_offset":22}),
++        )
++        .unwrap();
++        assert!(sea.accepts(
++            &BoundingBox::new([0, 62, 0], [1, 99, 1]),
++            63,
++            &mut |_, _, _| panic!("sea level must not query heightmap")
++        ));
++        assert!(!sea.accepts(
++            &BoundingBox::new([0, i32::MIN, 0], [1, i32::MIN, 1]),
++            i32::MAX,
++            &mut |_, _, _| unreachable!()
++        ));
++        for value in [
++            json!({"reference":"unknown","min_offset":0,"max_offset":1}),
++            json!({"reference":"sea_level","min_offset":2,"max_offset":1}),
++            json!({"reference":"sea_level","min_offset":0,"max_offset":2147483648i64}),
++            json!({"reference":"sea_level","max_offset":1}),
++        ] {
++            assert!(PieceHeightRange::decode(&value).is_err());
++        }
++    }
++
++    #[test]
++    fn grouped_states_share_pivot_across_chunk_order_and_validate_data() {
++        let (mut tag, _) = horizon_core::nbt::parse_snbt(r#"{DataVersion:0,states:[{id:"minecraft:air"},{id:"minecraft:cave_air"},{id:"minecraft:void_air"},{id:"nclr_group_fixture:crop"},{id:"nclr_group_fixture:a"},{id:"nclr_group_fixture:b"},{id:"nclr_group_fixture:c"},{id:"nclr_group_fixture:d"}],defaults:{"minecraft:air":0,"minecraft:cave_air":1,"minecraft:void_air":2,"nclr_group_fixture:crop":3,"nclr_group_fixture:a":4,"nclr_group_fixture:b":5,"nclr_group_fixture:c":6,"nclr_group_fixture:d":7}}"#).unwrap();
++        *tag.get_mut("DataVersion").unwrap() = Tag::Int(crate::DATA_VERSION);
++        let registry = Box::leak(Box::new(
++            crate::registry::BlockRegistry::from_nbt(&tag).unwrap(),
++        ));
++        let tags = BTreeMap::from([(
++            "nclr_group_fixture:crops".into(),
++            vec!["nclr_group_fixture:crop".into()],
++        )]);
++        let bindings = FeatureBlockBindings::with_tags(registry, BTreeSet::new(), &tags).unwrap();
++        let transforms = super::super::StateTransforms::from_json(&json!({"rotate":(0..8).map(|i| [i;3]).collect::<Vec<_>>(),"mirror":(0..8).map(|i| [i;2]).collect::<Vec<_>>(),"full_block":vec![false;8],"loot_containers":[],"block_entities":{"nclr_group_fixture:plant":[4]}}).to_string(),8).unwrap();
++        let resources = StructureResources::new(
++            registry,
++            transforms,
++            std::path::Path::new("unused"),
++            BTreeMap::new(),
++            &tags,
++        );
++        let mut data = json!({"processor_type":"horizon:grouped_states", "probability":1.0,"seed_mode":"pivot_hash",
++          "rules":[{"predicate_type":"minecraft:tag_match","tag":"nclr_group_fixture:crops"}],
++          "groups":[[[{"state":"nclr_group_fixture:a","initialization":{"entity_type":"nclr_group_fixture:plant","fields":{"age":{"type":"int","value":2}}}}],[{"state":"nclr_group_fixture:b"}]],[[{"state":"nclr_group_fixture:c"}],[{"state":"nclr_group_fixture:d"}]]]});
++        let decode = |v: &Value| {
++            ProcessorList::decode(
++                &json!({"processors":[v]}).to_string(),
++                &resources,
++                &bindings,
++            )
++        };
++        let list = decode(&data).unwrap();
++        let Processor::GroupedStates(grouped) = &list.0[0] else {
++            panic!("expected grouped codec");
++        };
++        let pivot = [12, 64, -32];
++        let choose = |i| {
++            grouped.replace(
++                &resources,
++                123,
++                pivot,
++                BlockInfo {
++                    pos: [i, 64, 5],
++                    state: BlockStateId(3),
++                    nbt: None,
++                },
++            )
++        };
++        let forward: Vec<_> = (0..64).map(choose).collect();
++        let mut reverse: Vec<_> = (0..64).rev().map(choose).collect();
++        reverse.reverse();
++        assert_eq!(forward, reverse);
++        let group = grouped.group(123, pivot).unwrap();
++        assert_eq!(grouped.group(-123, pivot), Some(group));
++        for block in &forward {
++            assert!(
++                [4, 5].contains(&block.state.0) && group == 0
++                    || [6, 7].contains(&block.state.0) && group == 1
++            );
++            if block.state.0 == 4 {
++                assert_eq!(
++                    block.nbt.as_ref().unwrap().get(&"age".into()),
++                    Some(&Tag::Int(2))
++                );
++            }
++        }
++        let mut observed = BTreeSet::new();
++        for x in 0..4096 {
++            observed.insert(grouped.group(123, [x, 64, 0]).unwrap());
++        }
++        assert_eq!(observed, BTreeSet::from([0, 1]));
++        let untouched = BlockInfo {
++            pos: [0, 0, 0],
++            state: BlockStateId(0),
++            nbt: None,
++        };
++        assert_eq!(
++            grouped.replace(&resources, 123, pivot, untouched.clone()),
++            untouched
++        );
++        data["groups"][0][0][0]["initialization"]["entity_type"] =
++            json!("nclr_group_fixture:missing");
++        assert!(decode(&data).is_err());
++        data["groups"][0][0][0]["initialization"]["entity_type"] =
++            json!("nclr_group_fixture:plant");
++        data["groups"][0][0][0]["initialization"]["fields"]["age"]["value"] = json!(2147483648i64);
++        assert!(decode(&data).is_err());
++        data["groups"][0][0][0] =
++            json!({"state":{"id":"nclr_group_fixture:a","properties":{"bad":"true"}}});
++        assert!(decode(&data).is_err());
++        data["groups"][0][0][0] = json!({"state":"nclr_group_fixture:unknown"});
++        assert!(decode(&data).is_err());
++        data["groups"] = json!([]);
++        assert!(decode(&data).is_err());
++    }
++
++    #[test]
+     fn plain_block_lists_expand_tags_and_ignore_non_strings() {
+         let (mut tag, _) = horizon_core::nbt::parse_snbt(r#"{DataVersion:0,states:[{id:"minecraft:air"},{id:"minecraft:cave_air"},{id:"minecraft:void_air"},{id:"minecraft:oak_log"}],defaults:{"minecraft:air":0,"minecraft:cave_air":1,"minecraft:void_air":2,"minecraft:oak_log":3}}"#).unwrap();
+         *tag.get_mut("DataVersion").unwrap() = Tag::Int(crate::DATA_VERSION);
+diff --git a/crates/horizon-world/src/worldgen/structure/start.rs b/crates/horizon-world/src/worldgen/structure/start.rs
+--- a/crates/horizon-world/src/worldgen/structure/start.rs
++++ b/crates/horizon-world/src/worldgen/structure/start.rs
+@@ -1782,10 +1782,31 @@
+     if (!any_biome && !def.biomes.contains(&context.noise_biome(quart))) || pieces.is_empty() {
+         return None;
+     }
++    // A failing constraint on even a later piece vetoes this complete start,
++    // before its inflated terrain bounds, save data or locate entry exist.
++    let sea_level = context.sea_level();
++    if !valid_piece_layout(&pieces, sea_level, &mut |x, z, kind| {
++        context.base_height(x, z, kind)
++    }) {
++        return None;
++    }
+     Some(Generated::Start(StructureStart::new(
+         structure, def, chunk, pieces,
+     )))
+ }
++pub(super) fn valid_piece_layout(
++    pieces: &[Piece],
++    sea_level: i32,
++    base_height: &mut impl FnMut(i32, i32, HeightmapType) -> i32,
++) -> bool {
++    pieces.iter().all(|piece| match piece {
++        Piece::Pool(pool) => pool
++            .element
++            .accepts_piece(&pool.bounding_box, sea_level, base_height),
++        Piece::Legacy(_) => true,
++    })
++}
++
+ impl StructureStart {
+     /// A start of `def` (registry index `structure`) from its pieces, at
+     /// least one: their box, grown where the structure adapts the terrain.
+diff --git a/crates/horizon-world/src/worldgen/feature_graph.rs b/crates/horizon-world/src/worldgen/feature_graph.rs
+--- a/crates/horizon-world/src/worldgen/feature_graph.rs
++++ b/crates/horizon-world/src/worldgen/feature_graph.rs
+@@ -26,9 +26,28 @@
+     pub feature: Box<FeatureDefinition>,
+     pub placement: Vec<PlacementModifier>,
+ }
++/// Native bounded local selection without replacement. Candidate order is data
++/// order, all predicates are evaluated before any placement, and selected
++/// children use the graph's existing shared depth and work budget.
++#[derive(Clone, Debug)]
++pub struct BoundedCandidates {
++    origin_filter: super::block_predicate::BlockPredicate,
++    candidate_filter: super::block_predicate::BlockPredicate,
++    candidates: Vec<([i32; 3], i32)>,
++    limit: usize,
++    before: Option<Box<PlacedFeatureDefinition>>,
++    child: Box<PlacedFeatureDefinition>,
++    after: Option<Box<PlacedFeatureDefinition>>,
++}
++
+ #[derive(Clone, Debug)]
+ pub enum FeatureDefinition {
+     Basic(BasicFeature),
++    BoundedCandidates(Box<BoundedCandidates>),
++    VerifiedBlock {
++        provider: super::state_provider::BlockStateProvider,
++        flags: i32,
++    },
+     NeighborSpread {
+         provider: super::state_provider::BlockStateProvider,
+         neighbors: std::sync::Arc<std::collections::BTreeSet<crate::registry::BlockStateId>>,
+@@ -315,6 +334,90 @@
+             required(&object, "type")?.get(),
+         )?)?;
+         match kind.as_str() {
++            "horizon:bounded_candidates" => {
++                let mut predicate = |name| match super::optional(&object, name) {
++                    Some(raw) => super::block_predicate::BlockPredicate::decode_with_blocks(
++                        raw.get(),
++                        depth + 1,
++                        remaining,
++                        blocks.map(|b| b as &dyn PredicateBlockResolver),
++                    ),
++                    None => Ok(super::block_predicate::BlockPredicate::True),
++                };
++                let origin_filter = predicate("origin_filter")?;
++                let candidate_filter = predicate("candidate_filter")?;
++                let candidates = list(required(&object, "candidates")?)?;
++                if candidates.is_empty() || candidates.len() > 256 {
++                    return Err(DecodeError::Field("bounded candidate count"));
++                }
++                let mut offsets = BTreeSet::new();
++                let mut entries = Vec::with_capacity(candidates.len());
++                for candidate in candidates {
++                    let candidate: Object = serde_json::from_str(candidate.get())?;
++                    let offset: [i32; 3] =
++                        serde_json::from_str(required(&candidate, "offset")?.get())?;
++                    let weight = super::optional(&candidate, "weight")
++                        .map(|raw| serde_json::from_str::<i32>(raw.get()))
++                        .transpose()?
++                        .unwrap_or(1);
++                    if offset.iter().any(|d| !(-32..=32).contains(d))
++                        || !offsets.insert(offset)
++                        || !(1..=1_000_000).contains(&weight)
++                    {
++                        return Err(DecodeError::Field("bounded candidate offset or weight"));
++                    }
++                    entries.push((offset, weight));
++                }
++                let limit: usize = serde_json::from_str(required(&object, "limit")?.get())?;
++                if !(1..=64).contains(&limit) {
++                    return Err(DecodeError::Field("bounded candidate limit"));
++                }
++                let mut child = |name| {
++                    super::optional(&object, name)
++                        .map(|raw| {
++                            PlacedFeatureDefinition::decode(
++                                raw.get(),
++                                depth + 1,
++                                remaining,
++                                empty_tags,
++                                blocks,
++                            )
++                            .map(Box::new)
++                        })
++                        .transpose()
++                };
++                Ok(Self::BoundedCandidates(Box::new(BoundedCandidates {
++                    origin_filter,
++                    candidate_filter,
++                    candidates: entries,
++                    limit,
++                    before: child("before")?,
++                    child: child("feature")?
++                        .ok_or(DecodeError::Field("bounded candidate feature"))?,
++                    after: child("after")?,
++                })))
++            }
++            "horizon:verified_block" => {
++                let bindings = blocks.ok_or(DecodeError::Field("verified block bindings"))?;
++                let (providers, catalog, _) = bindings
++                    .simple_blocks
++                    .as_ref()
++                    .ok_or(DecodeError::Field("verified block provider bindings"))?;
++                let provider = catalog.provider_with_budget(
++                    required(&object, "state_provider")?.get(),
++                    providers,
++                    depth + 1,
++                    remaining,
++                )?;
++                let flags: i32 = super::optional(&object, "flags")
++                    .map(|raw| serde_json::from_str(raw.get()))
++                    .transpose()?
++                    .unwrap_or(2);
++                if !matches!(flags, 2 | 3) {
++                    return Err(DecodeError::Field("verified block flags"));
++                }
++                Ok(Self::VerifiedBlock { provider, flags })
++            }
+             "minecraft:no_op" => Ok(Self::NoOp),
+             "minecraft:template" => super::structure::features::TemplateFeature::decode(
+                 json,
+@@ -859,6 +962,101 @@
+             Self::Basic(feature) => feature
+                 .place(world, random, origin, run.blocks)
+                 .map_err(FeatureExecutionError::Basic),
++            Self::BoundedCandidates(config) => {
++                // Share the graph budget with recursive predicates as well as
++                // child placement. Each candidate is queried once in data order.
++                let test =
++                    |predicate: &super::block_predicate::BlockPredicate, world: &mut W, pos| {
++                        let mut remaining = run.remaining.get();
++                        let result = predicate.test_inner(world, pos, 0, &mut remaining);
++                        run.remaining.set(remaining);
++                        result.map_err(FeatureExecutionError::Query)
++                    };
++                if world
++                    .outside_build_height(origin[1])
++                    .map_err(FeatureExecutionError::Query)?
++                    || !world
++                        .ensure_can_write(origin)
++                        .map_err(FeatureExecutionError::Query)?
++                    || !test(&config.origin_filter, world, origin)?
++                {
++                    return Ok(false);
++                }
++                let mut valid = Vec::with_capacity(config.candidates.len());
++                for &(offset, weight) in &config.candidates {
++                    let [Some(x), Some(y), Some(z)] =
++                        std::array::from_fn(|i| origin[i].checked_add(offset[i]))
++                    else {
++                        continue;
++                    };
++                    let p = [x, y, z];
++                    if world
++                        .outside_build_height(y)
++                        .map_err(FeatureExecutionError::Query)?
++                        || !world
++                            .ensure_can_write(p)
++                            .map_err(FeatureExecutionError::Query)?
++                    {
++                        continue;
++                    }
++                    if test(&config.candidate_filter, world, p)? {
++                        valid.push((p, weight));
++                    }
++                }
++                if valid.is_empty() {
++                    return Ok(false);
++                }
++                if let Some(before) = &config.before
++                    && !before.place_in(&mut placer, world, random, origin, run)?
++                {
++                    return Ok(false);
++                }
++                let mut any = false;
++                for _ in 0..config.limit.min(valid.len()) {
++                    let total: i32 = valid.iter().map(|(_, weight)| *weight).sum();
++                    let mut roll = random.next_int_bound(total)?;
++                    let index = valid
++                        .iter()
++                        .position(|(_, weight)| {
++                            roll -= *weight;
++                            roll < 0
++                        })
++                        .expect("positive bounded weights");
++                    let (p, _) = valid.remove(index);
++                    any |= config.child.place_in(&mut placer, world, random, p, run)?;
++                }
++                if any && let Some(after) = &config.after {
++                    return after.place_in(&mut placer, world, random, origin, run);
++                }
++                Ok(any)
++            }
++            Self::VerifiedBlock { provider, flags } => {
++                if world
++                    .outside_build_height(origin[1])
++                    .map_err(FeatureExecutionError::Query)?
++                    || !world
++                        .ensure_can_write(origin)
++                        .map_err(FeatureExecutionError::Query)?
++                {
++                    return Ok(false);
++                }
++                let Some(state) = provider
++                    .get_optional_state(world, random, origin)
++                    .map_err(FeatureExecutionError::Provider)?
++                else {
++                    return Ok(false);
++                };
++                if !world
++                    .set_block(origin, state, *flags)
++                    .map_err(|error| FeatureExecutionError::Basic(FeatureError::World(error)))?
++                {
++                    return Ok(false);
++                }
++                Ok(world
++                    .block(origin)
++                    .map_err(|error| FeatureExecutionError::Basic(FeatureError::World(error)))?
++                    == state)
++            }
+             Self::NoOp => Ok(true),
+             Self::Mod(feature) => feature.place(world, random, origin),
+             Self::Template(feature) => feature
+@@ -1110,3 +1308,203 @@
+         }
+     }
+ }
++
++#[cfg(test)]
++mod bounded_candidate_tests {
++    use super::*;
++    use crate::{
++        heightmap::HeightmapType,
++        registry::{BlockRegistry, BlockStateId},
++        worldgen::{
++            anchor::WorldGenerationContext,
++            block_predicate::BlockPredicate,
++            feature_catalog::FeatureCatalog,
++            state_provider::{BlockStateProvider, StateProviderBindings},
++            tags::TagDefinitions,
++        },
++    };
++    use horizon_core::{nbt::Tag, random::LegacyRandom};
++    use serde_json::json;
++    use std::{collections::BTreeMap, sync::Arc};
++
++    #[derive(Default)]
++    struct World {
++        blocks: BTreeMap<[i32; 3], BlockStateId>,
++        writes: Vec<[i32; 3]>,
++        refuse: bool,
++        deny: Option<[i32; 3]>,
++    }
++    impl FeatureWorld for World {
++        type Error = std::convert::Infallible;
++        fn block(&mut self, pos: [i32; 3]) -> Result<BlockStateId, Self::Error> {
++            Ok(self.blocks.get(&pos).copied().unwrap_or(BlockStateId(0)))
++        }
++        fn set_block(
++            &mut self,
++            pos: [i32; 3],
++            state: BlockStateId,
++            _: i32,
++        ) -> Result<bool, Self::Error> {
++            if self.refuse {
++                return Ok(false);
++            }
++            self.writes.push(pos);
++            self.blocks.insert(pos, state);
++            Ok(true)
++        }
++    }
++    impl PlacementContext for World {
++        fn generation(&self) -> WorldGenerationContext {
++            WorldGenerationContext::new(0, 128, 64)
++        }
++        fn min_y(&mut self) -> Result<i32, PlacementQueryError> {
++            Ok(0)
++        }
++        fn max_y(&mut self) -> Result<i32, PlacementQueryError> {
++            Ok(127)
++        }
++        fn height(&mut self, _: HeightmapType, _: i32, _: i32) -> Result<i32, PlacementQueryError> {
++            Ok(64)
++        }
++        fn block_state(&mut self, p: [i32; 3]) -> Result<BlockStateId, PlacementQueryError> {
++            Ok(self.block(p).unwrap())
++        }
++        fn ensure_can_write(&mut self, p: [i32; 3]) -> Result<bool, PlacementQueryError> {
++            Ok(self.deny != Some(p))
++        }
++    }
++    fn blocks() -> FeatureBlocks {
++        FeatureBlocks {
++            air: BlockStateId(0),
++            stone: BlockStateId(3),
++            cobblestone: BlockStateId(3),
++            end_stone: BlockStateId(3),
++            obsidian: BlockStateId(3),
++        }
++    }
++    fn registry() -> BlockRegistry {
++        let (mut tag,_) = horizon_core::nbt::parse_snbt(r#"{DataVersion:0,states:[{id:"minecraft:air"},{id:"minecraft:cave_air"},{id:"minecraft:void_air"},{id:"nclr_candidate_fixture:stone"},{id:"nclr_candidate_fixture:gem"},{id:"nclr_candidate_fixture:core"}],defaults:{"minecraft:air":0,"minecraft:cave_air":1,"minecraft:void_air":2,"nclr_candidate_fixture:stone":3,"nclr_candidate_fixture:gem":4,"nclr_candidate_fixture:core":5}}"#).unwrap();
++        *tag.get_mut("DataVersion").unwrap() = Tag::Int(crate::DATA_VERSION);
++        BlockRegistry::from_nbt(&tag).unwrap()
++    }
++    fn put(bindings: &StateProviderBindings<'_>, id: &str) -> Box<PlacedFeatureDefinition> {
++        Box::new(PlacedFeatureDefinition {
++            feature: Box::new(FeatureDefinition::VerifiedBlock {
++                provider: BlockStateProvider::from_json(&json!({"id":id}).to_string(), bindings)
++                    .unwrap(),
++                flags: 3,
++            }),
++            placement: vec![],
++        })
++    }
++    #[test]
++    fn candidates_require_success_before_core_and_choose_without_replacement() {
++        let registry = registry();
++        let providers =
++            StateProviderBindings::new(&registry, BTreeSet::new(), &BTreeMap::new()).unwrap();
++        let air = BlockPredicate::MatchingBlocks {
++            states: Arc::new(BTreeSet::from([BlockStateId(0)])),
++            offset: [0; 3],
++        };
++        let origin = [0, 64, 0];
++        let mut data = json!({"type":"horizon:bounded_candidates","candidates":[{"offset":[1,0,0]},{"offset":[-1,0,0]},{"offset":[0,1,0]}],"limit":2,"feature":{"feature":{"type":"minecraft:no_op"},"placement":[]}});
++        let root = FeatureDefinition::from_json(&data.to_string()).unwrap();
++        let FeatureDefinition::BoundedCandidates(mut config) = root else {
++            panic!("expected candidates");
++        };
++        config.origin_filter = BlockPredicate::MatchingBlocks {
++            states: Arc::new(BTreeSet::from([BlockStateId(3)])),
++            offset: [0; 3],
++        };
++        config.candidate_filter = air;
++        config.child = put(&providers, "nclr_candidate_fixture:gem");
++        config.after = Some(put(&providers, "nclr_candidate_fixture:core"));
++        let feature = FeatureDefinition::BoundedCandidates(config);
++        let prepare = || World {
++            blocks: BTreeMap::from([(origin, BlockStateId(3))]),
++            ..World::default()
++        };
++        let mut w = prepare();
++        let mut r = LegacyRandom::new(42);
++        assert!(feature.place(&mut w, &mut r, origin, blocks()).unwrap());
++        assert_eq!(w.writes.len(), 3);
++        assert_ne!(w.writes[0], w.writes[1]);
++        assert_eq!(w.writes[2], origin);
++        assert_eq!(w.blocks[&origin], BlockStateId(5));
++        let mut repeat = prepare();
++        assert!(
++            feature
++                .place(&mut repeat, &mut LegacyRandom::new(42), origin, blocks())
++                .unwrap()
++        );
++        assert_eq!(w.writes, repeat.writes);
++        let mut blocked = prepare();
++        blocked.refuse = true;
++        assert!(
++            !feature
++                .place(&mut blocked, &mut LegacyRandom::new(42), origin, blocks())
++                .unwrap()
++        );
++        assert!(blocked.writes.is_empty());
++        for p in [[1, 64, 0], [-1, 64, 0], [0, 65, 0]] {
++            blocked.blocks.insert(p, BlockStateId(3));
++        }
++        blocked.refuse = false;
++        assert!(
++            !feature
++                .place(&mut blocked, &mut LegacyRandom::new(42), origin, blocks())
++                .unwrap()
++        );
++        assert!(blocked.writes.is_empty());
++        let mut restricted = prepare();
++        restricted.deny = Some([1, 64, 0]);
++        assert!(
++            feature
++                .place(
++                    &mut restricted,
++                    &mut LegacyRandom::new(42),
++                    origin,
++                    blocks()
++                )
++                .unwrap()
++        );
++        assert!(!restricted.writes.contains(&[1, 64, 0]));
++        data["candidates"][0]["offset"] = json!([33, 0, 0]);
++        assert!(FeatureDefinition::from_json(&data.to_string()).is_err());
++        data["candidates"][0]["offset"] = json!([-1, 0, 0]);
++        assert!(FeatureDefinition::from_json(&data.to_string()).is_err());
++        data["candidates"][0]["offset"] = json!([1, 0, 0]);
++        data["limit"] = json!(65);
++        assert!(FeatureDefinition::from_json(&data.to_string()).is_err());
++    }
++    #[test]
++    fn candidate_catalog_expands_named_children_and_refuses_cycles() {
++        let candidate=json!({"type":"horizon:bounded_candidates","candidates":[{"offset":[1,0,0]}],"limit":1,"before":"nclr_candidate_fixture:leaf","feature":"nclr_candidate_fixture:leaf","after":"nclr_candidate_fixture:leaf"}).to_string();
++        let catalog = FeatureCatalog::from_resources(
++            &BTreeMap::from([
++                ("nclr_candidate_fixture:root".into(), candidate.clone()),
++                (
++                    "nclr_candidate_fixture:no_op".into(),
++                    json!({"type":"minecraft:no_op"}).to_string(),
++                ),
++            ]),
++            &BTreeMap::from([(
++                "nclr_candidate_fixture:leaf".into(),
++                json!({"feature":"nclr_candidate_fixture:no_op","placement":[]}).to_string(),
++            )]),
++            &TagDefinitions::default(),
++        )
++        .unwrap();
++        assert!(catalog.feature(r#""nclr_candidate_fixture:root""#).is_ok());
++        let cycle = FeatureCatalog::from_resources(
++            &BTreeMap::from([("nclr_candidate_fixture:root".into(), candidate)]),
++            &BTreeMap::from([(
++                "nclr_candidate_fixture:leaf".into(),
++                json!({"feature":"nclr_candidate_fixture:root","placement":[]}).to_string(),
++            )]),
++            &TagDefinitions::default(),
++        )
++        .unwrap();
++        assert!(cycle.feature(r#""nclr_candidate_fixture:root""#).is_err());
++    }
++}
+diff --git a/crates/horizon-world/src/worldgen/feature_catalog.rs b/crates/horizon-world/src/worldgen/feature_catalog.rs
+--- a/crates/horizon-world/src/worldgen/feature_catalog.rs
++++ b/crates/horizon-world/src/worldgen/feature_catalog.rs
+@@ -321,6 +321,15 @@
+         )?)?;
+         let mut changed = false;
+         match kind.as_str() {
++            "horizon:bounded_candidates" => {
++                for name in ["before", "feature", "after"] {
++                    if let Some(value) = super::optional(&object, name) {
++                        let expanded = self.expand_placed(value, depth + 1, work)?;
++                        object.insert(name.into(), raw(expanded)?);
++                        changed = true;
++                    }
++                }
++            }
+             "minecraft:single_block_pillar" => {
+                 if let Some(value) = super::optional(&object, "cap_feature") {
+                     let expanded = self.expand_placed(value, depth + 1, work)?;
