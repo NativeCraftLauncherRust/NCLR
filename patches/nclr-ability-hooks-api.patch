@@ -1,0 +1,589 @@
+diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+index 049ed14..3bbf574 100644
+--- a/abi/nclr-wire-contract.json
++++ b/abi/nclr-wire-contract.json
+@@ -16,7 +16,7 @@
+     "crates/horizon-mod-api-gen/src/catalog.rs": "9b88f4f565f2716c2cf7aed3f24737803385d5f4b64ec32bbefea199860c4320",
+     "crates/horizon-mod-api-gen/src/catalog/collect_validation_tests.rs": "d057b94c234123699323866e27e1d6387d5c8e5598da9320cd38175f8c79cc6b",
+     "crates/horizon-mod-api-gen/src/crossing.rs": "09c3e1c935517253b81271ce2960d86509e1a2efa96f6ab99bf6739ec801652f",
+-    "crates/horizon-mod-api-gen/src/dispatch.rs": "1316b97236a88c600b4f6aeb8fce288120fafac3838ac6ee9681d6ce246dff59",
++    "crates/horizon-mod-api-gen/src/dispatch.rs": "279345a7e593b6f09b650646d072c91732d2def563e3352c81195ad69f8acf89",
+     "crates/horizon-mod-api-gen/src/dispatch/stack_count_tests.rs": "10aa28935d2aad472e79c1516ef4b33c7b822ac9117d3ef02ebe6a27342dfb0b",
+     "crates/horizon-mod-api-gen/src/dispatch_fixtures.rs": "e102de5ecd7359f1c14f774008a9486e51265833080798396da48b6f7a395294",
+     "crates/horizon-mod-api-gen/src/exports.rs": "dc0faa3496d0115256f1a6b58204977ca7f17388186d603a4c85591319b6499b",
+@@ -58,7 +58,7 @@
+     "crates/horizon-mod-api-gen/src/surface/wire_forms.rs": "c657e56ec23889c4d1ecdcfd4aa2dbcf7a3319d140cca2b4482787056c062ae6",
+     "crates/horizon-mod-api-gen/src/wire/append.rs": "699b60fbf2231b7a182f0ee27b6a17ac7a1854d07403e321ef5aad1c0423d2d0",
+     "crates/horizon-mod-api-gen/src/wire/borrowed.rs": "886d570ad909aad2e890d4d52c82147e63919aeda2a0e142ac7b29bc0578fcca",
+-    "crates/horizon-mod-api-gen/src/wire/calls.rs": "f89c298551b97cefcce83c49b22aae62451ba1a306e43382499e3e0cb27d27a4",
++    "crates/horizon-mod-api-gen/src/wire/calls.rs": "c10c95a332aee961424244516c903903ae1776276b5265572e8f94269068ac2a",
+     "crates/horizon-mod-api-gen/src/wire/host.rs": "fd6fb60befe682c5b31743396c633e551ee8d7806a46bf3dda5a25679197ddde",
+     "abi/nclr-call-adapters.json": "a9d95819358ee614850b090f82dbc6b3a811242f66584f728ab4fed8ec0e9fc7",
+     "crates/horizon-mod-wasm/src/calls.rs": "404649ff71e58c90d49179f3ce8d8735af12c50f8363e07c5a355ec82aede2ed",
+@@ -1474,7 +1474,7 @@
+     "crates/horizon-mod-vocab/src/host/keys.rs": "e64e6d07b21c88a76fce9c634a630f959a9d24e29b2bde19952eac95d2b95b51",
+     "crates/horizon-mod-vocab/src/host/level_features.rs": "6030913bb1998725c84213778a5ae06b870e6b7cc51217c7966a77de07393ca4",
+     "crates/horizon-mod-vocab/src/host/levels.rs": "db8ffb83927d7d2db2c1a01c04c21514c3e21615abb39d07e90d0c7306cd08fa",
+-    "crates/horizon-mod-vocab/src/host/living.rs": "b6b057a2746e50bd288083e51baf0a7323714a4f46df20f77cfa5a6af2f56bdc",
++    "crates/horizon-mod-vocab/src/host/living.rs": "2e2ff0952905d232b12492147f50d7426f82aefcd71d9fdd4b91284e3013bf1c",
+     "crates/horizon-mod-vocab/src/host/math.rs": "08234b4cd61d1c418454d91c530d1f5e0acda00e750f6edc806048d8df2e3a5d",
+     "crates/horizon-mod-vocab/src/host/media.rs": "937afc39467e31f8a3386b89c76291c2f35a526912e137b35dc3b9d6c7854ad9",
+     "crates/horizon-mod-vocab/src/host/menus.rs": "36885bf8429d56ee711b5fd451d8d5b3a7159d1b025085ce936504309c01d84a",
+@@ -1484,7 +1484,7 @@
+     "crates/horizon-mod-vocab/src/host/mod_enchantments.rs": "dd243a8226bd082acf645b27923040c3ae90925c2f84829214c1bcbff07b9215",
+     "crates/horizon-mod-vocab/src/host/mod_slots.rs": "5238726913c4c42ba934c3f9145e258e435c21a3deed5d20837d533be884b34d",
+     "crates/horizon-mod-vocab/src/host/mod_state.rs": "6313ab358e184eaf549f574319bf78de576607d02e2dd44a10739a270bda27c8",
+-    "crates/horizon-mod-vocab/src/host/network.rs": "dd39b19f145060ddd23b783d6631f450b8cd7427bffd1cfa5d8118be04fe3300",
++    "crates/horizon-mod-vocab/src/host/network.rs": "d29bd5b5701a377070d5d9db0a0a181530cc99c9ba3f4f978e651a7762061ce8",
+     "crates/horizon-mod-vocab/src/host/payload_tokens.rs": "f946ba346c929584768b207b181860168b425ab13e0ec19928f3e77832340d5e",
+     "crates/horizon-mod-vocab/src/host/payloads.rs": "b5630a0b177cbf6dd9911ea78b3ec73e89e7b1596fe8fbe7af096f944c67bcfc",
+     "crates/horizon-mod-vocab/src/host/players.rs": "32726d6e44f2dcd6bef2232ea0e0567c2e8532e4a4a89d884ffc75fc01494eff",
+@@ -1773,7 +1773,7 @@
+     "crates/horizon-mod-vocab/src/hooks/pre_remove_recipe_experience.rs": "10fc58ef6b5d294835b6b5aff24560cd31995156da6f0e6f5b674448f5a4a4d8",
+     "crates/horizon-mod-vocab/src/hooks/writable_neighbor_notify.rs": "339ee3daf422f73c9fbc15b6ab79db135a442e384a3e3b103e5e61ecd73863d0"
+   },
+-  "generated_host_sha256": "44a786fd87a01c333fbf6d503d5d12c1b329def9647d560a986c48675e9741a8",
++  "generated_host_sha256": "bccc94ee868321d0cfbe24fab1d253ef912c3572b6d5c13cc0b66dc04166c3cd",
+   "imports": [
+     {
+       "id": 0,
+@@ -12434,6 +12434,16 @@
+       "id": 2131,
+       "owner": "BackendMut",
+       "method": "level_spawn_stack_potion_cloud"
++    },
++    {
++      "id": 2132,
++      "owner": "BackendMut",
++      "method": "living_set_effect_duration"
++    },
++    {
++      "id": 2133,
++      "owner": "ClientHost",
++      "method": "send_mod_action"
+     }
+   ],
+   "exports": [
+@@ -17721,6 +17731,16 @@
+       "id": 856615158,
+       "owner": "MenuPart",
+       "method": "menu_result_take"
++    },
++    {
++      "id": 347604012,
++      "owner": "Hooks",
++      "method": "critical_hit_detail"
++    },
++    {
++      "id": 989064965,
++      "owner": "Hooks",
++      "method": "player_action"
+     }
+   ],
+   "legacy_payload_projection": {
+diff --git a/crates/horizon-client/src/game/entities/melee.rs b/crates/horizon-client/src/game/entities/melee.rs
+index c66fef9..9bd4720 100644
+--- a/crates/horizon-client/src/game/entities/melee.rs
++++ b/crates/horizon-client/src/game/entities/melee.rs
+@@ -525,6 +525,8 @@ impl Game<'_> {
+         let mut multiplier = if vanilla_crit { 1.5 } else { 1.0 };
+         if living && damaging {
+             self.native_critical_hit(target_kind, vanilla_crit, &mut crit, &mut multiplier);
++            let attacker = self.player.as_ref().map_or(0, |p| p.entity_id as u32);
++            self.critical_hit_detail(attacker, victim, target_kind, vanilla_crit, crit, multiplier);
+         }
+         if crit {
+             amount *= multiplier;
+diff --git a/crates/horizon-client/src/game/modding/native_living_effects.rs b/crates/horizon-client/src/game/modding/native_living_effects.rs
+index 9c434db..2ff8f7b 100644
+--- a/crates/horizon-client/src/game/modding/native_living_effects.rs
++++ b/crates/horizon-client/src/game/modding/native_living_effects.rs
+@@ -363,6 +363,60 @@ impl Game<'_> {
+         }
+     }
+ 
++    /// `MobEffectInstance.setDuration`: the ticks the living entity's active effect `effect`
++    /// keeps running from now on, -1 for an infinite effect, 0 to let the next effect tick take
++    /// it away. The amplifier and flags stay as they are. False (and nothing changes) when the
++    /// entity has the effect not, for a duration below -1, before effect resolution, or for an
++    /// armor stand, the dragon, a stale handle or a client.
++    pub(super) fn living_set_effect_duration(
++        &mut self,
++        living: LivingRef,
++        effect: EffectKey,
++        duration: i32,
++    ) -> bool {
++        if duration < -1 {
++            return false;
++        }
++        let Some(def) = mod_api::__private::effect_index(effect)
++            .and_then(horizon_client_core::potions::effect_by_index)
++        else {
++            return false;
++        };
++        match self.native_living_target(living) {
++            Some(t @ (Target::Player | Target::Guest(_))) => self
++                .for_player(t, |g| {
++                    let Some(e) = g
++                        .potions
++                        .effects
++                        .list
++                        .iter_mut()
++                        .find(|e| e.registry_index == Some(def.index))
++                    else {
++                        return false;
++                    };
++                    e.duration = duration;
++                    true
++                })
++                .unwrap_or(false),
++            Some(Target::Mob(id)) => {
++                let Some(m) = self.mobs.iter_mut().find(|m| m.id == id && !m.removed) else {
++                    return false;
++                };
++                let Some(e) = m
++                    .extra
++                    .effects
++                    .iter_mut()
++                    .find(|e| e.registry_index == Some(def.index))
++                else {
++                    return false;
++                };
++                e.duration = duration;
++                true
++            }
++            _ => false,
++        }
++    }
++
+     /// `LivingEntity.removeAllEffects()` the way their running out goes:
+     /// every effect's attribute modifiers and absorption hearts leave with
+     /// them. False when the entity has none, or for an armor stand, the
+diff --git a/crates/horizon-client/src/game/modding/native_mod_action.rs b/crates/horizon-client/src/game/modding/native_mod_action.rs
+new file mode 100644
+index 0000000..0e32a66
+--- /dev/null
++++ b/crates/horizon-client/src/game/modding/native_mod_action.rs
+@@ -0,0 +1,60 @@
++//! A mod's own player action, sent by its client half to its server half
++//! (`horizon:mod_action`): `ClientHost::send_mod_action` sends the calling mod's `[mod] id`
++//! and the action name; the server swaps the sending player in and fires `player_action` for
++//! that mod only (`guest_mod_action`), next to `guest_passage_cross` in `lan_guest_packet`.
++use super::Game;
++use horizon_protocol::mod_action::{self, Action};
++use horizon_protocol::packets::{configuration::CustomPayload, play::Serverbound as S};
++
++impl Game<'_> {
++    /// `ClientHost::send_mod_action`: sends `action` (one of the calling mod's own action
++    /// names) to the server as a `horizon:mod_action` payload naming the calling mod and the
++    /// action. True when queued: the player is in a server's play state, the mod is known and
++    /// `action` fits the payload, and no `client_packet_send` listener cancelled the packet.
++    pub(super) fn send_mod_action(&mut self, action: &str) -> bool {
++        let Some(remote) = self.remote.as_ref() else {
++            return false;
++        };
++        if !remote.joined || remote.reconfiguring.is_some() || self.player.is_none() {
++            return false;
++        }
++        let Some(module) = mod_api::content::crash::current_native_mod() else {
++            return false;
++        };
++        let Ok(data) = mod_action::encode(&Action {
++            module: module.to_owned(),
++            action: action.to_owned(),
++        }) else {
++            return false;
++        };
++        let payload = S::CustomPayload(CustomPayload {
++            channel: mod_action::CHANNEL.into(),
++            data,
++        });
++        self.send_play(payload)
++    }
++
++    /// A guest's `horizon:mod_action` payload: the calling mod's server half hears the action
++    /// for that guest (`player_action`), with the guest's state swapped in as for their other
++    /// packets; a cut or over-long payload is dropped, and so is an action from a guest who is
++    /// dead or not in the world yet.
++    pub(in crate::game) fn guest_mod_action(&mut self, conn: u32, data: &[u8]) {
++        let Ok(action) = mod_action::decode(data) else {
++            return;
++        };
++        let Some((uuid, dead, placed)) = self
++            .lan
++            .as_ref()
++            .and_then(|host| host.hub.guest(conn))
++            .map(|g| (g.uuid, g.dead, g.placed))
++        else {
++            return;
++        };
++        if dead || !placed {
++            return;
++        }
++        self.as_guest(conn, |game| {
++            game.native_player_action(uuid, &action.module, &action.action);
++        });
++    }
++}
+diff --git a/crates/horizon-client/src/game/native_hooks/critical_hit_detail.rs b/crates/horizon-client/src/game/native_hooks/critical_hit_detail.rs
+new file mode 100644
+index 0000000..47dece8
+--- /dev/null
++++ b/crates/horizon-client/src/game/native_hooks/critical_hit_detail.rs
+@@ -0,0 +1,34 @@
++use super::*;
++
++impl Game<'_> {
++    /// A player's melee hit that deals damage was judged critical (or not): the `critical_hit`
++    /// moment told with the network ids of the attacker and of the target. Server-side.
++    pub(in crate::game) fn native_critical_hit_detail(
++        &mut self,
++        call: mod_api::__private::CriticalHitDetailCall<'_>,
++    ) {
++        self.fire_critical_hit_detail(call);
++    }
++
++    /// `native_critical_hit_detail` for `Player.attack`'s damage evaluation: `attacker` hitting
++    /// `target` (`None` when the evaluation names no victim entity) of `target_kind`, after
++    /// `critical_hit` left `critical` and `damage_multiplier`.
++    pub(in crate::game) fn critical_hit_detail(
++        &mut self,
++        attacker: u32,
++        target: Option<u32>,
++        target_kind: &str,
++        vanilla_critical: bool,
++        critical: bool,
++        damage_multiplier: f32,
++    ) {
++        self.native_critical_hit_detail(mod_api::__private::CriticalHitDetailCall {
++            attacker,
++            target,
++            target_kind,
++            vanilla_critical,
++            critical,
++            damage_multiplier,
++        });
++    }
++}
+diff --git a/crates/horizon-client/src/game/native_hooks/player_action.rs b/crates/horizon-client/src/game/native_hooks/player_action.rs
+new file mode 100644
+index 0000000..0f1a64e
+--- /dev/null
++++ b/crates/horizon-client/src/game/native_hooks/player_action.rs
+@@ -0,0 +1,15 @@
++use super::*;
++
++impl Game<'_> {
++    /// A mod's client half sent `action` for player `player` (their UUID): only the mod
++    /// `module`'s server half hears it (`player_action`), with the player's state swapped in.
++    /// Server-side.
++    pub(in crate::game) fn native_player_action(
++        &mut self,
++        player: u128,
++        module: &str,
++        action: &str,
++    ) {
++        self.fire_player_action(player, module, action);
++    }
++}
+diff --git a/crates/horizon-client/src/game/network/lan_actions/packets.rs b/crates/horizon-client/src/game/network/lan_actions/packets.rs
+index a560e98..2c19002 100644
+--- a/crates/horizon-client/src/game/network/lan_actions/packets.rs
++++ b/crates/horizon-client/src/game/network/lan_actions/packets.rs
+@@ -162,6 +162,12 @@ impl Game<'_> {
+         {
+             return self.guest_passage_cross(conn, &p.data);
+         }
++        // A mod's action from its client half, for the same mod's server half to hear.
++        if let S::CustomPayload(p) = &packet
++            && p.channel == horizon_protocol::mod_action::CHANNEL
++        {
++            return self.guest_mod_action(conn, &p.data);
++        }
+         let Some(host) = self.lan.as_ref() else {
+             return;
+         };
+diff --git a/crates/horizon-client/src/lan/payload_bounds_tests.rs b/crates/horizon-client/src/lan/payload_bounds_tests.rs
+index 6cb3dd8..d14b6da 100644
+--- a/crates/horizon-client/src/lan/payload_bounds_tests.rs
++++ b/crates/horizon-client/src/lan/payload_bounds_tests.rs
+@@ -7,7 +7,7 @@ use horizon_protocol::{
+ #[test]
+ fn every_registered_engine_codec_refuses_a_hostile_oversized_body() {
+     type Rejects = fn(&[u8]) -> bool;
+-    let cases: [(&str, Rejects); 14] = [
++    let cases: [(&str, Rejects); 15] = [
+         ("minecraft:brand", |body| {
+             let mut packet = Writer::new();
+             packet.string("minecraft:brand");
+@@ -41,6 +41,9 @@ fn every_registered_engine_codec_refuses_a_hostile_oversized_body() {
+         ("horizon:passage_cross", |body| {
+             protocol::passage_sync::decode_cross(body).is_err()
+         }),
++        ("horizon:mod_action", |body| {
++            protocol::mod_action::decode(body).is_err()
++        }),
+         ("horizon:lod", |body| {
+             crate::lod_net::Offer::decode(body).is_none()
+                 && crate::lod_net::Request::decode(body).is_err()
+diff --git a/crates/horizon-mod-api-gen/src/dispatch.rs b/crates/horizon-mod-api-gen/src/dispatch.rs
+index 1000aaa..c17ef70 100644
+--- a/crates/horizon-mod-api-gen/src/dispatch.rs
++++ b/crates/horizon-mod-api-gen/src/dispatch.rs
+@@ -985,7 +985,7 @@ pub(super) fn emit<'a>(
+                 ),
+             ),
+             // The one mod the hook names (its `owner` argument) is the only one told.
+-            None if matches!(name, "setting_changed" | "http_response") => (
++            None if matches!(name, "setting_changed" | "http_response" | "player_action") => (
+                 String::new(),
+                 format!(
+                     "{{ let mut {entered} = super::runtime::ListenerScope::new(); for (_, owner) in super::listening(HookId::{hook_id}) {{ if owner.id != {event}.{field} {{ continue; }} let {mod_item} = {entered}.enter(owner, \"{name}\"); {} }} }}",
+diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
+index de9f96a..2ac0195 100644
+--- a/crates/horizon-mod-api-gen/src/wire/calls.rs
++++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
+@@ -1683,6 +1683,8 @@ pub(super) const APPENDED_IMPORTS: &[(&str, &str)] = &[
+     ("BackendMut", "menu_set_temporary_result"),
+     ("Backend", "level_potion_effects"),
+     ("BackendMut", "level_spawn_stack_potion_cloud"),
++    ("BackendMut", "living_set_effect_duration"),
++    ("ClientHost", "send_mod_action"),
+ ];
+ 
+ // Upstream appends new host calls into the method list; NCLR's numeric wire contract
+diff --git a/crates/horizon-mod-vocab/src/hooks/critical_hit_detail.rs b/crates/horizon-mod-vocab/src/hooks/critical_hit_detail.rs
+new file mode 100644
+index 0000000..42a58d1
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/critical_hit_detail.rs
+@@ -0,0 +1,26 @@
++//! The `critical_hit_detail` hook: declarations the mod API generator reads (see `hooks/mod.rs`).
++
++pub trait Hooks {
++    /// NeoForge's `CriticalHitEvent` with the two entities of the hit: the attacking player
++    /// `attacker` (its network id) striking the living entity `target` (its network id; absent
++    /// when the damage evaluation names no victim entity) of type `target_kind`
++    /// (`minecraft:zombie`). Fires in the same `Player.attack` damage evaluation as
++    /// `critical_hit`, right after it, with the answer its listeners left: `vanilla_critical`
++    /// is vanilla's judgement, `critical` what the hit is now, and `damage_multiplier` the
++    /// factor the critical damage scales by. Listen-only: change the critical through
++    /// `critical_hit`. A separate hook, because `critical_hit` keeps its published signature
++    /// (#19020). Fires on the Game that runs the attack. Server-side.
++    #[hook(
++        side = "server",
++        contract = "listen",
++        neoforge = "none (NeoForge's CriticalHitEvent names the target through getTarget)"
++    )]
++    fn critical_hit_detail(
++        attacker: u32,
++        target: Option<u32>,
++        target_kind: &str,
++        vanilla_critical: bool,
++        critical: bool,
++        damage_multiplier: f32,
++    );
++}
+diff --git a/crates/horizon-mod-vocab/src/hooks/player_action.rs b/crates/horizon-mod-vocab/src/hooks/player_action.rs
+new file mode 100644
+index 0000000..45087b9
+--- /dev/null
++++ b/crates/horizon-mod-vocab/src/hooks/player_action.rs
+@@ -0,0 +1,20 @@
++//! The `player_action` hook: declarations the mod API generator reads (see `hooks/mod.rs`).
++
++pub trait Hooks {
++    /// A mod's client half asked its server half to act for the player: the client sent
++    /// `action` (one of the mod's own action names, such as `double_jump` or `dodge`) through
++    /// `ClientHost::send_mod_action`, and the server heard it (`horizon:mod_action`). Only the
++    /// mod `module` (the `[mod] id` the client sent it for) hears it: every other mod is
++    /// skipped before the call and never sees the action. `player` is the player's UUID; their
++    /// state is swapped in, so `host.players().acting_player()`, `PlayerRef::tell`,
++    /// `PlayerRef::teleport` and the item and entity helpers reach them. The action is the
++    /// mod's own to interpret; the engine changes nothing for it. Server-side. Diverges from
++    /// upstream: new hook.
++    #[hook(
++        side = "server",
++        contract = "listen",
++        owner = "module",
++        neoforge = "none (NeoForge has no client-to-server mod action channel)"
++    )]
++    fn player_action();
++}
+diff --git a/crates/horizon-mod-vocab/src/host/living.rs b/crates/horizon-mod-vocab/src/host/living.rs
+index b094ba7..abdc2a1 100644
+--- a/crates/horizon-mod-vocab/src/host/living.rs
++++ b/crates/horizon-mod-vocab/src/host/living.rs
+@@ -405,6 +405,19 @@ pub trait LivingBackendMut {
+     #[access(WorldOnly)]
+     fn living_remove_effect(&mut self, living: LivingRef, effect: EffectKey) -> bool;
+     /// Side: server.
++    /// `MobEffectInstance.setDuration`: the ticks the living entity's active effect `effect`
++    /// keeps running from now on, -1 for an infinite effect; 0 lets the next effect tick take
++    /// it away. The amplifier and flags stay as they are. False (and nothing changes) when the
++    /// entity has the effect not, for a duration below -1, before effect resolution, or for an
++    /// armor stand, the dragon, a stale handle or a client.
++    #[access(WorldOnly)]
++    fn living_set_effect_duration(
++        &mut self,
++        living: LivingRef,
++        effect: EffectKey,
++        duration: i32,
++    ) -> bool;
++    /// Side: server.
+     /// `LivingEntity.removeAllEffects()` the way their running out goes:
+     /// every effect's attribute modifiers and absorption hearts leave with
+     /// them. False when the entity has none, or for an armor stand, the
+diff --git a/crates/horizon-mod-vocab/src/host/network.rs b/crates/horizon-mod-vocab/src/host/network.rs
+index 8b8aab7..1b011cc 100644
+--- a/crates/horizon-mod-vocab/src/host/network.rs
++++ b/crates/horizon-mod-vocab/src/host/network.rs
+@@ -89,6 +89,16 @@ pub trait NetworkClientHost {
+     #[access(WorldOnly)]
+     fn send_packet(&mut self, packet: ServerboundPlayPacket) -> Result<(), SendPacketError>;
+     /// Side: client.
++    /// Tells the server's half of the calling mod that the player performed `action`, one of
++    /// the mod's own action names (`double_jump`, `dodge`), as a `horizon:mod_action` payload:
++    /// the server fires `player_action` for that mod only, with the player's state swapped in,
++    /// and nothing else hears the action. Sent through the game's play packets, so a
++    /// `client_packet_send` listener may cancel it. True when queued; false with no player in
++    /// a world or not in a server's play state, when `action` is empty or longer than 128
++    /// UTF-16 units, or when a `client_packet_send` listener cancelled the packet.
++    #[access(WorldOnly)]
++    fn send_mod_action(&mut self, action: &str) -> bool;
++    /// Side: client.
+     /// Leaves the server or the single-player world (NeoForge's
+     /// `IClientCommonPacketListenerExtension.disconnect(Component)`), at the end of this frame,
+     /// not inside the calling hook. With a reason, the disconnect screen shows it (a
+diff --git a/crates/horizon-protocol/src/lib.rs b/crates/horizon-protocol/src/lib.rs
+index b6a68b8..f9da5f4 100644
+--- a/crates/horizon-protocol/src/lib.rs
++++ b/crates/horizon-protocol/src/lib.rs
+@@ -20,6 +20,7 @@ pub mod ids;
+ pub mod item;
+ pub mod map_custom_data;
+ pub mod menu_extra;
++pub mod mod_action;
+ pub mod mod_list;
+ pub mod packets;
+ pub mod passage_sync;
+diff --git a/crates/horizon-protocol/src/mod_action.rs b/crates/horizon-protocol/src/mod_action.rs
+new file mode 100644
+index 0000000..9475bb8
+--- /dev/null
++++ b/crates/horizon-protocol/src/mod_action.rs
+@@ -0,0 +1,94 @@
++//! A mod's own player action, sent by its client half to its server half
++//! (`horizon:mod_action`): `ClientHost::send_mod_action` sends the calling mod's `[mod] id` and
++//! the action name, and the server fires `player_action` for that mod only.
++//!
++//! A payload is the mod id as a string ([`MAX_MODULE`] UTF-16 units at most) followed by the
++//! action as a string ([`MAX_ACTION`] UTF-16 units at most); both are non-empty.
++use crate::{
++    Error, Result,
++    buf::{Reader, Writer},
++};
++
++/// The custom payload channel; play, serverbound only.
++pub const CHANNEL: &str = "horizon:mod_action";
++/// Length of a mod id in one action at most (UTF-16 units, as `Reader::string` counts).
++pub const MAX_MODULE: usize = 64;
++/// Length of an action name in one action at most (UTF-16 units).
++pub const MAX_ACTION: usize = 128;
++
++/// A mod's action as it travels: the `[mod] id` its client half sent it for, and the action.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Action {
++    /// The `[mod] id` of the mod whose client half sent it; only that mod hears it.
++    pub module: String,
++    /// The mod's own action name (`double_jump`, `dodge`).
++    pub action: String,
++}
++
++/// An action's payload; an error for an empty module or action, or one past its limit.
++pub fn encode(action: &Action) -> Result<Vec<u8>> {
++    let units = |s: &str| s.encode_utf16().count();
++    if action.module.is_empty() || units(&action.module) > MAX_MODULE {
++        return Err(Error::new(format!(
++            "mod action: module {} UTF-16 units",
++            units(&action.module)
++        )));
++    }
++    if action.action.is_empty() || units(&action.action) > MAX_ACTION {
++        return Err(Error::new(format!(
++            "mod action: action {} UTF-16 units",
++            units(&action.action)
++        )));
++    }
++    let mut w = Writer::new();
++    w.string(&action.module);
++    w.string(&action.action);
++    Ok(w.data)
++}
++
++/// An action's fields; an error for a cut or over-long payload, an empty field, or trailing
++/// bytes.
++pub fn decode(data: &[u8]) -> Result<Action> {
++    let mut r = Reader::new(data);
++    let module = r.string(MAX_MODULE)?;
++    let action = r.string(MAX_ACTION)?;
++    if r.remaining() > 0 {
++        return Err(Error::new("mod action: trailing bytes"));
++    }
++    if module.is_empty() || action.is_empty() {
++        return Err(Error::new("mod action: empty field"));
++    }
++    Ok(Action { module, action })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn round_trip() {
++        let action = Action {
++            module: "aoa3".into(),
++            action: "double_jump".into(),
++        };
++        let data = encode(&action).unwrap();
++        assert_eq!(decode(&data).unwrap(), action);
++    }
++
++    #[test]
++    fn refuses_empty_over_long_and_trailing() {
++        let ok = Action {
++            module: "aoa3".into(),
++            action: "dodge".into(),
++        };
++        assert!(encode(&Action { module: String::new(), ..ok.clone() }).is_err());
++        assert!(encode(&Action { action: String::new(), ..ok.clone() }).is_err());
++        assert!(encode(&Action { module: "m".repeat(MAX_MODULE + 1), ..ok.clone() }).is_err());
++        assert!(encode(&Action { action: "a".repeat(MAX_ACTION + 1), ..ok.clone() }).is_err());
++        let mut data = encode(&ok).unwrap();
++        assert!(decode(&data[..data.len() - 1]).is_err());
++        data.push(0);
++        assert!(decode(&data).is_err());
++        assert!(decode(&[]).is_err());
++    }
++}
+diff --git a/crates/horizon-protocol/src/packets/custom_payload.rs b/crates/horizon-protocol/src/packets/custom_payload.rs
+index 29c7930..47fecb3 100644
+--- a/crates/horizon-protocol/src/packets/custom_payload.rs
++++ b/crates/horizon-protocol/src/packets/custom_payload.rs
+@@ -88,6 +88,7 @@ fn uses_registered_payload_codec(channel: &str, play: bool, clientbound: bool) -
+         crate::menu_extra::CHANNEL => !play || clientbound,
+         "horizon:recipe_transfer" => play,
+         crate::passage_sync::CROSS_CHANNEL => play && !clientbound,
++        crate::mod_action::CHANNEL => play && !clientbound,
+         crate::custom_book::CHANNEL => play || clientbound,
+         // Configuration both ways (the capability), play clientbound only.
+         crate::viewed_levels::CHANNEL => !play || clientbound,
+@@ -240,6 +241,7 @@ mod tests {
+             ("horizon:map_custom_data", [false, false, false, true]),
+             ("horizon:passage_sync", [false, false, false, true]),
+             ("horizon:passage_cross", [false, false, true, false]),
++            ("horizon:mod_action", [false, false, true, false]),
+             ("horizon:lod", [false, true, true, true]),
+             ("horizon:block_registry", [true, true, false, false]),
+             ("horizon:recipe_content", [false, false, false, true]),
