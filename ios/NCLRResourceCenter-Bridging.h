@@ -1,3 +1,4 @@
+#import "NCLRLocalLibrary.h"
 #import "NCLRModCommunity.h"
 #import "NCLRAnimatedCursor.h"
 #import "NCLRMultiplayerRoomsBridge.h"

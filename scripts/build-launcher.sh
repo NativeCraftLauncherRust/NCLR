@@ -109,7 +109,7 @@ sources = [
     root / "ios/NCLRSkyIsland.mm", root / "ios/NCLRSkyIsland.h",
     root / "ios/NCLRHomeAppearance.swift",
     root / "ios/NCLRLauncherNotices.swift",
-    root / "ios/NCLRLauncherPageContent.swift", root / "ios/NCLRLauncherPageContent.h",
+    root / "ios/NCLRLauncherPageContent.swift", root / "ios/NCLRLocalLibrary.swift", root / "ios/NCLRLocalLibrary.h", root / "ios/NCLRLauncherPageContent.h",
     root / "ios/NCLRGameMenu.swift", *sorted((root / "ios").glob("NCLRMenu*.swift")),
     root / "ios/NCLRInstancePack.m", root / "ios/NCLRInstancePack.h",
     root / "ios/NCLRSemanticCore.swift", root / "ios/NCLRSemanticProgress.swift",

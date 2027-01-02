@@ -541,6 +541,7 @@ private struct HomeEditor: View {
 }
 
 private struct LauncherRow: Identifiable {
+    let package: LocalPackage
     let id: String
     let title: String
     let detail: String
@@ -558,6 +559,7 @@ private struct LauncherRow: Identifiable {
     init?(_ record: [String: Any]) {
         guard let id = record["id"] as? String, let title = record["title"] as? String,
               let detail = record["detail"] as? String else { return nil }
+        package = LocalPackage(record)
         self.id = id
         self.title = title
         self.detail = detail
@@ -1300,7 +1302,7 @@ private struct LauncherPage: View {
                 VStack(alignment: .leading, spacing: 14) {
                     switch page {
                     case "versions": versions
-                    case "mods", "pack": resources
+                    case "mods", "pack": LazyVStack(spacing: 12) { resources }
                     case "settings": settings
                     case "touch": touch(width: width)
                     default: EmptyView()
@@ -1582,14 +1584,9 @@ private struct LauncherPage: View {
     }
 
     private func resourceLabel(_ row: LauncherRow) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            text(row.title, 14, .semibold, "rowTitle")
-            text(row.detail, 10, .regular, "detail")
-            if row.warning {
-                text("版本不一致，可能不兼容", 11, .medium, "orange")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        LocalPackageLabel(item: row.package, detail: row.detail, warning: row.warning,
+                          selecting: selectingMods, accent: model.color("accent"),
+                          titleColor: model.color("rowTitle"), secondaryColor: model.color("detail"))
     }
 
     private func selectableMod(_ row: LauncherRow) -> some View {
@@ -1734,6 +1731,7 @@ private struct LauncherPage: View {
                     Image(systemName: "ellipsis")
                         .frame(width: 44, height: 44)
                 }
+                .foregroundColor(model.color("detail"))
                 .accessibilityLabel("管理 " + row.title)
             }
         }

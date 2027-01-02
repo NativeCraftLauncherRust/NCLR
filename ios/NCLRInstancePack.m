@@ -1,4 +1,5 @@
 #import "NCLRInstancePack.h"
+#import "NCLRLocalLibrary.h"
 #import <CommonCrypto/CommonDigest.h>
 #include <zlib.h>
 #include <sys/stat.h>
@@ -139,7 +140,7 @@ static BOOL NCLRPackZipFinish(NSFileHandle *out, NSMutableData *directory, NSUIn
 
 // Index only regular files, and check both copies of each header before
 // accepting any offsets. Directory names are created from the manifest.
-static NSDictionary *NCLRPackZipIndex(NSData *archive) {
+static NSDictionary *NCLRPackZipIndex(NSData *archive, BOOL preview) {
     if (archive.length < 22 || archive.length >= UINT32_MAX) return nil;
     const uint8_t *bytes = archive.bytes;
     NSUInteger end = archive.length - 22;
@@ -152,7 +153,7 @@ static NSDictionary *NCLRPackZipIndex(NSData *archive) {
     NSUInteger start = NCLRPackReadU32(bytes + end + 16);
     if (!count || NCLRPackReadU32(bytes + end + 4) != 0 || count != NCLRPackReadU16(bytes + end + 8) ||
         start + NCLRPackReadU32(bytes + end + 12) != end || end - start > 32 * 1024 * 1024) return nil;
-    NSMutableDictionary *index = [NSMutableDictionary dictionaryWithCapacity:count];
+    NSMutableDictionary *index = [NSMutableDictionary dictionaryWithCapacity:preview ? 10 : count];
     NSUInteger cursor = start;
     uint64_t expanded = 0;
     for (NSUInteger i = 0; i < count; ++i) @autoreleasepool {
@@ -166,8 +167,12 @@ static NSDictionary *NCLRPackZipIndex(NSData *archive) {
         NSUInteger local = NCLRPackReadU32(record + 42);
         uint16_t type = NCLRPackReadU16(record + 40) & S_IFMT;
         cursor += 46ULL + length + NCLRPackReadU16(record + 30) + NCLRPackReadU16(record + 32);
+        // Preview ignores unrelated entries (including explicit ZIP directories).
+        // Staging an instance still validates every entry.
+        if (cursor > end) return nil;
+        if (preview && (length > 64 || type == S_IFDIR || memchr(record + 46, '/', length))) continue;
         expanded += size;
-        if (cursor > end || local + 30 + length > start || !length || length > 4096 ||
+        if (local + 30 + length > start || !length || length > 4096 ||
             (type && type != S_IFREG) || (flags & ~0x080e) || NCLRPackReadU16(record + 34) != 0 ||
             expanded >= UINT32_MAX || (method != 0 && method != 8) || (!method && packed != size)) return nil;
         const uint8_t *header = bytes + local;
@@ -236,6 +241,45 @@ static NSString *NCLRPackExtract(NSData *archive, NSDictionary *entry, NSOutputS
         if (compressed) inflateEnd(&stream);
         [out close];
     }
+}
+
+// Read only known metadata and artwork. Never extract a package to disk.
+NSDictionary<NSString *, NSData *> *NCLRLibraryFiles(NSString *path, BOOL artworkOnly) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSDictionary *attributes = [fm attributesOfItemAtPath:path error:nil];
+    BOOL folder = [attributes.fileType isEqual:NSFileTypeDirectory];
+    if (!folder && (![attributes.fileType isEqual:NSFileTypeRegular] || attributes.fileSize > (512ULL << 20))) return @{};
+    NSData *archive = folder ? nil : [NSData dataWithContentsOfFile:path options:NSDataReadingMappedAlways error:nil];
+    NSDictionary *index = folder ? nil : NCLRPackZipIndex(archive, YES);
+    if (!folder && !index) return @{};
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    for (NSString *name in @[@"horizon-mod.toml", @"horizon-shaders.toml", @"pack.mcmeta", @"fabric.mod.json",
+                              @"icon.png", @"pack.png", @"icon.webp", @"preview.png", @"preview.jpg",
+                              @"preview.webp", @"screenshot.png", @"screenshot.jpg", @"cover.webp", @"cover.jpg", @"cover.png"]) {
+        if (result[@"preview"]) break;
+        BOOL icon = [name hasPrefix:@"icon."] || [name isEqual:@"pack.png"];
+        BOOL image = [@[@"png", @"jpg", @"webp"] containsObject:name.pathExtension];
+        if (artworkOnly != (image && !icon)) continue;
+        if (icon && result[@"icon"]) continue;
+        NSUInteger limit = image ? (4 << 20) : (256 << 10);
+        NSData *data = nil;
+        if (folder) {
+            NSString *child = [path stringByAppendingPathComponent:name];
+            NSDictionary *item = [fm attributesOfItemAtPath:child error:nil];
+            if (![item.fileType isEqual:NSFileTypeRegular] || item.fileSize > limit) continue;
+            NSFileHandle *handle = [NSFileHandle fileHandleForReadingFromURL:[NSURL fileURLWithPath:child] error:nil];
+            data = [handle readDataUpToLength:limit + 1 error:nil];
+            [handle closeAndReturnError:nil];
+        } else {
+            NSDictionary *entry = index[name];
+            if (!entry || [entry[@"size"] unsignedIntegerValue] > limit ||
+                [entry[@"packed"] unsignedIntegerValue] > limit + 65536) continue;
+            NSOutputStream *out = NSOutputStream.outputStreamToMemory;
+            if (NCLRPackExtract(archive, entry, out)) data = [out propertyForKey:NSStreamDataWrittenToMemoryStreamKey];
+        }
+        if (data.length && data.length <= limit) result[icon ? @"icon" : image ? @"preview" : name] = data;
+    }
+    return result;
 }
 
 #pragma mark - Instance layout
@@ -720,7 +764,7 @@ NSDictionary *NCLRStageInstancePack(NSURL *url, NSString *stage, NSString *fallb
     }
     NSData *archive = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedAlways | NSDataReadingUncached error:error];
     if (!archive) return nil;
-    NSDictionary *index = NCLRPackZipIndex(archive);
+    NSDictionary *index = NCLRPackZipIndex(archive, NO);
     NSDictionary *info = index[kManifestName];
     NSOutputStream *buffer = [NSOutputStream outputStreamToMemory];
     if (!info || [info[@"size"] unsignedIntegerValue] > kManifestLimit || !NCLRPackExtract(archive, info, buffer)) {

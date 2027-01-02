@@ -864,6 +864,9 @@ private struct NCLRInstalledAssociation: Codable, Identifiable {
     let installedAt: Date
     var updateVersionID: String?
     var scope: String? = nil
+    var displayName: String? = nil
+    var author: String? = nil
+    var artwork: URL? = nil
 }
 
 private enum NCLRInstalledCatalog {
@@ -942,6 +945,16 @@ private enum NCLRInstalledCatalog {
     }
 }
 
+// An install record belongs to a particular instance. Ignore replaced files.
+func localInstallInfo(_ url: URL, modified: Date) -> (name: String?, author: String?, version: String, icon: URL?)? {
+    let home = url.deletingLastPathComponent().deletingLastPathComponent().path
+    guard let match = NCLRInstalledCatalog.all().first(where: {
+        $0.fileName == url.lastPathComponent && modified <= $0.installedAt &&
+        NCLRInstalledCatalog.fileURL(for: $0, gameHome: home)?.standardizedFileURL == url.standardizedFileURL
+    }) else { return nil }
+    return (match.displayName, match.author, match.version, match.artwork)
+}
+
 private struct NCLRDownloadJob: Codable, Identifiable, Hashable {
     let id: String
     let source: NCLRResourceSource
@@ -974,6 +987,8 @@ private struct NCLRDownloadJob: Codable, Identifiable, Hashable {
     var retryStaged: Bool? = nil
     var installScope: String? = nil
     let createdAt: Date
+    var author: String? = nil
+    var artwork: URL? = nil
 
     var progress: Double? {
         guard totalBytes > 0 else { return nil }
@@ -1591,7 +1606,8 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
             source: .community, projectID: selection.projectID, projectSlug: job.projectSlug,
             kind: .mods, versionID: job.versionID, version: job.version,
             fileName: "\(internalID).hmod", directoryName: nil,
-            hashAlgorithm: "sha256", hash: selection.sha256, installedAt: Date(), updateVersionID: nil, scope: job.installScope)
+            hashAlgorithm: "sha256", hash: selection.sha256, installedAt: Date(), updateVersionID: nil, scope: job.installScope,
+                displayName: job.title, author: job.author, artwork: job.artwork)
         try NCLRInstalledCatalog.put(association)
     }
 
@@ -1664,7 +1680,8 @@ private final class NCLRBackgroundDownloader: NSObject, URLSessionDownloadDelega
                 kind: job.kind, versionID: job.versionID, version: job.version,
                 fileName: targetName, directoryName: directoryName,
                 hashAlgorithm: job.hashAlgorithm, hash: job.expectedHash,
-                installedAt: Date(), updateVersionID: nil, scope: job.installScope)
+                installedAt: Date(), updateVersionID: nil, scope: job.installScope,
+                displayName: job.title, author: job.author, artwork: job.artwork)
             try NCLRInstalledCatalog.put(association)
             if oldMoved { try? fileManager.removeItem(at: backup) }
         } catch {
@@ -2218,7 +2235,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
                 gameHome: gameHome, resourceHome: resourceHome, targetDirectory: nil, communitySelection: selection,
                 communityInternalID: internalID, state: .queued, bytesReceived: 0,
                 totalBytes: version.fileSize, bytesPerSecond: 0, error: nil,
-                resumeDataPath: nil, createdAt: Date())
+                resumeDataPath: nil, createdAt: Date(), author: resource.author, artwork: resource.iconURL)
         }
 
         guard let url = version.downloadURL, url.scheme == "https",
@@ -2234,7 +2251,7 @@ private final class NCLRDownloadCenterModel: ObservableObject {
             gameHome: gameHome, resourceHome: resourceHome, targetDirectory: targetDirectory, communitySelection: nil,
             communityInternalID: nil, state: .queued, bytesReceived: 0,
             totalBytes: version.fileSize, bytesPerSecond: 0, error: nil,
-            resumeDataPath: nil, createdAt: Date())
+            resumeDataPath: nil, createdAt: Date(), author: resource.author, artwork: resource.iconURL)
     }
 
     private func safeRemoteFileName(_ value: String) -> Bool {

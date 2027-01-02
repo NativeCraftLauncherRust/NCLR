@@ -51,6 +51,24 @@ def check(tmp, samples):
         params['mods'][path.name] = dict(id=info['id'], jarProfile=desc.startswith('Imported from a Fabric JAR'),
                                          jarVersion='1.21.1' if desc.endswith('(1.21.1)') else '26.3')
 
+    # Preview is bounded and never stages files or follows symlinks.
+    sample = tmp / 'library.zip'
+    with zipfile.ZipFile(sample, 'w', zipfile.ZIP_DEFLATED) as package:
+        package.writestr('assets/', b'')
+        package.writestr('assets/icon.png', b'ignored')
+        package.writestr('pack.mcmeta', b'{}')
+        package.writestr('pack.png', b'icon')
+        package.writestr('preview.jpg', b'preview')
+        package.writestr('fabric.mod.json', b'x' * 262145)
+    assert set(json.loads(run('library', sample, tmp / 'info'))) == {'pack.mcmeta', 'icon'}
+    assert json.loads(run('library', sample, tmp / 'art')) == ['preview']
+    folder = tmp / 'library'
+    put(folder / 'horizon-shaders.toml', b'name = "Sky"')
+    (folder / 'icon.png').symlink_to(sample)
+    assert json.loads(run('library', folder, tmp / 'info')) == ['horizon-shaders.toml']
+    put(sample, b'not a zip')
+    assert not json.loads(run('library', sample, tmp / 'info'))
+
     mod(home / 'horizon-mods/原生.hmod')
     mod(java / '转换.hmod', True)
     register(home / 'horizon-mods/原生.hmod')

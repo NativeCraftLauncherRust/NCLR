@@ -4553,6 +4553,7 @@ static NSString *NCLRReportError(NSString *path, NSString *home, NSString *profi
 }
 
 @interface NCLRMod : NSObject
+@property (nonatomic, assign) NSTimeInterval modified;
 @property (nonatomic, copy) NSString *wasmHash;
 @property (nonatomic, copy) NSNumber *fileNumber;
 @property (nonatomic, copy) NSString *name;
@@ -6339,6 +6340,7 @@ static void NCLRSetInstanceProfile(NCLRVersion *version, NSString *profile) {
             mod.path = path;
             NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
             mod.fileNumber = attributes[NSFileSystemFileNumber];
+            mod.modified = attributes.fileModificationDate.timeIntervalSince1970;
             mod.wasmHash = NCLRString(info[@"wasmHash"]);
             mod.size = [attributes[NSFileSize] unsignedLongLongValue];
             mod.jarProfile = converted;
@@ -9420,6 +9422,9 @@ static NSString *NCLRRoomPrepareLaunch(NSString *gameHome, NSString *instanceID,
         if (mod.stateDeclaration) title = @"Fabric 方块状态声明";
         else if (mod.stateReport) title = @"Fabric 方块状态报告";
         [rows addObject:@{@"id": mod.path, @"title": title, @"detail": detail,
+                          @"path": mod.path, @"version": mod.version ?: @"", @"kind": @"mods",
+                          @"modID": mod.identifier ?: @"", @"side": mod.side ?: @"",
+                          @"revision": @(mod.modified), @"bytes": @(mod.size),
                           @"converted": @(mod.jarProfile), @"stateReport": @(mod.stateReport || mod.stateDeclaration),
                           @"warning": @(warning), @"index": @(index), @"enabled": @(mod.enabled)}];
     }];
@@ -9711,7 +9716,9 @@ static NSString *NCLRRoomPrepareLaunch(NSString *gameHome, NSString *instanceID,
             ? [NSString stringWithFormat:@"%@/%@ · 文件夹", self.directoryName, file]
             : [NSString stringWithFormat:@"%@/%@ · %llu KB", self.directoryName, file,
                 [attributes[NSFileSize] unsignedLongLongValue] / 1024];
-        [rows addObject:@{@"id": file, @"title": file, @"detail": detail, @"index": @(index)}];
+        [rows addObject:@{@"id": file, @"title": file, @"detail": detail, @"index": @(index),
+                          @"path": path, @"kind": self.directoryName, @"folder": @(isDirectory),
+                          @"bytes": @(attributes.fileSize), @"revision": @(attributes.fileModificationDate.timeIntervalSince1970)}];
     }];
     return rows;
 }

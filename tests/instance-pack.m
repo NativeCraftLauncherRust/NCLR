@@ -1,6 +1,7 @@
 // Foundation host harness. The iOS bridge supplies the Rust HMod metadata
 // reader on device. The test driver supplies metadata from the fixture TOML.
 #import "../ios/NCLRInstancePack.h"
+#import "../ios/NCLRLocalLibrary.h"
 #include <stdio.h>
 
 static NSDictionary *mods;
@@ -31,6 +32,12 @@ int main(int argc, const char **argv) {
             options:0 error:NULL];
         mods = request[@"mods"];
         NSError *error = nil;
+        if ([args[1] isEqual:@"library"]) {
+            NSDictionary *entries = NCLRLibraryFiles(args[3], [args[4] hasSuffix:@"art"]);
+            NSData *json = [NSJSONSerialization dataWithJSONObject:[entries allKeys] options:0 error:NULL];
+            puts([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);
+            return 0;
+        }
         if ([args[1] isEqual:@"menu"]) {
             if (!NCLRCommitGameMenu(args[3], request[@"change"])) return 1;
             printf("%s\n", (NCLRGameMenuDirectory(args[3]) ?: @"").UTF8String);
