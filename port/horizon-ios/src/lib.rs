@@ -969,6 +969,10 @@ fn run_engine(resources: *const c_char, game_dir: *const c_char) -> i32 {
             return 3;
         }
         mod_render::render::install();
+        // The engine installed pack formats from its own entry point; that now lives in the
+        // mod host, which this port bypasses by calling `entry::start` directly. Install them
+        // here so resource packs (custom sky, tint colors, lightmaps, item bars) keep working.
+        horizon_pack_formats::install();
         ENGINE_INSTALLED.store(true, Ordering::SeqCst);
     }
     eprintln!(
