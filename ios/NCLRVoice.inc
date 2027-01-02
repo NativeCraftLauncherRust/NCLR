@@ -379,6 +379,33 @@ void svc_allow_auto(uint64_t token) {
     [svcPresenter() presentViewController:a animated:YES completion:nil];
   });
 }
+// A distinct, per-selection native consent for sample injection.
+extern void svc_pcm_confirmed(uint64_t, uint64_t, bool);
+void svc_allow_pcm(uint64_t token, uint64_t generation) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    UIViewController *vc = svcPresenter();
+    if (token != svcToken || !nclr_voice_live(token) || !vc) {
+      svc_pcm_confirmed(token, generation, false);
+      return;
+    }
+    UIAlertController *a = [UIAlertController
+        alertControllerWithTitle:@"启用自定义语音输入？"
+                         message:@"模组提供的音频将代替麦克风发送给当前服务器。"
+                                 @"请仅播放你有权分享的声音。可以随时停止或静音。"
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消"
+                                          style:UIAlertActionStyleCancel
+                                        handler:^(UIAlertAction *action) {
+                                          svc_pcm_confirmed(token, generation, false);
+                                        }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"启用"
+                                          style:UIAlertActionStyleDefault
+                                        handler:^(UIAlertAction *action) {
+                                          svc_pcm_confirmed(token, generation, token == svcToken);
+                                        }]];
+    [vc presentViewController:a animated:YES completion:nil];
+  });
+}
 void svc_group_prompt(uint64_t token, const uint8_t *group) {
   NSData *uuid = group ? [NSData dataWithBytes:group length:16] : nil;
   dispatch_async(dispatch_get_main_queue(), ^{

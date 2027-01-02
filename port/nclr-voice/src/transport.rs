@@ -256,34 +256,60 @@ pub(super) fn run(token: u64, host: String, bytes: Vec<u8>, ids: [u8; 10]) -> Op
             let pcm = mixer.mix();
             let mut input = [0i16; 960];
             let o = options::opts();
+            let custom = pcm_input(token);
+            let using_mic = matches!(&custom, PcmInput::Microphone);
             let got = device::process(
                 &pcm,
                 &mut input,
-                fresh(token) && (o.mode == 1 || (ptt && o.mode != 3)),
+                using_mic && fresh(token) && (o.mode == 1 || (ptt && o.mode != 3)),
             );
-            let tx = gate.capture(&mut input, o, got, ptt);
-            if tx
-                && fresh(token)
-                && alive(token).is_some_and(|pressed| pressed || o.mode == 1)
-                && options::opts().mode == o.mode
-            {
+            let (tx, generation) = match custom {
+                PcmInput::Microphone => (gate.capture(&mut input, o, got, ptt), None),
+                PcmInput::Custom(frame) => {
+                    // In custom mode we never capture the physical microphone.
+                    let present = frame.is_some();
+                    let generation = frame.map(|(generation, samples)| {
+                        input = samples;
+                        generation
+                    });
+                    let mut custom_opts = o;
+                    custom_opts.gate = false;
+                    custom_opts.mode = 0;
+                    (
+                        gate.capture(&mut input, custom_opts, present, present),
+                        generation,
+                    )
+                }
+            };
+            let allowed = || match generation {
+                Some(generation) => pcm_can_send(token, generation),
+                None => {
+                    using_mic
+                        && pcm_mic_allowed(token)
+                        && fresh(token)
+                        && alive(token).is_some_and(|pressed| pressed || o.mode == 1)
+                        && options::opts().mode == o.mode
+                }
+            };
+            let whisper = using_mic && o.mode == 2;
+            if tx && allowed() {
                 let mut packet = [0; 1275];
                 let len = enc
                     .encode(&input.map(|v| v as f32 / 32768.), 960, &mut packet)
                     .ok()?;
-                if len + 60 <= s.mtu as usize {
+                if len + 60 <= s.mtu as usize && allowed() {
                     let mut m = vec![ids[0]];
                     put(&mut m, &packet[..len]);
                     m.extend(seq.to_be_bytes());
-                    m.push((o.mode == 2) as u8);
+                    m.push(whisper as u8);
                     send(&m)?;
                     seq += 1;
                     talking = true;
                 }
-            } else if !tx && talking {
+            } else if talking {
                 let mut m = vec![ids[0], 0];
                 m.extend(seq.to_be_bytes());
-                m.push((o.mode == 2) as u8);
+                m.push(whisper as u8);
                 send(&m)?;
                 seq += 1;
                 talking = false;

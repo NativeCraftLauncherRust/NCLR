@@ -15,7 +15,7 @@ def digest(text):
 
 if digest(source) != contract['source_sha256'][name]:
     sys.exit('Voice file adapter differs from the reviewed version')
-for endpoint, api in [('options', 'settings_'), ('groups_v1', 'group_'), ('v1', '')]:
+for endpoint, api in [('pcm_v1', 'pcm_'), ('options', 'settings_'), ('groups_v1', 'group_'), ('v1', '')]:
     prefix = ('    if root.bulk && file.as_str() == "voice_' + endpoint +
               '.bin" && calling_mod(root, file)? == "voicechat" {\n        ')
     for body in ('return Ok(nclr_voice::' + api + 'read());',

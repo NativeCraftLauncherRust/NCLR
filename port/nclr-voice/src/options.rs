@@ -115,6 +115,9 @@ pub fn settings_write(b: &[u8]) {
     if !ACTIVE.load(Ordering::Acquire) {
         return;
     }
+    if matches!(b, [0, 0..=3]) {
+        super::control::pcm_stop();
+    }
     if b == [0, 1] {
         #[cfg(target_os = "ios")]
         {
@@ -148,6 +151,7 @@ pub fn settings_write(b: &[u8]) {
 #[no_mangle]
 pub extern "C" fn svc_auto_confirmed(token: u64) {
     if super::control::alive(token).is_some() {
+        super::control::pcm_stop();
         PANEL.lock().unwrap().options.mode = 1
     }
 }
