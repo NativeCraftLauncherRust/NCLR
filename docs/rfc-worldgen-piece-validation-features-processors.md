@@ -1,54 +1,64 @@
-# RFC：WASM 模组世界生成的拼图片校验、声明式复合特征与模板处理器
+# HMOD 世界生成：布局约束、候选组合特征与共享调色板
 
-状态：提议，供维护者评审；文中名称均为建议契约，不是现有 API。
+本实现新增三个引擎原生声明能力及一个小型放置节点，使用 HMOD 现有数据包资源路径。无需新增 guest wire call、冻结编号或 SDK 变更；旧 `boulder` / `ore` 注册接口及既有结构不变。特征在 native worldgen worker 上执行，不调用任意 guest 代码。底层固定 Horizon 2da1c007，按 NCLR overlay 接入。
 
-## 背景和范围
+## 1. `horizon:piece_height_range`
 
-Cobblemon 1.8.4F 移植到 NCLR V2.5.6 时，原版数据与结构资源保留，现有兼容数据检查确认 67 个原结构定义中已接入 23 个（含 2 个原版空结构）；103 个放置特征中已接入 91 个。本 RFC 针对剩余 44 个结构定义均依赖的拼图片高度约束、12 个未接入的原放置特征、村庄树果成对处理机制。此统计是数据与源码审计，并不等于实机世界生成验证。
+在现有 `worldgen/processor_list` 的处理器列表中声明：
 
-已有 #87 的 `level.loaded_structure_bounds` 查询仅访问已加载结构，不能否决尚未公布的结构起点。已有 #121 的 `register_declarative_feature_type` 支持 `boulder`、`ore`；#141 的群系映射器属于不同层。本提议扩展缺失的生成语义，不重复提出这些已存在接口，也不要求改动客户端渲染、战斗、联网协议或公开游戏资源。
-
-## 1. 拼图片布局完成后、发布前的结构起点校验
-
-建议在 native jigsaw 组装的结果进入结构索引、地形适配和后续区块放置之前，新增声明式完整布局校验（可由每个模板池元素携带；名称待定）。
-
-- 每个实际拼图片读到经过原生偏移、旋转、投影处理后的包围盒以及其所绑定的处理器列表，逐一执行所有校验规则。
-- 最小规则 `height_range`：每个 piece 的 **min_y**（不是 max_y，也不是点采样）必须位于 `[reference_y + min_offset, reference_y + max_offset]`，闭区间。参考高度取拼图片包围盒中心 X/Z 的生成器基础高度；`sea_level` 使用当前生成器海平面。参考可扩展为原版 WORLD_SURFACE / OCEAN_FLOOR 等高度图种类。使用带溢出检查的整数运算。
-- 任意 piece 校验失败即丢弃整个 StructureStart，必须在地形适配、持久化、/locate 索引与放置前完成。不能把处理器变成“把不合法方块设为空气”，也不能用 pre-layout 的起点高度采样近似。
-- 保持已有 `horizon:start_checks` 前置检查及未声明校验的结构行为不变；非法范围和未知 reference 在配置解码报错，不静默猜测。
-
-示意（最终 JSON 由维护者确定）：
 ```json
 {"processor_type":"horizon:piece_height_range","reference":"sea_level","min_offset":-1,"max_offset":22}
 ```
 
-验收：固定种子下覆盖起点与后续 piece、负数偏移、上下边界、旋转和跨区块；后续 piece 单独失败时无保存起点、无地形变形、/locate 不返回幽灵结构。
+参考可为 `sea_level`（生成器海平面）或六个原生高度图名称。高度图在实际布局箱中心 X/Z 查询生成器基础高度。偏移必须为 i32 且下限不超过上限；使用宽化整数做闭区间比较。每个实际拼图片使用布局后的 `min_y`，不使用顶面或起点近似。组合模板内的直接处理器列表及 `reference` 引用列表使用同一完整拼图片布局箱；随机、逐块条件或 capped 嵌套不是布局规则。
 
-## 2. 扩展已有声明式特征类型：有界的复合放置
+任何 piece 不通过则拒绝整个新结构起点，先于 terrain adaptation、保存、定位及区块放置；已有存档不重新校验。该处理器在方块放置阶段不修改方块，也不抽取额外随机数。
 
-在 #121 的注册和 native 解码执行机制上扩展。建议为 native worker 增加可组合的有界放置程序/特征，不新增任意 WASM 回调，也不让模组启动后在已生成区块补写来冒充原版世界生成。
+## 2. `horizon:bounded_candidates` 和 `horizon:verified_block`
 
-- 有界条件查询：本次生成区域的方块/方块状态/流体/标签/生存条件和基础高度图；允许按固定候选顺序枚举局部偏移，筛选后无放回选择（均匀或加权），空候选返回失败。
-- 有界放置操作：原生 state provider 和模板/子特征调用，条件成功后写入，保留指定状态属性、旋转和生成器 RNG 顺序；可有限循环、局部扩展与组合失败返回。对写范围、步数、深度、候选数设明确硬限制；禁止未生成区域强制加载、无限递归和任意文件/网络访问。
-- 配置和声明在世界启动解析，统一按种子、区块、原生 feature 位置、调用顺序确定结果；不得调用 UI/tick 线程或依赖不稳定的全局跨线程随机状态。原作若使用非确定性随机源，明确无法保证同种子逐块相同。
-- 使用现有注册命名空间校验与原生世界生成 worker 的并发模型；现有 boulder/ore、原版数据包语义不变。
+在 `worldgen/configured_feature` 声明（以下为扁平 native codec 形态；与既有 feature 一样由数据包载入）：
 
-典型需求（12 个 placed_feature）：apricorn_trees、七色球果树、saccharine_tree、berry_groves、mints、type_gems。薄荷需要中心下方标签校验、邻域有效位置筛选及选择最多两处；属性宝石需要在相邻真实空气中等概率选取位置、验证首写成功后置核心，再执行有限扩展；树木与树果丛需要原版条件/几何/特征组合。新增机制应能表示这些行为，但不能将“支持一种声明”误称为原版算法已实现。
+```json
+{
+  "type":"horizon:bounded_candidates",
+  "origin_filter":{"type":"minecraft:matching_block_tag","tag":"minecraft:dirt","offset":[0,-1,0]},
+  "candidate_filter":{"type":"minecraft:matching_blocks","blocks":["minecraft:air"]},
+  "candidates":[{"offset":[1,0,0]},{"offset":[-1,0,0],"weight":2}],
+  "limit":2,
+  "feature":{"feature":{"type":"horizon:verified_block","state_provider":{"id":"example:plant"},"flags":2},"placement":[]}
+}
+```
 
-验收：固定种子，模拟无候选、有一个及多个有效位置、阻挡/流体/标签变化、原生写入失败、边界及扩展预算耗尽；对照原版候选集合与放置规则，检查单/多 worker 一致性和旧特征兼容。
+- `origin_filter`、`candidate_filter` 为可选的原生 BlockPredicate，缺省为 true。候选坐标按数据顺序、一轮查询后冻结；包含 1–256 个不重复相对偏移，每轴 -32..32，正整数权重 1–1,000,000。`limit` 1–64，按权重无放回选择（相等权重即均匀）。拒绝坐标溢出，检查原生生成区域的写权限和 build height。查询、子特征、姿态变换与原生 graph 共享工作预算。
+- `feature` 为每个选中候选调用的 placed feature；`before` 可选，仅有有效候选时在原点调用，失败停止；`after` 可选，仅有至少一个 child 返回成功时在原点调用，返回其实际成功值。三者支持内联或 `placed_feature` 命名引用，复用原本 catalog 展开/循环检查、原生模板/状态 provider、sequence/overlay/随机选择器。失败不回滚已成功的写入。
+- `horizon:verified_block` 接受原生 `state_provider`（含明确属性/随机 provider），flags 2 或 3；检查宿主写权限、实际 set 结果及读回状态。可在 `before` 先放中心植物，或在 `after` 仅当首个簇成功后放核心，并用已有有限的 sequence / nested candidate 节点扩展。
+- 不开放新的任意网络/文件/脚本访问；每个子特征的真实行为、写入边界仍由原生 feature graph 和 worldgen region 管理。无需任意 WASM worker 回调。
 
-## 3. 声明式模板处理器：每个放置实例共享的成对选择
+## 3. `horizon:grouped_states`
 
-建议扩展 processor_list 的 native codec：允许一次实际模板放置/pivot 对同一分组采样一次，将结果用于各相应标记位的方块状态和受限的 block entity 初始化数据，而不是每个块独立随机选取。
+原生模板 `processor_list` 内对共享 pivot 的所有匹配块选同一组，再对每块选组成员及其状态。例如两组、每组两种成员：
 
-- 分组状态不跨模板实例或玩家共享，分组 RNG 由原生放置上下文/种子产生，跨区块的同一放置实例结果一致；保持模板旋转、piece 边界及位置变换。
-- 支持标记方块匹配、同一次采样给不同角色映射状态和已注册 block entity 字段；未知 ID/非法状态或 NBT 类型必须有明确验证/失败结果。不接受任意未注册 NBT 或执行外部脚本。
-- 村庄树果田例子：同一 pivot 的一对树果位置共用一次选择结果，避免逐块独立随机而破坏原版组合。不得影响普通处理器的顺序。
+```json
+{
+  "processor_type":"horizon:grouped_states",
+  "probability":1.0,
+  "seed_mode":"pivot_hash",
+  "salt":0,
+  "rules":[{"predicate_type":"minecraft:tag_match","tag":"minecraft:crops"}],
+  "groups":[
+    [[{"state":{"id":"example:plant_a","properties":{"age":"1"}}},{"state":{"id":"example:plant_a","properties":{"age":"2"}}}],[{"state":"example:plant_b"}]],
+    [[{"state":"example:plant_c"}],[{"state":"example:plant_d"}]]
+  ]
+}
+```
 
-验收：同一模板重复和跨区块放置、旋转、不同种子/不同 pivot、标记缺失和非法注册；未声明分组的模板保持已有行为。
+`rules` 为 1–32 个原生 RuleTest（任一满足即替换）。1–256 组，每组 1–32 成员，每成员 1–32 状态，全部状态上限 8192。组初始概率和索引由 pivot 随机源抽取；缺省 `seed_mode:"world"` 将世界 seed 和 pivot 位置混合，也支持 `pivot_hash`（保留 Java 有符号 i32 pivot hash）；`salt` 可选 i64。成员及状态由独立世界/方块位置随机源选择，跨区块裁剪、线程和遍历顺序不改变同一位置的结果。没有跨世界保存的可变状态。
 
-## 兼容和实施建议
+状态必须存在，显式未知/非法属性报错。可选 `initialization` 仅适用于目标状态具有匹配的已注册非 `minecraft:` 方块实体类型，形态为 `{"entity_type":"example:plant","fields":{"age":{"type":"int","value":2}}}`；最多 16 个有界标量字段，支持 byte/int/string，不接受任意嵌套 NBT、保留字段 id/x/y/z/keepPacked。未声明初始化时仅在原/新状态的非空 BlockEntityType 相同才保留原数据，否则清除。由宿主实际方块实体接收这些字段，模组仍须在自己的实体端验证字段语义。选择及初始化不改写旋转或模板顺序。
 
-优先在原生 codec/worker 里实现，不强制增加 wire import；如确需新的 host call，仅在最新 main 的冻结 wire contract 后追加并同步生成 SDK/ABI 哈希与 overlay 脚本。按三项独立实现即可，不依赖一次大规模引擎改写。保留现有世界存档、注册名和旧 HMOD 的加载行为。SDK 版本与 ABI 在实现 PR 中提交实际校验结果。
+## 验证及限制
 
-参考：原始 Cobblemon 公共源码（pin b79dbcca802e10fb7eda89c568a874f7891a2d28）中的 HeightRangeStructureProcessor、StructureMixin、MintBlockFeature、TypeGemFeature；NCLR 当前 docs/wasm-structure-bounds.md、#87、#121、#141；Horizon 固定上游 2da1c007d805b4090fc10812762944a3d1a59667。此 RFC 不包含原版二进制、贴图、音频、地图、模组源码或运行时更改。不宣称仅这三项即可消除其他未移植的 block/NBT/processor 注册缺口。实际实现、编译、原生生成及 iOS 实机验证由后续 PR 完成。
+- 对固定 Horizon 原生 `horizon-world` 编译运行覆盖：高度边界/后续旋转 piece veto/未声明旧行为；共享组选择、跨分块遍历顺序、合法/非法状态与实体初始化；候选选择无放回、无候选、首写失败不放 core、写入受限及命名引用循环。
+- Linux 原生 `cargo test -p horizon-world --lib --offline --locked -- --test-threads=2`：824 通过，0 失败，273 原有 ignored。新实现的四项测试包含在其中。另通过精确 vendor patch apply / reverse 检查、脚本语法检查和 Rustfmt。
+- 旧 wire contract 与 shared stdlib 不变；新增 overlay 同步 `prepare-horizon.sh` 与反向检查 inventory。
+- 这不是完整第三方模组的移植；原作使用非确定性 RNG 的单块分配不能声称同种子相同。需要在 NCLR 的真实 iOS 构建和原数据包上进行进一步验收；此 PR 不上传第三方游戏资源。
