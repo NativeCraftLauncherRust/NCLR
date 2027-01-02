@@ -20,7 +20,7 @@ use super::window::WinitUIWindow;
 use crate::dpi::PhysicalPosition;
 use crate::event::{ElementState, Event, Force, Ime, KeyEvent, Touch, TouchPhase, WindowEvent};
 use crate::keyboard::{
-    Key, KeyCode, KeyLocation, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey,
+    Key, KeyCode, KeyLocation, NamedKey, NativeKeyCode, PhysicalKey,
 };
 use crate::platform_impl::platform::DEVICE_ID;
 use crate::platform_impl::KeyEventExtra;
@@ -839,23 +839,26 @@ impl WinitView {
             // publish only the modifiers of the keys that remain down, so a
             // Shift release (or a batch of simultaneous releases) cannot leave
             // Shift latched in every screen that reads the modifier word.
-            let modifiers = {
+            {
                 let mut held = self.ivars().held_keys.borrow_mut();
                 if state == ElementState::Pressed {
                     held.insert(usage, event.clone());
                 } else {
                     held.remove(&usage);
                 }
-                super::hardware_keyboard::held_modifiers(
-                    held.values().map(|event| event.physical_key),
-                )
-            };
+                // The broadcast carries one combined word: this keyboard's
+                // half plus the shell relay's, so a physical Shift and an
+                // on-screen Ctrl held together both show.
+                super::hardware_input::sync_hardware_modifier(physical_key, state == ElementState::Pressed);
+            }
             if let Some(window) = self.window() {
                 app_state::handle_nonuser_event(
                     MainThreadMarker::from(self),
                     EventWrapper::StaticEvent(Event::WindowEvent {
                         window_id: RootWindowId(window.id()),
-                        event: WindowEvent::ModifiersChanged(modifiers.into()),
+                        event: WindowEvent::ModifiersChanged(
+                            super::hardware_input::combined_modifiers().into(),
+                        ),
                     }),
                 );
             }
@@ -891,11 +894,15 @@ fn release_held_keys(
             }),
         );
     }
+    // The keyboard is gone: the combined word keeps only the relay's half.
+    super::hardware_input::clear_hardware_modifiers();
     app_state::handle_nonuser_event(
         mtm,
         EventWrapper::StaticEvent(Event::WindowEvent {
             window_id,
-            event: WindowEvent::ModifiersChanged(ModifiersState::empty().into()),
+            event: WindowEvent::ModifiersChanged(
+                super::hardware_input::combined_modifiers().into(),
+            ),
         }),
     );
 }

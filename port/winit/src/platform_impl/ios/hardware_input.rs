@@ -5,6 +5,9 @@
 //! are the keyboard (see `view.rs` and `hardware_keyboard.rs`) and GameController
 //! mouse handlers are the mouse (see `hardware_mouse.rs`), as Horizon PE has them.
 use objc2_foundation::MainThreadMarker;
+use std::sync::Mutex;
+
+use crate::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 
 use super::app_state::{self, EventWrapper};
 use super::DEVICE_ID;
@@ -109,6 +112,136 @@ pub(crate) fn send_ime_key(usage: u16, pressed: bool) {
             },
         }),
     );
+}
+
+/// A key synthesized by the UIKit shell's native key/mouse controls. It uses
+/// the same physical key table as a hardware keyboard, so game bindings see
+/// one kind of event, but it is marked synthetic: `ios_input` must not mistake
+/// an on-screen W for a physical keyboard taking the player into keyboard/mouse
+/// mode.
+/// The modifiers each input path holds, kept so both broadcast paths
+/// publish one combined word: a physical Shift and an on-screen Ctrl held
+/// together must both show, whichever edge came last. The hardware half is
+/// mirrored by `view.rs` at its own edges; the synthetic half is the relay's
+/// (`send_synthetic_key`).
+static HARDWARE_HELD_MODIFIERS: Mutex<Vec<PhysicalKey>> = Mutex::new(Vec::new());
+static SYNTHETIC_HELD_MODIFIERS: Mutex<Vec<PhysicalKey>> = Mutex::new(Vec::new());
+
+fn is_modifier_key(physical_key: &PhysicalKey) -> bool {
+    matches!(
+        physical_key,
+        PhysicalKey::Code(
+            KeyCode::ShiftLeft
+                | KeyCode::ShiftRight
+                | KeyCode::ControlLeft
+                | KeyCode::ControlRight
+                | KeyCode::AltLeft
+                | KeyCode::AltRight
+                | KeyCode::SuperLeft
+                | KeyCode::SuperRight
+        )
+    )
+}
+
+/// One combined word from both halves: what every `ModifiersChanged` on iOS
+/// carries.
+pub(super) fn combined_modifiers() -> ModifiersState {
+    let hardware = HARDWARE_HELD_MODIFIERS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    let synthetic = SYNTHETIC_HELD_MODIFIERS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    super::hardware_keyboard::held_modifiers(hardware.iter().copied())
+        | super::hardware_keyboard::held_modifiers(synthetic.iter().copied())
+}
+
+/// Mirrors a hardware modifier edge into the combined word's hardware half.
+pub(super) fn sync_hardware_modifier(physical_key: PhysicalKey, pressed: bool) {
+    if !is_modifier_key(&physical_key) {
+        return;
+    }
+    let mut held = HARDWARE_HELD_MODIFIERS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    held.retain(|held_key| *held_key != physical_key);
+    if pressed {
+        held.push(physical_key);
+    }
+}
+
+/// The keyboard went away (or the app resigned): the hardware half is empty.
+pub(super) fn clear_hardware_modifiers() {
+    HARDWARE_HELD_MODIFIERS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clear();
+}
+
+pub(crate) fn send_synthetic_key(usage: u16, pressed: bool, repeat: bool) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(window_id) = app_state::key_window_id() else {
+        return;
+    };
+    let physical_key = super::hardware_keyboard::physical_key(usize::from(usage));
+    let logical_key = super::hardware_keyboard::logical_key(physical_key, "");
+    let location = super::hardware_keyboard::location(physical_key);
+    // A modifier edge updates the relay's word first: the key event that
+    // follows (a Ctrl press, or a key pressed under Ctrl) must see it.
+    let modifier_changed = matches!(
+        physical_key,
+        PhysicalKey::Code(
+            KeyCode::ShiftLeft
+                | KeyCode::ShiftRight
+                | KeyCode::ControlLeft
+                | KeyCode::ControlRight
+                | KeyCode::AltLeft
+                | KeyCode::AltRight
+                | KeyCode::SuperLeft
+                | KeyCode::SuperRight
+        )
+    );
+    let mut events = Vec::new();
+    if modifier_changed {
+        {
+            let mut held = SYNTHETIC_HELD_MODIFIERS
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            held.retain(|held_key| *held_key != physical_key);
+            if pressed {
+                held.push(physical_key);
+            }
+        }
+        events.push(EventWrapper::StaticEvent(Event::WindowEvent {
+            window_id,
+            event: WindowEvent::ModifiersChanged(combined_modifiers().into()),
+        }));
+    }
+    events.push(EventWrapper::StaticEvent(Event::WindowEvent {
+        window_id,
+        event: WindowEvent::KeyboardInput {
+            device_id: DEVICE_ID,
+            event: KeyEvent {
+                physical_key,
+                logical_key,
+                text: None,
+                location,
+                state: if pressed {
+                    ElementState::Pressed
+                } else {
+                    ElementState::Released
+                },
+                repeat,
+                platform_specific: KeyEventExtra {},
+            },
+            is_synthetic: true,
+        },
+    }));
+    app_state::handle_nonuser_events(mtm, events);
 }
 
 /// The shell's virtual mouse: motion in points, its position in physical pixels,

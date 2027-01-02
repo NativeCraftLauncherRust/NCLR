@@ -337,6 +337,36 @@ pub extern "C" fn horizon_ios_hardware_key(usage: u16, pressed: i32, repeat: i32
     let _ = (usage, pressed, repeat, modifiers);
 }
 
+/// A key synthesized by the UIKit shell's native touch-control view (USB HID
+/// usage). The game's bindings see the same physical-key event as a hardware
+/// keyboard, but it is marked synthetic so it cannot take an iPhone out of
+/// touch mode. On-screen click/ scroll/ look use the existing mouse and
+/// `horizon_ios_add_motion` entry points.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_synthetic_key(usage: u16, pressed: i32, repeat: i32) {
+    #[cfg(target_os = "ios")]
+    winit::platform::ios::send_synthetic_key(usage, pressed != 0, repeat != 0);
+    #[cfg(not(target_os = "ios"))]
+    let _ = (usage, pressed, repeat);
+}
+
+/// A mouse button from the shell's native touch controls. The patched world
+/// input path lets an iOS press act at once without first grabbing a pointer
+/// (Horizon PE behavior), so this is the same winit mouse-button event a
+/// hardware mouse sends.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_synthetic_mouse_button(button: i32, pressed: i32) {
+    #[cfg(target_os = "ios")]
+    {
+        if !(0..=2).contains(&button) {
+            return;
+        }
+        winit::platform::ios::send_mouse_button(button as u8, pressed != 0);
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = (button, pressed);
+}
+
 /// The shell's GameController mouse handlers are gone (winit's own `GCMouse`
 /// handlers in `hardware_mouse.rs` deliver the pointer), so these stay as
 /// linkable no-ops for the code the shell still carries.
@@ -550,6 +580,127 @@ pub extern "C" fn horizon_ios_set_virtual_mouse_speed(speed: f64) {
     horizon_client::entry::set_ios_virtual_mouse_speed(speed as f32);
     #[cfg(not(target_os = "ios"))]
     let _ = speed;
+}
+
+/// The shell's native menu pointer owns the menu's raw touches: while the
+/// flag is on, the game stops drawing its own L/R pair (the shell's overlay
+/// draws one) and keeps its raw-touch routing as a fallback for overlays
+/// that never appear.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_set_native_menu_pointer(enabled: i32) {
+    #[cfg(target_os = "ios")]
+    horizon_client::entry::set_ios_native_menu_pointer(enabled != 0);
+    #[cfg(not(target_os = "ios"))]
+    let _ = enabled;
+}
+
+/// Forwards a native overlay touch to the engine's `touch_input` mod hook
+/// (phase: 0 land, 1 move, 2 lift, 3 cancel; point: 0..1 fractions). The
+/// mod's claim result is read with `horizon_ios_touch_claim_result` on the
+/// following frame.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_touch_claim(id: u64, phase: i32, x: f32, y: f32) {
+    #[cfg(target_os = "ios")]
+    horizon_client::entry::push_ios_touch_claim(id, phase, [x, y]);
+    #[cfg(not(target_os = "ios"))]
+    let _ = (id, phase, x, y);
+}
+
+/// `1` claimed by a mod, `0` free for the shell's relay, `-1` until the
+/// game ran the hook for this finger.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_touch_claim_result(id: u64) -> i32 {
+    #[cfg(target_os = "ios")]
+    match horizon_client::entry::ios_touch_claimed(id) {
+        Some(true) => 1,
+        Some(false) => 0,
+        None => -1,
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = id;
+        -1
+    }
+}
+
+/// Drops the claim result of a finger that ended, so a reused touch id
+/// cannot inherit a stale mod decision.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_touch_claim_clear(id: u64) {
+    #[cfg(target_os = "ios")]
+    horizon_client::entry::clear_ios_touch_claim(id);
+    #[cfg(not(target_os = "ios"))]
+    let _ = id;
+}
+
+/// Tells the game whether to build and publish the touch snapshot at all.
+/// Disabled while the shell's relay is off (a hardware mouse took over), so
+/// the game skips the per-frame JSON work.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_set_touch_snapshot_enabled(enabled: i32) {
+    #[cfg(target_os = "ios")]
+    horizon_client::entry::set_ios_touch_snapshot_enabled(enabled != 0);
+    #[cfg(not(target_os = "ios"))]
+    let _ = enabled;
+}
+
+/// Registers a callback the game invokes on the main thread whenever the
+/// menu/title state changes, replacing the shell's 80 ms menu poll.
+#[unsafe(no_mangle)]
+pub extern "C" fn horizon_ios_register_menu_open_callback(
+    callback: Option<unsafe extern "C" fn(i32)>,
+) {
+    #[cfg(target_os = "ios")]
+    horizon_client::entry::register_ios_menu_open_callback(callback);
+    #[cfg(not(target_os = "ios"))]
+    let _ = callback;
+}
+
+/// The keypad's menu grid (ESC box and menu buttons) while a menu is open,
+/// as JSON rows with screen-fraction rects and the keys they press. Caller
+/// owns the string and must free it; NULL when no menu grid was published.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn horizon_ios_menu_controls_json() -> *mut c_char {
+    #[cfg(target_os = "ios")]
+    {
+        let json = horizon_client::entry::ios_menu_snapshot();
+        if json.is_empty() {
+            return std::ptr::null_mut();
+        }
+        match CString::new(json) {
+            Ok(text) => text.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        }
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        std::ptr::null_mut()
+    }
+}
+
+/// The world controls the game is showing this frame, as the JSON snapshot
+/// `TouchControls::ios_snapshot` built (rows with screen-fraction rects,
+/// pressed states and the keys each row presses). The shell's native relay
+/// hit-tests against it and presses the same keys synthetically. The caller
+/// owns the returned C string and must free it; NULL when the game showed
+/// no touch HUD this frame.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn horizon_ios_touch_controls_json() -> *mut c_char {
+    #[cfg(target_os = "ios")]
+    {
+        let json = horizon_client::entry::ios_touch_snapshot();
+        if json.is_empty() {
+            return std::ptr::null_mut();
+        }
+        match CString::new(json) {
+            Ok(text) => text.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        }
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        std::ptr::null_mut()
+    }
 }
 
 /// The shell reactivated the audio session after a call, keyboard dictation or a

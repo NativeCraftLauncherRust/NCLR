@@ -1,0 +1,44 @@
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -540,11 +540,27 @@
+ #[cfg(target_os = "ios")]
+ static IOS_TOUCH_SNAPSHOT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+ 
++/// Whether the shell's relay asked for the touch snapshot. While it is off
++/// (no relay, or a hardware mouse took over) the game skips building the
++/// JSON every frame.
+ #[cfg(target_os = "ios")]
+-pub fn set_ios_touch_snapshot(json: String) {
+-    *IOS_TOUCH_SNAPSHOT
++static IOS_TOUCH_SNAPSHOT_ENABLED: AtomicBool = AtomicBool::new(false);
++
++#[cfg(target_os = "ios")]
++pub fn set_ios_touch_snapshot_enabled(enabled: bool) {
++    IOS_TOUCH_SNAPSHOT_ENABLED.store(enabled, Ordering::SeqCst);
++}
++
++#[cfg(target_os = "ios")]
++pub fn set_ios_touch_snapshot(json: String) {
++    let mut slot = IOS_TOUCH_SNAPSHOT
+         .lock()
+-        .unwrap_or_else(|error| error.into_inner()) = json;
++        .unwrap_or_else(|error| error.into_inner());
++    // Mouse/position changes are not part of the snapshot, so most frames
++    // produce the exact same string; skip the store when they do.
++    if *slot != json {
++        *slot = json;
++    }
+ }
+ 
+ #[cfg(target_os = "ios")]
+--- a/crates/horizon-client/src/game/interface/hud.rs
++++ b/crates/horizon-client/src/game/interface/hud.rs
+@@ -870,7 +870,7 @@
+                 // keyboard button is the shell's own overlay, exported here
+                 // so the relay can hand its tap to the IME path.
+                 #[cfg(target_os = "ios")]
+-                {
++                if crate::entry::ios_touch_snapshot_enabled() {
+                     let mut snapshot = self.touch.ios_snapshot(batch);
+                     if let Some(rows) = snapshot.get_mut("rows").and_then(|rows| rows.as_array_mut())
+                         && let Some([x, y, w, h]) = self.keyboard_button_rect(batch.width, batch.height)

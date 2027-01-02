@@ -1,0 +1,126 @@
+--- a/crates/horizon-client-input/src/held.rs
++++ b/crates/horizon-client-input/src/held.rs
+@@ -24,10 +24,16 @@
+     Agent,
+     /// A mod's `set_mapping_down`.
+     Mod,
++    /// The shell's native key/mouse relay: an on-screen control pressing a
++    /// key while a real keyboard may hold the same one. The two hold it
++    /// independently, so either letting go cannot release the other's hold,
++    /// and a keyboard disconnect cannot drop what the on-screen controls
++    /// still press.
++    Synth,
+ }
+ 
+ impl Source {
+-    fn bit(self) -> u8 {
++    fn bit(self) -> u16 {
+         match self {
+             Source::Keyboard => 1,
+             Source::Pad => 2,
+@@ -37,13 +43,14 @@
+             Source::TouchSneak => 32,
+             Source::TouchJump => 64,
+             Source::TouchSprint => 128,
++            Source::Synth => 256,
+         }
+     }
+ }
+ 
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
+ pub struct HeldKeys {
+-    held: HashMap<KeyCode, u8>,
++    held: HashMap<KeyCode, u16>,
+ }
+ 
+ impl HeldKeys {
+@@ -129,7 +136,7 @@
+ 
+ impl IntoIterator for HeldKeys {
+     type Item = KeyCode;
+-    type IntoIter = std::collections::hash_map::IntoKeys<KeyCode, u8>;
++    type IntoIter = std::collections::hash_map::IntoKeys<KeyCode, u16>;
+     fn into_iter(self) -> Self::IntoIter {
+         self.held.into_keys()
+     }
+@@ -137,7 +144,7 @@
+ 
+ impl<'a> IntoIterator for &'a HeldKeys {
+     type Item = &'a KeyCode;
+-    type IntoIter = std::collections::hash_map::Keys<'a, KeyCode, u8>;
++    type IntoIter = std::collections::hash_map::Keys<'a, KeyCode, u16>;
+     fn into_iter(self) -> Self::IntoIter {
+         self.held.keys()
+     }
+@@ -184,6 +191,19 @@
+     }
+ 
+     #[test]
++    fn the_relay_and_the_keyboard_hold_a_key_independently() {
++        let mut keys = HeldKeys::default();
++        assert!(keys.press(KeyCode::KeyW, Source::Synth));
++        assert!(!keys.press(KeyCode::KeyW, Source::Keyboard), "already held");
++        assert!(keys.held(Action::Forward));
++        assert!(!keys.release(&KeyCode::KeyW, Source::Keyboard));
++        assert!(keys.held(Action::Forward));
++        assert!(keys.release(&KeyCode::KeyW, Source::Synth));
++        assert!(!keys.held(Action::Forward));
++        assert_eq!(keys.release_source(Source::Synth).len(), 0);
++    }
++
++    #[test]
+     fn untagged_inserts_and_removes_act_as_before() {
+         let mut keys = HeldKeys::default();
+         keys.press(KeyCode::ShiftLeft, Source::Pad);
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -11365,7 +11365,7 @@
+                         }
+                     }
+                 }
+-                WindowEvent::KeyboardInput { event, .. } => {
++                WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
+                     let PhysicalKey::Code(key) = event.physical_key else {
+                         return Ok(());
+                     };
+@@ -11410,7 +11410,19 @@
+                     {
+                         return Ok(());
+                     }
+-                    self.mapped_key_event(key, event.state == ElementState::Pressed, event.repeat)?;
++                    // The shell's relay presses keys synthetically: they hold
++                    // mappings under their own source, so a real keyboard
++                    // holding the same key cannot release the relay's hold.
++                    if is_synthetic {
++                        self.mapped_key_from_source(
++                            key,
++                            event.state == ElementState::Pressed,
++                            event.repeat,
++                            Source::Synth,
++                        )?;
++                    } else {
++                        self.mapped_key_event(key, event.state == ElementState::Pressed, event.repeat)?;
++                    }
+                 }
+                 WindowEvent::RedrawRequested => {
+                     if let Some((page, id, address)) = horizon_client::hud::game_menu::surface::take()
+--- a/crates/horizon-client/src/game/interface/play_input.rs
++++ b/crates/horizon-client/src/game/interface/play_input.rs
+@@ -306,7 +306,8 @@
+         match source {
+             // The built-in pad's toggle-sneak isn't holding it: it has no release that would end
+             // it. That setting is the pad's, so a registered source's hold always counts.
+-            Source::Keyboard => {
++            // The shell's relay holds the mapping key like the keyboard does.
++            Source::Synth | Source::Keyboard => {
+                 let pad_latch = slot == SNEAK
+                     && self.settings.controller.toggle_sneak
+                     && self.input_source.is_none();
+@@ -651,6 +652,7 @@
+         }
+         match source {
+             Source::Keyboard
++            | Source::Synth
+             | Source::Agent
+             | Source::Mod
+             | Source::TouchSneak

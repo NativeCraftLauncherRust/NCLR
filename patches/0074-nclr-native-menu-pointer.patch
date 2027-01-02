@@ -1,0 +1,37 @@
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -491,7 +491,24 @@
+ pub fn ios_menu_open() -> bool {
+     IOS_MENU_OPEN.load(Ordering::SeqCst)
+ }
++
++/// The shell's native menu pointer owns the menu's raw touches: while it is
++/// on, the game stops drawing its own L/R pair (the shell's overlay draws
++/// one) and keeps its raw-touch routing as a fallback for overlays that
++/// never appear.
++#[cfg(target_os = "ios")]
++static IOS_NATIVE_MENU_POINTER: AtomicBool = AtomicBool::new(false);
+ 
++#[cfg(target_os = "ios")]
++pub fn set_ios_native_menu_pointer(enabled: bool) {
++    IOS_NATIVE_MENU_POINTER.store(enabled, Ordering::SeqCst);
++}
++
++#[cfg(target_os = "ios")]
++pub fn ios_native_menu_pointer() -> bool {
++    IOS_NATIVE_MENU_POINTER.load(Ordering::SeqCst)
++}
++
+ // Single atomic snapshot for the UIKit launch overlay. 0 is pre-loader,
+ // 1..=10 are STAGE_LINES, 11 releases the overlay until the next launch.
+ #[cfg(target_os = "ios")]
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -5396,6 +5396,7 @@
+     #[cfg(target_os = "ios")]
+     fn ios_menu_pointer_buttons_shown(&self) -> bool {
+         self.ios_virtual_mouse_menu_active()
++            && !crate::entry::ios_native_menu_pointer()
+             && matches!(
+                 self.screen,
+                 Screen::Inventory | Screen::Creative | Screen::Paused | Screen::Chat

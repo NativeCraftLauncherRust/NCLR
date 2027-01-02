@@ -1,0 +1,35 @@
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -482,9 +482,31 @@
+ /// Whether a screen owns the fingers right now: the title, a menu, a dialog or
+ /// the sign editor. The shell's virtual mouse only sends a right click in that
+ /// state, because in the world the same hold already digs or uses.
++/// A shell callback told whenever the menu/title state changes, so the
++/// native overlay does not have to poll `ios_menu_open()` on a timer (a poll
++/// races the frame where the mode flips).
++#[cfg(target_os = "ios")]
++static IOS_MENU_OPEN_CALLBACK: std::sync::Mutex<Option<unsafe extern "C" fn(i32)>> =
++    std::sync::Mutex::new(None);
++
++#[cfg(target_os = "ios")]
++pub fn register_ios_menu_open_callback(callback: Option<unsafe extern "C" fn(i32)>) {
++    *IOS_MENU_OPEN_CALLBACK
++        .lock()
++        .unwrap_or_else(|error| error.into_inner()) = callback;
++}
++
+ #[cfg(target_os = "ios")]
+ pub fn set_ios_menu_open(open: bool) {
+-    IOS_MENU_OPEN.store(open, Ordering::SeqCst);
++    let changed = IOS_MENU_OPEN.swap(open, Ordering::SeqCst) != open;
++    if changed
++        && let Some(callback) = *IOS_MENU_OPEN_CALLBACK
++            .lock()
++            .unwrap_or_else(|error| error.into_inner())
++    {
++        // The game runs on the main thread; the callback is non-blocking.
++        unsafe { callback(i32::from(open)) };
++    }
+ }
+ 
+ #[cfg(target_os = "ios")]

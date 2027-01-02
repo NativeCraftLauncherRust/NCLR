@@ -168,6 +168,13 @@ overlays=(
     nclr-keypad-outlines
     nclr-p2p-offline
     nclr-p2p-admission
+    0074-nclr-native-menu-pointer
+    0075-nclr-touch-snapshot
+    0076-nclr-synth-source
+    0077-nclr-menu-open-callback
+    0078-nclr-snapshot-on-demand
+    0079-nclr-touch-claim
+    0080-nclr-menu-keypad-snapshot
 )
 
 exec python3 "$ROOT/scripts/prepare_horizon.py" "$@" --pin "$PIN" \

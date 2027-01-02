@@ -1,0 +1,131 @@
+--- a/crates/horizon-client-render/src/touch/draw.rs
++++ b/crates/horizon-client-render/src/touch/draw.rs
+@@ -721,7 +721,72 @@
+         Control::Offhand => &["f"],
+         Control::Shield => &[],
+         Control::Keyboard => &[],
++    }
++}
++
+ impl TouchControls {
++    /// The keypad's menu grid for `screen` (0 inventory/creative, 1 paused),
++    /// as screen-fraction rects and the keys each button presses. The shell's
++    /// menu view hit-tests this instead of letting the engine's raw menu
++    /// touches answer the buttons. The ESC box is included.
++    pub fn ios_menu_snapshot(&self, b: &HudBatch, screen: u8) -> serde_json::Value {
++        let (width, height) = (b.width.max(1.0), b.height.max(1.0));
++        let mut rows = Vec::new();
++        let escape = self.settings.menu_escape_rect(screen == 0, width, height);
++        rows.push(serde_json::json!({
++            "id": "menu.escape",
++            "rect": [escape[0] / width, escape[1] / height, escape[2] / width, escape[3] / height],
++            "pressed": false,
++            "keys": ["escape"],
++        }));
++        for button in self.settings.menu_buttons.iter().filter(|button| button.screen == screen) {
++            let p = button.placement;
++            let bounds = control_bounds(b, p.center, p.effective_width(), p.size);
++            let keys: Vec<&str> = if button.keys.is_empty() {
++                vec![button.label.as_str()]
++            } else {
++                button.keys.iter().map(String::as_str).collect()
++            };
++            rows.push(serde_json::json!({
++                "id": format!("menu.{}", button.label),
++                "rect": [bounds[0] / width, bounds[1] / height, bounds[2] / width, bounds[3] / height],
++                "pressed": false,
++                "keys": keys,
++            }));
++        }
++        serde_json::json!({ "v": 1, "rows": rows })
++++ b/crates/horizon-client/src/entry.rs
++/// The keypad's menu grid, published while a menu is open for the shell's
++/// native menu view to hit-test.
++static IOS_MENU_SNAPSHOT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
++
++#[cfg(target_os = "ios")]
++pub fn set_ios_menu_snapshot(json: String) {
++    let mut slot = IOS_MENU_SNAPSHOT
++        .lock()
++        .unwrap_or_else(|error| error.into_inner());
++    if *slot != json {
++        *slot = json;
++    }
++}
++
++#[cfg(target_os = "ios")]
++pub fn ios_menu_snapshot() -> String {
++    IOS_MENU_SNAPSHOT
++        .lock()
++        .unwrap_or_else(|error| error.into_inner())
++        .clone()
++}
++
++#[cfg(target_os = "ios")]
++++ b/crates/horizon-client/src/game/interface/hud.rs
++                    #[cfg(target_os = "ios")]
++                    if crate::entry::ios_touch_snapshot_enabled() {
++                        crate::entry::set_ios_menu_snapshot(
++                            self.touch.ios_menu_snapshot(batch, menu_screen).to_string(),
++                        );
++                    }
++impl TouchControls {
+     /// The world controls the shell's native relay can act on, as a JSON
+     /// value: every visible built-in control and launcher extra button with
+     /// its screen-fraction rect, pressed state and the keys it presses. The
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -616,8 +616,38 @@
+     if *slot != json {
+         *slot = json;
+     }
++}
++
++/// The keypad's menu grid, published while a menu is open for the shell's
++/// native menu view to hit-test.
++static IOS_MENU_SNAPSHOT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
++
++#[cfg(target_os = "ios")]
++pub fn set_ios_menu_snapshot(json: String) {
++    let mut slot = IOS_MENU_SNAPSHOT
++        .lock()
++        .unwrap_or_else(|error| error.into_inner());
++    if *slot != json {
++        *slot = json;
++    }
++}
++
++#[cfg(target_os = "ios")]
++pub fn ios_menu_snapshot() -> String {
++    IOS_MENU_SNAPSHOT
++        .lock()
++        .unwrap_or_else(|error| error.into_inner())
++        .clone()
+ }
+ 
++#[cfg(target_os = "ios")]
++++ b/crates/horizon-client/src/game/interface/hud.rs
++                    #[cfg(target_os = "ios")]
++                    if crate::entry::ios_touch_snapshot_enabled() {
++                        crate::entry::set_ios_menu_snapshot(
++                            self.touch.ios_menu_snapshot(batch, menu_screen).to_string(),
++                        );
++                    }
+ #[cfg(target_os = "ios")]
+ pub fn ios_touch_snapshot() -> String {
+     IOS_TOUCH_SNAPSHOT
+--- a/crates/horizon-client/src/game/interface/hud.rs
++++ b/crates/horizon-client/src/game/interface/hud.rs
+@@ -925,6 +925,12 @@
+                 };
+                 if let Some(menu_screen) = menu_screen {
+                     self.touch.draw_menu(batch, &self.gui.atlas, menu_screen);
++                    #[cfg(target_os = "ios")]
++                    if crate::entry::ios_touch_snapshot_enabled() {
++                        crate::entry::set_ios_menu_snapshot(
++                            self.touch.ios_menu_snapshot(batch, menu_screen).to_string(),
++                        );
++                    }
+                 }
+             }
+         }

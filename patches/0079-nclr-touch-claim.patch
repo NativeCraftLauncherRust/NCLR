@@ -1,0 +1,85 @@
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -550,8 +550,63 @@
+ pub fn set_ios_touch_snapshot_enabled(enabled: bool) {
+     IOS_TOUCH_SNAPSHOT_ENABLED.store(enabled, Ordering::SeqCst);
+ }
++/// Touches the shell's native overlay forwards to the engine's `touch_input`
++/// mod hook while a TouchController mod is enabled. The hook runs on the
++/// game's next tick, then publishes whether a mod claimed the finger; the
++/// overlay releases any keys it synthesized for claimed fingers.
++#[cfg(target_os = "ios")]
++static IOS_TOUCH_CLAIM_REQUESTS: std::sync::Mutex<
++    std::collections::VecDeque<(u64, i32, [f32; 2])>,
++> = std::sync::Mutex::new(std::collections::VecDeque::new());
+ 
+ #[cfg(target_os = "ios")]
++static IOS_TOUCH_CLAIMED: std::sync::Mutex<std::collections::HashMap<u64, bool>> =
++    std::sync::Mutex::new(std::collections::HashMap::new());
++
++#[cfg(target_os = "ios")]
++pub fn push_ios_touch_claim(id: u64, phase: i32, point: [f32; 2]) {
++    IOS_TOUCH_CLAIM_REQUESTS
++        .lock()
++        .unwrap_or_else(|error| error.into_inner())
++        .push_back((id, phase, point));
++}
++
++#[cfg(target_os = "ios")]
++pub fn drain_ios_touch_claims() -> Vec<(u64, i32, [f32; 2])> {
++    let mut requests = IOS_TOUCH_CLAIM_REQUESTS
++        .lock()
++        .unwrap_or_else(|error| error.into_inner());
++    requests.drain(..).collect()
++}
++
++#[cfg(target_os = "ios")]
++pub fn set_ios_touch_claimed(id: u64, claimed: bool) {
++    IOS_TOUCH_CLAIMED
++        .lock()
++        .unwrap_or_else(|error| error.into_inner())
++        .insert(id, claimed);
++}
++
++/// `Some(true)` claimed by a mod, `Some(false)` free for the shell's relay,
++/// `None` until the game has run the hook for this finger.
++#[cfg(target_os = "ios")]
++pub fn ios_touch_claimed(id: u64) -> Option<bool> {
++    IOS_TOUCH_CLAIMED
++        .lock()
++        .unwrap_or_else(|error| error.into_inner())
++        .get(&id)
++        .copied()
++}
++
++#[cfg(target_os = "ios")]
++pub fn clear_ios_touch_claim(id: u64) {
++    IOS_TOUCH_CLAIMED
++        .lock()
++        .unwrap_or_else(|error| error.into_inner())
++        .remove(&id);
++}
++
++#[cfg(target_os = "ios")]
+ pub fn set_ios_touch_snapshot(json: String) {
+     let mut slot = IOS_TOUCH_SNAPSHOT
+         .lock()
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -5121,6 +5121,16 @@
+         cancel
+     }
+     fn tick(&mut self) -> Result<()> {
++        #[cfg(target_os = "ios")]
++        for (id, phase, point) in crate::entry::drain_ios_touch_claims() {
++            let surface = self
++                .renderer
++                .as_ref()
++                .map_or([1, 1], |renderer| [renderer.config.width, renderer.config.height]);
++            let mut canceled = false;
++            self.fire_touch_input(id, phase, point, surface, &mut canceled);
++            crate::entry::set_ios_touch_claimed(id, canceled);
++        }
+         self.expire_client_cracks();
+         self.tick_held_map();
+         if self.agent.hold_server {
