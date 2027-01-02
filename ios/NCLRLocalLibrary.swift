@@ -137,7 +137,7 @@ private actor LibraryReader {
         return UIImage(cgImage: image)
     }
 
-    func inspect(_ item: LocalPackage) -> PackageInfo {
+    func inspect(_ item: LocalPackage, icon: Bool = true) -> PackageInfo {
         var info = PackageInfo()
         guard !Task.isCancelled, !item.report, !item.path.isEmpty else { return info }
         let files = NCLRLibraryFiles(item.path, false)
@@ -147,7 +147,7 @@ private actor LibraryReader {
         } else if let data = files[item.kind == "mods" ? "fabric.mod.json" : "pack.mcmeta"] {
             info.readJSON(data)
         }
-        info.icon = thumbnail(files["icon"], size: 256)
+        if icon { info.icon = thumbnail(files["icon"], size: 256) }
         if !item.folder, let record = localInstallInfo(URL(fileURLWithPath: item.path), modified: item.modified) {
             if info.name.isEmpty { info.name = record.name ?? "" }
             if info.author.isEmpty { info.author = record.author ?? "" }
@@ -164,7 +164,98 @@ private actor LibraryReader {
     }
 }
 
+enum LibraryOrder: String, CaseIterable {
+    case original = "默认顺序", name = "名称", recent = "最近修改", largest = "文件大小"
+}
+
+enum LibraryFilter: String, CaseIterable {
+    case all = "全部", enabled = "已启用", disabled = "未启用", warning = "版本警告"
+}
+
+struct LibraryEntry {
+    let name, author, version: String
+}
+
+// Index text only on demand. Icons remain owned by visible rows.
+func libraryIndex(_ items: [LocalPackage]) async -> [LocalPackage: LibraryEntry] {
+    var result: [LocalPackage: LibraryEntry] = [:]
+    for item in items {
+        if Task.isCancelled { break }
+        let info = await LibraryReader.shared.inspect(item, icon: false)
+        result[item] = LibraryEntry(name: info.name.isEmpty ? item.fallback : info.name,
+                                    author: info.author, version: info.version)
+    }
+    return result
+}
+
+struct LibraryTools: View {
+    @Binding var query: String
+    @Binding var order: LibraryOrder
+    @Binding var filter: LibraryFilter
+    @Binding var tiles: Bool
+    let mods: Bool
+    let total, enabled, warnings: Int
+    let indexing: Bool
+    let surface, ink, muted, accent: Color
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                if indexing { ProgressView().scaleEffect(0.8) }
+                else { Image(systemName: "magnifyingglass").foregroundColor(muted) }
+                TextField("搜索名称、作者或版本", text: $query)
+                    .textInputAutocapitalization(.never).disableAutocorrection(true)
+                    .focused($focused).submitLabel(.search).onSubmit { focused = false }
+                    .accessibilityIdentifier("library.search")
+                if !query.isEmpty {
+                    Button { query = ""; focused = false } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundColor(muted).frame(width: 32, height: 42)
+                    }.accessibilityLabel("清空搜索")
+                }
+            }
+            .padding(.leading, 13).padding(.trailing, 6).frame(height: 44)
+            .background(surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(focused ? accent : muted.opacity(0.12)))
+            if mods {
+                Menu {
+                    Picker("筛选模组", selection: $filter) {
+                        ForEach(LibraryFilter.allCases, id: \.self) { choice in
+                            let counts: [LibraryFilter:Int] = [.all:total, .enabled:enabled, .disabled:total-enabled, .warning:warnings]
+                            Text("\(choice.rawValue) · \(counts[choice] ?? 0)").tag(choice)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                        Text(filter == .all ? "全部 \(total)" : filter.rawValue)
+                    }.padding(.horizontal, 12).frame(height: 44)
+                        .foregroundColor(filter == .all ? ink : accent)
+                        .background(filter == .all ? surface : accent.opacity(0.12), in: Capsule())
+                }.accessibilityIdentifier("library.filter")
+            } else {
+                Button { tiles.toggle() } label: {
+                    Image(systemName: tiles ? "list.bullet" : "square.grid.2x2")
+                        .frame(width: 44, height: 44).background(surface, in: Circle())
+                }.accessibilityLabel(tiles ? "列表视图" : "网格视图").accessibilityIdentifier("library.layout")
+            }
+            Menu {
+                Picker("排序方式", selection: $order) {
+                    ForEach(LibraryOrder.allCases, id: \.self) { option in
+                        Text(option.rawValue).tag(option)
+                    }
+                }
+            } label: {
+                Image(systemName: "arrow.up.arrow.down").frame(width: 44, height: 44)
+                    .foregroundColor(order == .original ? ink : accent)
+                    .background(order == .original ? surface : accent.opacity(0.12), in: Circle())
+            }.accessibilityLabel("排序，" + order.rawValue).accessibilityIdentifier("library.sort")
+        }.font(.system(size: 14, weight: .medium)).buttonStyle(.plain).foregroundColor(ink).tint(accent)
+    }
+}
+
 struct LocalPackageLabel: View {
+    let tile: Bool
     let item: LocalPackage
     let detail: String
     let warning: Bool
@@ -189,8 +280,9 @@ struct LocalPackageLabel: View {
 
     private func artwork(_ side: CGFloat) -> some View {
         ZStack {
-            accent.opacity(0.12)
-            let placeholder = Image(systemName: item.symbol).font(.system(size: side * 0.44)).foregroundColor(accent)
+            let tone: Color = item.kind == "shaderpacks" ? .orange : item.kind == "resourcepacks" ? .indigo : accent
+            LinearGradient(colors: [tone.opacity(0.20), tone.opacity(0.055)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            let placeholder = Image(systemName: item.symbol).font(.system(size: side * 0.44)).foregroundColor(tone)
             if let image = info.icon {
                 Image(uiImage: image).resizable().scaledToFit()
             } else if let url = info.artwork, url.scheme == "https" {
@@ -209,34 +301,57 @@ struct LocalPackageLabel: View {
         .accessibilityHidden(true)
     }
 
-    private var label: some View {
-        HStack(spacing: 13) {
-            artwork(54)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(verbatim: name).font(.system(size: 16, weight: .semibold))
+    private var tileLabel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 11) {
+                artwork(46)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: name).font(.system(size: 16, weight: .semibold, design: .rounded)).foregroundColor(titleColor)
+                    Text(verbatim: author).font(.system(size: 12)).foregroundColor(secondaryColor)
+                }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(.trailing, 30)
+            HStack(spacing: 8) {
+                Text(item.folder ? "文件夹" : (item.path as NSString).pathExtension.uppercased())
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundColor(accent).padding(.horizontal, 7).padding(.vertical, 4)
+                    .background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 6))
+                if !version.isEmpty { Text(verbatim: version).fontWeight(.medium) }
+                Spacer(minLength: 0)
+                if !item.folder { Text(size).monospacedDigit().fixedSize() }
+            }.foregroundColor(secondaryColor).font(.system(size: 12)).lineLimit(1)
+        }.padding(14).contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var label: some View {
+        if tile { tileLabel } else { listLabel }
+    }
+
+    private var listLabel: some View {
+        HStack(spacing: 12) {
+            artwork(50)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: name).font(.system(size: 16, weight: .semibold, design: .rounded))
                     .foregroundColor(titleColor).lineLimit(1)
                 if !item.report {
-                    Label(author, systemImage: "person").font(.system(size: 12))
+                    Text(verbatim: author).font(.system(size: 12))
                         .foregroundColor(secondaryColor).lineLimit(1)
                 }
-                HStack(spacing: 8) {
-                    if !item.report {
-                        Text(version.isEmpty ? "版本未注明" : version)
-                            .font(.system(size: 11, weight: .semibold))
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(accent.opacity(0.12), in: Capsule())
-                            .foregroundColor(accent)
+                HStack(spacing: 7) {
+                    if !item.report && !version.isEmpty {
+                        Text(verbatim: version).font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundColor(accent).lineLimit(1)
+                        Circle().fill(secondaryColor.opacity(0.55)).frame(width: 3, height: 3)
                     }
-                    Text(size).foregroundColor(secondaryColor).font(.system(size: 11)).fixedSize()
-                }.lineLimit(1)
+                    Text(size).font(.system(size: 11)).foregroundColor(secondaryColor).fixedSize()
+                }
                 if warning {
                     Label("版本不一致，可能不兼容", systemImage: "exclamationmark.triangle.fill")
                         .foregroundColor(.orange).font(.caption)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if !selecting {
-                Image(systemName: "eye").font(.system(size: 16)).foregroundColor(secondaryColor)
-                    .accessibilityHidden(true)
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(secondaryColor.opacity(0.7)).accessibilityHidden(true)
             }
         }.contentShape(Rectangle())
     }
@@ -279,6 +394,44 @@ struct LocalPackageLabel: View {
         }.padding(16).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
     }
 
+    @State private var zoomed = false
+
+    private var overview: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                artwork(62)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(verbatim: name).font(.title3.bold()).textSelection(.enabled)
+                    if !item.report { Text(verbatim: author).font(.subheadline).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
+                }
+            }
+            if warning { Text("版本不一致，可能不兼容").foregroundColor(.orange) }
+            if let preview {
+                Button { zoomed = true } label: {
+                    Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 170)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.bold())
+                                .foregroundColor(.white).padding(8).background(Color.black.opacity(0.6), in: Circle()).padding(8)
+                        }
+                }.buttonStyle(.plain).accessibilityLabel("放大预览图")
+                .fullScreenCover(isPresented: $zoomed) {
+                    ZStack(alignment: .topTrailing) {
+                        Color.black.ignoresSafeArea()
+                        Image(uiImage: preview).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Button { zoomed = false } label: {
+                            Image(systemName: "xmark").foregroundColor(.white).frame(width: 44, height: 44)
+                                .background(Color.black.opacity(0.65), in: Circle())
+                        }.padding(10).accessibilityLabel("退出大图")
+                    }
+                }
+            }
+            if !info.summary.isEmpty {
+                Text(verbatim: info.summary).font(.subheadline).lineSpacing(4).textSelection(.enabled)
+            }
+        }
+    }
+
     private var sheet: some View {
         VStack(spacing: 0) {
             HStack {
@@ -290,26 +443,19 @@ struct LocalPackageLabel: View {
                 }.accessibilityLabel("关闭")
             }.padding(.horizontal, 20).padding(.top, 6)
             Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 16) {
-                        artwork(76)
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(verbatim: name).font(.title3.bold())
-                            if !item.report { Text(verbatim: author).font(.subheadline).foregroundColor(.secondary) }
+            GeometryReader { proxy in
+                ScrollView {
+                    Group {
+                        if proxy.size.width >= 610 {
+                            HStack(alignment: .top, spacing: 22) {
+                                overview.frame(maxWidth: .infinity, alignment: .leading)
+                                details.frame(maxWidth: .infinity)
+                            }
+                        } else {
+                            VStack(alignment: .leading, spacing: 18) { overview; details }
                         }
-                    }
-                    if warning { Text("版本不一致，可能不兼容").foregroundColor(.orange) }
-                    if !info.summary.isEmpty { Text(verbatim: info.summary).font(.body).textSelection(.enabled) }
-                    if let preview {
-                        HStack(alignment: .top, spacing: 16) {
-                            Image(uiImage: preview).resizable().scaledToFit()
-                                .frame(maxWidth: 280, maxHeight: 200)
-                                .clipShape(RoundedRectangle(cornerRadius: 14)).accessibilityLabel("包内预览图")
-                            details
-                        }
-                    } else { details }
-                }.padding(20).frame(maxWidth: 740, alignment: .leading)
+                    }.frame(maxWidth: 900).padding(20).frame(maxWidth: .infinity)
+                }
             }
         }
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())

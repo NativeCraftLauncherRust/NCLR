@@ -1202,6 +1202,12 @@ private struct LauncherPage: View {
     @ObservedObject var model: LauncherPageModel
     @State private var showingModelSettings = false
     @State private var modelTitle = FabricModelSettings().title
+    @State private var libraryQuery = ""
+    @State private var libraryOrder = LibraryOrder.original
+    @State private var libraryFilter = LibraryFilter.all
+    @State private var libraryEntries: [LocalPackage: LibraryEntry] = [:]
+    @State private var indexing = false
+    @AppStorage("nclr.library.tiles") private var libraryTiles = true
     @State private var selectingMods = false
     @State private var confirmingCacheClear = false
     @ObservedObject private var launcherCache = NCLRLauncherCache.shared
@@ -1255,9 +1261,9 @@ private struct LauncherPage: View {
                     case "touch":
                         toolbarButton("编辑布局", symbol: "slider.horizontal.3", action: "edit")
                     case "mods" where selectingMods:
-                        let allSelected = selectedModIDs.count == model.rows.count
+                        let allSelected = selectedModIDs.count == visibleRows.count
                         Button(allSelected ? "取消全选" : "全选") {
-                            selectedModIDs = allSelected ? [] : Set(model.rows.map(\.id))
+                            selectedModIDs = allSelected ? [] : Set(visibleRows.map(\.id))
                         }
                         .tint(model.color("toolbarForeground"))
                         Button(role: .destructive) {
@@ -1271,6 +1277,7 @@ private struct LauncherPage: View {
                     default:
                         if page == "mods" && !model.rows.isEmpty {
                             Button("选择") { selectingMods = true }
+                                .disabled(indexing || visibleRows.isEmpty)
                                 .tint(model.color("toolbarForeground"))
                                 .accessibilityIdentifier("nclr.mods.select")
                         }
@@ -1298,20 +1305,25 @@ private struct LauncherPage: View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let margin = width < 560 ? 14.0 : width < 760 ? 18.0 : 24.0
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    switch page {
-                    case "versions": versions
-                    case "mods", "pack": LazyVStack(spacing: 12) { resources }
-                    case "settings": settings
-                    case "touch": touch(width: width)
-                    default: EmptyView()
-                    }
+            VStack(spacing: 0) {
+                if (page == "mods" || page == "pack") && !model.rows.isEmpty {
+                    libraryTools.padding(.horizontal, margin).padding(.vertical, 6)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, margin)
-                .padding(.top, 18)
-                .padding(.bottom, 24 + max(16, geometry.safeAreaInsets.bottom + 12) / 3)
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        switch page {
+                        case "versions": versions
+                        case "mods", "pack": LazyVStack(spacing: 8) { resources }
+                        case "settings": settings
+                        case "touch": touch(width: width)
+                        default: EmptyView()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, margin)
+                    .padding(.top, page == "mods" || page == "pack" ? 4 : 18)
+                    .padding(.bottom, 24 + max(16, geometry.safeAreaInsets.bottom + 12) / 3)
+                }
             }
         }
         .background { model.color("canvas").ignoresSafeArea() }
@@ -1583,8 +1595,62 @@ private struct LauncherPage: View {
         }
     }
 
+    private var filtered: Bool { !searchTerm.isEmpty || libraryFilter != .all }
+    private var searchTerm: String { libraryQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var visibleRows: [LauncherRow] {
+        let term = searchTerm
+        let matches = model.rows.filter { row in
+            switch libraryFilter {
+            case .enabled where !row.enabled, .disabled where row.enabled, .warning where !row.warning: return false
+            default: break
+            }
+            if term.isEmpty { return true }
+            let item = row.package
+            let entry = libraryEntries[item]
+            return [item.title, item.identifier, item.version, entry?.name, entry?.author, entry?.version]
+                .compactMap { $0 }.contains { $0.localizedStandardContains(term) }
+        }
+        if libraryOrder == .original { return matches }
+        return matches.sorted { left, right in
+            let a = left.package, b = right.package
+            switch libraryOrder {
+            case .largest where a.bytes != b.bytes: return a.bytes > b.bytes
+            case .recent where a.modified != b.modified: return a.modified > b.modified
+            case .name:
+                let comparison = (libraryEntries[a]?.name ?? a.fallback)
+                    .localizedStandardCompare(libraryEntries[b]?.name ?? b.fallback)
+                if comparison != .orderedSame { return comparison == .orderedAscending }
+            default: break
+            }
+            return left.index < right.index
+        }
+    }
+
+    private var libraryTools: some View {
+        let rows = model.rows
+        let items = rows.map(\.package)
+        let requested = (!searchTerm.isEmpty || libraryOrder == .name) ? items : []
+        return LibraryTools(query: $libraryQuery, order: $libraryOrder, filter: $libraryFilter,
+                     tiles: $libraryTiles, mods: page == "mods", total: rows.count,
+                     enabled: rows.filter(\.enabled).count, warnings: rows.filter(\.warning).count,
+                     indexing: indexing, surface: model.color("surface"), ink: model.color("title"),
+                     muted: model.color("detail"), accent: model.color("accent"))
+            .disabled(selectingMods)
+            .task(id: requested) {
+                let missing = requested.filter { libraryEntries[$0] == nil }
+                indexing = !missing.isEmpty
+                guard !missing.isEmpty else { return }
+                let additions = await libraryIndex(missing)
+                guard !Task.isCancelled else { return }
+                let current = Set(items)
+                libraryEntries = libraryEntries.filter { current.contains($0.key) }.merging(additions) { _, new in new }
+                indexing = false
+            }
+    }
+
     private func resourceLabel(_ row: LauncherRow) -> some View {
-        LocalPackageLabel(item: row.package, detail: row.detail, warning: row.warning,
+        LocalPackageLabel(tile: page == "pack" && libraryTiles, item: row.package, detail: row.detail, warning: row.warning,
                           selecting: selectingMods, accent: model.color("accent"),
                           titleColor: model.color("rowTitle"), secondaryColor: model.color("detail"))
     }
@@ -1612,7 +1678,8 @@ private struct LauncherPage: View {
     }
 
     private var resources: some View {
-        Group {
+        let rows = visibleRows
+        return Group {
             if page == "mods", !selectingMods, !model.text("javaProfile").isEmpty {
                 card {
                     Button {
@@ -1655,37 +1722,50 @@ private struct LauncherPage: View {
                         .padding(.vertical, 18)
                 }
             }
+            if rows.isEmpty && !model.rows.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").font(.title2)
+                    Text(indexing ? "正在查找…" : "没有符合条件的项目").font(.subheadline)
+                    Button("清除筛选") { libraryFilter = .all; libraryQuery = "" }.foregroundColor(model.color("accent"))
+                }.foregroundColor(model.color("detail")).padding(.vertical, 22)
+            }
             if page == "mods" {
-                ForEach(model.rows.filter { $0.stateReport }) { row in
+                ForEach(rows.filter { $0.stateReport }) { row in
                     card {
                         if selectingMods { selectableMod(row) } else { resourceControls(row) }
                     }
                 }
-                modGroup("原生 HMOD", converted: false, expanded: $nativeExpanded)
-                modGroup("JAR 自动转换", converted: true, expanded: $convertedExpanded)
+                modGroup("原生 HMOD", matches: rows, converted: false, expanded: $nativeExpanded)
+                modGroup("JAR 自动转换", matches: rows, converted: true, expanded: $convertedExpanded)
             } else {
-                ForEach(model.rows) { row in card { resourceControls(row) } }
+                LazyVGrid(columns: [libraryTiles ? GridItem(.adaptive(minimum: 240), spacing: 12) : GridItem(.flexible())], spacing: 12) {
+                    ForEach(rows) { row in card { resourceControls(row) } }
+                }
             }
         }
     }
 
     @ViewBuilder
-    private func modGroup(_ name: String, converted: Bool, expanded: Binding<Bool>) -> some View {
-        let rows = model.rows.filter { !$0.stateReport && $0.converted == converted }
+    private func modGroup(_ name: String, matches: [LauncherRow], converted: Bool, expanded: Binding<Bool>) -> some View {
+        let rows = matches.filter { !$0.stateReport && $0.converted == converted }
         if !rows.isEmpty {
+            let forcedOpen = filtered || selectingMods
             HStack(spacing: 8) {
                 Button {
                     withAnimation { expanded.wrappedValue.toggle() }
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
-                            .frame(width: 16)
+                        if !forcedOpen {
+                            Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
+                                .frame(width: 16)
+                        }
                         text(name, 15, .semibold, "title")
-                        text(String(rows.count), 13, .regular, "detail")
+                        text("已启用 \(rows.filter(\.enabled).count) / \(rows.count)", 12, .medium, "detail")
                         Spacer(minLength: 0)
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }
-                .accessibilityValue(expanded.wrappedValue ? "已展开" : "已折叠")
+                .disabled(forcedOpen)
+                .accessibilityValue(forcedOpen || expanded.wrappedValue ? "已展开" : "已折叠")
                 .accessibilityIdentifier(converted ? "nclr.mods.jar" : "nclr.mods.native")
                 if converted && !selectingMods {
                     Button { model.action("reloadJars", [:]) } label: {
@@ -1693,7 +1773,7 @@ private struct LauncherPage: View {
                     }.accessibilityIdentifier("nclr.mods.reloadJars")
                 }
             }.buttonStyle(.plain).foregroundColor(model.color("accent")).padding(.horizontal, 8)
-            if expanded.wrappedValue {
+            if expanded.wrappedValue || forcedOpen {
                 ForEach(rows) { row in
                     card {
                         if selectingMods { selectableMod(row) } else { resourceControls(row) }
@@ -1703,40 +1783,38 @@ private struct LauncherPage: View {
         }
     }
 
-    private func resourceControls(_ row: LauncherRow) -> some View {
-        HStack(spacing: 12) {
-            resourceLabel(row)
-            if page == "mods" || page == "pack" {
+    @ViewBuilder
+    private func resourceMenu(_ row: LauncherRow) -> some View {
+        if page == "mods" || page == "pack" {
+            Menu {
+                if page == "mods" {
+                    Button { model.action("details", ["index": row.index]) } label: {
+                        Label("文件详情", systemImage: "info.circle")
+                    }
+                }
+                Button(role: .destructive) {
+                    model.action("delete", ["index": row.index, "id": row.id])
+                } label: { Label("删除", systemImage: "trash") }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.foregroundColor(model.color("detail")).accessibilityLabel("管理 " + row.title)
+        }
+    }
+
+    @ViewBuilder private func resourceControls(_ row: LauncherRow) -> some View {
+        if page == "pack" && libraryTiles {
+            resourceLabel(row).overlay(alignment: .topTrailing) { resourceMenu(row) }
+        } else {
+            HStack(spacing: 6) {
+                resourceLabel(row)
                 if page == "mods" {
                     Toggle(row.title, isOn: Binding(get: { row.enabled }, set: { enabled in
                         model.action("toggle", ["index": row.index, "enabled": enabled])
-                    }))
-                    .labelsHidden()
-                    .fixedSize()
+                    })).labelsHidden().tint(model.color("accent")).fixedSize()
                 }
-                Menu {
-                    if page == "mods" {
-                        Button {
-                            model.action("details", ["index": row.index])
-                        } label: {
-                            Label("详情", systemImage: "info.circle")
-                        }
-                    }
-                    Button(role: .destructive) {
-                        model.action("delete", ["index": row.index, "id": row.id])
-                    } label: {
-                        Label("删除", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .frame(width: 44, height: 44)
-                }
-                .foregroundColor(model.color("detail"))
-                .accessibilityLabel("管理 " + row.title)
-            }
+                resourceMenu(row)
+            }.padding(.leading, 14).padding(.trailing, 5).padding(.vertical, 10)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
     }
 
     private func touch(width: CGFloat) -> some View {
