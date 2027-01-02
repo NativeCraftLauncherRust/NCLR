@@ -7,7 +7,7 @@ index ddae771..70d3909 100644
      "crates/horizon-mod-vocab/src/hooks/placement_target_input.rs": "7cc28ecabd237eba52fbabbdfeccabda9f8b0abb15755f9c599106215a5c60bb",
      "crates/horizon-mod-vocab/src/hooks/mod_event.rs": "a025c07fca4c8aaef0860b9a5dbe86e550d2043309bf26c781e0c001ada94863",
 -    "crates/horizon-client/src/game/modding/native_config_files.rs": "7e08c524b51717dc081dd504e89b54e11f3bcb3cdbb1716eb8e3e90d061865e0",
-+    "crates/horizon-client/src/game/modding/native_config_files.rs": "9d35310e197c02348581c3f8066ce9c65760e0b6937368a127123052831c8002",
++    "crates/horizon-client/src/game/modding/native_config_files.rs": "3b05eab540c5586c30c280de924dc5fddc98e4246387cf469930169b7d9b0902",
      "crates/horizon-client/src/game/modding/native_mod_events.rs": "1949d6ac28ff67b4f32186a7bf20dbe0afc56429abcfa9ea07bff4a46cdb819d",
      "crates/horizon-client/src/game/modding/native_client_session.rs": "0fee8ce765e5cc5713936276f12eb2366041b53b706ef8c426f58fdc4a8ee33c",
      "crates/horizon-client/src/game/native_hooks/mod_event.rs": "5a4271eb7212d69987672dad5e602c2cd7d9ced286c68a1f0af83ba8523d0243",
@@ -191,13 +191,16 @@ diff --git a/crates/horizon-client-render/src/hud.rs b/crates/horizon-client-ren
          for (name, png) in crate::touch::bedrock::SPRITES {
              let (width, height, rgba) = decode_bytes(png)?;
 diff --git a/crates/horizon-client/src/game/modding/native_config_files.rs b/crates/horizon-client/src/game/modding/native_config_files.rs
-index f56fb16..8a4b8db 100644
+index f56fb16..877c2fa 100644
 --- a/crates/horizon-client/src/game/modding/native_config_files.rs
 +++ b/crates/horizon-client/src/game/modding/native_config_files.rs
-@@ -357,6 +357,15 @@ fn stat_of(meta: &Metadata) -> ConfigStat {
+@@ -357,6 +357,18 @@ fn stat_of(meta: &Metadata) -> ConfigStat {
  }
  
  fn read(root: &FileRoot, file: &ConfigPath) -> Result<Vec<u8>, ConfigFileError> {
++    if root.bulk && file.as_str() == "voice_pcm_v1.bin" && calling_mod(root, file)? == "voicechat" {
++        return Ok(nclr_voice::pcm_read());
++    }
 +    if root.bulk && file.as_str() == "voice_options.bin" && calling_mod(root, file)? == "voicechat" {
 +        return Ok(nclr_voice::settings_read());
 +    }
@@ -210,10 +213,13 @@ index f56fb16..8a4b8db 100644
      let mod_id =
          mod_api::content::crash::current_native_mod().ok_or(ConfigFileError::NoCallingMod)?;
      read_for(root, file, mod_id)
-@@ -486,6 +495,15 @@ impl Quota {
+@@ -486,6 +498,18 @@ impl Quota {
  }
  
  fn write(root: &FileRoot, file: &ConfigPath, bytes: &[u8]) -> Result<(), ConfigFileError> {
++    if root.bulk && file.as_str() == "voice_pcm_v1.bin" && calling_mod(root, file)? == "voicechat" {
++        nclr_voice::pcm_write(bytes); return Ok(());
++    }
 +    if root.bulk && file.as_str() == "voice_options.bin" && calling_mod(root, file)? == "voicechat" {
 +        nclr_voice::settings_write(bytes); return Ok(());
 +    }

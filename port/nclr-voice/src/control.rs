@@ -22,6 +22,7 @@ struct Link {
     beat: Option<Instant>,
     requested: Option<Instant>,
     started: bool,
+    pcm: PcmSource,
 }
 static LINK: LazyLock<Mutex<Link>> = LazyLock::new(Default::default);
 impl Link {
@@ -40,6 +41,7 @@ impl Link {
     }
     fn off(&mut self) {
         options::reset_audio();
+        self.pcm.reset();
         self.inbox.clear();
         self.outbox = None;
         self.token = self.token.wrapping_add(1);
@@ -124,6 +126,9 @@ pub fn command(b: &[u8]) {
     if l.requested.is_some() && l.cmd[2..] != cmd[2..] {
         return;
     }
+    if cmd[1] == 3 {
+        l.pcm.frames.clear();
+    }
     l.cmd = cmd;
     l.beat = Some(Instant::now())
 }
@@ -172,6 +177,7 @@ pub fn accept(owner: usize, b: &[u8]) {
         }
         l.token = l.token.wrapping_add(1);
         options::reset_audio();
+        l.pcm.reset();
         // A held finger must not turn the mic on in a new session.
         l.cmd[1] = 1;
         l.state = 1;
@@ -252,6 +258,9 @@ pub(crate) fn status(token: u64, state: u8) {
     let mut l = LINK.lock().unwrap();
     if l.token == token && l.state < 3 {
         l.state = state;
+        if state != 2 {
+            l.pcm.reset();
+        }
         options::ACTIVE.store(state == 2, std::sync::atomic::Ordering::Release);
     }
 }
@@ -269,6 +278,7 @@ pub(crate) fn current_token() -> u64 {
     LINK.lock().unwrap().token
 }
 include!("groups.rs");
+include!("pcm.rs");
 
 #[cfg(test)]
 #[test]

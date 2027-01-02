@@ -95,6 +95,39 @@ fn run_udp_session(mapped: bool) {
         tags.refresh();
         assert_eq!(tags.icon(42), Some(icon));
     }
+    // Custom input requires native consent even with an authenticated SVC socket.
+    command(&[1, 1, 20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    pcm_write(&[1, 1]);
+    let pending = pcm_read();
+    assert_eq!(&pending[..3], &[1, 1, 0]);
+    let generation = u64::from_le_bytes(pending[3..].try_into().unwrap());
+    let mut samples = vec![1, 3];
+    samples.extend(generation.to_le_bytes());
+    for idx in 0..960 {
+        let v = (5000.0 * (idx as f32 * 0.06).sin()) as i16;
+        samples.extend(v.to_le_bytes());
+    }
+    pcm_write(&samples); // pre-consent: ignored
+    assert_eq!(pcm_read()[2], 0);
+    svc_pcm_confirmed(super::super::control::current_token(), generation, true);
+    assert_eq!(&pcm_read()[..3], &[1, 2, 6]);
+    pcm_write(&samples);
+    let voice = recv().0;
+    assert_eq!(voice[0], 1); // ordinary microphone packet, not a new server channel
+    let mut body = &voice[1..];
+    let encoded = array(&mut body).unwrap();
+    assert!(!encoded.is_empty());
+    assert_eq!(body.len(), 9);
+    assert_eq!(body[8], 0); // normal distance, not whisper
+    let mut decoded = [0.0; 960];
+    let mut decoder = OpusDecoder::new(48000, 1).unwrap();
+    assert_eq!(decoder.decode(encoded, 960, &mut decoded).unwrap(), 960);
+    assert!(decoded.iter().any(|v| v.abs() > 0.01));
+    assert_eq!(recv().0[1], 0); // end of speech on underrun
+    pcm_write(&[1, 2]);
+    assert_eq!(pcm_read()[1], 0);
+    pcm_write(&samples); // old-generation data cannot restart the source
+    assert_eq!(pcm_read()[2], 0);
     assert!(settings_read().windows(3).any(|name| name == b"Ada"));
     receive_metadata(23, "voicechat:remove_state", &42u128.to_be_bytes());
     tags.refresh();
