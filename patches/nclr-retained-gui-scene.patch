@@ -1,0 +1,1691 @@
+diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+--- a/abi/nclr-wire-contract.json
++++ b/abi/nclr-wire-contract.json
+@@ -58,8 +58,8 @@
+     "crates/horizon-mod-api-gen/src/surface/wire_forms.rs": "c657e56ec23889c4d1ecdcfd4aa2dbcf7a3319d140cca2b4482787056c062ae6",
+     "crates/horizon-mod-api-gen/src/wire/append.rs": "699b60fbf2231b7a182f0ee27b6a17ac7a1854d07403e321ef5aad1c0423d2d0",
+     "crates/horizon-mod-api-gen/src/wire/borrowed.rs": "886d570ad909aad2e890d4d52c82147e63919aeda2a0e142ac7b29bc0578fcca",
+-    "crates/horizon-mod-api-gen/src/wire/calls.rs": "f89c298551b97cefcce83c49b22aae62451ba1a306e43382499e3e0cb27d27a4",
+-    "crates/horizon-mod-api-gen/src/wire/host.rs": "fd6fb60befe682c5b31743396c633e551ee8d7806a46bf3dda5a25679197ddde",
++    "crates/horizon-mod-api-gen/src/wire/calls.rs": "0f98d10f0e975a59835dd1cc1df1cfe179193232fcb42b236231f24f7253d600",
++    "crates/horizon-mod-api-gen/src/wire/host.rs": "e7ddc45e45b9664b8b03155ca993593f280b42a7440a9593ede4ce82195e7e57",
+     "abi/nclr-call-adapters.json": "a9d95819358ee614850b090f82dbc6b3a811242f66584f728ab4fed8ec0e9fc7",
+     "crates/horizon-mod-wasm/src/calls.rs": "404649ff71e58c90d49179f3ce8d8735af12c50f8363e07c5a355ec82aede2ed",
+     "crates/horizon-mod-vocab/src/legacy_codec.rs": "d328fcc84821bd9648f61f4e31fc9cd7774438e5529fa7e2a2242fa62c248381",
+@@ -173,7 +173,7 @@
+     "crates/horizon-mod-vocab/src/client/recordings.rs": "e04091c1ce9a4c81be2202d4737e1882bc45c9d3bef6121da1d595fa466155a7",
+     "crates/horizon-mod-vocab/src/client/render_pipeline.rs": "16bb4a553cb3f3314ca51bff2bc6109d6946911b532a9e47a15e0ef75fe19433",
+     "crates/horizon-mod-vocab/src/client/replay.rs": "89b480d28852c2fe0b7d03dbb85e41dc9045fea3e7c0adb08f2f48c509da2e39",
+-    "crates/horizon-mod-vocab/src/client/scene.rs": "6990c0241a8f1245d0827424e3b4b2fb1deb9334160ec874790aa45d04d3c87f",
++    "crates/horizon-mod-vocab/src/client/scene.rs": "79d36048da23412f1290084731ab3000a89dc39b391e4091d3d01ba4c327c540",
+     "crates/horizon-mod-vocab/src/client/screen.rs": "4548052d29f891971450432181a8f0a86eeb3ca5da272506f30a1a932edef0e1",
+     "crates/horizon-mod-vocab/src/client/screen_slot_refusal.rs": "f2a58bd67f3826572e398e2c5511671711cfab331c3e66b96cdd3a0822de51af",
+     "crates/horizon-mod-vocab/src/client/screenshot.rs": "0ad7731951e2a380a1d5c535f0c3e6200332cc74a40fd495cced0680f7494ed0",
+@@ -498,7 +498,7 @@
+     "crates/horizon-mod-vocab/src/exports/resource.rs": "13a02a75dedbe603bcbac1b853efec480b981f4bfb61167c4939dd64740d735d",
+     "crates/horizon-mod-vocab/src/exports/runtime_environment.rs": "3a6ce59b67525a44f1b3f6bfe4895e54faf58608eda4312587b86153030f0e1d",
+     "crates/horizon-mod-vocab/src/exports/runtime_levels.rs": "11f7afd58317a0a9aa3eaf7122f3390dbde761a6bbdabf818ef692e1aface62f",
+-    "crates/horizon-mod-vocab/src/exports/scene.rs": "816cba1423d1e9ecc5d651e88dfb653f2cf0a43824b679c8114599e11703b305",
++    "crates/horizon-mod-vocab/src/exports/scene.rs": "4c7f259880bf98b9a1f2a3a03d98f7fe6f18561ceec6c35d9732d8534d815852",
+     "crates/horizon-mod-vocab/src/exports/scheduler.rs": "7c4fc77f9c23f4555dcb062ceadcf51ed75b6cc726e684866233fe4e2a04b2a3",
+     "crates/horizon-mod-vocab/src/exports/screen.rs": "180d1c508ddaae498f7af6c18c693d35caa5adecd3c1923d017d3ba861994620",
+     "crates/horizon-mod-vocab/src/exports/screen_slot_refusal.rs": "1fd958d518df5a2581f3e9047be6013c8419249721e591415cf3403b3e4f840c",
+@@ -1460,7 +1460,7 @@
+     "crates/horizon-mod-vocab/src/host/data_maps.rs": "c201c051b1e7fac305248a461b6600b0d061e24d9714fdf40aa7e9450e502afa",
+     "crates/horizon-mod-vocab/src/host/diagnostics.rs": "87ffa5d9bc175e62bb9f7852c046f13e07342a62613ea8a8a5b228c15a28987f",
+     "crates/horizon-mod-vocab/src/host/displays.rs": "bee84c3189a807ee5a630517d6a5254cd5d1b2a373640ad1a92bfd360c1f12c7",
+-    "crates/horizon-mod-vocab/src/host/draw.rs": "1c93767092056ab81d7bc9e777af6814c21349a32859fcca73cc7b06331eece1",
++    "crates/horizon-mod-vocab/src/host/draw.rs": "ef09cafe0344a95bc685c326009e6bfb406ea227ab6531aeb9d60c522608c151",
+     "crates/horizon-mod-vocab/src/host/effects.rs": "64cac756e98523744a943ee5e6230b3cd971aedc5fa2ff419533b5224412baf0",
+     "crates/horizon-mod-vocab/src/host/entities.rs": "37a344efd915f4e1ec591071f9587cb9aaf95e38608e7d2b3f9c1ba5e7a75b79",
+     "crates/horizon-mod-vocab/src/host/export.rs": "df03283f7507bdbf609f0d5e3f6cfa5c2e68e837a092761bdc9b8ffea68b355b",
+@@ -1773,7 +1773,7 @@
+     "crates/horizon-mod-vocab/src/hooks/pre_remove_recipe_experience.rs": "10fc58ef6b5d294835b6b5aff24560cd31995156da6f0e6f5b674448f5a4a4d8",
+     "crates/horizon-mod-vocab/src/hooks/writable_neighbor_notify.rs": "339ee3daf422f73c9fbc15b6ab79db135a442e384a3e3b103e5e61ecd73863d0"
+   },
+-  "generated_host_sha256": "44a786fd87a01c333fbf6d503d5d12c1b329def9647d560a986c48675e9741a8",
++  "generated_host_sha256": "7ad4d972c8025670185dce8ed16175c5c62f3482f640c1d7f3fde720bb3358f0",
+   "imports": [
+     {
+       "id": 0,
+@@ -12434,6 +12434,21 @@
+       "id": 2131,
+       "owner": "BackendMut",
+       "method": "level_spawn_stack_potion_cloud"
++    },
++    {
++      "id": 2132,
++      "owner": "ClientHost",
++      "method": "keep_retained_gui"
++    },
++    {
++      "id": 2133,
++      "owner": "ClientHost",
++      "method": "free_retained_gui"
++    },
++    {
++      "id": 2134,
++      "owner": "DrawContext",
++      "method": "draw_retained_gui"
+     }
+   ],
+   "exports": [
+diff --git a/crates/horizon-client-render/src/gfx/frame_targets.rs b/crates/horizon-client-render/src/gfx/frame_targets.rs
+--- a/crates/horizon-client-render/src/gfx/frame_targets.rs
++++ b/crates/horizon-client-render/src/gfx/frame_targets.rs
+@@ -29,6 +29,7 @@
+     SceneDepth,
+     PackAtlas,
+     Pack,
++    GuiRetained,
+ }
+ 
+ impl Kind {
+@@ -52,6 +53,7 @@
+                 "mod pipelines read the scene depth as sky until there is room for it"
+             }
+             Kind::PackAtlas => "no room for the shader pack's block atlas; the pack is not loaded",
++            Kind::GuiRetained => "retained GUI preview draws its cached image",
+             Kind::Pack => {
+                 "no room for what the shader pack draws into; frames are skipped until there is"
+             }
+diff --git a/crates/horizon-client-render/src/hud.rs b/crates/horizon-client-render/src/hud.rs
+--- a/crates/horizon-client-render/src/hud.rs
++++ b/crates/horizon-client-render/src/hud.rs
+@@ -2475,6 +2475,7 @@
+ pub struct HudBatch {
+     pub menu_background: Option<hzr_menu::Scene>,
+     pub pictures: Vec<Arc<pictures::Picture>>,
++    retained_gui_requests: Vec<retained_scene_gpu::DrawRequest>,
+     pub vertices: Vec<HudVertex>,
+     pub scale: f32,
+     pub width: f32,
+@@ -2514,6 +2515,10 @@
+ #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+ pub enum Blend {
+     Picture(u64),
++    /// Engine-owned retained model preview, with a real ordinary fallback quad.
++    RetainedGui { id:u64,clip:[u32;4] },
++    #[cfg(test)]
++    RetainedSceneTest { id: u64, clip: [u32;4] },
+     /// `BlendFunction.TRANSLUCENT`.
+     Alpha,
+     /// `BlendFunction.INVERT` (`RenderPipelines.CROSSHAIR`, `GUI_INVERT`).
+@@ -2580,6 +2585,9 @@
+ 
+     fn depth_clip(self) -> Option<[u32; 4]> {
+         match self {
++            Self::RetainedGui {clip,..}=>Some(clip),
++            #[cfg(test)]
++            Self::RetainedSceneTest { clip, .. } => Some(clip),
+             Self::Depth(clip) | Self::DepthGlint(clip) | Self::DepthScene { clip, .. } => {
+                 Some(clip)
+             }
+@@ -2733,6 +2741,7 @@
+         Self {
+             menu_background: None,
+             pictures: Vec::new(),
++            retained_gui_requests: Vec::new(),
+             vertices: Vec::new(),
+             scale: gui.scale as f32,
+             width: gui.size[0] as f32,
+@@ -2760,6 +2769,7 @@
+     pub fn reset_with_gui_size(&mut self, gui: horizon_client_input::window::GuiSize) {
+         self.menu_background = None;
+         self.pictures.clear();
++        self.retained_gui_requests.clear();
+         self.vertices.clear();
+         self.scale = gui.scale as f32;
+         self.width = gui.size[0] as f32;
+@@ -2792,11 +2802,73 @@
+             }
+         }
+         self.next_scene_pass = pass + passes;
++        let mut gpu=self.retained_gui_requests.iter().filter(|r|!r.fallback_only).count();
++        for mut request in other.retained_gui_requests.drain(..){
++            if !request.fallback_only&&gpu<retained_scene_gpu::MAX_DRAWS{gpu+=1;self.retained_gui_requests.push(request);continue}
++            if request.fallback.is_some()&&self.retained_gui_requests.len()<48{
++                request.fallback_only=true;self.retained_gui_requests.push(request);continue
++            }
++            for (range,blend) in &mut other.blends{
++                if let Blend::RetainedGui{id,clip}=*blend && id==request.id{
++                    if request.fallback.is_some(){
++                        for v in &mut other.vertices[(range.start-base)as usize..(range.end-base)as usize]{v.color=0;}
++                        *blend=Blend::Depth(clip);
++                    }else{*blend=Blend::Alpha;}
++                }
++            }
++        }
+         self.blends.append(&mut other.blends);
+         self.vertices.append(&mut other.vertices);
+         self.patches.append(&mut other.patches);
+         self.pictures.append(&mut other.pictures);
+         self.inline_profiles.append(&mut other.inline_profiles);
++    }
++    /// Retain a 3D preview at the exact location of an ordinary six-vertex
++    /// cached sprite already emitted by the caller. The host can subsequently
++    /// decline it if the atlas image identity changes before the frame.
++    #[cfg(test)]
++    pub fn retained_gui_since(&mut self,start:usize,source:Arc<retained_scene_gpu::Source>,view:glam::Mat4,clip:[f32;4])->Option<u64>{
++        self.retained_gui_since_bound(start,source,view,clip,None)
++    }
++    fn retained_gui_since_bound(&mut self,start:usize,source:Arc<retained_scene_gpu::Source>,view:glam::Mat4,clip:[f32;4],fallback:Option<retained_scene_gpu::TextureBinding>)->Option<u64>{
++        if self.vertices.len().checked_sub(start)!=Some(6)
++            || self.retained_gui_requests.len()>=retained_scene_gpu::MAX_DRAWS
++            || self.blends.last().is_some_and(|(range,_)|range.end as usize>start)
++            || !view.is_finite()|| !self.scale.is_finite()||self.scale<=0.
++            || !clip.iter().all(|v|v.is_finite()){return None}
++        let [x0,y0,x1,y1]=clip.map(|v|(v*self.scale).max(0.) as u32);
++        let clip=[x0,y0,x1.saturating_sub(x0),y1.saturating_sub(y0)];
++        if clip[2]==0||clip[3]==0{return None}
++        let id=retained_scene_gpu::next_id()?;
++        self.retained_gui_requests.try_reserve(1).ok()?;
++        self.blends.try_reserve(1).ok()?;
++        self.retained_gui_requests.push(retained_scene_gpu::DrawRequest{id,source,view,fallback,fallback_only:false});
++        self.blends.push((start as u32..self.vertices.len() as u32,Blend::RetainedGui{id,clip}));
++        Some(id)
++    }
++    /// Decline a request at the final host texture validation cut. Restore
++    /// its exact ordinary sprite run, or make its six vertices transparent
++    /// when the sprite itself was replaced. Never draw an unrelated texture.
++    pub fn decline_retained_gui(&mut self,id:u64,valid_fallback:bool)->bool{
++        let Some(index)=self.retained_gui_requests.iter().position(|r|r.id==id)else{return false};
++        let request=self.retained_gui_requests.remove(index);
++        for (range,blend) in &mut self.blends{
++            if let Blend::RetainedGui{id:draw,clip}=*blend && draw==id{
++                // Dynamic sprite fallback shares the same isolated scissor.
++                *blend=if request.fallback.is_some(){Blend::Depth(clip)}else{Blend::Alpha};
++                if !valid_fallback{for v in &mut self.vertices[range.start as usize..range.end as usize]{v.color=0;}}
++                return true
++            }
++        }
++        false
++    }
++    fn clear_retained_fallback(&mut self,id:u64){
++        for (range,blend) in &self.blends{
++            if matches!(blend,Blend::RetainedGui{id:draw,..} if *draw==id){
++                for v in &mut self.vertices[range.start as usize..range.end as usize]{v.color=0;}
++                return
++            }
++        }
+     }
+     /// Draw the vertices added since `start` with the inverting blend.
+     pub fn invert_since(&mut self, start: usize) {
+@@ -3252,6 +3324,17 @@
+     /// Scale the vertices pushed since `start` about `(cx, cy)` (a GUI pose
+     /// matrix of translate, scale, translate back).
+     pub fn scale_since(&mut self, start: usize, cx: f32, cy: f32, sx: f32, sy: f32) {
++        for (range,blend) in &mut self.blends{
++            if range.start as usize>=start && let Blend::RetainedGui{id,clip}=blend{
++                if let Some(req)=self.retained_gui_requests.iter_mut().find(|r|r.id==*id){req.fallback_only=true;}
++                let x=cx*self.scale;let y=cy*self.scale;
++                let a=x+(clip[0]as f32-x)*sx;let c=x+(clip[0].saturating_add(clip[2])as f32-x)*sx;
++                let b=y+(clip[1]as f32-y)*sy;let d=y+(clip[1].saturating_add(clip[3])as f32-y)*sy;
++                let lo=a.min(c).max(0.)as u32;let hi=a.max(c).max(0.)as u32;
++                let top=b.min(d).max(0.)as u32;let bottom=b.max(d).max(0.)as u32;
++                *clip=[lo,top,hi.saturating_sub(lo),bottom.saturating_sub(top)];
++            }
++        }
+         for v in &mut self.vertices[start..] {
+             v.pos[0] = cx + (v.pos[0] - cx) * sx;
+             v.pos[1] = cy + (v.pos[1] - cy) * sy;
+@@ -3274,6 +3357,12 @@
+         for (range, blend) in &mut self.blends[first..] {
+             if range.start >= start_vertex {
+                 blend.scissor_core(bounds);
++                if let Blend::RetainedGui{clip,..}=blend{
++                    let [a,b,c,d]=bounds.map(|v|(v*self.scale).max(0.)as u32);
++                    let x=clip[0].max(a);let y=clip[1].max(b);
++                    let x1=clip[0].saturating_add(clip[2]).min(c);let y1=clip[1].saturating_add(clip[3]).min(d);
++                    *clip=[x,y,x1.saturating_sub(x),y1.saturating_sub(y)];
++                }
+             }
+         }
+         let mut blends = self.blends[first..].iter().peekable();
+@@ -3283,7 +3372,7 @@
+                 blends.next();
+             }
+             blends.peek().is_some_and(|(range, blend)| {
+-                range.contains(&read) && blend.core_scissor().is_some()
++                range.contains(&read) && (blend.core_scissor().is_some() || matches!(blend,Blend::RetainedGui{..}))
+             })
+         };
+         // Cut where the quads are. The kept ones move down over what is gone, rather than taking
+@@ -4293,6 +4382,9 @@
+ };
+ 
+ pub struct HudRenderer {
++    retained_gui: retained_scene_gpu::Cache,
++    #[cfg(test)]
++    retained_scene_test: Option<retained_scene_gpu::TestDraws>,
+     pictures: HashMap<u64, (Arc<pictures::Picture>, wgpu::BindGroup)>,
+     pub sprite_animations: Vec<(Rect, crate::sprites::SpriteAnimation, (usize, usize, u32))>,
+     /// The shared atlas texture, for run-time glyph uploads.
+@@ -4804,6 +4896,9 @@
+             mapped_at_creation: false,
+         });
+         Ok(Self {
++            retained_gui:retained_scene_gpu::Cache::default(),
++            #[cfg(test)]
++            retained_scene_test: None,
+             pictures: HashMap::new(),
+             atlas_texture: None,
+             sprite_animations: Vec::new(),
+@@ -5000,6 +5095,7 @@
+     ) {
+         self.prepare_pictures(device, uploads, encoder, batch);
+         self.upload_patches(uploads, encoder, &batch.patches);
++        self.retained_gui.prepare(device,&self.layout,self.format,self.coverage,batch,size);
+         if batch.vertices.is_empty() || size.contains(&0) {
+             return;
+         }
+@@ -5154,6 +5250,25 @@
+                     pass.set_scissor_rect(0, 0, size[0], size[1]);
+                 }
+                 let pipeline = match blend {
++                    Blend::RetainedGui {id,..}=>{
++                        if range.end-range.start==6 && self.retained_gui.draw(&mut pass,*id,coverage.is_some()){
++                            pass.set_vertex_buffer(0,self.buffer.slice(..));
++                            continue
++                        }
++                        // The accepted host fallback is still the real original
++                        // six-vertex cached image. A fresh isolated depth clear
++                        // and the unchanged source alpha pipeline preserve it.
++                        &self.depth_pipeline
++                    }
++                    #[cfg(test)]
++                    Blend::RetainedSceneTest { id, .. } => {
++                        self.retained_scene_test.as_ref().expect("test scene state")
++                            .draw(&mut pass,*id,coverage.is_some());
++                        // Independent isolated pass; later normal draws still use
++                        // the ordinary HUD vertex stream.
++                        pass.set_vertex_buffer(0,self.buffer.slice(..));
++                        continue;
++                    }
+                     Blend::Picture(id) => {
+                         self.draw_picture(&mut pass, *id, range.clone(), coverage.is_some());
+                         continue;
+@@ -8651,6 +8766,7 @@
+             let batch = HudBatch {
+                 menu_background: None,
+                 pictures: Vec::new(),
++            retained_gui_requests: Vec::new(),
+                 vertices: Vec::new(),
+                 scale: 3.0,
+                 width: width as f32,
+@@ -8697,6 +8813,7 @@
+         let literal = HudBatch {
+             menu_background: None,
+             pictures: Vec::new(),
++            retained_gui_requests: Vec::new(),
+             vertices: Vec::new(),
+             scale: 1.0,
+             width: 320.0,
+@@ -9058,3 +9175,6 @@
+         assert!(obj_scratch.capacity() >= 1);
+     }
+ }
++
++#[path = "hud/retained_scene_gpu.rs"]
++pub mod retained_scene_gpu;
+diff --git a/crates/horizon-client-render/src/hud.wgsl b/crates/horizon-client-render/src/hud.wgsl
+--- a/crates/horizon-client-render/src/hud.wgsl
++++ b/crates/horizon-client-render/src/hud.wgsl
+@@ -214,3 +214,35 @@
+     }
+     return vec4(c, 1.0);
+ }
++
++// Retained GUI scene: its own immutable model-space vertices, with the
++// view/distance changed independently. Same fragment, atlas and HUD units.
++struct RetainedSceneView {
++    model_to_gui: mat4x4<f32>,
++    // min, max, reserved, reserved
++    depth_range: vec4<f32>,
++}
++@group(1) @binding(0) var<uniform> retained_scene_view: RetainedSceneView;
++@vertex fn vs_retained_scene(
++    @location(0) pos: vec2<f32>, @location(1) uv: vec2<f32>,
++    @location(2) color: vec4<f32>, @location(3) model_z: f32,
++    @location(4) glint_uv: vec2<f32>, @location(5) cit_tint: u32,
++    @location(6) reference_depth: f32,
++) -> Out {
++    // Preserve the reference affine summation order rather than a driver-selected dot reduction.
++    let m = retained_scene_view.model_to_gui;
++    let at = ((m[0] * pos.x + m[1] * pos.y) + m[2] * model_z) + m[3];
++    let pixels = at.xy * hud.size.z;
++    // The host already computes exact depths for stable translucent sorting.
++    // Keep those same normalized depths for coplanar surfaces: a different
++    // GPU contraction may otherwise alter an equal-depth blend by one pixel.
++    let d = reference_depth;
++    var out: Out;
++    out.clip = vec4(pixels.x / hud.size.x * 2.0 - 1.0, 1.0 - pixels.y / hud.size.y * 2.0, d, 1.0);
++    out.uv = uv;
++    out.color = color;
++    out.proj = vec4(out.clip.xy * 0.5 + 0.5, out.clip.zw);
++    out.glint_uv = glint_uv;
++    out.cit_tint = cit_tint;
++    return out;
++}
+diff --git a/crates/horizon-client-render/src/hud/dynamic_textures.rs b/crates/horizon-client-render/src/hud/dynamic_textures.rs
+--- a/crates/horizon-client-render/src/hud/dynamic_textures.rs
++++ b/crates/horizon-client-render/src/hud/dynamic_textures.rs
+@@ -18,6 +18,23 @@
+     DynamicTextureBudget, DynamicTextureError, Identifier,
+ };
+ use std::collections::{BTreeMap, BTreeSet, HashMap};
++use std::sync::atomic::{AtomicU64, Ordering};
++/// Process-unique, never wrapping identity; no ABA across free/recreate,
++/// different DynamicTextures instances, or renderer replacement.
++static RETAINED_SERIAL: AtomicU64 = AtomicU64::new(1);
++fn next_retained_serial() -> Option<u64> {
++    RETAINED_SERIAL.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|value|value.checked_add(1)).ok()
++}
++/// Exact dynamic sprite identity used by a retained render request.
++/// "Staged" means patches were handed to a batch, not GPU submission success.
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub struct RetainedTextureStamp {
++    content: u64,
++    atlas: u64,
++    renderer: u64,
++    rect: [u32;6],
++}
++
+ 
+ /// A half of the page, in texels a side: 64 rows of 64 images of 32 x 32, each with the
+ /// transparent column and row it keeps ([`need`]). So a half holds 4096 images of one size up to
+@@ -263,11 +280,13 @@
+     /// The `revision` of the atlas whose sprites name the images: a call that changes the atlas or
+     /// patches it first binds them to one it has not seen ([`DynamicTextures::rebind`]).
+     bound: u64,
++    renderer_serial: u64,
+ }
+ 
+ struct Image {
+     /// The native mod that created it: its budget counts the image, and only it changes it.
+     owner: Box<str>,
++    content_serial: u64,
+     space: Space,
+     size: [u32; 2],
+     /// The last pixels given, `size` RGBA: what the atlas gets again after a rebuild.
+@@ -321,6 +340,23 @@
+             return None;
+         }
+         atlas.sprites.get(name).copied()
++    }
++
++    /// Query only the exact caller-owned, named, currently bound image after
++    /// its pixels were staged. A later update/free/rebind/renderer rebuild
++    /// invalidates this stamp even if the atlas rect/name did not move.
++    pub fn staged_owned_stamp(&self,atlas:&HudAtlas,owner:Option<&str>,name:&str,size:[u32;2])->Option<RetainedTextureStamp>{
++        if self.images.get(name)?.dirty{return None;}
++        self.request_owned_stamp(atlas,owner,name,size)
++    }
++    /// A host draw request may name pixels that have not yet been staged.
++    /// Revalidate this exact stamp after all hooks and the final patch drain.
++    pub fn request_owned_stamp(&self,atlas:&HudAtlas,owner:Option<&str>,name:&str,size:[u32;2])->Option<RetainedTextureStamp>{
++        let image=self.images.get(name)?;
++        if self.renderer_serial==u64::MAX{return None;}
++        let rect=self.owned_sprite(atlas,owner,name,size)?;
++        Some(RetainedTextureStamp{content:image.content_serial,atlas:atlas.revision,renderer:self.renderer_serial,
++            rect:[rect.u0.to_bits(),rect.v0.to_bits(),rect.u1.to_bits(),rect.v1.to_bits(),rect.w,rect.h]})
+     }
+ 
+     /// The current atlas sprite for any live dynamic texture of the required size. Unlike
+@@ -384,6 +420,7 @@
+         if held.images >= self.limits.images || held.bytes + bytes > self.limits.bytes {
+             return Err(DynamicTextureError::OverBudget);
+         }
++        let content_serial=next_retained_serial().ok_or(DynamicTextureError::Unavailable)?;
+         let side = self.side(owner);
+         let space = self
+             .alloc(page, side, size)
+@@ -393,6 +430,7 @@
+             name,
+             Image {
+                 owner: owner.into(),
++                content_serial,
+                 space,
+                 size,
+                 pixels: rgba.to_vec(),
+@@ -431,6 +469,7 @@
+         if held.bytes - kept + bytes > self.limits.bytes {
+             return Err(DynamicTextureError::OverBudget);
+         }
++        let content_serial=next_retained_serial().ok_or(DynamicTextureError::Unavailable)?;
+         let [w, h] = need(size);
+         let space = if w <= old.size[0] && h <= old.size[1] {
+             old
+@@ -454,6 +493,7 @@
+                 atlas.sprites.insert(name, page.rect(space, size));
+             }
+         }
++        image.content_serial=content_serial;
+         image.dirty = true;
+         Ok(())
+     }
+@@ -540,6 +580,7 @@
+     /// A new renderer, whose atlas texture holds only the packed pixels: every image is patched
+     /// again.
+     pub fn forget_uploads(&mut self) {
++        self.renderer_serial=next_retained_serial().unwrap_or(u64::MAX);
+         for image in self.images.values_mut() {
+             image.dirty = true;
+         }
+@@ -683,6 +724,79 @@
+         let mut patches = Vec::new();
+         textures.patches(atlas, &mut patches);
+         patches
++    }
++
++
++    #[test]
++    fn retained_registry_validates_real_image_and_guarded_fallback(){
++        use crate::hud::{HudBatch,Blend,retained_scene_gpu::{Registry,Face}};
++        use glam::Mat4;
++        let mut a=atlas(ORIGIN);let mut t=textures();let mut registry=Registry::default();
++        let skin=id("first:skin");let cached=id("first:cached");let scene=id("first:scene");
++        let px=pixels([16,16],[30,60,90,255]);
++        t.create(&mut a,Some("first"),&skin,[16,16],&px).unwrap();
++        t.create(&mut a,Some("first"),&cached,[16,16],&px).unwrap();
++        let face=Face{corners:[[0.,0.,0.],[1.,0.,0.],[1.,1.,0.],[0.,1.,0.]],uv:[[0.,0.],[1.,0.],[1.,1.],[0.,1.]],color:u32::MAX};
++        let create=|r:&mut Registry,t:&DynamicTextures,a:&HudAtlas|r.keep(t,a,"first",&scene,&skin,[16,16],vec![face]).unwrap();
++        let handle=create(&mut registry,&t,&a);
++        assert!(registry.keep(&t,&a,"second",&scene,&skin,[16,16],vec![face]).is_none());
++        assert!(registry.keep(&t,&a,"first",&scene,&skin,[16,16],vec![]).is_none());
++        assert!(!registry.free("second",&scene,handle));
++        let draw=|r:&Registry,t:&DynamicTextures,a:&HudAtlas,b:&mut HudBatch,h|r.draw(t,a,b,"first",&scene,h,Mat4::IDENTITY,[2.,3.,28.,29.],&cached,[16,16],u32::MAX);
++        let blank=||{let mut b=HudBatch::scratch([64,64]);b.scale=1.;b};
++        let mut batch=blank();
++        assert!(draw(&registry,&t,&a,&mut batch,handle));assert_eq!(batch.vertices.len(),6);
++        drained(&mut t,&mut a);batch.clip_since(0,5.,8.,24.,25.);batch.clip_since(0,7.,6.,30.,20.);
++        registry.validate(&t,&a,&mut batch);
++        assert_eq!(batch.retained_gui_requests.len(),1);assert_eq!(batch.vertices.len(),6);
++        assert!(matches!(batch.blends[0].1,Blend::RetainedGui{clip:[7,8,17,12],..}));
++        t.update(&mut a,Some("first"),&skin,[16,16],&px).unwrap();drained(&mut t,&mut a);
++        registry.validate(&t,&a,&mut batch);
++        assert!(batch.retained_gui_requests.is_empty());assert!(matches!(batch.blends[0].1,Blend::Depth([7,8,17,12])));
++        assert!(batch.vertices.iter().all(|v|v.color==u32::MAX));
++        assert!(!draw(&registry,&t,&a,&mut blank(),handle));
++        let fresh=create(&mut registry,&t,&a);assert_ne!(fresh,handle);assert!(!registry.free("first",&scene,handle));
++        let mut batch=blank();assert!(draw(&registry,&t,&a,&mut batch,fresh));
++        t.free(&mut a,Some("first"),&cached).unwrap();t.create(&mut a,Some("first"),&cached,[16,16],&px).unwrap();drained(&mut t,&mut a);
++        registry.validate(&t,&a,&mut batch);
++        assert_eq!(batch.retained_gui_requests.len(),1);assert!(batch.vertices.iter().all(|v|v.color==0));
++        let mut batch=blank();assert!(draw(&registry,&t,&a,&mut batch,fresh));assert!(registry.free("first",&scene,fresh));registry.validate(&t,&a,&mut batch);
++        assert!(batch.retained_gui_requests.is_empty());assert!(batch.vertices.iter().all(|v|v.color==u32::MAX));
++        let current=create(&mut registry,&t,&a);
++        let mut many=blank();
++        for _ in 0..16{let mut part=blank();assert!(draw(&registry,&t,&a,&mut part,current));many.append(&mut part);}
++        assert_eq!(many.retained_gui_requests.len(),16);
++        t.update(&mut a,Some("first"),&cached,[16,16],&px).unwrap();drained(&mut t,&mut a);
++        registry.validate(&t,&a,&mut many);
++        assert_eq!(many.retained_gui_requests.len(),12);assert!(many.vertices.iter().all(|v|v.color==0));
++        for i in 0..11{let k=id(&format!("first:scene/{i}"));assert!(registry.keep(&t,&a,"first",&k,&skin,[16,16],vec![face]).is_some());}
++        assert!(registry.keep(&t,&a,"first",&id("first:excess"),&skin,[16,16],vec![face]).is_none());
++    }
++    #[test]
++    fn retained_stamp_refuses_late_replacement_rebuild_and_wrong_owner(){
++        let mut atlas=atlas(ORIGIN);let mut t=textures();let id=id("first:retained");
++        let px=pixels([16,16],[5,20,50,255]);let other=pixels([16,16],[90,40,10,128]);
++        t.create(&mut atlas,Some("first"),&id,[16,16],&px).unwrap();
++        let get=|t:&DynamicTextures,a:&HudAtlas|t.staged_owned_stamp(a,Some("first"),"first:retained",[16,16]);
++        let pending=t.request_owned_stamp(&atlas,Some("first"),"first:retained",[16,16]).unwrap();
++        assert!(get(&t,&atlas).is_none());assert_eq!(drained(&mut t,&mut atlas).len(),1);
++        let first=get(&t,&atlas).unwrap();assert_eq!(pending,first);assert!(t.staged_owned_stamp(&atlas,Some("second"),"first:retained",[16,16]).is_none());
++        let revision=atlas.revision;
++        assert!(t.update(&mut atlas,Some("first"),&id,[16,16],&[]).is_err());assert_eq!(get(&t,&atlas),Some(first));
++        t.update(&mut atlas,Some("first"),&id,[16,16],&other).unwrap();
++        assert_eq!(atlas.revision,revision);assert!(get(&t,&atlas).is_none());assert_eq!(drained(&mut t,&mut atlas).len(),1);
++        let updated=get(&t,&atlas).unwrap();assert_ne!(first,updated);assert_eq!(first.rect,updated.rect);
++        t.forget_uploads();assert!(get(&t,&atlas).is_none());assert_eq!(drained(&mut t,&mut atlas).len(),1);
++        let renderer=get(&t,&atlas).unwrap();assert_ne!(renderer,updated);assert_eq!(renderer.content,updated.content);
++        t.free(&mut atlas,Some("first"),&id).unwrap();assert!(get(&t,&atlas).is_none());
++        t.create(&mut atlas,Some("first"),&id,[16,16],&px).unwrap();assert_eq!(drained(&mut t,&mut atlas).len(),1);
++        let replacement=get(&t,&atlas).unwrap();assert_ne!(replacement,renderer);assert_eq!(replacement.rect,renderer.rect);
++        let mut rebuilt=super::tests::atlas([600,700]);t.rebind(&mut rebuilt);assert!(get(&t,&rebuilt).is_none());
++        assert_eq!(drained(&mut t,&mut rebuilt).len(),1);
++        let relocated=get(&t,&rebuilt).unwrap();assert_ne!(replacement,relocated);assert_eq!(replacement.content,relocated.content);
++        let mut fresh=textures();let mut fresh_atlas=super::tests::atlas(ORIGIN);
++        fresh.create(&mut fresh_atlas,Some("first"),&id,[16,16],&px).unwrap();drained(&mut fresh,&mut fresh_atlas);
++        assert_ne!(get(&fresh,&fresh_atlas).unwrap().content,replacement.content);
+     }
+ 
+     #[test]
+diff --git a/crates/horizon-client-render/src/hud/retained_scene_gpu.rs b/crates/horizon-client-render/src/hud/retained_scene_gpu.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/horizon-client-render/src/hud/retained_scene_gpu.rs
+@@ -0,0 +1,784 @@
++//! Engine-owned retained GUI rendering. The public mod wire path is not connected yet.
++//! Static model-space vertex storage, view uniform and a camera-keyed stable
++//! order buffer preserve the existing CPU scene's blend/depth semantics.
++use super::*;
++use glam::{Mat4,Vec3};
++#[cfg(test)]
++use wgpu::util::DeviceExt;
++use crate::gfx::frame_targets::{self,Kind};
++
++#[derive(Clone,Copy)]
++pub struct Face {
++    pub corners: [[f32;3];4],
++    pub uv: [[f32;2];4],
++    pub color: u32,
++}
++#[repr(C)]
++#[derive(Clone,Copy,bytemuck::Pod,bytemuck::Zeroable)]
++struct SceneViewUniform {
++    model_to_gui:[f32;16],
++    depth_range:[f32;4],
++}
++#[cfg(test)]
++struct Mesh {
++    // The GPU source doesn't depend on camera, GUI size, or screen position.
++    vertex: wgpu::Buffer,
++    index: wgpu::Buffer,
++    view: wgpu::Buffer,
++    exact: wgpu::Buffer,
++    group: wgpu::BindGroup,
++    // Model centers alone change floating-point tie behavior: retain corners
++    // only for the original exact depth-sort when view changes.
++    corners: Arc<[[[f32;3];4]]>,
++    last_view: Option<[u32;16]>,
++    count:u32,
++    sort_updates:u32,
++    uploaded_bytes:u64,
++}
++#[cfg(test)]
++impl Mesh {
++    fn new(device:&wgpu::Device,layout:&wgpu::BindGroupLayout,faces:&[Face])->Option<Self>{
++        if faces.is_empty()||faces.len()>65_536{return None}
++        let mut vertices=Vec::new();vertices.try_reserve_exact(faces.len().checked_mul(4)?).ok()?;
++        let mut corners=Vec::new();corners.try_reserve_exact(faces.len()).ok()?;
++        for face in faces{
++            if !face.corners.iter().flatten().all(|v|v.is_finite()&&v.abs()<=30_000_000.)
++                || !face.uv.iter().flatten().all(|v|v.is_finite()&&(0.0..=1.0).contains(v))
++            {return None}
++            corners.push(face.corners);
++            for i in 0..4{let p=face.corners[i];vertices.push(HudVertex{
++                pos:[p[0],p[1]],depth:p[2],uv:face.uv[i],color:face.color,
++                glint_uv:[0.;2],cit_tint:u32::MAX,text:0,
++            });}
++        }
++        let bytes=(vertices.len()*std::mem::size_of::<HudVertex>()) as u64;
++        let count=u32::try_from(faces.len().checked_mul(6)?).ok()?;
++        if bytes>device.limits().max_buffer_size||u64::from(count)*4>device.limits().max_buffer_size{return None}
++        let vertex=frame_targets::made(device,Kind::Buffers,||device.create_buffer_init(&wgpu::util::BufferInitDescriptor{
++            label:Some("Retained GUI model-space vertices"),contents:bytemuck::cast_slice(&vertices),
++            usage:wgpu::BufferUsages::VERTEX,
++        }))?;
++        Self::new_view(device,layout,vertex,corners.into(),count,bytes)
++    }
++    // Distinct view buffers even when both draw calls share the same source.
++    fn new_view(device:&wgpu::Device,layout:&wgpu::BindGroupLayout,vertex:wgpu::Buffer,corners:Arc<[[[f32;3];4]]>,count:u32,bytes:u64)->Option<Self>{
++        if corners.is_empty()||corners.len()>65_536||count as usize!=corners.len()*6
++            || u64::from(count)*4>device.limits().max_buffer_size
++            || corners.len()as u64*16>device.limits().max_buffer_size{return None}
++        // Allocate the whole independent view under one scope before publishing it.
++        // If any buffer or its bind group failed, none is inserted or drawn.
++        let (index,view,exact,group)=frame_targets::made(device,Kind::Buffers,||{
++        let index=device.create_buffer(&wgpu::BufferDescriptor{label:Some("Retained GUI camera-order indices"),size:u64::from(count)*4,
++            usage:wgpu::BufferUsages::INDEX|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
++        let view=device.create_buffer(&wgpu::BufferDescriptor{label:Some("Retained GUI camera uniform"),size:80,
++            usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
++        let exact=device.create_buffer(&wgpu::BufferDescriptor{label:Some("Retained GUI reference depths"),size:corners.len()as u64*4*4,
++            usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
++        let group=device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Retained GUI camera group"),layout,
++            entries:&[wgpu::BindGroupEntry{binding:0,resource:view.as_entire_binding()}]});
++        (index,view,exact,group)
++        })?;
++        Some(Self{vertex,index,view,exact,group,corners,last_view:None,count,sort_updates:0,uploaded_bytes:bytes})
++    }
++    fn prepare(&mut self,queue:&wgpu::Queue,matrix:Mat4)->bool{
++        if !matrix.is_finite(){return false}
++        let key=matrix.to_cols_array().map(f32::to_bits);
++        if self.last_view==Some(key){return true}
++        let mut order=Vec::new();if order.try_reserve_exact(self.corners.len()).is_err(){return false}
++        let mut indices=Vec::new();if indices.try_reserve_exact(self.count as usize).is_err(){return false}
++        let mut projected=Vec::new();if projected.try_reserve_exact(self.corners.len()*4).is_err(){return false}
++        let mut min=f32::INFINITY;let mut max=f32::NEG_INFINITY;
++        for (i,face) in self.corners.iter().enumerate(){
++            let depth=face.map(|p|matrix.transform_point3(Vec3::from_array(p)).z);
++            projected.extend(depth);
++            if !depth.iter().all(|x|x.is_finite()){return false}
++            for z in depth{min=min.min(z);max=max.max(z)}
++            let z=depth.into_iter().sum::<f32>()/4.;
++            if !z.is_finite(){return false}
++            order.push((z,i as u32));
++        }
++        if !(max-min).is_finite(){return false;}
++        // Original sorted past-to-front, stable for equal depths. Tie-break
++        // explicit ordinal avoids allocating a stable-sort scratch vector.
++        order.sort_unstable_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
++        for (_,i) in order{let base=i*4;indices.extend([base,base+1,base+2,base,base+2,base+3]);}
++        let uniform=SceneViewUniform{model_to_gui:matrix.to_cols_array(),depth_range:[min,max,0.,0.]};
++        let span=(max-min).max(f32::EPSILON);
++        for z in &mut projected{*z=((max-*z)/span).clamp(0.,1.);}
++        queue.write_buffer(&self.exact,0,bytemuck::cast_slice(&projected));
++        queue.write_buffer(&self.index,0,bytemuck::cast_slice(&indices));
++        queue.write_buffer(&self.view,0,bytemuck::bytes_of(&uniform));
++        self.last_view=Some(key);
++        self.sort_updates+=1;self.uploaded_bytes+=u64::from(self.count)*4+self.corners.len()as u64*16+80;
++        true
++    }
++}
++#[cfg(test)]
++fn pipeline(device:&wgpu::Device,hud:&HudRenderer)->(wgpu::BindGroupLayout,Pipeline){
++    pipeline_parts(device,&hud.layout,hud.format,hud.coverage).unwrap()
++}
++fn pipeline_parts(device:&wgpu::Device,hud_layout:&wgpu::BindGroupLayout,format:wgpu::TextureFormat,coverage:bool)->Option<(wgpu::BindGroupLayout,Pipeline)>{
++
++    let shader=device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("HUDr retained GUI"),source:wgpu::ShaderSource::Wgsl(include_str!("../hud.wgsl").into())});
++    let layout=device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("Retained GUI view"),entries:&[
++        wgpu::BindGroupLayoutEntry{binding:0,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{
++            ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:None},count:None}]});
++    let pl=device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("Retained GUI layout"),
++        bind_group_layouts:&[Some(hud_layout),Some(&layout)],..Default::default()});
++    let attrs=wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Unorm8x4,3=>Float32,4=>Float32x2,5=>Uint32];
++    let p=Pipeline::new(device,&wgpu::RenderPipelineDescriptor{
++        label:Some("Retained GUI scene real HUD fragment"),layout:Some(&pl),
++        vertex:wgpu::VertexState{module:&shader,entry_point:Some("vs_retained_scene"),compilation_options:Default::default(),
++            buffers:&[Some(wgpu::VertexBufferLayout{array_stride:std::mem::size_of::<HudVertex>()as u64,step_mode:wgpu::VertexStepMode::Vertex,attributes:&attrs}),Some(wgpu::VertexBufferLayout{array_stride:4,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![6=>Float32]})]},
++        primitive:Default::default(),
++        depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::LessEqual),stencil:Default::default(),bias:Default::default()}),
++        multisample:Default::default(),
++        fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("fs_main"),compilation_options:Default::default(),
++            targets:&[Some(wgpu::ColorTargetState{format,blend:Some(wgpu::BlendState::ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),
++        multiview_mask:None,cache:None,
++    },wgpu::ShaderSource::Wgsl(include_str!("../hud.wgsl").into()),coverage)?;
++    Some((layout,p))
++}
++#[cfg(test)]
++fn scene_matrix(rect:[f32;4],center:[f32;3],yaw:f32,pitch:f32,scale:f32)->Mat4{
++    // Same NCLR SceneFrame orthographic convention.
++    Mat4::from_translation(Vec3::new((rect[0]+rect[2])*0.5,(rect[1]+rect[3])*0.5,0.))
++        *Mat4::from_scale(Vec3::new(-scale,-scale,-scale))
++        *Mat4::from_rotation_x(-pitch.to_radians())
++        *Mat4::from_rotation_y(yaw.to_radians())
++        *Mat4::from_translation(-Vec3::from_array(center))
++}
++#[cfg(test)]
++fn reference(faces:&[Face],matrix:Mat4,clip:[f32;4])->HudBatch{reference_size(faces,matrix,clip,64)}
++#[cfg(test)]
++fn reference_size(faces:&[Face],matrix:Mat4,clip:[f32;4],size:u32)->HudBatch{
++    let mut order:Vec<_>=faces.iter().map(|f|{let p=f.corners.map(|p|matrix.transform_point3(Vec3::from_array(p)).to_array());
++        let z=p.iter().map(|v|v[2]).sum::<f32>()/4.;(z,p,f)}).collect();
++    order.sort_by(|a,b|a.0.total_cmp(&b.0));
++    let mut batch=HudBatch::scratch([size,size]);batch.scale=1.;batch.width=size as f32;batch.height=size as f32;
++    for (_,p,f) in order{batch.quad_3d(p,f.uv,f.color)}
++    batch.depth_since(0,clip);
++    batch
++}
++#[test]
++fn retained_gui_gpu_scene_matches_actual_hud_alpha_depth_and_reuses_mesh(){
++    let _lock=crate::gfx::test_gpu::lock();
++    let Some((adapter,device,queue))=crate::gfx::test_gpu::optional_device() else {crate::gfx::test_gpu::skip_or_fail("no GPU");return};
++    let color_fmt=wgpu::TextureFormat::Rgba8Unorm;
++    let atlas=device.create_texture(&wgpu::TextureDescriptor{label:Some("GUI alpha atlas"),size:wgpu::Extent3d{width:4,height:4,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:color_fmt,usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST,view_formats:&[]});
++    let mut pixels=Vec::new();for y in 0..4{for x in 0..4{pixels.extend([80+x*40,35+y*50,210,match (x+y)%4{0=>0,1=>85,2=>170,_=>255}]);}}
++    queue.write_texture(atlas.as_image_copy(),&pixels,wgpu::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(16),rows_per_image:Some(4)},atlas.size());
++    let atlas_view=atlas.create_view(&Default::default());let sampler=device.create_sampler(&Default::default());
++    let hud=HudRenderer::new(&device,color_fmt,&atlas_view,&atlas_view,&atlas_view,&sampler,false).unwrap();
++    queue.write_buffer(&hud.uniform,0,bytemuck::bytes_of(&HudUniform::new([64.,64.,1.,0.],EndPortalFill::default(),0)));
++    let (layout,pipeline)=pipeline(&device,&hud);
++    let uv=[[0.125,0.125],[0.875,0.125],[0.875,0.875],[0.125,0.875]];
++    let make=|z:f32,x:f32,color|Face{corners:[[-0.9+x,-0.8,z],[0.9+x,-0.8,z],[0.9+x,0.8,z],[-0.9+x,0.8,z]],uv,color};
++    let faces=vec![make(0.4,0.,0xff_ff_ff_ff),make(-0.4,0.2,0xb0_ff_b0_ff),make(-0.4,-0.1,0xc0_75_ff_ee),
++      Face{corners:[[-0.6,-0.5,-0.9],[0.5,-0.5,0.9],[0.5,0.6,0.9],[-0.6,0.6,-0.9]],uv,color:0xe0_aa_ff_ff}];
++    let mut mesh=Mesh::new(&device,&layout,&faces).unwrap();
++    let source=mesh.vertex.clone();let orig_bytes=mesh.uploaded_bytes;
++    for (yaw,pitch) in [(0.,0.),(25.,-15.),(-40.,22.)]{
++        let matrix=scene_matrix([8.,9.,56.,55.],[0.;3],yaw,pitch,19.);
++        let batch=reference(&faces,matrix,[8.,9.,56.,55.]);assert!(mesh.prepare(&queue,matrix));
++        let expected=render_scene(&device,&queue,&hud,&pipeline,&mesh,&batch,false);let actual=render_scene(&device,&queue,&hud,&pipeline,&mesh,&batch,true);
++        let visible=expected.chunks_exact(4).filter(|pixel|*pixel!=&expected[..4]).count();
++        assert!(visible>100,"nonempty actual preview");
++        let different=expected.chunks_exact(4).zip(actual.chunks_exact(4)).filter(|(a,b)|a!=b).count();
++        println!("retained GUI view {yaw}/{pitch} {visible} visible, {different} differing pixels adapter {:?}",adapter.get_info());
++        assert_eq!(expected,actual);
++        let before=mesh.uploaded_bytes;let updates=mesh.sort_updates;
++        for _ in 0..120{assert!(mesh.prepare(&queue,matrix));}
++        assert_eq!(mesh.uploaded_bytes,before);assert_eq!(mesh.sort_updates,updates);
++        assert_eq!(mesh.vertex,source);
++    }
++    assert_eq!(mesh.sort_updates,3);assert_eq!(mesh.uploaded_bytes-orig_bytes,3*(u64::from(mesh.count)*4+mesh.corners.len()as u64*16+80));
++}
++#[cfg(test)]
++fn render_scene(device:&wgpu::Device,queue:&wgpu::Queue,hud:&HudRenderer,pipeline:&Pipeline,mesh:&Mesh,batch:&HudBatch,retained:bool)->Vec<u8>{
++    let color_fmt=wgpu::TextureFormat::Rgba8Unorm;
++        let size=batch.width as u32;let padded=(size*4).div_ceil(256)*256;
++        let target=device.create_texture(&wgpu::TextureDescriptor{label:None,size:wgpu::Extent3d{width:size,height:size,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:color_fmt,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::COPY_SRC,view_formats:&[]});
++        let depth=device.create_texture(&wgpu::TextureDescriptor{format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::RENDER_ATTACHMENT,..target_descriptor(size)});
++        let color_view=target.create_view(&Default::default());let depth_view=depth.create_view(&Default::default());
++        let cpu=(!retained).then(||device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:None,contents:bytemuck::cast_slice(&batch.vertices),usage:wgpu::BufferUsages::VERTEX}));
++        let mut enc=device.create_command_encoder(&Default::default());
++        {
++            let mut pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:None,color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&color_view,resolve_target:None,depth_slice:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color{r:0.12,g:0.24,b:0.31,a:1.}),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&depth_view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Discard}),stencil_ops:None}),..Default::default()});
++            pass.set_bind_group(0,hud.hud_group(),&[]);let [x,y,w,h]=batch.blends[0].1.depth_clip().unwrap();pass.set_scissor_rect(x,y,w,h);
++            if retained{pass.set_pipeline(pipeline.get(false));pass.set_bind_group(1,&mesh.group,&[]);pass.set_vertex_buffer(0,mesh.vertex.slice(..));pass.set_vertex_buffer(1,mesh.exact.slice(..));pass.set_index_buffer(mesh.index.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..mesh.count,0,0..1);}
++            else{pass.set_pipeline(hud.depth_pipeline.get(false));pass.set_vertex_buffer(0,cpu.as_ref().unwrap().slice(..));pass.draw(0..batch.vertices.len()as u32,0..1);}
++        }
++        let read=device.create_buffer(&wgpu::BufferDescriptor{label:None,size:u64::from(padded)*u64::from(size),usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
++        enc.copy_texture_to_buffer(target.as_image_copy(),wgpu::TexelCopyBufferInfo{buffer:&read,layout:wgpu::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(padded),rows_per_image:Some(size)}},target.size());
++        queue.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|v|v.unwrap());device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
++        let mapped=read.slice(..).get_mapped_range().unwrap();mapped.chunks_exact(padded as usize).flat_map(|row|row[..size as usize*4].iter().copied()).collect()
++}
++
++#[cfg(test)]
++fn target_descriptor(size:u32)->wgpu::TextureDescriptor<'static>{
++    wgpu::TextureDescriptor{label:None,size:wgpu::Extent3d{width:size,height:size,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::RENDER_ATTACHMENT,view_formats:&[]}
++}
++
++/// Optional actual authorized local model regression. No proprietary fixture is shipped.
++#[test]
++fn retained_gui_gpu_scene_private_models(){
++    let Some(root)=std::env::var_os("YSM_GUI_EXPORT") else {println!("private fixtures not configured");return};
++    let _lock=crate::gfx::test_gpu::lock();
++    let Some((adapter,device,queue))=crate::gfx::test_gpu::optional_device() else {crate::gfx::test_gpu::skip_or_fail("no GPU");return};
++    let mut paths=std::fs::read_dir(root).unwrap().map(|f|f.unwrap().path()).filter(|p|p.file_name().is_some_and(|n|n.to_string_lossy().starts_with("private-gui-")&&n.to_string_lossy().ends_with(".bin"))).collect::<Vec<_>>();
++    paths.sort();assert!(paths.len()>=6);
++    let mut total=0;let mut changed=0;let mut max_delta=0;let mut discrepancies=Vec::new();
++    for (k,path) in paths.iter().enumerate(){
++        let data=std::fs::read(path).unwrap();
++        let read_u32=|i:usize|u32::from_le_bytes(data[i..i+4].try_into().unwrap());
++        assert!(data.len()>=12);let n=read_u32(0)as usize;let w=read_u32(4);let h=read_u32(8);
++        assert!((1..=65536).contains(&n)&&(1..=4096).contains(&w)&&(1..=4096).contains(&h));
++        let offset=12+84*n;assert_eq!(data.len(),offset+(w*h*4)as usize);
++        let mut faces=Vec::with_capacity(n);
++        for i in 0..n{
++            let mut t=12+i*84;
++            let mut f32val=||{let v=f32::from_bits(read_u32(t));t+=4;v};
++            let corners=std::array::from_fn(|_|std::array::from_fn(|_|f32val()));
++            let uv=std::array::from_fn(|_|[f32val()*w as f32/(w+1)as f32,f32val()*h as f32/(h+1)as f32]);
++            let color=crate::hud_layout::abgr(read_u32(t));faces.push(Face{corners,uv,color});
++        }
++        let mut min=Vec3::splat(f32::INFINITY);let mut max=Vec3::splat(f32::NEG_INFINITY);
++        for f in &faces{for &p in &f.corners{let v=Vec3::from_array(p);min=min.min(v);max=max.max(v)}}
++        let extent=(max-min).max_element();assert!(extent.is_finite()&&extent>0.);
++        let center=((min+max)*0.5).to_array();
++        let size=wgpu::Extent3d{width:w+1,height:h+1,depth_or_array_layers:1};
++        let mut pixels=vec![0u8;((w+1)*(h+1)*4)as usize];
++        for y in 0..h as usize{let stride=w as usize*4;let px=y*(stride+4);pixels[px..px+stride].copy_from_slice(&data[offset+y*stride..offset+(y+1)*stride]);}
++        let fmt=wgpu::TextureFormat::Rgba8Unorm;
++        let atlas=device.create_texture(&wgpu::TextureDescriptor{label:Some("private padded atlas"),size,mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:fmt,usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST,view_formats:&[]});
++        queue.write_texture(atlas.as_image_copy(),&pixels,wgpu::TexelCopyBufferLayout{offset:0,bytes_per_row:Some((w+1)*4),rows_per_image:Some(h+1)},size);
++        let atlas_view=atlas.create_view(&Default::default());let sampler=device.create_sampler(&Default::default());
++        let hud=HudRenderer::new(&device,fmt,&atlas_view,&atlas_view,&atlas_view,&sampler,false).unwrap();
++        queue.write_buffer(&hud.uniform,0,bytemuck::bytes_of(&HudUniform::new([64.,64.,1.,0.],EndPortalFill::default(),0)));
++        let (layout,pipeline)=pipeline(&device,&hud);
++        let mut mesh=Mesh::new(&device,&layout,&faces).unwrap();
++        let original=mesh.vertex.clone();
++        for size in [64,256] {
++        queue.write_buffer(&hud.uniform,0,bytemuck::bytes_of(&HudUniform::new([size as f32,size as f32,1.,0.],EndPortalFill::default(),0)));
++        let ratio=size as f32/64.;let clip=[8.*ratio,9.*ratio,56.*ratio,55.*ratio];
++        for (yaw,pitch) in [(0.,0.),(25.,-15.),(-40.,22.)]{
++            let matrix=scene_matrix(clip,center,yaw,pitch,40.*ratio/extent);
++            let batch=reference_size(&faces,matrix,clip,size);assert!(mesh.prepare(&queue,matrix));
++            let expected=render_scene(&device,&queue,&hud,&pipeline,&mesh,&batch,false);
++            let actual=render_scene(&device,&queue,&hud,&pipeline,&mesh,&batch,true);
++            let visible=expected.chunks_exact(4).filter(|p|*p!=&expected[..4]).count();
++            assert!(visible>30,"fixture {k} blank");
++            let diff=expected.chunks_exact(4).zip(actual.chunks_exact(4)).filter(|(a,b)|a!=b).count();
++            let delta=expected.iter().zip(&actual).map(|(a,b)|a.abs_diff(*b)).max().unwrap();
++            println!("fixture {} faces {n} at {size}px view {yaw}/{pitch}: visible {visible}, diff {diff} max channel delta {delta}",k+1);
++            total+=visible;changed+=diff;max_delta=max_delta.max(delta);if diff>0{discrepancies.push((k+1,size,yaw,pitch,diff,delta));}
++            let bytes=mesh.uploaded_bytes;let updates=mesh.sort_updates;
++            for _ in 0..120{assert!(mesh.prepare(&queue,matrix));}
++            assert_eq!(mesh.uploaded_bytes,bytes);assert_eq!(mesh.sort_updates,updates);assert_eq!(mesh.vertex,original);
++        }
++        }
++        println!("fixture {} old per view {} B, new on changed view {} B, unchanged 0 B",k+1,n*6*std::mem::size_of::<HudVertex>(),n*40+80);
++    }
++    println!("real model views: {} using {:?}, visible {total}, changed {changed}, max delta {max_delta}",paths.len()*6,adapter.get_info());
++    assert!(discrepancies.is_empty(),"real model pixel parity discrepancies: {discrepancies:?}");
++}
++
++/// Test-only route through the real HUD pass ordering; nothing exposed to mods.
++#[cfg(test)]
++pub(super) struct TestDraws {
++    pipe: Pipeline,
++    views: HashMap<u64,Mesh>,
++}
++#[cfg(test)]
++impl TestDraws {
++    pub(super) fn draw<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,id:u64,coverage:bool){
++        let m=self.views.get(&id).expect("exact scene view");
++        pass.set_pipeline(self.pipe.get(coverage));
++        pass.set_bind_group(1,&m.group,&[]);
++        pass.set_vertex_buffer(0,m.vertex.slice(..));
++        pass.set_vertex_buffer(1,m.exact.slice(..));
++        pass.set_index_buffer(m.index.slice(..),wgpu::IndexFormat::Uint32);
++        pass.draw_indexed(0..m.count,0,0..1);
++    }
++}
++#[cfg(test)]
++fn marker(batch:&mut HudBatch,id:u64,clip:[f32;4]){
++    let start=batch.vertices.len();
++    batch.quad([[clip[0],clip[1]],[clip[2],clip[1]],[clip[2],clip[3]],[clip[0],clip[3]]],[[0.;2];4],0);
++    let [x0,y0,x1,y1]=clip.map(|v|v as u32);
++    batch.blends.push((start as u32..batch.vertices.len()as u32,
++        Blend::RetainedSceneTest{id,clip:[x0,y0,x1-x0,y1-y0]}));
++}
++#[cfg(test)]
++fn ordered_hud_render(device:&wgpu::Device,queue:&wgpu::Queue,hud:&mut HudRenderer,batch:&HudBatch,coverage:bool,split:bool)->(Vec<u8>,Vec<u8>){
++    let tex=|format|device.create_texture(&wgpu::TextureDescriptor{
++        format,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::COPY_SRC,..target_descriptor(64)
++    });
++    let color=tex(wgpu::TextureFormat::Rgba8Unorm);let mask=tex(wgpu::TextureFormat::R8Unorm);let depth=tex(wgpu::TextureFormat::Depth32Float);
++    let c=color.create_view(&Default::default());let m=mask.create_view(&Default::default());let d=depth.create_view(&Default::default());
++    let mut encoder=device.create_command_encoder(&Default::default());
++    let mut uploads=crate::gfx::upload::Uploads::new(device);
++    hud.prepare(device,&mut uploads,&mut encoder,batch,[64,64]);
++    for view in [&c,&m]{
++        encoder.begin_render_pass(&wgpu::RenderPassDescriptor{
++            color_attachments:&[Some(wgpu::RenderPassColorAttachment{view,resolve_target:None,depth_slice:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),store:wgpu::StoreOp::Store}})],
++            ..Default::default()
++        });
++    }
++    let end=batch.vertices.len()as u32;
++    if split{
++        hud.draw_range(&mut encoder,&c,coverage.then_some(&m),&d,batch,[64,64],0..batch.blur_at,None);
++        hud.draw_range(&mut encoder,&c,coverage.then_some(&m),&d,batch,[64,64],batch.blur_at..end,None);
++    }else{hud.draw_range(&mut encoder,&c,coverage.then_some(&m),&d,batch,[64,64],0..end,None);}
++    let mut readback=Vec::new();
++    for tex in [&color,&mask]{
++        let read=device.create_buffer(&wgpu::BufferDescriptor{label:None,size:256*64,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
++        encoder.copy_texture_to_buffer(tex.as_image_copy(),wgpu::TexelCopyBufferInfo{buffer:&read,layout:wgpu::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(256),rows_per_image:Some(64)}},tex.size());
++        readback.push(read);
++    }
++    uploads.finish(&encoder);queue.submit([encoder.finish()]);
++    for r in &readback{r.slice(..).map_async(wgpu::MapMode::Read,|r|r.unwrap());}device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
++    let data=readback[0].slice(..).get_mapped_range().unwrap().to_vec();
++    let mask=readback[1].slice(..).get_mapped_range().unwrap().chunks_exact(256).flat_map(|row|row[..64].iter().copied()).collect();
++    (data,mask)
++}
++#[test]
++fn retained_gui_gpu_scene_actual_hud_two_views_shared_geometry_and_coverage(){
++    let _lock=crate::gfx::test_gpu::lock();
++    let Some((adapter,device,queue))=crate::gfx::test_gpu::optional_device() else {crate::gfx::test_gpu::skip_or_fail("no GPU");return};
++    assert!(crate::gfx::hud_coverage::supported(adapter.limits().max_color_attachments,adapter.get_downlevel_capabilities().flags,adapter.get_texture_format_features(crate::gfx::hud_coverage::FORMAT)));
++    let fmt=wgpu::TextureFormat::Rgba8Unorm;
++    let atlas=device.create_texture(&wgpu::TextureDescriptor{label:Some("two-view alpha atlas"),size:wgpu::Extent3d{width:4,height:4,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:fmt,usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST,view_formats:&[]});
++    let mut pixels=vec![];for y in 0..4{for x in 0..4{pixels.extend([80+x*40,35+y*50,210,match (x+y)%4{0=>0,1=>85,2=>170,_=>255}]);}}
++    queue.write_texture(atlas.as_image_copy(),&pixels,wgpu::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(16),rows_per_image:Some(4)},atlas.size());
++    let view=atlas.create_view(&Default::default());let sampler=device.create_sampler(&Default::default());
++    let mut hud=HudRenderer::new(&device,fmt,&view,&view,&view,&sampler,true).unwrap();
++    let (layout,pipe)=pipeline(&device,&hud);
++    let uv=[[0.125,0.125],[0.875,0.125],[0.875,0.875],[0.125,0.875]];
++    let face=|z:f32,x:f32,color|Face{corners:[[-0.9+x,-0.8,z],[0.9+x,-0.8,z],[0.9+x,0.8,z],[-0.9+x,0.8,z]],uv,color};
++    let faces=[face(0.2,0.,0xff_ff_ff_ff),face(-0.3,0.2,0xb0_ff_b0_ff),face(-0.3,-0.1,0xc0_75_ff_ee)];
++    let mut left=Mesh::new(&device,&layout,&faces).unwrap();
++    let mut right=Mesh::new_view(&device,&layout,left.vertex.clone(),left.corners.clone(),left.count,0).unwrap();
++    assert_eq!(left.vertex,right.vertex);assert!(Arc::ptr_eq(&left.corners,&right.corners));assert_ne!(left.view,right.view);assert_ne!(left.index,right.index);assert_ne!(left.exact,right.exact);
++    let clip1=[2.,7.,36.,55.];let clip2=[27.,9.,62.,58.];
++    let v1=scene_matrix(clip1,[0.;3],25.,-15.,18.);let v2=scene_matrix(clip2,[0.;3],-40.,22.,20.);
++    assert!(left.prepare(&queue,v1));assert!(right.prepare(&queue,v2));
++    hud.retained_scene_test=Some(TestDraws{pipe,views:HashMap::from([(17,left),(18,right)])});
++    let rect=|batch:&mut HudBatch,x:f32,y:f32,w:f32,h:f32,color|batch.quad([[x,y],[x+w,y],[x+w,y+h],[x,y+h]],[[0.875,0.125];4],color);
++    let batch=|left_retained:bool,right_retained:bool|{
++        let mut b=HudBatch::scratch([64,64]);b.scale=1.;
++        rect(&mut b,0.,0.,64.,64.,0x90_90_ff_90);
++        if left_retained{marker(&mut b,17,clip1)}else{b.append(&mut reference(&faces,v1,clip1));}
++        rect(&mut b,15.,24.,24.,4.,0xc8_ff_ff_aa);b.blur_at=b.vertices.len()as u32;
++        let mut other=HudBatch::scratch([64,64]);other.scale=1.;
++        if right_retained{marker(&mut other,18,clip2)}else{other.append(&mut reference(&faces,v2,clip2));}
++        rect(&mut other,35.,28.,18.,4.,0xdd_aa_ff_ff);b.append(&mut other);
++        b
++    };
++    let original=batch(false,false);let retained=batch(true,true);
++    assert_eq!(retained.vertices.len(),5*6);
++    for coverage in [false,true]{
++        for split in [false,true]{
++            let a=ordered_hud_render(&device,&queue,&mut hud,&original,coverage,split);
++            let b=ordered_hud_render(&device,&queue,&mut hud,&retained,coverage,split);
++            assert_eq!(a.0,b.0,"real HUD color ordering, split {split} coverage {coverage}");
++            assert_eq!(a.1,b.1,"real HUD coverage, split {split} coverage {coverage}");
++            if coverage{assert!(a.1.iter().any(|&v|v>0));}
++        }
++    }
++    // Two independent no-room failures, plus a malformed view rejection:
++    // refuse BEFORE publishing a marker; the exact original HUD geometry
++    // is appended at that marker's position, preserving all later draws.
++    let state=hud.retained_scene_test.as_ref().unwrap();
++    let held=state.views[&17].vertex.clone();let held_index=state.views[&17].index.clone();
++    frame_targets::begin_frame();frame_targets::NO_ROOM.set(1);
++    assert!(Mesh::new(&device,&layout,&faces).is_none());
++    assert_eq!(frame_targets::NO_ROOM.get(),0);
++    frame_targets::begin_frame();frame_targets::NO_ROOM.set(1);
++    assert!(Mesh::new_view(&device,&layout,held.clone(),state.views[&17].corners.clone(),state.views[&17].count,0).is_none());
++    assert_eq!(frame_targets::NO_ROOM.get(),0);frame_targets::begin_frame();
++    assert!(Mesh::new_view(&device,&layout,held.clone(),state.views[&17].corners.clone(),1,0).is_none());
++    assert_eq!(state.views[&17].vertex,held);assert_eq!(state.views[&17].index,held_index);
++    assert_eq!(state.views[&17].sort_updates,1);assert_eq!(state.views[&18].sort_updates,1);
++    let _=hud.retained_scene_test.as_mut().unwrap().views.remove(&18);
++    let fallback=batch(true,false);assert!(!fallback.blends.iter().any(|(_,v)|matches!(v,Blend::RetainedSceneTest{id:18,..})));
++    for coverage in [false,true]{
++        for split in [false,true]{
++            let a=ordered_hud_render(&device,&queue,&mut hud,&original,coverage,split);
++            let b=ordered_hud_render(&device,&queue,&mut hud,&fallback,coverage,split);
++            assert!(a==b,"left kept, right refused: exact existing CPU draw at same HUD cut");
++        }
++    }
++    assert_eq!(hud.retained_scene_test.as_ref().unwrap().views[&17].vertex,held);
++    println!("actual injected no-room source and view refusal; retained left + CPU right exact in both coverage/split modes");
++    println!("actual HudRenderer::draw_range, two overlapping scenes same source distinct views, split and coverage pixel-exact {:?}",adapter.get_info());
++}
++
++// ----- Production renderer-owned cache: not a mod ABI -----
++use std::sync::atomic::{AtomicU64,Ordering};
++static SERIAL:AtomicU64=AtomicU64::new(1);
++pub(super) fn next_id()->Option<u64>{SERIAL.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|n|n.checked_add(1)).ok()}
++pub(super) const MAX_DRAWS:usize=12;
++const MAX_FACES:usize=mod_api::RETAINED_GUI_MAX_FACES;
++const GPU_BYTES:u64=24*1024*1024;
++
++/// The host retains one immutable owner-scoped source. UVs are in the resolved
++/// atlas; the host must invalidate a source when its texture stamp changes.
++pub struct Source{
++    id:u64,
++    owner:Box<str>,
++    faces:Vec<Face>,
++    texture:Option<TextureBinding>,
++}
++impl Source{
++    pub fn new(owner:&str,faces:Vec<Face>)->Option<Arc<Self>>{
++        if owner.is_empty()||owner.len()>128||faces.is_empty()||faces.len()>MAX_FACES
++            || faces.iter().any(|f|!f.corners.iter().flatten().all(|v|v.is_finite()&&v.abs()<=30_000_000.)
++                || !f.uv.iter().flatten().all(|v|v.is_finite()&&(0.0..=1.0).contains(v))){return None}
++        Some(Arc::new(Self{id:next_id()?,owner:owner.into(),faces,texture:None}))
++    }
++    pub fn owner(&self)->&str{&self.owner}
++}
++pub(super) struct DrawRequest{
++    pub id:u64,
++    pub source:Arc<Source>,
++    pub view:Mat4,
++    pub fallback:Option<TextureBinding>,
++    pub fallback_only:bool,
++}
++
++/// Captures exact dynamic pixels and atlas placement; no name-only reuse.
++#[derive(Clone)]
++pub(super) struct TextureBinding{
++    owner:Box<str>,
++    name:Box<str>,
++    size:[u32;2],
++    stamp:dynamic_textures::RetainedTextureStamp,
++}
++impl TextureBinding{
++    fn capture(t:&dynamic_textures::DynamicTextures,atlas:&HudAtlas,owner:&str,name:&str,size:[u32;2])->Option<(Self,Rect)> {
++        let stamp=t.request_owned_stamp(atlas,Some(owner),name,size)?;
++        let rect=t.owned_sprite(atlas,Some(owner),name,size)?;
++        Some((Self{owner:owner.into(),name:name.into(),size,stamp},rect))
++    }
++    fn current(&self,t:&dynamic_textures::DynamicTextures,atlas:&HudAtlas,staged:bool)->bool{
++        let stamp=if staged{t.staged_owned_stamp(atlas,Some(&self.owner),&self.name,self.size)}
++            else{t.request_owned_stamp(atlas,Some(&self.owner),&self.name,self.size)};
++        stamp==Some(self.stamp)
++    }
++}
++/// Native owner-scoped immutable scene registry.
++#[derive(Default)]
++pub struct Registry{entries:HashMap<String,Arc<Source>>}
++impl Registry{
++    fn owns(owner:&str,id:&mod_api::Identifier)->bool{
++        !owner.is_empty()&&owner.len()<=128&&id.namespace()!="minecraft"&&mod_api::__private::owns_namespace(owner,id.namespace())
++    }
++    pub fn keep(&mut self,t:&dynamic_textures::DynamicTextures,atlas:&HudAtlas,owner:&str,id:&mod_api::Identifier,texture:&mod_api::Identifier,size:[u32;2],mut faces:Vec<Face>)->Option<u64>{
++        if !Self::owns(owner,id)||!Self::owns(owner,texture)||faces.is_empty()||faces.len()>MAX_FACES{return None}
++        let key=id.to_string();
++        if key.len()>256{return None}
++        if self.entries.get(&key).is_some_and(|s|s.owner()!=owner){return None}
++        // Exclude only a valid same-owner replacement from both budgets.
++        let mut count=0;let mut own=0;let mut all_faces=0;let mut own_faces=0;
++        for (k,src) in &self.entries{if k==&key{continue}count+=1;all_faces+=src.faces.len();if src.owner()==owner{own+=1;own_faces+=src.faces.len();}}
++        if count>=32||own>=12||all_faces+faces.len()>262_144||own_faces+faces.len()>131_072{return None}
++        let (binding,rect)=TextureBinding::capture(t,atlas,owner,&texture.to_string(),size)?;
++        for f in &mut faces{for uv in &mut f.uv{
++            if !uv.iter().all(|v|v.is_finite()&&(0.0..=1.0).contains(v)){return None}
++            uv[0]=rect.u0+uv[0]*(rect.u1-rect.u0);uv[1]=rect.v0+uv[1]*(rect.v1-rect.v0);
++        }}
++        self.entries.try_reserve(1).ok()?;
++        let mut source=Source::new(owner,faces)?;
++        let handle=source.id;
++        Arc::get_mut(&mut source)?.texture=Some(binding);
++        self.entries.insert(key,source);
++        Some(handle)
++    }
++    pub fn free(&mut self,owner:&str,id:&mod_api::Identifier,handle:u64)->bool{
++        if !Self::owns(owner,id){return false}
++        let key=id.to_string();
++        if !self.entries.get(&key).is_some_and(|s|s.owner()==owner&&s.id==handle){return false}
++        self.entries.remove(&key);true
++    }
++    /// On acceptance, the host emits exactly one guarded original cached sprite.
++    /// False means nothing was appended and the caller can take its existing route.
++    pub fn draw(&self,t:&dynamic_textures::DynamicTextures,atlas:&HudAtlas,batch:&mut HudBatch,owner:&str,id:&mod_api::Identifier,handle:u64,view:Mat4,clip:[f32;4],fallback:&mod_api::Identifier,size:[u32;2],color:u32)->bool{
++        if !Self::owns(owner,id)||!Self::owns(owner,fallback)||!view.is_finite()
++            ||!clip.iter().all(|v|v.is_finite())||clip[0]>=clip[2]||clip[1]>=clip[3]{return false}
++        let Some(source)=self.entries.get(&id.to_string()).filter(|s|s.owner()==owner&&s.id==handle)else{return false};
++        if !source.texture.as_ref().is_some_and(|b|b.current(t,atlas,false)){return false}
++        let Some((guard,rect))=TextureBinding::capture(t,atlas,owner,&fallback.to_string(),size)else{return false};
++        let start=batch.vertices.len();
++        if batch.vertices.try_reserve(6).is_err(){return false}
++        batch.rect_uv(clip[0],clip[1],clip[2]-clip[0],clip[3]-clip[1],rect,color);
++        if batch.retained_gui_since_bound(start,source.clone(),view,clip,Some(guard)).is_none(){
++            batch.vertices.truncate(start);return false
++        }
++        true
++    }
++    /// Last validation cut, after texture patches have been staged. A removed
++    /// handle, changed skin, or rebuilt renderer cannot reuse stale GPU geometry.
++    pub fn validate(&self,t:&dynamic_textures::DynamicTextures,atlas:&HudAtlas,batch:&mut HudBatch){
++        let mut i=0;
++        while i<batch.retained_gui_requests.len(){
++            let req=&batch.retained_gui_requests[i];
++            let Some(fallback)=&req.fallback else{i+=1;continue}; // synthetic internal tests
++            let id=req.id;
++            let valid_fallback=fallback.current(t,atlas,true);
++            let valid_source=!req.fallback_only&&req.source.texture.as_ref().is_some_and(|b|b.current(t,atlas,true))
++                &&self.entries.values().any(|s|s.id==req.source.id&&s.owner()==req.source.owner());
++            if !valid_source{batch.decline_retained_gui(id,valid_fallback);continue}
++            if !valid_fallback{batch.clear_retained_fallback(id);}
++            i+=1;
++        }
++    }
++}
++
++#[derive(Clone,Copy,Debug,PartialEq,Eq,Hash)]
++struct ViewKey{source:u64,matrix:[u32;16]}
++impl DrawRequest{
++    fn key(&self)->ViewKey{ViewKey{source:self.source.id,matrix:self.view.to_cols_array().map(f32::to_bits)}}
++}
++struct SourceGpu{vertex:wgpu::Buffer,bytes:u64}
++struct ViewGpu{index:wgpu::Buffer,exact:wgpu::Buffer,_uniform:wgpu::Buffer,group:wgpu::BindGroup,count:u32,bytes:u64}
++#[derive(Default)]
++pub(super) struct Cache{
++    pipe:Option<(wgpu::BindGroupLayout,Pipeline)>,
++    sources:HashMap<u64,SourceGpu>,
++    views:HashMap<ViewKey,ViewGpu>,
++    accepted:HashMap<u64,ViewKey>,
++    bytes:u64,
++    #[cfg(test)] allocations:u32,
++}
++/// Fallible mapped-at-creation buffer. Unlike create_buffer_init, we do not
++/// ask for a mapped slice of a buffer whose scoped allocation was refused.
++/// No mutable queue writes and no partial staging copy into an old draw.
++fn buffer(device:&wgpu::Device,label:&str,usage:wgpu::BufferUsages,data:&[u8])->Option<wgpu::Buffer>{
++    if data.is_empty()||data.len()as u64>device.limits().max_buffer_size
++        ||data.len()%wgpu::COPY_BUFFER_ALIGNMENT as usize!=0{return None}
++    let out=frame_targets::made(device,Kind::GuiRetained,||device.create_buffer(&wgpu::BufferDescriptor{label:Some(label),
++        size:data.len()as u64,usage,mapped_at_creation:true}))?;
++    {let mut view=out.slice(..).get_mapped_range_mut().ok()?;view.slice(..).copy_from_slice(data);}
++    out.unmap();Some(out)
++}
++fn source_gpu(device:&wgpu::Device,source:&Source)->Option<SourceGpu>{
++    let mut vertices=Vec::new();vertices.try_reserve_exact(source.faces.len()*4).ok()?;
++    for face in &source.faces{
++        for i in 0..4{
++            let p=face.corners[i];
++            vertices.push(HudVertex{pos:[p[0],p[1]],depth:p[2],uv:face.uv[i],color:face.color,
++                glint_uv:[0.;2],cit_tint:u32::MAX,text:0});
++        }
++    }
++    let data=bytemuck::cast_slice(&vertices);
++    let vertex=buffer(device,"retained GUI immutable geometry",wgpu::BufferUsages::VERTEX,data)?;
++    Some(SourceGpu{vertex,bytes:data.len()as u64})
++}
++fn view_gpu(device:&wgpu::Device,layout:&wgpu::BindGroupLayout,request:&DrawRequest)->Option<ViewGpu>{
++    let faces=&request.source.faces;
++    let matrix=request.view;
++    if !matrix.is_finite(){return None}
++    let mut order=Vec::new();order.try_reserve_exact(faces.len()).ok()?;
++    let mut exact=Vec::new();exact.try_reserve_exact(faces.len()*4).ok()?;
++    let mut indices=Vec::new();indices.try_reserve_exact(faces.len()*6).ok()?;
++    let mut min=f32::INFINITY;let mut max=f32::NEG_INFINITY;
++    for (i,f) in faces.iter().enumerate(){
++        let p=f.corners.map(|p|matrix.transform_point3(Vec3::from_array(p)));
++        if !p.iter().all(|v|v.is_finite()){return None}
++        let z=p.map(|p|p.z);
++        for v in z {min=min.min(v);max=max.max(v);exact.push(v);}
++        let d=z.into_iter().sum::<f32>()/4.;
++        if !d.is_finite(){return None}
++        order.push((d,i as u32));
++    }
++    if !(max-min).is_finite(){return None}
++    let span=(max-min).max(f32::EPSILON);
++    for z in &mut exact{*z=((max-*z)/span).clamp(0.,1.);}
++    order.sort_unstable_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
++    for (_,i) in order{let j=i*4;indices.extend([j,j+1,j+2,j,j+2,j+3]);}
++    let uniform=SceneViewUniform{model_to_gui:matrix.to_cols_array(),depth_range:[min,max,0.,0.]};
++    // Each allocation returns a valid populated immutable buffer or None.
++    // No other draw mutates them, even if this source has two view instances.
++    let index=buffer(device,"retained GUI immutable index order",wgpu::BufferUsages::INDEX,bytemuck::cast_slice(&indices))?;
++    let exact=buffer(device,"retained GUI exact depth",wgpu::BufferUsages::VERTEX,bytemuck::cast_slice(&exact))?;
++    let u=buffer(device,"retained GUI immutable view",wgpu::BufferUsages::UNIFORM,bytemuck::bytes_of(&uniform))?;
++    let group=frame_targets::made(device,Kind::GuiRetained,||device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("retained GUI view"),layout,
++        entries:&[wgpu::BindGroupEntry{binding:0,resource:u.as_entire_binding()}]}))?;
++    let bytes=index.size()+exact.size()+u.size();
++    Some(ViewGpu{index,exact,_uniform:u,group,count:indices.len()as u32,bytes})
++}
++impl Cache{
++    fn account(&mut self){
++        self.bytes=self.sources.values().map(|s|s.bytes).sum::<u64>()+self.views.values().map(|v|v.bytes).sum::<u64>();
++    }
++    pub(super) fn prepare(&mut self,device:&wgpu::Device,hud_layout:&wgpu::BindGroupLayout,format:wgpu::TextureFormat,coverage:bool,batch:&HudBatch,size:[u32;2]){
++        self.accepted.clear();
++        // No historical angle/page cache accumulates. The current live page
++        // and selected preview share immutable source storage; screen close
++        // immediately releases our model/view handles.
++        let requested=&batch.retained_gui_requests;
++        if size.contains(&0)||requested.is_empty(){
++            self.sources.clear();self.views.clear();self.bytes=0;return
++        }
++        self.views.retain(|key,_|requested.iter().filter(|r|!r.fallback_only).any(|r|r.key()==*key));
++        self.sources.retain(|id,_|requested.iter().filter(|r|!r.fallback_only).any(|r|r.source.id==*id));
++        self.account();
++        if self.pipe.is_none(){
++            self.pipe=frame_targets::made(device,Kind::GuiRetained,||pipeline_parts(device,hud_layout,format,coverage)).flatten();
++        }
++        let Some((layout,_))=&self.pipe else{return};
++        // All these are small bounded maps; reserve before doing GPU work.
++        if self.accepted.try_reserve(MAX_DRAWS).is_err()||self.sources.try_reserve(MAX_DRAWS).is_err()||self.views.try_reserve(MAX_DRAWS).is_err(){return}
++        for request in requested.iter().filter(|r|!r.fallback_only).take(MAX_DRAWS){
++            let key=request.key();
++            // A declined host marker is never prepared or drawn.
++            if !batch.blends.iter().any(|(_,b)|matches!(b,Blend::RetainedGui{id,..} if *id==request.id)){continue}
++            let n=request.source.faces.len()as u64;
++            let source_bytes=if self.sources.contains_key(&key.source){0}else{n*4*std::mem::size_of::<HudVertex>()as u64};
++            let view_bytes=if self.views.contains_key(&key){0}else{n*40+80};
++            if self.bytes.saturating_add(source_bytes).saturating_add(view_bytes)>GPU_BYTES{continue}
++            if source_bytes!=0{
++                let Some(source)=source_gpu(device,&request.source)else{continue};
++                self.bytes+=source.bytes;
++                self.sources.insert(key.source,source);
++                #[cfg(test)]{self.allocations+=1;}
++            }
++            if view_bytes!=0{
++                let Some(view)=view_gpu(device,layout,request)else{continue};
++                self.bytes+=view.bytes;
++                self.views.insert(key,view);
++                #[cfg(test)]{self.allocations+=1;}
++            }
++            // The exact source and exact immutable viewport both exist.
++            self.accepted.insert(request.id,key);
++        }
++        // Failed view allocations do not pin orphan sources.
++        self.views.retain(|k,_|self.accepted.values().any(|a|a==k));
++        self.sources.retain(|k,_|self.accepted.values().any(|a|a.source==*k));
++        self.account();
++        debug_assert!(self.bytes<=GPU_BYTES);
++    }
++    pub(super) fn draw<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,id:u64,coverage:bool)->bool{
++        let Some(key)=self.accepted.get(&id)else{return false};
++        let Some(source)=self.sources.get(&key.source)else{return false};
++        let Some(view)=self.views.get(key)else{return false};
++        let Some((_,pipe))=&self.pipe else{return false};
++        pass.set_pipeline(pipe.get(coverage));
++        pass.set_bind_group(1,&view.group,&[]);
++        pass.set_vertex_buffer(0,source.vertex.slice(..));
++        pass.set_vertex_buffer(1,view.exact.slice(..));
++        pass.set_index_buffer(view.index.slice(..),wgpu::IndexFormat::Uint32);
++        pass.draw_indexed(0..view.count,0,0..1);
++        true
++    }
++}
++
++#[test]
++fn retained_gui_gpu_scene_production_cache_order_eviction_and_fallback(){
++    let _lock=crate::gfx::test_gpu::lock();
++    let Some((adapter,device,queue))=crate::gfx::test_gpu::optional_device() else {crate::gfx::test_gpu::skip_or_fail("no GPU");return};
++    assert!(crate::gfx::hud_coverage::supported(adapter.limits().max_color_attachments,adapter.get_downlevel_capabilities().flags,adapter.get_texture_format_features(crate::gfx::hud_coverage::FORMAT)));
++    let fmt=wgpu::TextureFormat::Rgba8Unorm;
++    let atlas=device.create_texture(&wgpu::TextureDescriptor{label:Some("production scene test atlas"),size:wgpu::Extent3d{width:4,height:4,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:fmt,usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST,view_formats:&[]});
++    let mut pixels=Vec::new();for y in 0..4 {for x in 0..4 {pixels.extend([65+x*42,40+y*53,210,match(x+y)%4{0=>0,1=>85,2=>170,_=>255}]);}}
++    queue.write_texture(atlas.as_image_copy(),&pixels,wgpu::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(16),rows_per_image:Some(4)},atlas.size());
++    let av=atlas.create_view(&Default::default());let samp=device.create_sampler(&Default::default());
++    let mut hud=HudRenderer::new(&device,fmt,&av,&av,&av,&samp,true).unwrap();
++    let uv=[[0.125,0.125],[0.875,0.125],[0.875,0.875],[0.125,0.875]];
++    let face=|z:f32,x:f32,color|Face{corners:[[-0.9+x,-0.8,z],[0.9+x,-0.8,z],[0.9+x,0.8,z],[-0.9+x,0.8,z]],uv,color};
++    let faces=vec![face(0.2,0.,0xff_ff_ff_ff),face(-0.3,0.2,0xb0_ff_b0_ff),face(-0.3,-0.1,0xc0_75_ff_ee)];
++    let source=Source::new("test-owner",faces.clone()).unwrap();
++    assert_eq!(source.owner(),"test-owner");
++    assert!(Source::new("",faces.clone()).is_none());assert!(Source::new("test-owner",vec![]).is_none());
++    let clip1=[2.,7.,36.,55.];let clip2=[27.,9.,62.,58.];
++    let v1=scene_matrix(clip1,[0.;3],25.,-15.,18.);let v2=scene_matrix(clip2,[0.;3],-40.,22.,20.);
++    let solid=|batch:&mut HudBatch,x:f32,y:f32,w:f32,h:f32,color|batch.quad([[x,y],[x+w,y],[x+w,y+h],[x,y+h]],[[0.875,0.125];4],color);
++    let cached=|batch:&mut HudBatch,clip:[f32;4]|{
++        let start=batch.vertices.len();
++        solid(batch,clip[0]+2.,clip[1]+2.,clip[2]-clip[0]-4.,clip[3]-clip[1]-4.,0xc0_ff_55_ff);
++        start
++    };
++    // Modes: 0 = original CPU model, 1 = production retained request + cached
++    // fallback, 2 = ordinary cached fallback alone, 3 = no image.
++    let make=|left:u8,right:u8,src:&Arc<Source>|{
++        let mut batch=HudBatch::scratch([64,64]);batch.scale=1.;
++        solid(&mut batch,0.,0.,64.,64.,0x90_90_ff_90);
++        let mut ids=Vec::new();
++        let mut place=|b:&mut HudBatch,mode:u8,clip:[f32;4],view:Mat4|{
++            match mode{
++                0=>b.append(&mut reference(&faces,view,clip)),
++                1=>{let start=cached(b,clip);ids.push(b.retained_gui_since(start,src.clone(),view,clip).unwrap());},
++                2=>{cached(b,clip);},
++                3=>{},
++                _=>panic!()
++            }
++        };
++        place(&mut batch,left,clip1,v1);
++        solid(&mut batch,15.,24.,24.,4.,0xc8_ff_ff_aa);
++        batch.blur_at=batch.vertices.len()as u32;
++        let mut sub=HudBatch::scratch([64,64]);sub.scale=1.;place(&mut sub,right,clip2,v2);
++        solid(&mut sub,35.,28.,18.,4.,0xdd_aa_ff_ff);batch.append(&mut sub);
++        (batch,ids)
++    };
++    let (original,_)=make(0,0,&source);
++    let (retained,ids)=make(1,1,&source);
++    // Capture all CPU references before the retained draws: rendering a
++    // batch with no retained requests intentionally releases the cache.
++    let mut expected=Vec::new();
++    for coverage in [false,true]{for split in [false,true]{
++        expected.push((coverage,split,ordered_hud_render(&device,&queue,&mut hud,&original,coverage,split)));
++    }}
++    for (coverage,split,a) in expected{
++        let b=ordered_hud_render(&device,&queue,&mut hud,&retained,coverage,split);
++        assert!(a==b,"production path actual HUD differs: coverage={coverage}, split={split}");
++        assert_eq!(hud.retained_gui.sources.len(),1);assert_eq!(hud.retained_gui.views.len(),2);
++        assert_eq!(hud.retained_gui.allocations,3,"one source and 2 independent immutable views");
++    }
++    assert_ne!(hud.retained_gui.views[&hud.retained_gui.accepted[&ids[0]]].index,hud.retained_gui.views[&hud.retained_gui.accepted[&ids[1]]].index);
++    let (new_angle_subset,_)=make(1,2,&source);
++    ordered_hud_render(&device,&queue,&mut hud,&new_angle_subset,true,true);
++    assert_eq!(hud.retained_gui.views.len(),1);
++    assert_eq!(hud.retained_gui.allocations,3);
++    let allocations=hud.retained_gui.allocations;
++    // Prewarm left; refuse new right-view allocation. Right cached image must
++    // be the original quad at the original cut, not an empty or stale draw.
++    let (right_fallback,_)=make(0,2,&source);
++    let expected=ordered_hud_render(&device,&queue,&mut hud,&right_fallback,true,true);
++    // CPU reference contains no requests, so prewarm left again.
++    ordered_hud_render(&device,&queue,&mut hud,&new_angle_subset,true,true);
++    frame_targets::begin_frame();frame_targets::NO_ROOM.set(1);
++    let actual=ordered_hud_render(&device,&queue,&mut hud,&retained,true,true);
++    assert_eq!(frame_targets::NO_ROOM.get(),0);frame_targets::begin_frame();
++    assert!(actual==expected,"late view allocation refused: fallback at same HUD cut");
++    assert_eq!(hud.retained_gui.views.len(),1);
++    // New renderer request with new source refused: both real original
++    // cached fallback quads stay, while unrelated HUD remains unchanged.
++    let (fallback,_)=make(2,2,&source);
++    let expected=ordered_hud_render(&device,&queue,&mut hud,&fallback,true,true);
++    assert!(hud.retained_gui.views.is_empty()&&hud.retained_gui.sources.is_empty());
++    let replacement=Source::new("test-owner",faces.clone()).unwrap();
++    assert_ne!(replacement.id,source.id);
++    let (mut changed,ids)=make(1,1,&replacement);
++    // Simulate a final host texture identity decline: right fallback itself
++    // was invalid, so it is transparent rather than sampling another image.
++    assert!(changed.decline_retained_gui(ids[1],false));
++    let (right_missing,_)=make(2,3,&source);
++    let missing=ordered_hud_render(&device,&queue,&mut hud,&right_missing,true,true);
++    frame_targets::begin_frame();frame_targets::NO_ROOM.set(1);
++    let actual=ordered_hud_render(&device,&queue,&mut hud,&changed,true,true);
++    assert_eq!(frame_targets::NO_ROOM.get(),0);frame_targets::begin_frame();
++    assert!(actual==missing,"refused source + stale fallback: exact untouched other HUD");
++    assert!(hud.retained_gui.sources.is_empty()&&hud.retained_gui.views.is_empty());
++    assert!(hud.retained_gui.allocations>=allocations);
++    assert!(hud.retained_gui.bytes<=GPU_BYTES);
++    // Append does not let independent sub-batches evade the per-frame cap.
++    let mut many=HudBatch::scratch([64,64]);many.scale=1.;
++    for _ in 0..(MAX_DRAWS+3){
++      let (mut one,_)=make(1,1,&source);many.append(&mut one);
++    }
++    assert_eq!(many.retained_gui_requests.len(),MAX_DRAWS);
++    assert_eq!(many.blends.iter().filter(|(_,b)|matches!(b,Blend::RetainedGui{..})).count(),MAX_DRAWS);
++    println!("production HudBatch/HudRenderer retained source/view, real fallback, eviction, exact color+coverage {:?}; budget {} bytes",adapter.get_info(),GPU_BYTES);
++}
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -1934,6 +1934,7 @@
+     /// Client mods' dynamic textures (`native_dynamic_textures`): their places in the GUI atlas's
+     /// page and their last pixels, kept through resource reloads.
+     dynamic_textures: horizon_client::hud::dynamic_textures::DynamicTextures,
++    retained_gui_scenes: horizon_client::hud::retained_scene_gpu::Registry,
+     /// Client mods' kept models (`native_kept_models`): `ModelPart` trees drawn by handle. They
+     /// hold no texture, so they outlive resource reloads, renderers and worlds.
+     kept_models: kept_models::KeptModels,
+@@ -9618,6 +9619,15 @@
+         } else {
+             Vec::new()
+         };
++        let entity_spans = std::mem::take(self.entity_spans.get_mut());
++        let entity_motion = std::mem::take(self.entity_motion.get_mut());
++        let entity_motion_posed = std::mem::take(self.entity_motion_posed.get_mut());
++        let glowing = std::mem::take(self.glowing_vertices.get_mut());
++        let shadow_only = std::mem::take(self.shadow_only_vertices.get_mut());
++        let skin = std::mem::take(self.skin_frame.get_mut());
++        if !title {
++            self.refresh_chunk_render_filter(camera);
++        }
+         // Map textures and font glyphs changed while building this frame's
+         // geometry (game/blocks/maps/mod.rs, world text) upload with this batch; draining
+         // map_patches any earlier leaves them a frame behind.
+@@ -9631,15 +9641,9 @@
+             Vec::new()
+         };
+         hud.patches.append(self.text_patches.get_mut());
+-        let entity_spans = std::mem::take(self.entity_spans.get_mut());
+-        let entity_motion = std::mem::take(self.entity_motion.get_mut());
+-        let entity_motion_posed = std::mem::take(self.entity_motion_posed.get_mut());
+-        let glowing = std::mem::take(self.glowing_vertices.get_mut());
+-        let shadow_only = std::mem::take(self.shadow_only_vertices.get_mut());
+-        let skin = std::mem::take(self.skin_frame.get_mut());
+-        if !title {
+-            self.refresh_chunk_render_filter(camera);
+-        }
++        // All mod hooks have finished, including the chunk-filter callback.
++        // Recheck exact sources and fallback images after final texture staging.
++        self.retained_gui_scenes.validate(&self.dynamic_textures,&self.gui.atlas,&mut hud);
+         let frame = Frame {
+             weather: &weather,
+             weather_time: horizon_client::weather::Time::new(self.world.game_time, alpha as f32),
+@@ -12328,6 +12332,7 @@
+             dragon_model: prepared.dragon_model,
+             map_patches: Vec::new(),
+             dynamic_textures: Default::default(),
++            retained_gui_scenes: Default::default(),
+             kept_models: Default::default(),
+             name_tag_layouts: Default::default(),
+             text_displays: Default::default(),
+diff --git a/crates/horizon-client/src/game/host/draw.rs b/crates/horizon-client/src/game/host/draw.rs
+--- a/crates/horizon-client/src/game/host/draw.rs
++++ b/crates/horizon-client/src/game/host/draw.rs
+@@ -55,6 +55,10 @@
+     }
+ }
+ impl DrawContext for GameDrawContext<'_, '_> {
++    fn draw_retained_gui(&mut self,id:&Identifier,handle:u64,rect:[f32;4],view:SceneView,fallback:&Identifier,fallback_size:[u32;2],tint:u32)->bool {
++        let rect=self.translated_corners(rect);
++        self.game.native_retained_gui(self.surface,id,handle,rect,view,fallback,fallback_size,tint)
++    }
+     fn size(&self) -> [f32; 2] {
+         self.game.native_size(&*self.surface)
+     }
+diff --git a/crates/horizon-client/src/game/modding/native_retained_gui.rs b/crates/horizon-client/src/game/modding/native_retained_gui.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/horizon-client/src/game/modding/native_retained_gui.rs
+@@ -0,0 +1,27 @@
++//! Owner-scoped retained GUI models, backed by the native renderer.
++//! One owner-owned dynamic source skin per immutable scene; fallback is a
++//! caller-owned already-cached image. Both are revalidated at the final HUD cut.
++use super::{Game,native_scene::scene_matrix};
++use horizon_client::{hud::{HudBatch,retained_scene_gpu::Face},hud_layout::abgr};
++use mod_api::{Identifier,SceneView,RetainedGuiFace,RETAINED_GUI_MAX_FACES};
++
++impl Game<'_>{
++    pub(in crate::game) fn keep_retained_gui(&mut self,id:&Identifier,skin:&Identifier,skin_size:[u32;2],faces:&[RetainedGuiFace])->Option<u64>{
++        if !self.native_window()||faces.is_empty()||faces.len()>RETAINED_GUI_MAX_FACES{return None}
++        let owner=mod_api::content::crash::current_native_mod()?;
++        let mut converted=Vec::new();
++        converted.try_reserve_exact(faces.len()).ok()?;
++        converted.extend(faces.iter().map(|f|Face{corners:f.corners,uv:f.uv,color:abgr(f.tint)}));
++        self.retained_gui_scenes.keep(&self.dynamic_textures,&self.gui.atlas,owner,id,skin,skin_size,converted)
++    }
++    pub(in crate::game) fn free_retained_gui(&mut self,id:&Identifier,handle:u64)->bool{
++        let Some(owner)=mod_api::content::crash::current_native_mod()else{return false};
++        self.retained_gui_scenes.free(owner,id,handle)
++    }
++    pub(in crate::game) fn native_retained_gui(&self,batch:&mut HudBatch,id:&Identifier,handle:u64,rect:[f32;4],view:SceneView,fallback:&Identifier,fallback_size:[u32;2],tint:u32)->bool{
++        if !self.native_window()||!view.scale.is_finite()||view.scale<=0.||!rect.iter().all(|v|v.is_finite()){return false}
++        let Some(owner)=mod_api::content::crash::current_native_mod()else{return false};
++        let matrix=scene_matrix(rect,view);
++        self.retained_gui_scenes.draw(&self.dynamic_textures,&self.gui.atlas,batch,owner,id,handle,matrix,rect,fallback,fallback_size,abgr(tint))
++    }
++}
+diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
+--- a/crates/horizon-mod-api-gen/src/wire/calls.rs
++++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
+@@ -1683,6 +1683,9 @@
+     ("BackendMut", "menu_set_temporary_result"),
+     ("Backend", "level_potion_effects"),
+     ("BackendMut", "level_spawn_stack_potion_cloud"),
++    ("ClientHost", "keep_retained_gui"),
++    ("ClientHost", "free_retained_gui"),
++    ("DrawContext", "draw_retained_gui"),
+ ];
+ 
+ // Upstream appends new host calls into the method list; NCLR's numeric wire contract
+@@ -1979,6 +1982,10 @@
+ /// A handler it passes is kept under every trait it answers as and crosses as its id.
+ fn import_body(types: &Types<'_>, m: &Method, id: usize, name: &str, prefix: &str) -> String {
+     let normal = uncached_import_body(types, m, id, name, prefix);
++    if m.owner == "ClientHost" && m.name == "keep_retained_gui" {
++        // Keep malformed/oversize geometry out of the transport buffer.
++        return normal.replacen(" {", " { if p3.is_empty() || p3.len()>crate::RETAINED_GUI_MAX_FACES { return None; }", 1);
++    }
+     let cache = match m.name.as_str() {
+         "entity_kind" => Some("cached_equip_kind(p0)"),
+         "entity_position" => Some("cached_equip_position(p0)"),
+diff --git a/crates/horizon-mod-api-gen/src/wire/host.rs b/crates/horizon-mod-api-gen/src/wire/host.rs
+--- a/crates/horizon-mod-api-gen/src/wire/host.rs
++++ b/crates/horizon-mod-api-gen/src/wire/host.rs
+@@ -668,6 +668,8 @@
+                     mutable = if mutable_scalar(ty) { "mut " } else { "" }
+                 )
+                 .unwrap();
++            } else if m.owner == "ClientHost" && m.name == "keep_retained_gui" && i == 3 {
++                writeln!(body, "let p{i}: {param_ty} = input.list_with(mod_api::RETAINED_GUI_MAX_FACES, |r| r.take())?;").unwrap();
+             } else {
+                 writeln!(
+                     body,
+diff --git a/crates/horizon-mod-vocab/src/client/scene.rs b/crates/horizon-mod-vocab/src/client/scene.rs
+--- a/crates/horizon-mod-vocab/src/client/scene.rs
++++ b/crates/horizon-mod-vocab/src/client/scene.rs
+@@ -457,6 +457,27 @@
+     }
+ }
+ 
++/// Maximum faces of one retained GUI model.
++pub const RETAINED_GUI_MAX_FACES: usize = 65_536;
++/// Compact geometry for an immutable GUI preview. All faces in one model
++/// sample a single caller-owned dynamic skin.
++#[derive(Clone, Copy, Debug, PartialEq, horizon_mod_api_macros::Wire)]
++#[non_exhaustive]
++pub struct RetainedGuiFace {
++    /// Model-local corners in blocks in order around this face.
++    pub corners: [[f32; 3]; 4],
++    /// Normalized UV relative to the caller's skin, top-left is [0, 0].
++    pub uv: [[f32; 2]; 4],
++    /// The ARGB multiplier, including alpha.
++    pub tint: u32,
++}
++impl RetainedGuiFace {
++    /// Creates a face with model-space corners, normalized skin UVs, and ARGB tint.
++    pub fn new(corners: [[f32; 3]; 4], uv: [[f32; 2]; 4], tint: u32) -> Self {
++        Self { corners, uv, tint }
++    }
++}
++
+ /// The most textured quads one scene draw takes.
+ pub const SCENE_MAX_TEXTURED_QUADS: usize = 4096;
+ 
+diff --git a/crates/horizon-mod-vocab/src/exports/scene.rs b/crates/horizon-mod-vocab/src/exports/scene.rs
+--- a/crates/horizon-mod-vocab/src/exports/scene.rs
++++ b/crates/horizon-mod-vocab/src/exports/scene.rs
+@@ -7,6 +7,6 @@
+     SceneOverlay,
+ };
+ pub use client::scene::{
+-    SceneOverlayError, SceneParticle, SceneSection, SceneSectionError, SceneTexturedQuad,
++    RetainedGuiFace, RETAINED_GUI_MAX_FACES, SceneOverlayError, SceneParticle, SceneSection, SceneSectionError, SceneTexturedQuad,
+     SceneView, SceneWithQuadsError,
+ };
+diff --git a/crates/horizon-mod-vocab/src/host/draw.rs b/crates/horizon-mod-vocab/src/host/draw.rs
+--- a/crates/horizon-mod-vocab/src/host/draw.rs
++++ b/crates/horizon-mod-vocab/src/host/draw.rs
+@@ -61,6 +61,22 @@
+     /// download or resource reload can change the answer.
+     #[access(ClientSetup)]
+     fn local_player_arm_skin(&self) -> Option<(&str, bool)>;
++    /// Side: client. Keep a single-skin GUI model for repeated camera draws.
++    /// Both identifiers must belong to the calling mod. The skin must be a
++    /// current dynamic texture of exactly skin_size. Invalid, foreign, empty
++    /// or over-budget input returns None without changing an existing model.
++    /// A successful replacement returns a fresh, never reused handle.
++    /// The caller frees the model when its screen closes. Resource reload or
++    /// skin replacement invalidates draws until a fresh keep succeeds.
++    #[access(WorldOnly)]
++    #[default_on_unavailable]
++    fn keep_retained_gui(&mut self, id: &Identifier, skin: &Identifier, skin_size: [u32; 2],
++        faces: &[RetainedGuiFace]) -> Option<u64>;
++    /// Side: client. Free only this owner's exact live handle.
++    /// False for stale, absent, or foreign handles.
++    #[access(WorldOnly)]
++    #[default_on_unavailable]
++    fn free_retained_gui(&mut self, id: &Identifier, handle: u64) -> bool;
+ }
+ /// What the HUD, screen and tooltip hooks draw with, in GUI pixels: one per hook call.
+ pub trait DrawContext {
+@@ -445,6 +461,17 @@
+     ) -> Result<(), GuiPlayerProfileError> {
+         Err(GuiPlayerProfileError::Unavailable)
+     }
++    /// Draw an immutable retained GUI model in [x0,y0,x1,y1] GUI coordinates,
++    /// with the ordinary scene camera, translation and clipping. This call
++    /// needs an existing caller-owned cached image of fallback_size for
++    /// allocation/resource refusal. A true return queues exactly one draw:
++    /// the GPU source if possible, otherwise the guarded cached fallback.
++    /// False means no geometry was emitted and the caller may draw its own
++    /// existing fallback. The tint applies to the cached fallback only.
++    fn draw_retained_gui(&mut self, id: &Identifier, handle: u64, rect: [f32; 4],
++        view: SceneView, fallback: &Identifier, fallback_size: [u32; 2], tint: u32) -> bool {
++        false
++    }
+ }
+ /// What a block entity, mob or player submit hook draws with, in blocks under a pose stack (`PoseStack`): one per hook call.
+ pub trait BlockEntityDrawContext {
+diff --git a/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/retained_gui.rs b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/retained_gui.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/horizon-mod-wasm/wire-loopback/tests/wire_loopback/retained_gui.rs
+@@ -0,0 +1,121 @@
++//! Real generated guest proxy/host service. Registry/device semantics have separate
++//! native renderer tests; this fixture checks the wire without private model assets.
++use super::*;
++use mod_api::{ClientHost,DrawContext,Identifier,RetainedGuiFace,SceneView,RETAINED_GUI_MAX_FACES};
++use mod_api::prelude::DrawClientHost;
++use std::cell::{Cell,RefCell};
++
++#[derive(Default)]
++struct State {
++    kept: Vec<RetainedGuiFace>,
++    handle: u64,
++    keeps: usize,
++    draws: usize,
++    frees: usize,
++}
++struct Client(Rc<RefCell<State>>);
++impl mod_api::Host for Client{}
++mod_api::impl_host_areas!(Client);
++impl ClientHost for Client{}
++mod_api::impl_client_host_areas!(Client, except(draw));
++impl DrawClientHost for Client{
++    fn keep_retained_gui(&mut self,id:&Identifier,skin:&Identifier,skin_size:[u32;2],faces:&[RetainedGuiFace])->Option<u64>{
++        if id.to_string()!="wire_test:preview" || skin.to_string()!="wire_test:skin" || skin_size!=[256,128]
++        || faces.is_empty() || faces.len()>RETAINED_GUI_MAX_FACES
++        || faces.iter().any(|f|f.corners.iter().flatten().any(|x|!x.is_finite())) {return None}
++        let mut x=self.0.borrow_mut();x.keeps+=1;x.handle+=1;x.kept=faces.to_vec();Some(x.handle)
++    }
++    fn free_retained_gui(&mut self,id:&Identifier,h:u64)->bool{
++        let mut x=self.0.borrow_mut();
++        if id.to_string()!="wire_test:preview"||h!=x.handle||x.kept.is_empty(){return false}
++        x.kept.clear();x.frees+=1;true
++    }
++}
++struct Draw(Rc<RefCell<State>>);
++impl DrawContext for Draw {
++    fn draw_retained_gui(&mut self,id:&Identifier,h:u64,rect:[f32;4],view:SceneView,fallback:&Identifier,size:[u32;2],tint:u32)->bool{
++        let mut x=self.0.borrow_mut();
++        if id.to_string()!="wire_test:preview"||h!=x.handle||x.kept.is_empty(){return false}
++        assert_eq!(rect,[20.,15.,180.,220.]);
++        assert_eq!(view,SceneView::new([0.,1.,0.],20.,-5.,32.));
++        assert_eq!(fallback.to_string(),"wire_test:thumbnail");
++        assert_eq!(size,[64,64]);assert_eq!(tint,0xFF123456);
++        x.draws+=1;true
++    }
++}
++#[test]
++fn retained_gui_wire_keeps_once_validates_full_payload_and_draws_small_packets() {
++    mod_api::__private::initialize().unwrap();
++    let _phase=mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
++    let state=Rc::new(RefCell::new(State::default()));
++    let mut client=Client(state.clone());
++    let mut draw=Draw(state.clone());
++    let mut frame=boundary::Frame::default();
++    frame.set_client_host_mut(&mut client);
++    frame.set_draw_context_mut(&mut draw);
++    let mut cx=boundary::Cx::default();cx.frames.push(frame);
++    let cx=RefCell::new(cx);
++    let sizes=Rc::new(RefCell::new(Vec::new()));let measured=sizes.clone();
++    let forged=Rc::new(Cell::new(false));let checked=forged.clone();
++    guest::set_transport(Some(Rc::new(move|id,bytes|{
++        if id==mod_api::wire::HOST_LOG{return Vec::new();}
++        measured.borrow_mut().push((id,bytes.len()));
++        if id==2132&&!checked.replace(true){
++            let mut extra=bytes.to_vec();extra.push(3);
++            for bad in [&bytes[..bytes.len()-1], extra.as_slice()]{
++                let mut rejected=Writer::new();
++                assert!(unsafe{boundary::serve(id,&mut *cx.borrow_mut(),bad,&mut rejected)}.is_err());
++            }
++            // A syntactically complete but over-cap face list is rejected by the
++            // generated decoder before the receiver gets a Vec. This does not
++            // rely on a short/truncated message for its refusal.
++            let payload=11843*84;
++            let head=bytes.len()-4-payload;
++            let mut huge=bytes[..head].to_vec();
++            huge.extend_from_slice(&((RETAINED_GUI_MAX_FACES+1)as u32).to_le_bytes());
++            let first=&bytes[head+4..head+4+84];
++            for _ in 0..=RETAINED_GUI_MAX_FACES{huge.extend_from_slice(first);}
++            let mut rejected=Writer::new();
++            assert!(unsafe{boundary::serve(id,&mut *cx.borrow_mut(),&huge,&mut rejected)}.is_err());
++        }
++        let mut out=Writer::new();
++        unsafe{boundary::serve(id,&mut *cx.borrow_mut(),bytes,&mut out)}.unwrap();
++        out.into_bytes()
++    })));
++    let id=Identifier::parse("wire_test:preview").unwrap();
++    let skin=Identifier::parse("wire_test:skin").unwrap();
++    let fallback=Identifier::parse("wire_test:thumbnail").unwrap();
++    let foreign=Identifier::parse("foreign:preview").unwrap();
++    let faces=(0..11843).map(|i|{
++        let x=i as f32*0.0001;
++        RetainedGuiFace::new([[x,1.,0.],[x,0.,0.],[x+1.,0.,0.],[x+1.,1.,0.]],
++            [[0.,0.],[0.,1.],[1.,1.],[1.,0.]],0xFF000000+i)
++    }).collect::<Vec<_>>();
++    let handle=guest::Guest.keep_retained_gui(&id,&skin,[256,128],&faces).unwrap();
++    assert_eq!(state.borrow().kept,faces);assert_eq!(state.borrow().keeps,1);
++    let before=sizes.borrow().len();
++    assert_eq!(guest::Guest.keep_retained_gui(&id,&skin,[256,128],&[]),None);
++    let oversized=vec![faces[0];RETAINED_GUI_MAX_FACES+1];
++    assert_eq!(guest::Guest.keep_retained_gui(&id,&skin,[256,128],&oversized),None);
++    assert_eq!(sizes.borrow().len(),before,"guest refuses before serializing");
++    assert_eq!(guest::Guest.keep_retained_gui(&foreign,&skin,[256,128],&faces),None);
++    let mut bad=faces[0];bad.corners[0][0]=f32::NAN;
++    assert_eq!(guest::Guest.keep_retained_gui(&id,&skin,[256,128],&[bad]),None);
++    assert_eq!(state.borrow().keeps,1);
++    let camera=SceneView::new([0.,1.,0.],20.,-5.,32.);
++    let call=|id:&Identifier,h|DrawContext::draw_retained_gui(&mut guest::Guest,id,h,
++        [20.,15.,180.,220.],camera,&fallback,[64,64],0xFF123456);
++    for _ in 0..120{assert!(call(&id,handle));}
++    assert!(!call(&foreign,handle));
++    assert!(!guest::Guest.free_retained_gui(&id,handle+1));
++    let replacement=guest::Guest.keep_retained_gui(&id,&skin,[256,128],&faces[..1]).unwrap();
++    assert_ne!(replacement,handle);assert!(!call(&id,handle));assert!(call(&id,replacement));
++    assert!(guest::Guest.free_retained_gui(&id,replacement));assert!(!call(&id,replacement));
++    assert!(!guest::Guest.free_retained_gui(&id,replacement));
++    guest::set_transport(None);
++    let lengths=sizes.borrow();assert!(forged.get());
++    assert!(lengths.iter().all(|(id,_)|(2132..=2134).contains(id)));
++    assert!(lengths.iter().filter(|(id,_)|*id==2134).all(|(_,n)|*n<256));
++    assert_eq!(state.borrow().draws,121);assert_eq!(state.borrow().frees,1);assert_eq!(state.borrow().keeps,2);
++    eprintln!("11843 model faces sent once, 120 repeated draw packets each below 256 bytes; old and malformed handle refusals");
++}
